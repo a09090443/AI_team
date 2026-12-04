@@ -274,6 +274,9 @@ bash ~/ai-team/audit.sh list
 bash ~/ai-team/audit.sh cost
 
 # 只做團隊配置靜態驗證：不連 Slack、不呼叫模型、不驗證 CLI 登入或沙箱
+# 需先設定配置 project.repositoryEnv 指名的環境變數（例如 node-web 的 AI_TEAM_NODE_REPO），值須為 Git repo 根目錄；
+# 未設定會以「未設定專案 repositoryEnv」失敗，指到非 Git 目錄會以「專案不是 Git repository」失敗；
+# 結構錯誤（如引用不存在的節點）在這之前就會報出
 java -jar "$AI_TEAM_HOME/orchestrator/target/ai-team-orchestrator-0.1.0.jar" \
   --validate-team "$AI_TEAM_DEFINITION"
 
