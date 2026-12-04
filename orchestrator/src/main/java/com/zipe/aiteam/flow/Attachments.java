@@ -79,7 +79,7 @@ public final class Attachments {
     static String e2eScreenshotNotice(FlowRun flow) {
         var policy = BrowserE2e.policy(flow);
         if (policy == null) return "";
-        return "瀏覽器 E2E 的截圖（" + BrowserE2e.prefix(policy.directory()) + BrowserE2e.OUTPUTS.getFirst()
+        return "瀏覽器 E2E 的截圖與影片（" + BrowserE2e.prefix(policy.directory()) + BrowserE2e.OUTPUTS.getFirst()
                 + "）會在系統獨立驗證跑完後由系統統一貼到討論串，不要再把它們列進 attachments，避免同一批畫面重複出現。";
     }
 

@@ -179,6 +179,39 @@ class IndependentVerifierTest {
         assertThatThrownBy(this::verifyNow).isInstanceOf(IndependentVerifier.CheckFailed.class);
         assertThat(calls).isEmpty();
     }
+    @Test void e2eVideosAreCountedKeptOnlyForTheLatestCommitAndReportedInThePr() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var tree = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.valueToTree(flow.snapshot.definition());
+        ((com.fasterxml.jackson.databind.node.ObjectNode) tree.path("project")).putObject("browserE2e").put("directory", ".");
+        BrowserE2e.expand(tree);
+        flow.snapshot = new TeamDefinition.Snapshot(flow.snapshot.revision(), mapper.treeToValue(tree, TeamDefinition.class),
+                flow.snapshot.repository(), flow.snapshot.assets());
+        Path repo = Files.createDirectories(tmp.resolve("clone/test-results/list-chromium"));
+        Files.writeString(repo.resolve("test-finished-1.png"), "png");
+        Files.writeString(repo.resolve("video.webm"), "webm");
+        var run = new VerificationPlan.Decision(0, List.of("npm", "run", "test:e2e"), VerificationPlan.Action.RUN, "r", List.of(), "f", null, null, null);
+        String older = "b".repeat(40);
+        Files.createDirectories(verifier.screenshotDirectory("42", older));
+
+        var media = verifier.saveScreenshots("42", flow, head, tmp.resolve("clone"), List.of(run));
+        assertThat(media).isEqualTo(new IndependentVerifier.Media(1, 1));
+        // 返工後只保留最新 commit 的畫面，影片才不會累積。
+        assertThat(verifier.screenshotDirectory("42", older)).doesNotExist();
+        assertThat(verifier.e2eScreenshots("42", head)).extracting(Attachments.Candidate::name)
+                .containsExactly("list-chromium.png", "list-chromium.webm");
+
+        var receipt = new IndependentVerifier.Receipt(head, "base", "rev", "s", "e", List.of(), null, null, null, null, "42", null, 1, 2);
+        assertThat(PrReport.independent(receipt)).contains("瀏覽器 E2E 截圖：1 張").contains("瀏覽器 E2E 影片：2 支");
+        assertThat(PrReport.independent(new IndependentVerifier.Receipt(head, "base", "rev", "s", "e", List.of(), null, null, null, null, "42", null, 1, 0)))
+                .contains("video: 'on'");
+        // 2026-12-04 之前的收據沒有 e2eVideos：照常讀取，PR 說明也不多寫影片這一行。
+        var old = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.valueToTree(receipt);
+        old.remove("e2eVideos");
+        var restored = mapper.treeToValue(old, IndependentVerifier.Receipt.class);
+        assertThat(restored.e2eVideos()).isNull();
+        assertThat(restored.e2eScreenshots()).isEqualTo(1);
+        assertThat(PrReport.independent(restored)).doesNotContain("影片");
+    }
     @Test void comparisonReceiptCannotSurviveChangedPlanAndRoundTripsWithOldReceipts() throws Exception {
         comparisonPlan(); verifyNow();
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();

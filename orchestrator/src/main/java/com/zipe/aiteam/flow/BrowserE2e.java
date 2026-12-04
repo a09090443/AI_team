@@ -256,25 +256,52 @@ public final class BrowserE2e {
     static final String SCREENSHOTS = "e2e-screenshots";
     private static final int SHOT_FILES = 10;
     private static final long SHOT_BYTES = 10L * 1024 * 1024;
+    /** 影片（Playwright video 產生的 .webm）另計上限：附檔政策的 10 MB 裝不下影片，所以單檔與總量用固定上限。 */
+    static final int VIDEO_FILES = 10;
+    static final long VIDEO_BYTES = 50L * 1024 * 1024;
+    static final long VIDEO_TOTAL_BYTES = 200L * 1024 * 1024;
+
+    static boolean isVideo(Path p) {
+        return p.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".webm");
+    }
+
+    private static boolean isScreenshot(Path p) {
+        return p.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".png");
+    }
+
+    private static long size(Path p) {
+        try { return Files.size(p); } catch (Exception e) { return -1; }
+    }
 
     /**
-     * 從 clone 的 &lt;前端目錄&gt;/test-results 複製 PNG 截圖到 target，保留相對路徑（Playwright 以測試名稱命名子目錄）。
-     * 只收一般檔案、不跟隨 symlink；張數與單檔大小沿用 attachments 政策（沒有時 10 張、10 MB）。
+     * 從 clone 的 &lt;前端目錄&gt;/test-results 複製 PNG 截圖與 WebM 影片到 target，保留相對路徑（Playwright 以測試名稱命名子目錄）。
+     * 只收一般檔案、不跟隨 symlink。截圖的張數與單檔大小沿用 attachments 政策（沒有時 10 張、10 MB）；
+     * 影片的支數同樣受 attachments 的 maxFiles 限制（最多 10 支），單支 50 MB、總量 200 MB。
      */
     static List<Path> collectScreenshots(Path repo, BrowserE2ePolicy policy, Path target, AttachmentPolicy limits) throws java.io.IOException {
         Path source = repo.resolve(prefix(policy.directory()) + OUTPUTS.getFirst()).normalize();
         if (!source.startsWith(repo) || !Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS)) return List.of();
         int maxFiles = limits == null ? SHOT_FILES : Math.min(limits.maxFiles(), SHOT_FILES);
         long maxBytes = limits == null ? SHOT_BYTES : Math.min(limits.maxBytes(), SHOT_BYTES);
-        List<Path> shots;
+        int maxVideos = limits == null ? VIDEO_FILES : Math.min(limits.maxFiles(), VIDEO_FILES);
+        List<Path> files;
         try (Stream<Path> walk = Files.walk(source)) {
-            shots = walk.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS))
-                    .filter(p -> p.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".png"))
-                    .filter(p -> { try { long size = Files.size(p); return size > 0 && size <= maxBytes; } catch (Exception e) { return false; } })
-                    .sorted().limit(maxFiles).toList();
+            files = walk.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)).sorted().toList();
+        }
+        List<Path> shots = files.stream().filter(BrowserE2e::isScreenshot)
+                .filter(p -> { long size = size(p); return size > 0 && size <= maxBytes; }).limit(maxFiles).toList();
+        List<Path> videos = new ArrayList<>();
+        long total = 0;
+        for (Path p : files) {
+            if (videos.size() >= maxVideos) break;
+            if (!isVideo(p)) continue;
+            long size = size(p);
+            if (size <= 0 || size > VIDEO_BYTES || total + size > VIDEO_TOTAL_BYTES) continue;
+            videos.add(p);
+            total += size;
         }
         List<Path> copied = new ArrayList<>();
-        for (Path shot : shots) {
+        for (Path shot : java.util.stream.Stream.concat(shots.stream(), videos.stream()).toList()) {
             Path relative = source.relativize(shot);
             Path out = target.resolve(relative.toString()).normalize();
             if (!out.startsWith(target)) continue;
@@ -285,26 +312,36 @@ public final class BrowserE2e {
         return List.copyOf(copied);
     }
 
-    /** 保留目錄中的截圖，轉成上傳候選：檔名用測試子目錄名稱（Playwright 以測試標題命名），標題附原檔名。 */
+    /**
+     * 保留目錄中的截圖與影片，轉成上傳候選（截圖在前）：檔名用測試子目錄名稱（Playwright 以測試標題命名）加原副檔名，標題附原檔名。
+     */
     static List<Attachments.Candidate> screenshotCandidates(Path directory) {
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) return List.of();
         try (Stream<Path> walk = Files.walk(directory)) {
-            return walk.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)).sorted().limit(SHOT_FILES).map(p -> {
+            var files = walk.filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)).sorted().toList();
+            var ordered = Stream.concat(files.stream().filter(p -> !isVideo(p)).limit(SHOT_FILES),
+                    files.stream().filter(BrowserE2e::isVideo).limit(VIDEO_FILES));
+            return ordered.map(p -> {
                 Path relative = directory.relativize(p);
                 String test = relative.getNameCount() > 1 ? relative.getName(0).toString() : "";
                 String file = p.getFileName().toString();
-                return new Attachments.Candidate(p, test.isEmpty() ? file : test + ".png", test.isEmpty() ? file : test + "（" + file + "）");
+                int dot = file.lastIndexOf('.');
+                String extension = dot < 0 ? "" : file.substring(dot);
+                return new Attachments.Candidate(p, test.isEmpty() ? file : test + extension, test.isEmpty() ? file : test + "（" + file + "）");
             }).toList();
         } catch (Exception e) { return List.of(); }
     }
 
-    /** 獨立驗證跑完 E2E 後給討論串的說明；沒有截圖時指出原因，讓專案知道要開啟截圖。 */
-    static String screenshotNote(String taskId, String head, int count) {
+    /** 獨立驗證跑完 E2E 後給討論串的說明；沒有截圖或影片時指出原因，讓專案知道要開啟哪個設定。 */
+    static String screenshotNote(String taskId, String head, int screenshots, int videos) {
         String commit = head == null ? "" : head.substring(0, Math.min(7, head.length()));
-        if (count > 0) return "任務 #" + taskId + " 系統獨立驗證的瀏覽器 E2E 已通過（commit " + commit + "），以下是測試留下的 "
-                + count + " 張截圖，供人檢視；判定以測試斷言為準。";
-        return "任務 #" + taskId + " 系統獨立驗證的瀏覽器 E2E 已通過（commit " + commit + "），但測試沒有留下截圖："
-                + "專案的 playwright.config 要在 use 設 screenshot: 'on'，通過的測試才會留下畫面。";
+        String passed = "任務 #" + taskId + " 系統獨立驗證的瀏覽器 E2E 已通過（commit " + commit + "）";
+        if (screenshots == 0 && videos == 0) return passed + "，但測試沒有留下截圖或影片："
+                + "專案的 playwright.config 要在 use 設 screenshot: 'on'（截圖）或 video: 'on'（影片），通過的測試才會留下畫面。";
+        List<String> parts = new ArrayList<>();
+        if (screenshots > 0) parts.add(screenshots + " 張截圖");
+        if (videos > 0) parts.add(videos + " 支影片");
+        return passed + "，以下是測試留下的 " + String.join("、", parts) + "，供人檢視；判定以測試斷言為準。";
     }
 
     /** 測試計畫的系統事實；未設定時回空字串，舊快照提示不變。 */
@@ -313,8 +350,9 @@ public final class BrowserE2e {
         if (ready) return "\n瀏覽器 E2E（系統查得）：已就緒。頁面上看到或操作的驗收項目，情境引用操作 `" + OP_E2E
                 + "`（前端目錄 " + policy.directory() + "，會啟動本機預覽伺服器並以斷言判定）；系統獨立驗證也會執行。"
                 + "獨立驗證跑完 E2E 後，系統會保留 " + prefix(policy.directory()) + OUTPUTS.getFirst() + " 下的 PNG 截圖（最多 "
-                + SHOT_FILES + " 張）並貼到討論串，收據的 e2eScreenshots 是保留的張數（專案未開 screenshot 時為 0）；"
-                + "截圖有沒有產生可引用這個收據欄位，不需要另外的檢查操作。截圖只是給人看的佐證，頁面行為仍以測試斷言判定。";
+                + SHOT_FILES + " 張）與 WebM 影片（最多 " + VIDEO_FILES + " 支）並貼到討論串，"
+                + "收據的 e2eScreenshots／e2eVideos 是保留的張數與支數（專案未開 screenshot／video 時為 0）；"
+                + "截圖或影片有沒有產生可引用這兩個收據欄位，不需要另外的檢查操作。截圖與影片只是給人看的佐證，頁面行為仍以測試斷言判定。";
         return "\n瀏覽器 E2E（系統查得）：前端目錄 " + policy.directory() + " 尚未加入 Playwright（沒有 playwright.config 或 test:e2e script），"
                 + "目前無法實際開啟頁面驗證；這類驗收項目依延後驗收或受阻的規則處理，不要引用 `" + OP_E2E + "`。";
     }
@@ -353,8 +391,8 @@ public final class BrowserE2e {
         return "為前端目錄 " + dir + " 加入 Playwright 瀏覽器 E2E 測試（使本專案的頁面驗收可以實際開啟頁面驗證）：\n"
                 + "1. " + (p.isEmpty() ? "" : dir + "/") + "package.json 的 devDependencies 加入 @playwright/test，scripts 加入 \"test:e2e\": \"playwright test\"。\n"
                 + "2. 新增 " + p + "playwright.config.ts：只用 chromium；workers 設 1；用 webServer 啟動前端的預覽或開發伺服器，"
-                + "綁定 127.0.0.1 的固定埠，reuseExistingServer 設 false；use 設 screenshot: 'on'，通過的測試也留下畫面，"
-                + "系統會把截圖貼到任務討論串給人檢視。\n"
+                + "綁定 127.0.0.1 的固定埠，reuseExistingServer 設 false；use 設 screenshot: 'on' 與 video: 'on'，通過的測試也留下畫面與操作錄影，"
+                + "系統會把截圖與影片貼到任務討論串給人檢視。\n"
                 + "3. 測試不得連到真正的後端、資料庫或外部網站：前端呼叫的 API 一律用 page.route 攔截並回傳固定的假資料。\n"
                 + "4. 為主要頁面寫基本 E2E 測試：頁面能開啟、主要資料能顯示，以及一個主要操作的成功與失敗情況。\n"
                 + "5. " + p + "test-results 與 " + p + "playwright-report 加進 .gitignore。\n"

@@ -145,11 +145,13 @@ class FlowEngineTest {
         }).when(verifier).verify(any(), any());
         Path shot = Files.writeString(tmp.resolve("shot.png"), "png");
         var candidate = new Attachments.Candidate(shot, "表單空白.png", "表單空白（test-finished-1.png）");
-        when(verifier.e2eScreenshots(any(), any())).thenReturn(List.of(candidate));
+        Path clip = Files.writeString(tmp.resolve("video.webm"), "webm");
+        var video = new Attachments.Candidate(clip, "表單空白.webm", "表單空白（video.webm）");
+        when(verifier.e2eScreenshots(any(), any())).thenReturn(List.of(candidate, video));
         engine.run(task);
 
-        verify(slack).post(any(), any(), any(), argThat((String t) -> t.contains("瀏覽器 E2E 已通過") && t.contains("1 張截圖")));
-        verify(slack).uploadSystem(any(), any(), eq(List.of(candidate)));
+        verify(slack).post(any(), any(), any(), argThat((String t) -> t.contains("瀏覽器 E2E 已通過") && t.contains("1 張截圖、1 支影片")));
+        verify(slack).uploadSystem(any(), any(), eq(List.of(candidate, video)));
         assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
     }
 

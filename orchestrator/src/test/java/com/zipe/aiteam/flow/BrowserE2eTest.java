@@ -222,7 +222,33 @@ class BrowserE2eTest {
         assertThat(candidates).extracting(Attachments.Candidate::name).containsExactly("form-blank-chromium.png", "form-valid-chromium.png");
         assertThat(candidates.getFirst().title()).isEqualTo("form-blank-chromium（test-finished-1.png）");
         assertThat(BrowserE2e.collectScreenshots(tmp.resolve("missing"), new BrowserE2ePolicy("web", null), target, null)).isEmpty();
-        assertThat(BrowserE2e.screenshotNote("7", "629f00c5088", 0)).contains("screenshot: 'on'");
+        assertThat(BrowserE2e.screenshotNote("7", "629f00c5088", 0, 0)).contains("screenshot: 'on'").contains("video: 'on'");
+    }
+
+    @Test void keepsWebmVideosWithTheirOwnLimitsAndListsThemAfterScreenshots() throws Exception {
+        // 使用者要看操作過程：Playwright video: 'on' 產生的 .webm 也要貼到討論串；影片不受附檔 10 MB 上限，另有固定上限。
+        Path repo = Files.createDirectories(tmp.resolve("repo"));
+        Path results = Files.createDirectories(repo.resolve("web/test-results"));
+        for (String test : List.of("form-blank-chromium", "list-chromium")) {
+            Path dir = Files.createDirectories(results.resolve(test));
+            Files.writeString(dir.resolve("test-finished-1.png"), "png");
+            Files.writeString(dir.resolve("video.webm"), "webm");
+        }
+        Files.write(results.resolve("empty.webm"), new byte[0]);
+        Path target = tmp.resolve("kept");
+        var limits = new AttachmentPolicy(10, 2, List.of(), List.of());
+
+        List<Path> kept = BrowserE2e.collectScreenshots(repo, new BrowserE2ePolicy("web", null), target, limits);
+        // 附檔上限 2 bytes 擋下截圖（3 bytes），但不限制影片（4 bytes，遠低於影片上限）。
+        assertThat(kept).containsExactly(target.resolve("form-blank-chromium/video.webm"), target.resolve("list-chromium/video.webm"));
+
+        Files.writeString(target.resolve("form-blank-chromium/test-finished-1.png"), "png");
+        var candidates = BrowserE2e.screenshotCandidates(target);
+        assertThat(candidates).extracting(Attachments.Candidate::name)
+                .containsExactly("form-blank-chromium.png", "form-blank-chromium.webm", "list-chromium.webm");
+        assertThat(candidates.get(1).title()).isEqualTo("form-blank-chromium（video.webm）");
+        assertThat(BrowserE2e.screenshotNote("7", "629f00c5088", 1, 2)).contains("1 張截圖、2 支影片");
+        assertThat(BrowserE2e.screenshotNote("7", "629f00c5088", 0, 1)).contains("1 支影片").doesNotContain("截圖、");
     }
 
     @Test void attachmentPromptLeavesE2eScreenshotsToTheSystem() throws Exception {
@@ -292,10 +318,10 @@ class BrowserE2eTest {
         assertThat(BrowserE2e.planNotice(null, true)).isEmpty();
         assertThat(BrowserE2e.planNotice(policy, true)).contains("已就緒").contains("`e2e`")
                 // #1050：QA 不知道截圖由系統保留，把「每個測試都有截圖」判成無法驗收。
-                .contains("e2eScreenshots").contains("不需要另外的檢查操作");
+                .contains("e2eScreenshots").contains("e2eVideos").contains("不需要另外的檢查操作");
         assertThat(BrowserE2e.planNotice(policy, false)).contains("尚未加入 Playwright").contains("不要引用");
         assertThat(BrowserE2e.requestText(policy, "42", "列表頁"))
-                .contains("web/package.json").contains("web/playwright.config.ts").contains("page.route")
+                .contains("web/package.json").contains("web/playwright.config.ts").contains("page.route").contains("video: 'on'")
                 .contains("任務 #42").endsWith("列表頁");
     }
 }

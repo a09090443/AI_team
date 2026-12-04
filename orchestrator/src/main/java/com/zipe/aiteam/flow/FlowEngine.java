@@ -3669,11 +3669,14 @@ public class FlowEngine {
         if (receipt == null || receipt.e2eScreenshots() == null) return;
         try {
             var shots = verifier.e2eScreenshots(task.id(), receipt.head());
-            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), BrowserE2e.screenshotNote(task.id(), receipt.head(), shots.size()));
+            int videos = (int) shots.stream().filter(c -> BrowserE2e.isVideo(c.file())).count();
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                    BrowserE2e.screenshotNote(task.id(), receipt.head(), shots.size() - videos, videos));
             if (shots.isEmpty()) return;
             String error = slack.uploadSystem(task.slackChannel(), task.slackThreadTs(), shots);
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, error == null ? AuditLog.ACTION_STATE : AuditLog.ACTION_ERROR,
-                    "瀏覽器 E2E 截圖" + (error == null ? "已上傳 " + shots.size() + " 張" : "上傳失敗（" + error + "）"));
+                    "瀏覽器 E2E 截圖與影片" + (error == null ? "已上傳 " + (shots.size() - videos) + " 張截圖、" + videos + " 支影片"
+                            : "上傳失敗（" + error + "）"));
             if (error != null) slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
                     Attachments.note(new Attachments.Selection(shots, List.of()), error));
         } catch (Exception e) {
