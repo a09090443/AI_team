@@ -46,8 +46,11 @@ class ServiceDeliveryTest {
         when(workspace.headSha("42")).thenReturn(deploymentHead);
         when(workspace.readCommittedText("42", deploymentHead, "qa/sandbox-e2e.sh", 1_048_576))
                 .thenReturn("old committed runner\n", runnerText, runnerText);
+        // 已提交的 Runner 內容不同：交負責人核准（#1071），不是一般系統錯誤。
+        String changedHash = ScriptPinChange.sha256("old committed runner\n"), pinnedHash = IndependentVerifier.hash(runner);
         assertThatThrownBy(() -> SandboxE2e.requireDeploymentPin(flow, team.nodes().get("deploy"), workspace, "42"))
-                .hasMessageContaining("尚未執行部署");
+                .isInstanceOfSatisfying(ScriptPinChange.Changed.class, e -> assertThat(e.pending()).isEqualTo(new ScriptPinChange.Pending(
+                        "sandbox-e2e", "qa/sandbox-e2e.sh", pinnedHash, changedHash, deploymentHead)));
         SandboxE2e.requireDeploymentPin(flow, team.nodes().get("deploy"), workspace, "42");
         Files.writeString(runner, "uncommitted change\n");
         assertThatThrownBy(() -> SandboxE2e.requireDeploymentPin(flow, team.nodes().get("deploy"), workspace, "42"))

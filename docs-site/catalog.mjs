@@ -278,7 +278,7 @@ export const docs = [
     status: 'current',
     summary: '有授權部署目標時優先執行沙箱 E2E，沒有時才使用本機 Playwright；發布前核對同次部署的固定執行器收據。',
     readWhen: '要讓 QA 或獨立驗證實際開啟頁面驗收、處理「啟用瀏覽器 E2E」按鈕，或瀏覽器測試在沙箱內失敗。',
-    code: ['orchestrator/src/main/java/com/zipe/aiteam/flow/BrowserE2e.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/SandboxE2e.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/IndependentVerifier.java', 'orchestrator/teams/prompts/plan.md', 'orchestrator/teams/prompts/verify.md'],
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/flow/BrowserE2e.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/SandboxE2e.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/ScriptPinChange.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/PinnedConfigUpdater.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/IndependentVerifier.java', 'orchestrator/teams/prompts/plan.md', 'orchestrator/teams/prompts/verify.md'],
   },
   {
     id: 'opencode-runtime-report',

@@ -3875,6 +3875,58 @@ class FlowEngineTest {
         try { return TeamCatalog.load(Path.of(team), key -> tmp.resolve("repo").toString()).definition(); }
         catch (Exception e) { throw new AssertionError(e); }
     }
+    /** 在任務快照加一個釘選 bash 腳本（驗收節點執行），回傳原釘選值。 */
+    private String pinVerificationScript() throws Exception {
+        var flow = store.flow(task.id()).orElseThrow();
+        String pinned = "a".repeat(64);
+        ObjectNode definition = mapper.valueToTree(flow.snapshot.definition());
+        ObjectNode project = (ObjectNode) definition.path("project");
+        project.withArray("requiredTools").add("bash");
+        ((ObjectNode) project.path("operations")).set("pinned-check", mapper.readTree(
+                "{\"nodes\":[\"verification\"],\"directory\":\".\",\"argv\":[\"bash\",\"qa/check.sh\"],\"writes\":[],\"scriptSha256\":\"" + pinned + "\"}"));
+        var team = mapper.treeToValue(definition, TeamDefinition.class);
+        TeamCatalog.validate(team);
+        flow.snapshot = new TeamDefinition.Snapshot(TeamCatalog.revision(team, flow.snapshot.repository(), flow.snapshot.assets()),
+                team, flow.snapshot.repository(), flow.snapshot.assets());
+        store.saveFlow(task.id(), flow);
+        return pinned;
+    }
+    @Test void changedPinnedScriptStopsForOwnerApprovalAndContinuesAfterOneClick() throws Exception {
+        // #1071：驗收腳本依需求改版後，舊版丟一般例外、說明模型猜原因、只有「繼續執行」（必定再失敗）。
+        String pinned = pinVerificationScript();
+        String next = ScriptPinChange.sha256("echo new\n");
+        when(workspace.readCommittedText(eq("42"), anyString(), eq("qa/check.sh"), eq(1_048_576))).thenReturn("echo new\n");
+        when(props.allowedUsers()).thenReturn(Set.of("u", "v"));
+
+        engine.run(task);
+
+        var stopped = store.flow(task.id()).orElseThrow();
+        assertThat(calls).doesNotContain("verification:tester");
+        assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        assertThat(stopped.pendingScriptPin).isEqualTo(new ScriptPinChange.Pending("pinned-check", "qa/check.sh", pinned, next, workspaceHead));
+        assertThat(stopped.visits.getOrDefault("verification", 0)).isZero();
+        verify(slack, atLeastOnce()).post(any(), any(), any(), argThat((String t) -> t.contains("需要你確認新版驗收腳本")
+                && t.contains("核准新版驗收腳本") && !t.contains("繼續執行")), any());
+        verify(explainer, never()).explain(any(), any(), any(), any());
+
+        List<Runnable> jobs = new ArrayList<>();
+        Task waiting = store.find(task.id()).orElseThrow();
+        engine.resume(waiting, "核准驗收腳本 pinned-check " + next + " " + workspaceHead, "v", jobs::add);
+        engine.resume(waiting, "核准驗收腳本 pinned-check " + next + " other-head", "u", jobs::add);
+        assertThat(store.flow(task.id()).orElseThrow().pendingScriptPin).isNotNull();
+        assertThat(jobs).isEmpty();
+
+        engine.resume(waiting, "核准驗收腳本 pinned-check " + next + " " + workspaceHead, "u", jobs::add);
+        var approved = store.flow(task.id()).orElseThrow();
+        assertThat(approved.pendingScriptPin).isNull();
+        assertThat(approved.snapshot.definition().project().operations().get("pinned-check").scriptSha256()).isEqualTo(next);
+        assertThat(approved.migrationHistory).hasSize(1);
+        verify(slack).post(any(), any(), any(), contains("已核准新版驗收腳本"));
+        assertThat(jobs).hasSize(1);
+
+        jobs.getFirst().run();
+        assertThat(calls).contains("verification:tester");
+    }
     @Test void missingPrerequisiteResultSendsTheFlowBackInsteadOfFailing() {
         // #1016／#1017：分流把流程送到驗收，實作的報告卻沒被採用；舊版每次都丟 IllegalStateException。
         var flow = store.flow(task.id()).orElseThrow();

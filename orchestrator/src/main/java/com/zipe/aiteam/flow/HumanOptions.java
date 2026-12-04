@@ -118,6 +118,20 @@ public final class HumanOptions {
         // 已由新任務承接：這裡不再有任何動作。
         if (flow.successor != null) return List.of();
 
+        // 釘選的驗收腳本改版等負責人核准：「繼續執行」「改用新任務繼續」都會用舊版本再停一次，不提供（#1071）。
+        if (flow.pendingScriptPin != null && task.state() == Task.State.AWAIT_HUMAN) {
+            options.add(new Option(SCRIPT_PIN, "核准新版驗收腳本",
+                    "確認新版沒問題後按這個。系統會更新這個任務與服務配置記錄的版本，接著自動部署與驗收；不等於核准 PR。",
+                    ScriptPinChange.approveCommand(flow.pendingScriptPin)));
+            options.add(new Option(SCRIPT_PIN_DIFF, "看差異",
+                    "貼出驗收腳本這次改了哪些內容，不會改變任務狀態。", ScriptPinChange.DIFF));
+            if (canSupplement) options.add(new Option(SUPPLEMENT, "告訴它還缺什麼",
+                    "新版不對時用：寫下要怎麼改，會交由分流重新派工；改完會再請你核准。", null));
+            if (briefReports) options.add(new Option(REPORT, "看完整報告",
+                    "只是把完整內容叫出來看，不會改變任務狀態。", "檢視完整報告"));
+            return List.copyOf(options);
+        }
+
         // 自動處理次數全部用完時，任何選項都不會讓任務往下跑；只提供承接成新任務。
         if (exhausted(flow)) {
             if (awaitsVerificationMaintenance(task, flow))
@@ -194,7 +208,7 @@ public final class HumanOptions {
                     "續跑"));
         else if (resume)
             options.add(new Option(RESUME, "繼續執行",
-                    "現在直接繼續就會開始處理，不需要其他授權，也不會多用掉一次自動處理的機會。",
+                    "照原配置重跑停下的這一步，不會多用掉一次自動處理的機會；停下的原因沒有改變的話，會停在同一個地方。",
                     "續跑"));
 
         // 直接續跑就能前進時，不再推延長額度 —— 那會讓人多做一步、白用一次授權。
@@ -253,6 +267,8 @@ public final class HumanOptions {
     }
 
     public static final String DECISION = "DECISION";
+    public static final String SCRIPT_PIN = "SCRIPT_PIN";
+    public static final String SCRIPT_PIN_DIFF = "SCRIPT_PIN_DIFF";
     static final String APPROVE_PROPOSAL = "核准需求變更提案";
     public static final String ISSUE_DECISION = "ISSUE_DECISION";
 

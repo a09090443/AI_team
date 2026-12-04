@@ -305,7 +305,8 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `remediationRecoveryGrants` | Map&lt;節點,commit&gt; | 人工修復後尚待使用的一次性 verification 授權；同時以 `recoveryGrants` 綁定配置版本 |
 | `remediationRecoveryKeys` | Set&lt;配置版本:節點:commit&gt; | 已授權／使用的人工修復重驗 key，防止同一 commit 重放；CLI 未呼叫模型時才移除並還原授權 |
 | `attemptHeads` | Map&lt;節點,commit&gt; | 各 workspace 節點最近一次真正開始執行時的 HEAD；人工修復重驗必須使用不同的新 commit |
-| `migrationHistory` | List&lt;Snapshot&gt; | 歷次配置遷移前的完整舊快照 |
+| `migrationHistory` | List&lt;Snapshot&gt; | 歷次配置遷移前的完整舊快照（含核准新版釘選腳本前的快照） |
+| `pendingScriptPin` | ScriptPinChange.Pending | 等負責人核准的釘選腳本改版：`operation`、`script`、`expected`（舊雜湊）、`actual`（新雜湊）、`head`；空值不寫入 JSON（2026-12-04） |
 | `dialogue` / `dialogueRole` / `parentId` | boolean / String / String | 對話模式旗標與目標角色、母任務 |
 | `assignments` | Map&lt;節點,Assignment&gt; | 目前有效的自主派工或同一固定角色交接；Assignment 含 source、node、role、reason、instruction；續跑沿用，不修改配置原 role |
 | `assignmentHistory` | List&lt;Assignment&gt; | 依序保存每次自主派工決定，最多 256 筆；缺欄位的舊快照初始化為空 |

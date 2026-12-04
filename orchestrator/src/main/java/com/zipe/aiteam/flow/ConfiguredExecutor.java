@@ -161,6 +161,7 @@ public class ConfiguredExecutor {
         if (!flow.dialogue) context.append(inspectionNotice(flow, node));
         if (!flow.dialogue) context.append(ServiceDelivery.notice(flow, node, pendingCommits(task, flow, node)));
         if (!flow.dialogue) context.append(SandboxE2e.notice(flow, node));
+        if (!flow.dialogue) context.append(ScriptPinChange.agentNotice(flow.snapshot.definition(), node));
         if (!flow.dialogue) {
             context.append(OperationJobs.instruction());
             String operationHead = flow.workspaceReady ? workspaces.headSha(task.id()) : null;

@@ -143,6 +143,19 @@ public class FlowEngine {
         String explained = explainer.explain(task, "任務在「" + stepName(flow) + "」這一步執行時", e, options);
         waitHuman(task, flow, (lead == null || lead.isBlank() ? "" : lead + "\n\n") + explained);
     }
+    /** 釘選的驗收腳本在 commit 中改版：固定白話說明＋核准按鈕，不交說明模型推測（#1071）。 */
+    private void waitForScriptPin(Task task, FlowRun flow, ScriptPinChange.Pending pending) {
+        flow.pendingScriptPin = pending;
+        flow.lastBlockReason = "釘選腳本改版待負責人核准：" + pending.script() + "（" + pending.operation() + "）"
+                + pending.expected() + " → " + pending.actual() + "，commit=" + pending.head();
+        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, flow.lastBlockReason + "；尚未執行部署或驗收");
+        String diff = null;
+        try { diff = workspaces.fileDiffSinceBase(task.id(), pending.head(), pending.script()); }
+        catch (Exception e) {
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "無法取得驗收腳本差異：" + Diagnostics.describe(e));
+        }
+        waitHuman(task, flow, ScriptPinChange.notice(pending, diff));
+    }
     /** 給人看的步驟名稱：節點 id 是配置裡的英文代號，說明裡用中文。 */
     private static String stepName(FlowRun flow) {
         Node node = flow.snapshot == null ? null : flow.snapshot.definition().nodes().get(flow.node);
@@ -590,6 +603,9 @@ public class FlowEngine {
                 if (node.workspace()) requireWorkspace(task, flow);
                 if (!flow.dialogue && node.gate() == Gate.SERVICE)
                     SandboxE2e.requireDeploymentPin(flow, node, workspaces, task.id());
+                // 驗收要跑的釘選腳本已在 commit 中改版：先請負責人核准，不跑到一半才被執行時檢查擋下。
+                if (!flow.dialogue && node.gate() == Gate.VERIFICATION && node.workspace())
+                    ScriptPinChange.requireCommitted(flow, flow.node, workspaces, task.id());
                 String rehearsalNode = node.gate() == Gate.VERIFICATION ? flow.node
                         : ServiceDelivery.postDevelopment(node) ? node.next() : null;
                 if (!flow.dialogue && rehearsalNode != null) {
@@ -1059,6 +1075,27 @@ public class FlowEngine {
             // 停止訊息會提供「繼續執行」，續跑沿用原 session 且不再計次。
             // 越界寫入等安全問題不能被「使用者要求中斷」掩蓋，照原本的錯誤處理停下並記錄。
             if (!(e instanceof SecurityException) && stopForInterrupt(task, flow)) return;
+            ScriptPinChange.Changed pinChanged = ScriptPinChange.Changed.find(e);
+            if (pinChanged != null) {
+                // 還沒啟動 agent：還原本輪計數與一次性授權，等負責人核准新版腳本，不算一次失敗。
+                if (countedNode != null) {
+                    flow.visits.merge(countedNode, -1, Integer::sum);
+                    flow.transitions = Math.max(0, flow.transitions - 1);
+                    flow.repeats.merge(countedNode, -1, Integer::sum);
+                    if (usedRecovery) {
+                        flow.recoveryGrants.put(countedNode, flow.snapshot.revision());
+                        if (usedRemediationHead == null) flow.recoveryRevisions.remove(flow.snapshot.revision());
+                        else {
+                            flow.remediationRecoveryGrants.put(countedNode, usedRemediationHead);
+                            flow.remediationRecoveryKeys.remove(VerificationRecovery.remediationKey(flow,countedNode,usedRemediationHead));
+                        }
+                    }
+                    AutomaticHandoff.restore(flow, usedAutomaticHandoff);
+                }
+                flow.activeNode = null; task.continuation(null);
+                waitForScriptPin(task, flow, pinChanged.pending());
+                return;
+            }
             RuntimeTimedOut timedOut = RuntimeTimedOut.find(e);
             if (timedOut != null && timedOut.phase() == RuntimeTimedOut.Phase.MODEL
                     && timedOut.cleanup().status() == com.zipe.aiteam.sandbox.SandboxUnitCleanup.Status.CONFIRMED) {
@@ -2193,6 +2230,80 @@ public class FlowEngine {
                 "已核對原本的本機驗收，接續交由部署角色實測沙箱。通過後才會進入審查與 PR 核准。");
     }
 
+    /**
+     * 「看差異」與「核准新版驗收腳本」。核准綁定操作、新雜湊與 commit，只有任務負責人能按；
+     * 核准後更新任務快照與服務配置（{@link PinnedConfigUpdater}），並直接排回佇列接續，不必再按續跑。
+     */
+    private void approveScriptPin(Task task, FlowRun flow, String feedback, String user, Task.State from, Consumer<Runnable> enqueue) {
+        ScriptPinChange.Pending pending = flow.pendingScriptPin;
+        if (pending == null || from != Task.State.AWAIT_HUMAN) {
+            postHumanOptions(task, flow, "目前沒有等待核准的驗收腳本。\n", true); return;
+        }
+        if (feedback.equals(ScriptPinChange.DIFF)) {
+            String diff;
+            try { diff = workspaces.fileDiffSinceBase(task.id(), pending.head(), pending.script()); }
+            catch (Exception e) { diff = null; audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "無法取得驗收腳本差異：" + Diagnostics.describe(e)); }
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), diff == null
+                    ? "暫時無法取得 `" + pending.script() + "` 的差異；可以在工作區或 PR 查看 commit " + pending.head() + "。"
+                    : ScriptPinChange.diffMessage(pending, diff));
+            return;
+        }
+        if (!user.equals(flow.acceptanceOwner)) {
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                    "只有任務負責人 <@" + flow.acceptanceOwner + "> 可以核准新版驗收腳本；未做任何變更。"); return;
+        }
+        try {
+            if (!feedback.trim().equals(ScriptPinChange.approveCommand(pending)))
+                throw new IllegalArgumentException("核准內容與目前等待核准的版本不符；請按最新訊息上的按鈕。");
+            String head = workspaces.headSha(task.id());
+            if (!head.equals(pending.head()))
+                throw new IllegalArgumentException("任務的 commit 已經改變，這個核准已過期；請按「重新整理選項」。");
+            String current = ScriptPinChange.sha256(workspaces.readCommittedText(task.id(), head, pending.script(), 1_048_576));
+            if (!current.equals(pending.actual()))
+                throw new IllegalArgumentException("驗收腳本內容與等待核准的版本不同；請按「重新整理選項」。");
+            var op = flow.snapshot.definition().project().operations().get(pending.operation());
+            if (op == null || !pending.expected().equals(op.scriptSha256()))
+                throw new IllegalArgumentException("任務配置中的驗收腳本版本已改變；請按「重新整理選項」。");
+        } catch (IllegalArgumentException e) {
+            postHumanOptions(task, flow, e.getMessage() + "\n", true); return;
+        } catch (Exception e) {
+            tellUser(task, "核准驗收腳本前的核對沒有完成，未做任何變更。", e); return;
+        }
+        if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return;
+        task.state(Task.State.RESUME_QUEUED);
+        String before = flow.snapshot.revision();
+        try {
+            ScriptPinChange.apply(flow, pending);
+        } catch (Exception e) {
+            if (store.claimState(task.id(), Task.State.RESUME_QUEUED, Task.State.AWAIT_HUMAN)) task.state(Task.State.AWAIT_HUMAN);
+            tellUser(task, "套用核准沒有完成，任務維持原狀。", e); return;
+        }
+        flow.lastBlockReason = null;
+        store.saveFlow(task.id(), flow);
+        audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "核准新版釘選腳本 " + pending.script() + "（" + pending.operation() + "）"
+                + pending.expected() + " → " + pending.actual() + "，commit=" + pending.head()
+                + "；任務配置 " + before + " → " + flow.snapshot.revision() + "；計畫核准沿用、驗收與審查證據失效");
+        String service;
+        if (catalog.enabled()) {
+            var result = PinnedConfigUpdater.update(catalog.definitionFile(), catalog.overlayDirectory(), props.homePath(), pending);
+            service = result.message();
+            if (result.written()) {
+                try {
+                    var reloaded = catalog.reload();
+                    service += "新任務改用配置版本 " + reloaded.revision() + "。";
+                } catch (Exception e) {
+                    PinnedConfigUpdater.rollback(result);
+                    service = "服務配置寫入後重新載入失敗，已還原原檔；請管理者把 project.operations." + pending.operation()
+                            + ".scriptSha256 改成 " + pending.actual() + "。原因：" + Diagnostics.describe(e);
+                }
+            }
+        } else service = "服務未啟用配置流程，只更新了這個任務。";
+        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "服務配置：" + service);
+        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                "已核准新版驗收腳本 `" + pending.script() + "`，任務已排入佇列，接著部署與驗收（不必再按續跑）。核准驗收腳本不等於核准 PR。\n"
+                        + (service.startsWith("已更新") ? "之後的新任務也會使用新版。" : "注意：" + service));
+        queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
+    }
     public void resume(Task task, String feedback, String user, Consumer<Runnable> enqueue) {
         if (!props.allowedUsers().contains(user)) return;
         // 唯讀查看在任何狀態都可以：計畫自動核准後任務已在執行，「檢視測試計畫」以前一律被下一行的狀態檢查擋掉。
@@ -2415,6 +2526,10 @@ public class FlowEngine {
             } catch(IllegalArgumentException e) { slack.post(Identity.SYSTEM,task.slackChannel(),task.slackThreadTs(),e.getMessage()); }
             return;
         }
+        if (feedback != null && (feedback.equals(ScriptPinChange.DIFF) || feedback.startsWith(ScriptPinChange.APPROVE + " "))) {
+            approveScriptPin(task, flow, feedback, user, from, enqueue);
+            return;
+        }
         if (feedback != null && feedback.startsWith("核准測試計畫")) {
             if (from != Task.State.AWAIT_HUMAN) {
                 slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "請在任務停止等待人工時核准計畫；未改動額度排程或任務狀態。"); return;
@@ -2504,6 +2619,20 @@ public class FlowEngine {
             } else {
                 flow.changeAuthorized = true; flow.issueScopeChangeAuthorized = true;
                 audit.record(task.id(), user, AuditLog.ACTION_STATE, "核准需求變更，原基準=" + flow.baselineRevision + "；內容=" + feedback);
+            }
+        }
+        if (flow.pendingScriptPin != null) {
+            // 負責人沒有核准新版驗收腳本、而是寫了修改意見：交回實作節點修改；改完部署前會再請負責人核准。
+            // 只按續跑則照原節點重跑，仍會停在同一張核准卡。
+            ScriptPinChange.Pending rejected = flow.pendingScriptPin;
+            flow.pendingScriptPin = null;
+            Node at = flow.snapshot.definition().nodes().get(flow.node);
+            String owner = at == null ? null : implementationOwner(flow, at);
+            if (owner != null && feedback != null && !feedback.isBlank() && !feedback.trim().equals("續跑")) {
+                flow.node = owner; flow.activeNode = null;
+                flow.context = FlowContext.append(flow.context, "系統：負責人未核准新版驗收腳本 " + rejected.script()
+                        + "（commit " + rejected.head() + "），要求依下方補充修改；修改提交後部署前會再請負責人核准。");
+                audit.record(task.id(), user, AuditLog.ACTION_STATE, "未核准新版釘選腳本 " + rejected.script() + "，交回實作節點 " + owner);
             }
         }
         flow.context = FlowContext.append(flow.context, "使用者 " + user + " 補充：" + Objects.toString(feedback, "額度恢復，續跑原階段"));

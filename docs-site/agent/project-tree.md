@@ -189,7 +189,7 @@ agent_team/
 │   │   │   ├── ResumeFreshness.java  # 長時間中斷後改開新 session，舊對話全文複製到 .ai-team-context/
 │   │   │   ├── ConfiguredExecutor.java # 執行配置節點與角色對話：組 prompt、呼叫 runtime
 │   │   │   ├── TeamDefinition.java   # 團隊配置 JSON 的型別與驗證
-│   │   │   ├── TeamCatalog.java      # 啟動時載入團隊配置與 prompt／schema 資產
+│   │   │   ├── TeamCatalog.java      # 載入團隊配置與 prompt／schema 資產；核准新版釘選腳本後可重新載入
 │   │   │   ├── TeamMigration.java    # 舊任務的受控配置遷移（僅執行能力設定）
 │   │   │   ├── AutomaticHandoff.java # 有證據的受阻事件自動交接與延長授權
 │   │   │   ├── AutonomousRecovery.java # project.autonomy：逾時自動接續、驗證續驗、需求變更按鈕與指令導回
@@ -227,6 +227,8 @@ agent_team/
 │   │   │   ├── ProjectSkills.java    # 專案 repo 內 skill 的派工索引與審查提案（另開任務）
 │   │   │   ├── BrowserE2e.java       # project.browserE2e：展開固定 E2E 操作、就緒判定、計畫詢問與安裝任務文字
 │   │   │   ├── SandboxE2e.java       # 部署後 QA 路線與同部署的瀏覽器驗收收據
+│   │   │   ├── ScriptPinChange.java  # 釘選驗收腳本改版時停下請負責人核准，核准後修補任務快照
+│   │   │   ├── PinnedConfigUpdater.java # 核准新版釘選腳本後同步改寫 overlay 與線上 teams（先備份）
 │   │   │   ├── PullRequestSync.java  # 已開 PR 與基準衝突時回原任務解衝突、推回同一個 PR 的判斷與核對
 │   │   │   ├── BaseSync.java         # 實作節點每輪動手前併入最新基準：衝突交該輪角色解的紀錄與提示
 │   │   │   ├── NodeInput.java        # 節點輸入指紋（判斷是否為相同輸入重跑）

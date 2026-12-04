@@ -56,7 +56,9 @@ final class SandboxE2e {
             String content = workspaces.readCommittedText(task, head, script, 1_048_576);
             String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(content.getBytes(StandardCharsets.UTF_8)));
-            if (!hash.equals(runner.scriptSha256())) throw new IllegalStateException("已提交腳本的 SHA-256 不符");
+            // 內容確定不同：交負責人核准新版（ScriptPinChange），不當成系統錯誤。
+            if (!hash.equals(runner.scriptSha256()))
+                throw new ScriptPinChange.Changed(new ScriptPinChange.Pending(OPERATION, script, runner.scriptSha256(), hash, head));
             OperationContract.scriptPin(OPERATION, runner, workspaces.pathFor(task));
         } catch (WorkspaceManager.WorkspaceException | IllegalStateException | java.io.IOException e) {
             throw new IllegalStateException("部署前無法核對沙箱 Runner：" + script

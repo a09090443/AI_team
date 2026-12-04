@@ -64,6 +64,7 @@ public final class TeamMigration {
         flow.migrationHistory.add(flow.snapshot); // 保留完整舊快照，不覆蓋歷史。
         flow.snapshot = target;
         flow.activeNode = null; // 不沿用舊權限／cwd session。
+        flow.pendingScriptPin = null; // 釘選值隨新配置重新核對；仍不符時會再停一次。
         flow.independentEvidence = null; flow.approvalHead = null;
         flow.planApprovals.clear(); flow.executionContexts.clear();
         flow.recoveryGrants.clear(); flow.remediationRecoveryGrants.clear();

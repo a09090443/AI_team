@@ -12,12 +12,32 @@ import static com.zipe.aiteam.flow.TeamDefinition.*;
 
 @Component
 public class TeamCatalog {
-    private final Snapshot snapshot;
+    /** 新任務採用的配置；只有 {@link #reload()} 會在完整載入與驗證成功後整份替換，進行中的任務各自保留快照。 */
+    private volatile Snapshot snapshot;
     private final Environment environment;
     public TeamCatalog(Environment environment) throws Exception {
         this.environment = environment;
         String file = environment.getProperty("AI_TEAM_DEFINITION", "");
         snapshot = file.isBlank() ? null : load(Path.of(file), environment::getProperty);
+    }
+    /** 啟用中的配置檔（AI_TEAM_DEFINITION）；未啟用配置流程時為 null。 */
+    public Path definitionFile() {
+        String file = environment.getProperty("AI_TEAM_DEFINITION", "");
+        return file.isBlank() ? null : Path.of(file);
+    }
+    /** 實例 overlay 目錄（AI_TEAM_TEAM_OVERLAY，預設 &lt;AI_TEAM_HOME&gt;/team-overlay），與部署腳本 stage-teams.sh 相同。 */
+    public Path overlayDirectory() {
+        String overlay = environment.getProperty("AI_TEAM_TEAM_OVERLAY", "");
+        if (!overlay.isBlank()) return Path.of(overlay);
+        String home = environment.getProperty("AI_TEAM_HOME", "");
+        return home.isBlank() ? null : Path.of(home).resolve("team-overlay");
+    }
+    /** 重新讀取配置檔；載入或驗證失敗時拋例外，保留原配置。 */
+    public synchronized Snapshot reload() throws Exception {
+        Path file = Objects.requireNonNull(definitionFile(), "未啟用配置流程");
+        Snapshot loaded = load(file, environment::getProperty);
+        snapshot = loaded;
+        return loaded;
     }
     public boolean enabled() { return snapshot != null; }
     public Snapshot snapshot() { return Objects.requireNonNull(snapshot, "未啟用配置流程"); }
@@ -50,9 +70,22 @@ public class TeamCatalog {
         require(repository != null && !repository.isBlank(), "未設定專案 repositoryEnv");
         Path repo = Path.of(repository).toRealPath();
         require(Files.isDirectory(repo.resolve(".git")), "專案不是 Git repository");
-        String frozen = mapper.writeValueAsString(definition) + "\n" + repo + "\n" + mapper.writeValueAsString(assets);
-        String revision = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(frozen.getBytes(StandardCharsets.UTF_8)));
-        return new Snapshot(revision, definition, repo.toString(), Map.copyOf(assets));
+        return new Snapshot(revision(definition, repo.toString(), assets), definition, repo.toString(), Map.copyOf(assets));
+    }
+    /** 快照版本：配置內容、repo 與資產的雜湊。修補後的快照（例如核准新版釘選腳本）與重新載入檔案得到同一個值。 */
+    static String revision(TeamDefinition definition, String repository, Map<String,String> assets) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        String frozen = mapper.writeValueAsString(definition) + "\n" + repository + "\n" + mapper.writeValueAsString(new TreeMap<>(assets));
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(frozen.getBytes(StandardCharsets.UTF_8)));
+    }
+    /** 只改一個操作的 scriptSha256，其他欄位原樣保留。 */
+    static TeamDefinition withScriptPin(TeamDefinition definition, String operation, String sha256) throws Exception {
+        ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        JsonNode tree = mapper.valueToTree(definition);
+        JsonNode op = tree.path("project").path("operations").path(operation);
+        require(op instanceof com.fasterxml.jackson.databind.node.ObjectNode, "配置沒有操作：" + operation);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) op).put("scriptSha256", sha256);
+        return mapper.treeToValue(tree, TeamDefinition.class);
     }
     /**
      * 範本以 {@value #TEAMS_DIR} 指向本配置所在的 teams 目錄（內附 skill 腳本的位置），實例安裝目錄不同也不必改配置。

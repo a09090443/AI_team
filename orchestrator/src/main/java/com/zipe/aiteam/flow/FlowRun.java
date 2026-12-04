@@ -169,6 +169,9 @@ public class FlowRun {
     public Map<String,OperationPreflight.Evidence> executionContexts = new LinkedHashMap<>();
     public Map<String,PlanApproval> planApprovals = new LinkedHashMap<>();
     public List<TeamDefinition.Snapshot> migrationHistory = new ArrayList<>();
+    /** 已提交的釘選腳本改版、等負責人核准（{@link ScriptPinChange}）；空值不寫入 JSON，舊 JAR 仍能讀取。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public ScriptPinChange.Pending pendingScriptPin;
     /*
      * 角色諮詢與共享看板（collaboration 未設定時永遠是空值）。空值不寫入 JSON：
      * 沒用到協作的任務，快照仍能被不認得這些欄位的舊 JAR 讀取，回滾時不必還原 DB。
