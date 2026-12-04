@@ -149,6 +149,22 @@ class ServiceDeliveryTest {
         evidence.removeAll().add("EXEC_OUTPUT: AI_TEAM_SANDBOX_E2E_PASS " + head + " 3");
         mapper.writeValue(journal.toFile(), job);
         assertThat(SandboxE2e.attest(flow, qa, home, "42", head)).isNull();
+        // 沙箱 E2E 的截圖與影片由執行器取回到 operation-artifacts；收據記張數，PR 說明與討論串說明據此產生。
+        assertThat(qa.path("_sandbox_e2e_receipt").path("screenshots").asInt(-1)).isZero();
+        assertThat(PrReport.sandboxMedia(qa)).contains("沒有取回");
+        assertThat(SandboxE2e.mediaNote("42", head, 0, 0)).contains("AI_TEAM_E2E_ARTIFACTS");
+        Path media = Files.createDirectories(home.resolve("operation-artifacts/42/" + id + "/list-chromium"));
+        Files.writeString(media.resolve("video.webm"), "webm");
+        Files.writeString(media.resolve("test-finished-1.png"), "png");
+        assertThat(SandboxE2e.attest(flow, qa, home, "42", head)).isNull();
+        assertThat(qa.path("_sandbox_e2e_receipt").path("screenshots").asInt()).isEqualTo(1);
+        assertThat(qa.path("_sandbox_e2e_receipt").path("videos").asInt()).isEqualTo(1);
+        assertThat(SandboxE2e.media(home, "42", SandboxE2e.receiptJob(qa))).extracting(Attachments.Candidate::name)
+                .containsExactly("list-chromium.png", "list-chromium.webm");
+        assertThat(SandboxE2e.media(home, "42", "../x")).isEmpty();
+        assertThat(PrReport.sandboxMedia(qa)).contains("1 張截圖、1 支影片");
+        assertThat(PrReport.sandboxMedia(mapper.readTree("{\"_sandbox_e2e_receipt\":{\"job\":\"x\"}}"))).isEmpty();
+        assertThat(SandboxE2e.mediaNote("42", head, 1, 1)).contains("沙箱 E2E 已通過").contains("1 張截圖、1 支影片");
         flow.receipts.put("verification", qa);
         assertThat(SandboxE2e.publicationReason(flow, head)).isNull();
         flow.node = "deploy";

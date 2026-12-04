@@ -29,6 +29,7 @@
 - **截圖貼到討論串有真實證據**（2026-11-15，同一專案開啟 `screenshot: 'on'` 的任務）：獨立驗證保留 9 張（每個測試一張）並上傳，收據 `e2eScreenshots=9`。
   實測發現主機沒有 CJK 字型時截圖的中文全是方框，見下方「主機前置」。`screenshot: 'on'` 拍的是測試結束時的畫面，不是每個斷言步驟。
 - **詢問按鈕與安裝任務仍沒有真實任務證據**，只有程式測試。
+- **沙箱 E2E 的截圖與影片傳回（2026-12-04 起）只有程式測試證據**：沙箱入口的清單與 `artifact` 取檔、執行器取回與核對、QA 收據張數、討論串與 PR 說明都已測；尚未以真實沙箱任務驗證入口自動升級後的取檔、傳輸耗時與 Slack 播放。
 - **影片（2026-12-04 起）只有程式測試證據**：收集、上限、討論串說明與 PR 說明已測；尚未以真實任務確認 Slack 能在討論串直接播放 WebM，以及開錄影後獨立驗證的資源與耗時。
 
 :::
@@ -114,7 +115,7 @@ agent 自陳不算數，以系統紀錄為準：
 - **支援**：測試指令自己在本機啟動預覽伺服器、跑瀏覽器、結束時關閉（Playwright 的 `webServer`）。
   系統沒有背景程序機制（每個指令是一個 systemd unit，結束時整個 cgroup 終止），所以伺服器與測試必須在**同一個指令**內。
 - **沙箱驗收**：有授權部署目標的 E2E 團隊優先使用此路線，須配置 `sandbox-e2e` 操作，由 QA 先規劃、Infrastructure 部署後，再由 QA 使用固定操作對已部署服務驗收。瀏覽器在授權沙箱執行，收據經既有 SSH 執行器回傳。
-- Codex 本機 QA 的網路仍只開放 loopback。沙箱 E2E 的判定依測試退出碼、已部署版本和實際情境數，截圖與影片不會透過服務執行器回傳。
+- Codex 本機 QA 的網路仍只開放 loopback。沙箱 E2E 的判定依測試退出碼、已部署版本和實際情境數；Runner 放進 `AI_TEAM_E2E_ARTIFACTS` 的截圖與影片由固定執行器取回貼到討論串（見下方「沙箱 E2E 的截圖與影片」），不影響判定。
 - **agent 看不到截圖與影片**：Codex／opencode 無法讀圖，也沒有 agent 會看影片。判定一律以測試斷言為準，截圖與影片只是給人看的佐證。
 
 ## 使用已部署的沙箱驗收
@@ -138,6 +139,23 @@ agent 自陳不算數，以系統紀錄為準：
 操作的寫入位置等於服務 start 的佇列設定。Runner 必須隨同一個 commit 提交，位於管理者允許送往沙箱的來源路徑。操作只接受已登錄的 sandbox 目標及指定腳本，並核對 Runner 的 SHA-256。QA 仍以原有的計畫與逐項驗收格式回報。
 
 Runner 取得 `AI_TEAM_E2E_EXPECTED_HEAD`。它必須確認服務實際提供同一版本，使用真實前端和後端，不啟動本機預覽伺服器或攔截 API，並執行測試計畫中安排的情境。失敗要回傳非零。成功時最後印出 `AI_TEAM_SANDBOX_E2E_PASS <完整 commit> <通過情境數>`，情境數必須大於零。發布閘門核對執行器收據、原部署識別及版本；同一個 commit 重新部署也須取得新的收據。
+
+### 沙箱 E2E 的截圖與影片（2026-12-04 起）
+
+沙箱裡的畫面要經過固定執行器才能回到 Agent VM，流程如下：
+
+1. 沙箱入口執行 Runner 時建立 `runs/<作業ID>/artifacts/`，以環境變數 `AI_TEAM_E2E_ARTIFACTS` 告訴 Runner。
+   Runner 要讓人看畫面時，把 Playwright 的 `.png`／`.webm`（通常在 `test-results/`）複製到這個目錄；不放就沒有，既有 Runner 不受影響。
+2. 作業成功（exit 0）後，入口把目錄中的檔案列成清單 `artifacts: [{name, size, sha256}]` 放進作業結果：只收一般檔案、不跟隨 symlink、略過以 `.` 開頭的名稱，
+   核對 PNG／WebM 檔頭。上限與本機 E2E 相同：截圖 10 張、單張 10 MB；影片 10 支、單支 50 MB、總量 200 MB。
+3. 固定執行器只對部署後 QA 的 `sandbox-e2e` 作業（有 `deployment_generation`）逐檔以 `artifact` 動作取回，大小與 SHA-256 相符才存到
+   `<實例 home>/operation-artifacts/<任務>/<作業ID>/`；失敗最多重試 3 次，結果記在 journal 的 `artifacts`，不改變作業成敗。
+4. 系統核對沙箱 E2E 通過收據時，在 QA 報告的 `_sandbox_e2e_receipt` 補上 `screenshots`／`videos` 張數，以主 App 把畫面貼到討論串（截圖在前），
+   PR 說明的 QA 節點多一行張數。沒有取回畫面時，討論串會說明 Runner 要把檔案放進 `AI_TEAM_E2E_ARTIFACTS`。
+
+專案端要同時：`playwright.config` 的 `use` 開 `screenshot: 'on'`／`video: 'on'`，以及 Runner 跑完測試後複製檔案。
+改 Runner 會改變 `scriptSha256`，須由配置負責人審閱新版 Runner 後更新釘選，系統不會自動代改。
+入口的 `artifact` 動作隨入口自動升級生效（見[沙箱目標與入口自動升級](direct-ssh-deployment.md#沙箱目標與入口自動升級)），不需重跑 `install-ssh-target.sh`。
 
 部署階段先依[啟動收據規則](direct-ssh-deployment.md#遠端受理與可信檢查點)核對目前提交的固定執行器作業，通過才會把部署結果交給 QA。
 

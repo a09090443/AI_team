@@ -260,6 +260,85 @@ def validate_exec_archive(data):
     return archive
 
 
+# Screenshots and recordings a sandbox runner leaves for people to look at. They are evidence for humans only;
+# verdicts never depend on them. Limits match the Agent VM's local E2E collection.
+ARTIFACT_LIMITS = {".png": (10, 10 * 1024 * 1024, 100 * 1024 * 1024), ".webm": (10, 50 * 1024 * 1024, 200 * 1024 * 1024)}
+ARTIFACT_MAGIC = {".png": b"\x89PNG\r\n\x1a\n", ".webm": b"\x1a\x45\xdf\xa3"}
+
+
+def artifact_directory(target, job):
+    return SANDBOX_BASE / target / "runs" / job / "artifacts"
+
+
+def artifact_name(name):
+    parts = PurePosixPath(name).parts
+    return (isinstance(name, str) and 0 < len(name) <= 240 and len(parts) <= 4 and name == "/".join(parts)
+            and all(p not in {".", ".."} and not p.startswith(".") and len(p) <= 120
+                    and not any(ord(ch) < 32 or ch in "\\\x7f" for ch in p) for p in parts)
+            and PurePosixPath(name).suffix.lower() in ARTIFACT_LIMITS)
+
+
+def open_artifact(directory, name):
+    """Open one regular file under directory without following any symlink on the way."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(directory, flags | getattr(os, "O_DIRECTORY", 0))
+    try:
+        parts = PurePosixPath(name).parts
+        for part in parts[:-1]:
+            nxt = os.open(part, flags | getattr(os, "O_DIRECTORY", 0), dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        leaf = os.open(parts[-1], flags, dir_fd=fd)
+    finally:
+        os.close(fd)
+    import stat
+    if not stat.S_ISREG(os.fstat(leaf).st_mode):
+        os.close(leaf)
+        raise ValueError("artifact is not a regular file")
+    return os.fdopen(leaf, "rb")
+
+
+def artifact_manifest(directory):
+    """List the screenshots and recordings left in directory: regular files only, symlinks skipped, file headers checked."""
+    if not directory.is_dir() or directory.is_symlink():
+        return []
+    found = []
+    for base, dirs, files in os.walk(directory, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if not (Path(base) / d).is_symlink())
+        for file in sorted(files):
+            name = (Path(base) / file).relative_to(directory).as_posix()
+            if artifact_name(name):
+                found.append(name)
+    picked, counts, totals = [], {}, {}
+    for name in sorted(found):
+        suffix = PurePosixPath(name).suffix.lower()
+        most, largest, total = ARTIFACT_LIMITS[suffix]
+        try:
+            with open_artifact(directory, name) as handle:
+                data = handle.read(largest + 1)
+        except (OSError, ValueError):
+            continue
+        if (not data or len(data) > largest or not data.startswith(ARTIFACT_MAGIC[suffix])
+                or counts.get(suffix, 0) >= most or totals.get(suffix, 0) + len(data) > total):
+            continue
+        counts[suffix] = counts.get(suffix, 0) + 1
+        totals[suffix] = totals.get(suffix, 0) + len(data)
+        picked.append(dict(name=name, size=len(data), sha256=hashlib.sha256(data).hexdigest()))
+    return picked
+
+
+def read_artifact(directory, manifest, digest):
+    """Return the bytes of the manifest entry with this digest, re-checked against its recorded size and hash."""
+    entry = next((x for x in manifest if isinstance(x, dict) and x.get("sha256") == digest), None)
+    if entry is None or not artifact_name(entry.get("name")):
+        raise ValueError("artifact not in this job's manifest")
+    with open_artifact(directory, entry["name"]) as handle:
+        data = handle.read(entry["size"] + 1)
+    if len(data) != entry["size"] or hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("artifact changed since the job finished")
+    return data
+
+
 def output_tail(path, lines=30):
     with path.open("rb") as log:
         log.seek(0, 2); size = log.tell(); log.seek(max(0, size - 65536))
@@ -282,11 +361,12 @@ def sandbox_exec(archive_file, target):
     with archive:
         extract_source(archive, run_dir)
     (run_dir / "source").mkdir(exist_ok=True)
+    (run_dir / "artifacts").mkdir(mode=0o700, exist_ok=True)
     for old in sorted((p for p in runs.iterdir() if p != run_dir and p.is_dir() and not p.is_symlink()),
                       key=lambda p: p.stat().st_mtime)[:-4]:
         shutil.rmtree(old, ignore_errors=True)
     env = dict(os.environ, AI_TEAM_SANDBOX_HOME=str(home), AI_TEAM_OPERATION_ID=OPERATION_ID,
-               DEBIAN_FRONTEND="noninteractive")
+               AI_TEAM_E2E_ARTIFACTS=str(run_dir / "artifacts"), DEBIAN_FRONTEND="noninteractive")
     socket = rootless_socket()
     if socket:
         env["DOCKER_HOST"] = "unix://" + socket

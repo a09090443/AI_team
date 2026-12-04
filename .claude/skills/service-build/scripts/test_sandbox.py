@@ -434,5 +434,134 @@ class OomHintTests(unittest.TestCase):
             self.assertTrue(runner.printed[-1].startswith("EXEC_FAILED: exit=137"))
 
 
+PNG = b"\x89PNG\r\n\x1a\n" + b"image"
+WEBM = b"\x1a\x45\xdf\xa3" + b"video"
+
+
+class ArtifactTests(unittest.TestCase):
+    """Screenshots and recordings of a sandbox E2E run travel back to people, never into verdicts."""
+
+    def test_runner_gets_an_artifact_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = GuestExecTests()
+            runner.run_exec(tmp, 0, ["ok"])
+            artifacts = Path(runner.env["AI_TEAM_E2E_ARTIFACTS"])
+            self.assertEqual("artifacts", artifacts.name)
+            self.assertTrue(artifacts.is_dir())
+
+    def test_manifest_keeps_only_checked_regular_media(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "artifacts"
+            (root / "list-chromium").mkdir(parents=True)
+            (root / "list-chromium/test-finished-1.png").write_bytes(PNG)
+            (root / "list-chromium/video.webm").write_bytes(WEBM)
+            (root / "fake.png").write_bytes(b"not a png")
+            (root / ".hidden.png").write_bytes(PNG)
+            (root / "notes.txt").write_bytes(b"x")
+            (root / "empty.webm").write_bytes(b"")
+            outside = Path(tmp) / "secret.png"
+            outside.write_bytes(PNG)
+            (root / "linked.png").symlink_to(outside)
+            (root / "linked-dir").symlink_to(Path(tmp))
+            manifest = guest.artifact_manifest(root)
+            self.assertEqual(["list-chromium/test-finished-1.png", "list-chromium/video.webm"], [x["name"] for x in manifest])
+            self.assertEqual(hashlib.sha256(WEBM).hexdigest(), manifest[1]["sha256"])
+            self.assertEqual(WEBM, guest.read_artifact(root, manifest, manifest[1]["sha256"]))
+            with self.assertRaises(ValueError):
+                guest.read_artifact(root, manifest, hashlib.sha256(PNG + b"x").hexdigest())
+            (root / "list-chromium/video.webm").write_bytes(WEBM + b"changed")
+            with self.assertRaises(ValueError):
+                guest.read_artifact(root, manifest, manifest[1]["sha256"])
+
+    def test_manifest_limits_count_and_size(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for i in range(12):
+                (root / ("shot-%02d.png" % i)).write_bytes(PNG)
+            with patch.dict(guest.ARTIFACT_LIMITS, {".webm": (10, 8, 200)}):
+                (root / "big.webm").write_bytes(WEBM + b"0123456789")
+                manifest = guest.artifact_manifest(root)
+            self.assertEqual(10, len(manifest))
+            self.assertTrue(all(x["name"].endswith(".png") for x in manifest))
+
+    def test_target_lists_artifacts_and_serves_only_manifest_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "sandbox"
+            artifacts = base / "sit/runs" / ("a" * 32) / "artifacts/list-chromium"
+            artifacts.mkdir(parents=True)
+            (artifacts / "video.webm").write_bytes(WEBM)
+            (artifacts.parent / "other.bin").write_bytes(b"x")
+            entry = TargetEntryTests()
+            with patch.object(guest, "SANDBOX_BASE", base):
+                result, _ = entry.submit(tmp, "exec", payload([("run.sh", b"true")]), "sandbox", "EXEC_PASS: exit=0; run=x\n")
+                self.assertEqual([dict(name="list-chromium/video.webm", size=len(WEBM), sha256=hashlib.sha256(WEBM).hexdigest())],
+                                 result["artifacts"])
+                state, lib, config = Path(tmp) / "state", Path(tmp) / "lib", Path(tmp) / "target.json"
+                with patch.dict("sys.modules", fcntl=fcntl), patch.object(target, "STATE", state), \
+                        patch.object(target, "CONFIG", config), patch.object(target, "LIB", lib), \
+                        patch.object(target.os, "geteuid", return_value=0, create=True):
+                    served = target.execute("ai-team-service sit artifact " + "a" * 32 + " " + hashlib.sha256(WEBM).hexdigest())
+                    self.assertEqual(WEBM, served)
+                    for job, digest in (("a" * 32, hashlib.sha256(b"x").hexdigest()),
+                                        ("b" * 32, hashlib.sha256(WEBM).hexdigest())):
+                        with self.assertRaises((ValueError, OSError)):
+                            target.execute("ai-team-service sit artifact " + job + " " + digest)
+                    with self.assertRaises(ValueError):
+                        target.request("ai-team-service sit artifact " + "a" * 32, "sit")
+
+    def test_restricted_target_serves_no_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state, lib, config = TargetEntryTests().context(tmp)
+            (state / ("a" * 32 + ".json")).write_text(json.dumps(dict(action="exec", target="sit", exit_code=0, artifacts=[])))
+            with patch.dict("sys.modules", fcntl=fcntl), patch.object(target, "STATE", state), \
+                    patch.object(target, "CONFIG", config), patch.object(target, "LIB", lib), \
+                    patch.object(target.os, "geteuid", return_value=0, create=True):
+                with self.assertRaises(ValueError):
+                    target.execute("ai-team-service sit artifact " + "a" * 32 + " " + "c" * 64)
+
+    def test_client_rejects_unsafe_manifests(self):
+        good = dict(name="t/video.webm", size=5, sha256="c" * 64)
+        self.assertEqual([good], direct.artifact_manifest(dict(artifacts=[good])))
+        for bad in (dict(good, name="../x.webm"), dict(good, name="/x.webm"), dict(good, name="t/.x.webm"),
+                    dict(good, name="x.txt"), dict(good, size=0), dict(good, size=60 * 1024 * 1024), dict(good, sha256="zz")):
+            with self.subTest(bad=bad):
+                self.assertEqual([], direct.artifact_manifest(dict(artifacts=[good, bad])))
+        self.assertEqual([], direct.artifact_manifest(dict(artifacts=[good, dict(good, name="u/video.webm")])))
+
+    def test_executor_fetches_verified_files_once_for_sandbox_qa_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "operation-jobs/42").mkdir(parents=True)
+            files = {hashlib.sha256(PNG).hexdigest(): PNG, hashlib.sha256(WEBM).hexdigest(): WEBM}
+            manifest = [dict(name="t/test-finished-1.png", size=len(PNG), sha256=hashlib.sha256(PNG).hexdigest()),
+                        dict(name="t/video.webm", size=len(WEBM), sha256=hashlib.sha256(WEBM).hexdigest())]
+            job = dict(id="a" * 32, task="42", action="exec", state="SUCCEEDED", verified=True, deployment_generation="g",
+                       result=dict(exit_code=0, evidence=["EXEC_PASS: exit=0"], artifacts=manifest))
+            calls = []
+            def ssh(argv, **kwargs):
+                calls.append(argv[-1])
+                digest = argv[-1].split()[-1]
+                return SimpleNamespace(returncode=0, stdout=files.get(digest, b"tampered"), stderr=b"")
+            c = dict(target="sit", known_hosts_file="k", identity_file="i", port=22, destination="u@h")
+            with patch.object(direct.subprocess, "run", side_effect=ssh):
+                executor.collect_artifacts(home, c, job)
+                executor.collect_artifacts(home, c, job)
+                self.assertEqual("DONE", job["artifacts"]["state"])
+                self.assertEqual(2, len(calls))
+                self.assertTrue(calls[0].startswith("ai-team-service sit artifact " + "a" * 32 + " "))
+                self.assertEqual(WEBM, (home / "operation-artifacts/42" / ("a" * 32) / "t/video.webm").read_bytes())
+                files[hashlib.sha256(WEBM).hexdigest()] = b"tampered"
+                retry = dict(job, id="b" * 32, artifacts=None)
+                for _ in range(5):
+                    executor.collect_artifacts(home, c, retry)
+                self.assertEqual("FAILED", retry["artifacts"]["state"])
+                self.assertEqual(3, retry["artifacts"]["attempts"])
+                self.assertFalse((home / "operation-artifacts/42" / ("b" * 32) / "t/video.webm").exists())
+                plain = dict(job, id="c" * 32, deployment_generation=None, artifacts=None)
+                executor.collect_artifacts(home, c, plain)
+                self.assertIsNone(plain["artifacts"])
+                self.assertEqual("SUCCEEDED", retry["state"])
+
+
 if __name__ == "__main__":
     unittest.main()

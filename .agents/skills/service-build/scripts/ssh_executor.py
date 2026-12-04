@@ -24,6 +24,27 @@ def save(home, job):
     client.atomic_json(home / "operation-jobs" / job["task"] / (job["id"] + ".json"), job)
 
 
+ARTIFACT_ATTEMPTS = 3
+
+
+def collect_artifacts(home, c, job):
+    """After a verified sandbox E2E job, copy the screenshots and recordings its runner left (at most a few attempts).
+    Only post-deployment QA jobs (deployment_generation) are collected; failures are journaled and never alter the verdict."""
+    if (job.get("action") != "exec" or not job.get("deployment_generation") or not job.get("verified")
+            or not isinstance(job.get("result"), dict) or not job["result"].get("artifacts")):
+        return
+    record = job.get("artifacts") or {}
+    if record.get("state") in {"DONE", "NONE"} or record.get("attempts", 0) >= ARTIFACT_ATTEMPTS:
+        return
+    try:
+        fetched = ssh_client.fetch_artifacts(c, home, job)
+    except (ValueError, OSError, ssh_client.subprocess.SubprocessError) as exc:
+        fetched = dict(state="FAILED", files=[], error=type(exc).__name__)
+    fetched["attempts"] = record.get("attempts", 0) + 1
+    job["artifacts"] = fetched
+    save(home, job)
+
+
 def cancellation_requested(home, job):
     return client.cancellation_requested(home,job)
 
@@ -102,7 +123,10 @@ def poll(home, config):
                 continue
             if job.get("task") != task or job.get("target") != c["target"]:
                 continue
-            if job["state"] in {"SUCCEEDED", "FAILED"}:
+            if job["state"] == "SUCCEEDED":
+                collect_artifacts(home, c, job)
+                continue
+            if job["state"] == "FAILED":
                 continue
             cancel = (task_state in {"ABORTED","FAILED"} or job.get("cancel_requested",False)
                       or cancellation_requested(home,job))

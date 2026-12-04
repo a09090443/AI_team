@@ -20,7 +20,7 @@ orchestrator 實例仍依既有規則以 `service.sh` 啟動。
 
 SSH 固定 BatchMode、公鑰認證、獨立 known_hosts 與嚴格指紋檢查；沒有 Windows 或密碼 fallback。
 目標公鑰帶 `restrict,command=...`；sudoers 只允許 root-owned `ai-team-ssh-service` 固定入口。
-角色只使用 prepare/start/health/diagnose（sandbox 目標另有 exec）；受限 SSH 協定另提供 result/status/cancel，供固定執行器管理精確 job ID，sandbox 目標再加 upgrade。目標驗證 target、操作、請求 ID 與 start／exec 內容 SHA256；restricted 目標不接受模型自訂 shell。
+角色只使用 prepare/start/health/diagnose（sandbox 目標另有 exec）；受限 SSH 協定另提供 result/status/cancel，供固定執行器管理精確 job ID，sandbox 目標再加 upgrade 與唯讀的 artifact（2026-12-04 起）。目標驗證 target、操作、請求 ID 與 start／exec 內容 SHA256；restricted 目標不接受模型自訂 shell。
 部署來源為已授權任務的已提交 HEAD。目標核對傳輸 SHA256 與壓縮檔結構，不使用逐版來源清單，也不另要求管理者核准正常版本更新。
 agent 使用已提交且乾淨的工作區自行 prepare、start、health 與修復；只在缺少真正的主機權限、登入或任務範圍時請使用者處理。
 
@@ -68,6 +68,10 @@ start 封裝前會預檢版控路徑：缺件回 `SOURCE_MISSING_PATHS`，未提
 
 把既有目標轉成 sandbox：在服務配置加 `"mode": "sandbox"`（原 service 設定可保留，固定操作照舊可用），由管理者**最後一次**重跑
 `install-ssh-target.sh`；再在 Agent VM 直連設定加 `"mode": "sandbox"` 並重啟 `ai-team-ssh-deploy.service`。
+- `artifact <作業ID> <sha256>`（2026-12-04 起，唯讀）：只回傳該 exec 作業成功結果清單 `artifacts` 中、雜湊相符的單一檔案位元組，
+  檔案在 `runs/<作業ID>/artifacts/` 下，開啟時不跟隨 symlink，並重新核對大小與 SHA-256；不能指定路徑，restricted 目標一律拒絕。
+  只由固定執行器在部署後沙箱 QA 作業成功後呼叫，用途見[沙箱 E2E 的截圖與影片](browser-e2e.md#沙箱-e2e-的截圖與影片2026-12-04-起)。
+
 驗證：journal 有 `ENTRY_UPGRADE: UPGRADE_UNCHANGED`，以固定入口送一個唯讀 exec 腳本得到 `EXEC_PASS`，health 照舊通過。
 
 ## 既有實例遷移到產品配置

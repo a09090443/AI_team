@@ -70,6 +70,7 @@ final class PrReport {
             String title = role == null ? nodeId : role.name() + "（" + nodeId + "）";
             if (!omitted.isEmpty() || out.length() >= RECEIPTS_LIMIT) { omitted.add(title); continue; }
             StringBuilder body = new StringBuilder();
+            body.append(sandboxMedia(report));
             if (report.isObject()) object(body, report, 0);
             else body.append("- ").append(text(report.asText(), 0)).append('\n');
             String status = FIRST.stream().filter(k -> report.path(k).isValueNode() && !"summary".equals(k))
@@ -84,6 +85,17 @@ final class PrReport {
         if (!omitted.isEmpty())
             out.append("_…內容較長，未列出的節點報告保留於任務紀錄：").append(escape(String.join("、", omitted))).append("_\n");
         return out.isEmpty() ? "_（沒有節點報告）_\n" : out.toString();
+    }
+
+    /** 沙箱 E2E 收據的截圖與影片張數（2026-12-04 起的收據才有）；GitHub 沒有上傳檔案的 API，畫面只在 Slack。 */
+    static String sandboxMedia(JsonNode report) {
+        JsonNode evidence = report == null ? null : report.path("_sandbox_e2e_receipt");
+        if (evidence == null || !evidence.path("screenshots").isInt() || !evidence.path("videos").isInt()) return "";
+        int shots = evidence.path("screenshots").asInt(), videos = evidence.path("videos").asInt();
+        if (shots == 0 && videos == 0)
+            return "- **沙箱 E2E 截圖與影片**：沒有取回（Runner 未把畫面放進 AI_TEAM_E2E_ARTIFACTS）\n";
+        return "- **沙箱 E2E 截圖與影片**：" + shots + " 張截圖、" + videos
+                + " 支影片，已由系統貼在 Slack 任務討論串（GitHub 沒有上傳檔案的 API，無法放進 PR）\n";
     }
 
     /** 在行邊界截斷，避免切斷清單或行內程式碼。 */

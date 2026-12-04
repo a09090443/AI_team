@@ -44,10 +44,10 @@ def config(path):
     return c
 
 def command(c, action, request_id, digest=None):
-    if action not in ACTIONS | {"result", "status", "cancel", "repair", "exec", "upgrade"} or not re.fullmatch(r"[0-9a-f]{32}", request_id):
+    if action not in ACTIONS | {"result", "status", "cancel", "repair", "exec", "upgrade", "artifact"} or not re.fullmatch(r"[0-9a-f]{32}", request_id):
         raise ValueError("invalid fixed operation")
     remote = "ai-team-service " + c["target"] + " " + action + " " + request_id
-    if action in PAYLOAD_ACTIONS:
+    if action in PAYLOAD_ACTIONS | {"artifact"}:
         if not digest or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("archive digest required")
         remote += " " + digest
@@ -316,6 +316,64 @@ def remote_query(c, action, job_id):
 
 def remote_result(c, job_id):
     return remote_query(c,"result",job_id)
+
+
+# Same limits the target applies (guest.ARTIFACT_LIMITS); re-checked here because the receipt comes from the target.
+ARTIFACT_LIMITS = {".png": (10, 10 * 1024 * 1024, 100 * 1024 * 1024), ".webm": (10, 50 * 1024 * 1024, 200 * 1024 * 1024)}
+
+
+def artifact_manifest(result):
+    """The validated artifact list of a successful exec receipt; anything malformed yields an empty list."""
+    entries = result.get("artifacts") if isinstance(result, dict) else None
+    if not isinstance(entries, list) or len(entries) > sum(v[0] for v in ARTIFACT_LIMITS.values()):
+        return []
+    picked, counts, totals, seen = [], {}, {}, set()
+    for x in entries:
+        if not isinstance(x, dict) or not isinstance(x.get("name"), str) or type(x.get("size")) is not int:
+            return []
+        name, size, digest = x["name"], x["size"], x.get("sha256")
+        parts = name.split("/")
+        suffix = ("." + name.rsplit(".", 1)[-1].lower()) if "." in parts[-1] else ""
+        if (suffix not in ARTIFACT_LIMITS or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or len(name) > 240 or len(parts) > 4 or name in seen or digest in {p["sha256"] for p in picked}
+                or any(not p or p.startswith(".") or len(p) > 120 or any(ord(ch) < 32 or ch in "\\\x7f" for ch in p) for p in parts)):
+            return []
+        most, largest, total = ARTIFACT_LIMITS[suffix]
+        counts[suffix] = counts.get(suffix, 0) + 1
+        totals[suffix] = totals.get(suffix, 0) + size
+        if size <= 0 or size > largest or counts[suffix] > most or totals[suffix] > total:
+            return []
+        seen.add(name)
+        picked.append(dict(name=name, size=size, sha256=digest))
+    return picked
+
+
+def fetch_artifacts(c, home, job):
+    """Copy the screenshots and recordings of a finished sandbox E2E job to <home>/operation-artifacts/<task>/<job>/.
+    Each file is fetched by its manifest hash and kept only when size and SHA-256 match; this never changes the job verdict."""
+    manifest = artifact_manifest(job.get("result"))
+    if not manifest:
+        return dict(state="NONE", files=[])
+    target = home / "operation-artifacts" / job["task"] / job["id"]
+    target.mkdir(mode=0o700, parents=True, exist_ok=True)
+    kept, errors = [], []
+    for entry in manifest:
+        proc = subprocess.run(command(c, "artifact", job["id"], entry["sha256"]), capture_output=True, timeout=300)
+        data = proc.stdout
+        if proc.returncode != 0 or len(data) != entry["size"] or hashlib.sha256(data).hexdigest() != entry["sha256"]:
+            errors.append(entry["name"])
+            continue
+        out = (target / entry["name"]).resolve()
+        if not out.is_relative_to(target.resolve()):
+            errors.append(entry["name"])
+            continue
+        out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        partial = out.with_name(out.name + ".partial")
+        partial.write_bytes(data)
+        partial.chmod(0o600)
+        partial.replace(out)
+        kept.append(entry["name"])
+    return dict(state="FAILED" if errors else "DONE", files=kept, failed=errors)
 
 
 def execute_job(c, root, job, allow_launch=True, cancel=False):

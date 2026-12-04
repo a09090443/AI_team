@@ -778,8 +778,10 @@ public class FlowEngine {
                 }
                 AgentDispatch.Assignment assignment = null;
                 String handoffCorrection = null;
-                if (block == null && SandboxE2e.isQa(flow.snapshot.definition(), flow.node))
+                if (block == null && SandboxE2e.isQa(flow.snapshot.definition(), flow.node)) {
                     block = SandboxE2e.attest(flow, report, props.homePath(), task.id(), workspaces.headSha(task.id()));
+                    if (block == null) shareSandboxMedia(task, report);
+                }
                 String deferredDeployment = block == null && report.path("route").asText("").isBlank()
                         ? IssueTracker.deferredDeploy(flow, node, report) : null;
                 if (block == null && deferredDeployment == null) {
@@ -3681,6 +3683,30 @@ public class FlowEngine {
                     Attachments.note(new Attachments.Selection(shots, List.of()), error));
         } catch (Exception e) {
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR, "瀏覽器 E2E 截圖處理失敗：" + Diagnostics.describe(e));
+        }
+    }
+    /**
+     * 沙箱 E2E 收據核對通過後，把固定執行器取回的截圖與影片以主 App 貼到討論串（2026-12-04）。
+     * 不是判定依據；任何失敗只留說明與稽核，不改變收據與流程。
+     */
+    private void shareSandboxMedia(Task task, JsonNode report) {
+        try {
+            String job = SandboxE2e.receiptJob(report);
+            if (job == null) return;
+            var media = SandboxE2e.media(props.homePath(), task.id(), job);
+            int videos = (int) media.stream().filter(c -> BrowserE2e.isVideo(c.file())).count();
+            String head = report.path("_sandbox_e2e_receipt").path("head").asText("");
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                    SandboxE2e.mediaNote(task.id(), head, media.size() - videos, videos));
+            if (media.isEmpty()) return;
+            String error = slack.uploadSystem(task.slackChannel(), task.slackThreadTs(), media);
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, error == null ? AuditLog.ACTION_STATE : AuditLog.ACTION_ERROR,
+                    "沙箱 E2E 截圖與影片" + (error == null ? "已上傳 " + (media.size() - videos) + " 張截圖、" + videos + " 支影片"
+                            : "上傳失敗（" + error + "）"));
+            if (error != null) slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                    Attachments.note(new Attachments.Selection(media, List.of()), error));
+        } catch (Exception e) {
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR, "沙箱 E2E 截圖與影片處理失敗：" + Diagnostics.describe(e));
         }
     }
     /** 報告宣告的附件：系統驗證後上傳到討論串。任何失敗只留說明與稽核，不改變階段結果。 */

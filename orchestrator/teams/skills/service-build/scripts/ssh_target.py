@@ -18,16 +18,18 @@ CONFIG = Path("/etc/ai-team-service/target.json")
 STATE = Path("/var/lib/ai-team-service")
 MAX_ARCHIVE = 128 * 1024 * 1024
 PAYLOAD_ACTIONS = {"start", "exec", "upgrade"}
+# artifact carries the SHA-256 of one file from a finished exec job manifest, not an uploaded payload.
+DIGEST_ACTIONS = PAYLOAD_ACTIONS | {"artifact"}
 MARKERS = ("PREPARED:","START_PASS:","HEALTH_PASS:","DIAGNOSIS:","REPAIR_PASS:","EXEC_PASS:","EXEC_FAILED:","EXEC_OUTPUT:")
 
 def request(text, expected_target):
     parts = text.split()
     if (len(parts) not in (4,5) or parts[0] != "ai-team-service" or parts[1] != expected_target
-            or parts[2] not in {"prepare","start","health","diagnose","result","status","cancel","repair","exec","upgrade"}
+            or parts[2] not in {"prepare","start","health","diagnose","result","status","cancel","repair","exec","upgrade","artifact"}
             or not re.fullmatch(r"[0-9a-f]{32}", parts[3])):
         raise ValueError("unapproved SSH command")
     digest = parts[4] if len(parts)==5 else None
-    if (parts[2] in PAYLOAD_ACTIONS) != (digest is not None) or (digest and not re.fullmatch(r"[0-9a-f]{64}", digest)):
+    if (parts[2] in DIGEST_ACTIONS) != (digest is not None) or (digest and not re.fullmatch(r"[0-9a-f]{64}", digest)):
         raise ValueError("invalid archive digest")
     return parts[2], parts[3], digest
 
@@ -138,6 +140,20 @@ def unit_active(status):
     return status is None or status.get("ActiveState") in {"active","activating","deactivating"}
 
 
+def read_artifact(job, digest, config):
+    """Read-only: the bytes of one file listed in a successful exec receipt of this target. Nothing else is reachable."""
+    if not sandbox(config):
+        raise ValueError("SANDBOX_NOT_ENABLED: artifacts exist only on sandbox targets")
+    record = STATE / (job + ".json")
+    result = json.loads(record.read_text())
+    if (result.get("action") != "exec" or result.get("target") != config["target"] or result.get("exit_code") != 0
+            or not isinstance(result.get("artifacts"), list)):
+        raise ValueError("no artifacts for this job")
+    sys.path.insert(0, str(LIB))
+    import guest
+    return guest.read_artifact(guest.artifact_directory(config["target"], job), result["artifacts"], digest)
+
+
 def worker_died(job, status, config):
     """The unit stopped without a receipt (e.g. killed with its job): report a definite failure instead of waiting forever."""
     accepted = STATE / (job+".request")
@@ -220,6 +236,8 @@ def execute(text):
             return upgrade_entry(job, digest, data, c)
         if action == "cancel":
             return cancel_job(job,c["target"])
+        if action == "artifact":
+            return read_artifact(job, digest, c)
         if record.exists():
             result = json.loads(record.read_text())
             if action not in {"result", "status"} and (
@@ -327,6 +345,15 @@ def worker(text):
                                   + [line for line in lines if line.startswith(("DIAGNOSIS:","EXEC_"))])
                 else:
                     result.update(exit_code=0,evidence=lines)
+                    if action == "exec":
+                        try:
+                            sys.path.insert(0, str(LIB))
+                            import guest
+                            manifest = guest.artifact_manifest(guest.artifact_directory(c["target"], job))
+                        except (OSError, ValueError):
+                            manifest = []
+                        if manifest:
+                            result["artifacts"] = manifest
         except subprocess.TimeoutExpired:
             result.update(exit_code=75,evidence=["Target operation timed out; inspect target; data retained"])
             result["state"] = "UNCERTAIN"
@@ -352,7 +379,12 @@ if __name__ == "__main__":
             sys.exit(0)
         if len(sys.argv)!=2:
             raise ValueError("one forced SSH request required")
-        print(json.dumps(execute(sys.argv[1])))
+        reply = execute(sys.argv[1])
+        if isinstance(reply, bytes):
+            sys.stdout.buffer.write(reply)
+            sys.stdout.flush()
+        else:
+            print(json.dumps(reply))
     except Exception:
         print("RESTRICTED_SSH_ENTRY_REJECTED",file=sys.stderr)
         sys.exit(1)

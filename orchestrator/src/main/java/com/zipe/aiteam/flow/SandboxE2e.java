@@ -156,10 +156,13 @@ final class SandboxE2e {
                     : "配置缺口：" + configuration + "；回報缺口，由既有配置維護流程補齊，不自行新增目標或擴權。");
         }
         if (operation(team) == null) return "";
+        String media = "Runner 放進環境變數 AI_TEAM_E2E_ARTIFACTS 目錄的 .png／.webm，會在通過後由系統取回並貼到討論串，"
+                + "系統核對收據時會在 QA 報告補上 _sandbox_e2e_receipt.screenshots／videos（取回的張數與支數）；需求要求留下截圖或錄影時，說明由系統取回即可，不需要另外的檢查操作。"
+                + "截圖與影片只給人看，判定仍以斷言與執行器收據為準。";
         if (node.gate() == Gate.TEST_PLAN)
-            return "\n計畫須在實作前定義至少一個 sandbox-e2e 情境，列真實前後端的測試資料、操作、預期及反例。授權沙箱先部署後才由 QA 執行。";
+            return "\n計畫須在實作前定義至少一個 sandbox-e2e 情境，列真實前後端的測試資料、操作、預期及反例。授權沙箱先部署後才由 QA 執行。" + media;
         if (isQa(team, flow.node))
-            return "\n本輪是部署後的沙箱 QA。使用已配置的 sandbox-e2e 操作對已部署服務執行計畫。依實際斷言與執行器收據回報，不能把本機預覽或 mock 結果當沙箱驗收。";
+            return "\n本輪是部署後的沙箱 QA。使用已配置的 sandbox-e2e 操作對已部署服務執行計畫。依實際斷言與執行器收據回報，不能把本機預覽或 mock 結果當沙箱驗收。" + media;
         return "";
     }
 
@@ -212,8 +215,38 @@ final class SandboxE2e {
                 .reduce((a, b) -> b).orElse(null);
         if (job == null || !"SUCCEEDED".equals(job.state()) || !executedScenarios(job.result(), head))
             return "缺少同版本、同次部署的沙箱 E2E 通過收據，或實際執行情境數為零";
-        output.putObject(EVIDENCE).put("job", job.id()).put("deployment", generation).put("head", head);
+        var media = media(home, task, job.id());
+        int videos = (int) media.stream().filter(c -> BrowserE2e.isVideo(c.file())).count();
+        output.putObject(EVIDENCE).put("job", job.id()).put("deployment", generation).put("head", head)
+                .put("screenshots", media.size() - videos).put("videos", videos);
         return null;
+    }
+
+    /**
+     * 固定執行器在沙箱 E2E 通過後取回的截圖與影片（ssh_executor.collect_artifacts）：
+     * &lt;home&gt;/operation-artifacts/&lt;task&gt;/&lt;job&gt;/，截圖在前。只給人看，不是判定依據。
+     */
+    static List<Attachments.Candidate> media(Path home, String task, String job) {
+        if (home == null || task == null || !task.matches("[0-9]+") || job == null || !job.matches("[0-9a-f]{32}")) return List.of();
+        return BrowserE2e.screenshotCandidates(home.resolve("operation-artifacts").resolve(task).resolve(job));
+    }
+
+    /** QA 收據引用的沙箱 E2E 作業；沒有時回 null。 */
+    static String receiptJob(JsonNode report) {
+        String job = report == null ? "" : report.path(EVIDENCE).path("job").asText("");
+        return job.isBlank() ? null : job;
+    }
+
+    /** 沙箱 E2E 通過後給討論串的說明；沒有畫面時指出 Runner 要把檔案放進 AI_TEAM_E2E_ARTIFACTS。 */
+    static String mediaNote(String taskId, String head, int screenshots, int videos) {
+        String commit = head == null ? "" : head.substring(0, Math.min(7, head.length()));
+        String passed = "任務 #" + taskId + " 沙箱 E2E 已通過（部署版本 commit " + commit + "）";
+        if (screenshots == 0 && videos == 0) return passed + "，但沒有取回截圖或影片：Runner 要把 Playwright 的 .png／.webm "
+                + "複製到環境變數 AI_TEAM_E2E_ARTIFACTS 指向的目錄（專案的 playwright.config 也要開 screenshot／video）。";
+        List<String> parts = new java.util.ArrayList<>();
+        if (screenshots > 0) parts.add(screenshots + " 張截圖");
+        if (videos > 0) parts.add(videos + " 支影片");
+        return passed + "，以下是沙箱測試留下的 " + String.join("、", parts) + "，供人檢視；判定以測試斷言與執行器收據為準。";
     }
 
     static String publicationReason(FlowRun flow, String head) {
