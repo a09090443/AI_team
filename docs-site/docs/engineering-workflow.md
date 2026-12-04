@@ -330,7 +330,7 @@ PR_CREATED、等待真人、FAILED、負責人結案等保留中的工作區會�
 
 ## 服務長作業與模型回合
 
-固定部署工具是模型回合之外的持久作業：executor 保存實例 home/operation-jobs 的 journal，遠端 root systemd job 以原請求 ID 執行、查詢結果。client 預設等待 30 秒後回 OPERATION_PENDING，模型應以 BLOCKED 結束本輪；此狀態表示待對帳，不表示部署失敗或需要重新核准。
+固定部署工具是模型回合之外的持久作業：executor 保存實例 home/operation-jobs 的 journal，遠端 root systemd job 以原請求 ID 執行、查詢結果。client 每次最多等待 100 秒（`WAIT_PER_CALL`）後回 OPERATION_PENDING；`next=call_again` 時模型再執行同一指令接著等，同一 job 滿 300 秒（`WAIT_PER_JOB`，`next=handback`）才以 BLOCKED 結束本輪（2026-12-04 更正：原文的「預設 30 秒即以 BLOCKED 結束」是 a9d16a1 之前的行為）。此狀態表示待對帳，不表示部署失敗或需要重新核准。
 
 FlowEngine 在一般受阻路由前讀取同 task／activeNode／HEAD 的有效 journal，等待期間釋放模型但保留中央執行槽。結果就緒或到 deadline 後，注入系統檢查點續同 activeNode，不增加節點／重跑／transition 次數，也不重置既有計數或代造完成報告。真正模型 timeout 只有在 RuntimeTimedOut 的 MODEL 階段且 cgroup cleanup=CONFIRMED 時才可走相同恢復。結果／timeout 指紋限制重複恢復，避免無限重開模型。
 
