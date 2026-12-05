@@ -73,8 +73,14 @@ public final class ServiceDelivery {
             if (!"PASS".equals(check.path("status").asText()) || !check.path("exit_code").isIntegralNumber()
                     || check.path("exit_code").asInt(-1) != 0
                     || !check.path("evidence").isTextual() || check.path("evidence").asText().isBlank()) return "服務檢查失敗或缺少執行證據：" + name;
-            if (!check.path("acceptance_ids").isArray() || check.path("acceptance_ids").isEmpty()) return "服務檢查缺少驗收項目對應：" + name;
+            // 開發後部署：需求已由驗證節點涵蓋，沒有延後到部署的項目時檢查本來就沒有可對應的編號，允許空陣列。
+            // 嚴格結構化輸出的 runtime 在舊快照的 schema（minItems 1）下只能填空字串，空字串視同沒有對應（#1071）；
+            // 延後項目是否由 health 涵蓋仍在下方核對。單獨服務建置仍須每項對應、合計涵蓋全部驗收項目。
+            boolean postDev = node != null && postDevelopment(node);
+            if (!check.path("acceptance_ids").isArray() || (!postDev && check.path("acceptance_ids").isEmpty()))
+                return "服務檢查缺少驗收項目對應：" + name;
             for (JsonNode id : check.path("acceptance_ids")) {
+                if (postDev && id.isTextual() && id.asText().isBlank()) continue;
                 if (!id.isTextual() || !expected.contains(id.asText())) return "服務檢查引用未知驗收項目";
                 covered.add(id.asText());
                 if ("health".equals(name)) healthItems.add(id.asText());

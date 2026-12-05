@@ -262,6 +262,19 @@ class ServiceDeliveryTest {
         var unknown = report(); ((ObjectNode)unknown.path("checks").get(0)).putArray("acceptance_ids").add("A9");
         assertThat(ServiceDelivery.blockingReason(unknown, f)).contains("未知驗收項目");
     }
+    @Test void deploymentAfterDevelopmentWithoutDeferredItemsAcceptsEmptyAcceptanceIds() throws Exception {
+        // #1071：開發後部署且沒有延後驗收項目時，schema 舊版要求至少一項，程式又拒絕不屬於部署的編號，報告注定被退回。
+        var f = flow(true);
+        f.node = "deploy";
+        var empty = report();
+        for (JsonNode check : empty.path("checks")) ((ObjectNode) check).putArray("acceptance_ids");
+        assertThat(ServiceDelivery.blockingReason(empty, f)).isNull();
+        var blank = report();
+        for (JsonNode check : blank.path("checks")) ((ObjectNode) check).putArray("acceptance_ids").add("");
+        assertThat(ServiceDelivery.blockingReason(blank, f)).isNull();
+        f.node = "service";
+        assertThat(ServiceDelivery.blockingReason(empty, f)).contains("缺少驗收項目對應");
+    }
     @Test void pendingCommitsAndProductDefectsLeadBackToDevelopment() throws Exception {
         // #1007：承接任務帶著未交付的開發 commit，intake 選了只部署路線；部署查出產品 bug 後分流也回不了開發。
         var f = flow(true);
