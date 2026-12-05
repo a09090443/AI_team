@@ -1097,6 +1097,8 @@ class FlowEngineTest {
                 argThat(context -> context.history().contains("12-05 20:00 system REJECTED：服務檢查引用未知驗收項目")));
         verify(slack, atLeastOnce()).post(any(), eq("c"), eq("t"), contains("白話說明"), any());
         verify(audit).record(eq("42"), eq(AuditLog.ACTOR_SYSTEM), eq(AuditLog.ACTION_STATE), startsWith("停給人："));
+        // 受阻原因進稽核，下次停止的說明才看得出經過。
+        verify(audit, atLeastOnce()).record(eq("42"), eq(AuditLog.ACTOR_SYSTEM), eq(AuditLog.ACTION_REJECTED), startsWith("節點 plan："));
     }
 
     void enablePlanDeferral() throws Exception {

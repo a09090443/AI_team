@@ -48,8 +48,8 @@ class ErrorExplainerTest {
     }
 
     static String json(String who, String todo) {
-        return "{\"who_acts\":\"" + who + "\",\"what_happened\":\"agent 在限定步數內沒做完\",\"why\":\"目前無法確定原因\","
-                + "\"cause_confirmed\":false,\"impact\":\"任務停下，成果還在\",\"what_you_can_do\":\"" + todo + "\"}";
+        return "{\"who_acts\":\"" + who + "\",\"what_happened\":\"agent 在限定步數內沒做完，原因還不確定\","
+                + "\"cause_confirmed\":false,\"what_you_can_do\":\"" + todo + "\"}";
     }
 
     @Test void plainExplanationUsesNoToolsTheConfiguredModelAndMaskedErrorText() throws Exception {
@@ -61,8 +61,8 @@ class ErrorExplainerTest {
 
         String text = explainer.explain(task, "任務在「implementation」這一步執行時", error, List.of("繼續執行：現在直接繼續就會開始處理", "告訴它還缺什麼：你寫的內容會進入流程脈絡"));
 
-        assertThat(text).startsWith("*結論：需要你決定下一步*").contains("*發生了什麼*\nagent 在限定步數內沒做完")
-                .contains("*為什麼*（尚未確認）").contains("*影響*").contains("*你可以怎麼做*\n按「繼續執行」")
+        assertThat(text).startsWith("*結論：需要你決定下一步*").contains("*卡在哪裡*（原因尚未確認）\nagent 在限定步數內沒做完")
+                .contains("*下一步*\n按「繼續執行」")
                 .doesNotContain("Exception").doesNotContain("給維護者");
         var request = sent.get();
         assertThat(request.allowedTools()).isEmpty();

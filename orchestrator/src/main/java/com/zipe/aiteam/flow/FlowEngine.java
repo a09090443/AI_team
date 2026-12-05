@@ -775,6 +775,8 @@ public class FlowEngine {
                 }
                 String block = operation == OperationDisposition.FAILED ? flow.lastBlockReason
                         : consultBlock != null ? consultBlock : issueBlock == null ? FlowGates.currentNodeReason(node, report, flow) : issueBlock;
+                // 下面幾種檢查自己會記 REJECTED；受阻出口只補記其餘的，否則同一次退回記兩筆，停止說明會誤判「同一原因出現 2 次」。
+                boolean blockAudited = false;
                 if (block == null && consultBlock == null && issueBlock == null && FlowGates.dispatchesBlockedWork(node, report, flow))
                     audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "分流節點 " + flow.node
                             + " 附受阻報告（" + report.path("execution_status").asText() + "）但已指定 route=" + report.path("route").asText() + "，依其分流派工（受阻的是被分流的工作）");
@@ -789,6 +791,7 @@ public class FlowEngine {
                         var delivery=host==null?ServiceSupport.registeredDelivery(props.homePath(),targetName,report,ServiceSupport::httpStatus)
                                 :ServiceSupport.derivedDelivery(host,report,ServiceSupport::httpStatus);
                         block=delivery.block();
+                        blockAudited = block != null;
                         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, block==null?AuditLog.ACTION_RECOVERY:AuditLog.ACTION_REJECTED,
                                 "系統實測交付網址（Agent VM，未從使用者電腦驗證）："+(block==null?delivery.evidence():block));
                         // 收據也交給後續節點：#1012 審查在自己的沙箱連不出去，沒看到這份 206 實測就登記「交付網址未驗證」。
@@ -800,7 +803,7 @@ public class FlowEngine {
                     String contradiction = CommandEvidence.contradiction(
                             OperationContract.forNode(flow.snapshot.definition(), flow.node), executor.lastCommandRuns(task.id()), report);
                     if (contradiction != null) {
-                        block = contradiction;
+                        block = contradiction; blockAudited = true;
                         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, "節點 " + flow.node + "：" + contradiction);
                         flow.context = FlowContext.append(flow.context, "系統核對指令紀錄：" + contradiction);
                     }
@@ -840,7 +843,7 @@ public class FlowEngine {
                     var round = flow.pullRequestSync;
                     String problem = workspaces.mergeProblem(task.id(), round.parentHead(), round.baseSha(), round.conflicts());
                     if (problem != null) {
-                        block = "PR 衝突同步的合併核對未通過：" + problem;
+                        block = "PR 衝突同步的合併核對未通過：" + problem; blockAudited = true;
                         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, "節點 " + flow.node + "：" + block);
                         flow.context = FlowContext.append(flow.context, "系統核對合併結果：" + problem
                                 + "\n請照【系統：已開 PR 與基準衝突】的要求修正；不要 rebase 或重新合併。");
@@ -853,7 +856,7 @@ public class FlowEngine {
                             "合併 " + sync.baseBranch() + " 並解決衝突（任務 #" + task.id() + " 動手前同步，" + node.role() + "）");
                     if (problem == null) problem = workspaces.syncProblem(task.id(), sync.parentHead(), sync.baseSha(), sync.conflicts());
                     if (problem != null) {
-                        block = "動手前同步最新基準的合併核對未通過：" + problem;
+                        block = "動手前同步最新基準的合併核對未通過：" + problem; blockAudited = true;
                         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, "節點 " + flow.node + "：" + block);
                         flow.context = FlowContext.append(flow.context, "系統核對合併結果：" + problem
                                 + "\n請照【系統：動手前同步最新基準，有衝突】的要求修正；不要 rebase 或重新合併。");
@@ -975,6 +978,9 @@ public class FlowEngine {
                             + "\n" + SlackReport.render(report), 4500);
                     flow.blockedFindings.put(flow.node, report);
                     flow.context = FlowContext.append(flow.context, "節點 " + flow.node + " 受阻：\n" + block + "\n報告：" + report);
+                    // 受阻原因要進稽核：#1071 部署報告兩次被同一規則退回，稽核只有狀態轉換，停止說明看不出「同一原因已退回兩次」。
+                    if (!blockAudited)
+                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, "節點 " + flow.node + "：" + Diagnostics.clip(block, 500));
                     // 待決問題要等負責人回覆：重寫草稿過不了這道檢查。只說明一次該怎麼提問，仍不改就直接交真人，
                     // 不讓需求節點原樣重送到上限（#1035 兩輪各重送三次）。
                     boolean needsOwner = IssueTracker.needsOwnerReply(issueBlock);
