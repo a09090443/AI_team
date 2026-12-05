@@ -1085,6 +1085,20 @@ class FlowEngineTest {
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
     }
 
+    /** #1071：角色回報受阻、交給人時，原始原因先經說明 agent（帶任務近期紀錄）翻成白話，不直接貼系統字串。 */
+    @Test void blockedReportStopIsExplainedWithTheTasksRecentHistory() throws Exception {
+        when(audit.recent("42", 20)).thenReturn(List.of("12-05 20:00 system REJECTED：服務檢查引用未知驗收項目"));
+        when(explainer.explainStop(any(), any(), any(), any(), any())).thenReturn("*結論：需要你決定下一步*\n白話說明");
+        enablePlanDeferral(); mode = "planConflictAlways"; engine.run(task);
+
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        verify(explainer).explainStop(eq(task), contains("這一步停下"), anyString(),
+                argThat(options -> options != null && !options.isEmpty()),
+                argThat(context -> context.history().contains("12-05 20:00 system REJECTED：服務檢查引用未知驗收項目")));
+        verify(slack, atLeastOnce()).post(any(), eq("c"), eq("t"), contains("白話說明"), any());
+        verify(audit).record(eq("42"), eq(AuditLog.ACTOR_SYSTEM), eq(AuditLog.ACTION_STATE), startsWith("停給人："));
+    }
+
     void enablePlanDeferral() throws Exception {
         enableAutonomy();
         var flow = store.flow(task.id()).orElseThrow();
@@ -1828,7 +1842,9 @@ class FlowEngineTest {
             return new IndependentVerifier.Receipt(workspaceHead, f.baselineRevision, f.snapshot.revision(), "start", "end", List.of());
         });
         // 說明 agent 以固定後備文字代替，不呼叫模型；專門的行為在 ErrorExplainerTest。
-        when(explainer.explain(any(), any(), any(), any())).thenAnswer(c -> ErrorExplainer.fallback(c.getArgument(2)));
+        when(explainer.explain(any(), any(), any(), any(), any())).thenAnswer(c -> ErrorExplainer.fallback(c.getArgument(2)));
+        // 流程停止原因原樣保留在後備文字裡，既有測試仍可核對原因內容；說明 agent 本身的行為在 ErrorExplainerTest。
+        when(explainer.explainStop(any(), any(), any(), any(), any())).thenAnswer(c -> ErrorExplainer.stopFallback(c.getArgument(2)));
         engine = new FlowEngine(catalog, props, store, executor, workspace, slack, audit, publisher, verifier, explainer);
         engine.prepare(task); store.save(task);
     }
@@ -2812,7 +2828,7 @@ class FlowEngineTest {
         assertThat(saved.visits.getOrDefault("verification", 0)).isZero();
         assertThat(saved.activeNode).isNull();
         assertThat(calls.stream().filter(c -> c.startsWith("verification:")).count()).isEqualTo(1);
-        verify(explainer).explain(eq(task), any(), any(com.zipe.aiteam.runtime.ProviderAccessDenied.class), any());
+        verify(explainer).explain(eq(task), any(), any(com.zipe.aiteam.runtime.ProviderAccessDenied.class), any(), any());
         verify(slack).post(any(), any(), any(), contains("已還原，這次不算一次失敗"), any());
         // 停止訊息與狀態卡開頭都是任務目標，對話再長也看得出原本要做什麼。
         verify(slack).post(any(), any(), any(), startsWith("🎯 email failover\n"), any());
@@ -3727,7 +3743,7 @@ class FlowEngineTest {
         assertThat(flow.systemRetries).doesNotContainKey("implementation");
         assertThat(calls.stream().filter(s -> s.startsWith("implementation:"))).containsExactly("implementation:builder");
         verify(audit, never()).record(eq("42"), eq(AuditLog.ACTOR_SYSTEM), eq(AuditLog.ACTION_ERROR), anyString());
-        verify(slack).post(any(), eq("c"), eq("t"), contains("已依 <@u> 的要求中斷「implementation」"), any());
+        verify(slack).post(any(), eq("c"), eq("t"), contains("已依 <@u> 的要求中斷「實作」"), any());
 
         List<Runnable> jobs = new ArrayList<>();
         engine.resume(task, "續跑", "u", jobs::add); jobs.forEach(Runnable::run);
@@ -3761,7 +3777,7 @@ class FlowEngineTest {
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
     }
     @Test void runtimeFailureIsExplainedInPlainWordsInsteadOfAnExceptionDump() throws Exception {
-        when(explainer.explain(any(), any(), any(), any())).thenReturn("*發生了什麼*\nagent 在限定的步數內沒做完這一步。");
+        when(explainer.explain(any(), any(), any(), any(), any())).thenReturn("*發生了什麼*\nagent 在限定的步數內沒做完這一步。");
         doThrow(new AgentRuntime.RuntimeExecutionException("已確認：Claude Code 回報 error_max_turns，結束碼 1"))
                 .when(executor).execute(any(), any(), any());
 
@@ -3774,7 +3790,7 @@ class FlowEngineTest {
                 .contains("agent 在限定的步數內沒做完這一步").doesNotContain("RuntimeExecutionException"));
         // 說明只能引用這次停止訊息真的會提供的選項。
         verify(explainer).explain(eq(task), contains("需求整理"), any(AgentRuntime.RuntimeExecutionException.class),
-                argThat(options -> options != null && options.stream().anyMatch(o -> o.startsWith("告訴它還缺什麼："))));
+                argThat(options -> options != null && options.stream().anyMatch(o -> o.startsWith("告訴它還缺什麼："))), any());
     }
     @Test void resultReturnedAfterAnInterruptIsNotUsed() throws Exception {
         // #1019：Codex 被停下時以結束碼 0 交出開頭一句「我會先核對…」，被當成正式計畫而顯示「沒有情境」。
@@ -3790,7 +3806,7 @@ class FlowEngineTest {
         assertThat(flow.receipts).doesNotContainKey("implementation");
         assertThat(flow.node).isEqualTo("implementation");
         assertThat(flow.activeNode).isEqualTo("implementation");
-        verify(slack).post(any(), eq("c"), eq("t"), contains("已依 <@u> 的要求中斷「implementation」"), any());
+        verify(slack).post(any(), eq("c"), eq("t"), contains("已依 <@u> 的要求中斷「實作」"), any());
     }
     @Test void interruptDuringASuccessfulIndependentCheckKeepsTheReceiptButDoesNotStartTheTester() throws Exception {
         engine.unitStopper = id -> true;
@@ -3918,7 +3934,7 @@ class FlowEngineTest {
         assertThat(stopped.visits.getOrDefault("verification", 0)).isZero();
         verify(slack, atLeastOnce()).post(any(), any(), any(), argThat((String t) -> t.contains("需要你確認新版驗收腳本")
                 && t.contains("核准新版驗收腳本") && !t.contains("繼續執行")), any());
-        verify(explainer, never()).explain(any(), any(), any(), any());
+        verify(explainer, never()).explain(any(), any(), any(), any(), any());
 
         List<Runnable> jobs = new ArrayList<>();
         Task waiting = store.find(task.id()).orElseThrow();
@@ -3962,7 +3978,7 @@ class FlowEngineTest {
 
         assertThat(store.find("42").orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
         verify(slack).post(any(), any(), any(), contains("未設定 AI_TEAM_GITHUB_TOKEN"), any());
-        verify(explainer, never()).explain(any(), any(), any(), any());
+        verify(explainer, never()).explain(any(), any(), any(), any(), any());
 
         engine.approve(store.find("42").orElseThrow(), "u", jobs::add); jobs.removeFirst().run();
         assertThat(store.find("42").orElseThrow().state()).isEqualTo(Task.State.PR_CREATED);

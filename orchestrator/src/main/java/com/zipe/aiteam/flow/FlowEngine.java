@@ -99,14 +99,14 @@ public class FlowEngine {
                         + "停下後會貼出可用選項。任務不會被中止，工作區與未提交的修改都保留。");
         if (!unitStopper.test(task.id()))
             slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                    "⚠️ 停止執行單元的指令沒有成功結束；這一輪可能要等 agent 自己結束才會停下。若持續沒有停，請通知管理者查核。");
+                    "⚠️ 停止執行單元的指令沒有成功結束；這一輪可能要等 agent 自己結束才會停下。若持續沒有停，請把任務 #" + task.id() + " 交給維護這套系統的人（例如 Claude Code）查核。");
     }
     /** 中斷已生效：交給人決定，不自動重試、不算系統失敗。回傳 true 表示已停下。 */
     private boolean stopForInterrupt(Task task, FlowRun flow) {
         String user = interruptRequests.remove(task.id());
         if (user == null) return false;
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "依要求中斷，停在節點 " + flow.node);
-        waitHuman(task, flow, "已依 <@" + user + "> 的要求中斷「" + flow.node + "」這一輪。"
+        waitHuman(task, flow, "已依 <@" + user + "> 的要求中斷「" + stepName(flow) + "」這一輪。"
                 + "\n這一輪已計入的次數不會再重扣；工作區裡沒有提交的修改都還在，請先確認再繼續。");
         return true;
     }
@@ -133,15 +133,30 @@ public class FlowEngine {
      * 說明只能引用這次停止訊息真的會提供的選項，所以先算出選項再請它說明。
      */
     private void waitHumanForError(Task task, FlowRun flow, String lead, Throwable e) {
-        List<String> options;
+        String explained = explainer.explain(task, "任務在「" + stepName(flow) + "」這一步執行時", e,
+                optionHints(task, flow), stopContext(task, flow));
+        waitHuman(task, flow, (lead == null || lead.isBlank() ? "" : lead + "\n\n") + explained);
+    }
+    /**
+     * 流程規則或角色回報停給人：reason 是系統產生的原始原因（內部代號、規則字串、角色報告），
+     * 先交給說明 agent 依近期紀錄翻成白話，並判斷是「需要你決定」還是「系統問題」（#1071）。
+     * 已經是寫給人看的訊息（角色決策問題、核准卡、使用者中斷）直接用 waitHuman。
+     */
+    private void waitHumanExplained(Task task, FlowRun flow, String reason) {
+        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "停給人：" + Diagnostics.clip(reason, 1500));
+        waitHuman(task, flow, explainer.explainStop(task, "任務在「" + stepName(flow) + "」這一步停下",
+                reason, optionHints(task, flow), stopContext(task, flow)));
+    }
+    /** 連同系統對每個選項的說明一起給：實測 agent 只拿到名稱時，會自行補充「不用重跑」這類沒有根據的效果。 */
+    private List<String> optionHints(Task task, FlowRun flow) {
         try {
-            // 連同系統對每個選項的說明一起給：實測 agent 只拿到名稱時，會自行補充「不用重跑」這類沒有根據的效果。
-            options = HumanOptions.options(task, flow, true, props.briefReports(), extensionToken(task, flow),
+            return HumanOptions.options(task, flow, true, props.briefReports(), extensionToken(task, flow),
                     workspaceState(task, flow), configUpdateAvailable(flow)).stream()
                     .map(option -> option.label() + "：" + option.hint()).toList();
-        } catch (Exception ignored) { options = List.of(); }
-        String explained = explainer.explain(task, "任務在「" + stepName(flow) + "」這一步執行時", e, options);
-        waitHuman(task, flow, (lead == null || lead.isBlank() ? "" : lead + "\n\n") + explained);
+        } catch (Exception ignored) { return List.of(); }
+    }
+    private ErrorExplainer.Context stopContext(Task task, FlowRun flow) {
+        return new ErrorExplainer.Context(flow.node, audit.recent(task.id(), 20));
     }
     /** 釘選的驗收腳本在 commit 中改版：固定白話說明＋核准按鈕，不交說明模型推測（#1071）。 */
     private void waitForScriptPin(Task task, FlowRun flow, ScriptPinChange.Pending pending) {
@@ -188,9 +203,7 @@ public class FlowEngine {
         store.saveFlow(task.id(), flow);
         state(task, Task.State.AWAIT_HUMAN, "任務 #" + task.id() + " 等待人工，禁止發布");
         String waitingFor = HumanOptions.awaitsVerificationMaintenance(task, flow)
-                ? "請依上方的驗證指引處理。"
-                : reason.startsWith(ContractRecovery.DEPLOY_RETRY_STOP) ? "請由協調器維護者檢查部署前置條件。"
-                : "要等你決定怎麼做。";
+                ? "請依上方的驗證指引處理。" : "請看下方說明。";
         postHumanOptions(task, flow, (flow.acceptanceOwner == null ? "" : "<@" + flow.acceptanceOwner + "> ")
               + "任務 #" + task.id() + " 停下來了，現在沒有任何 agent 在跑，" + waitingFor + "\n"
                 + Diagnostics.clip(reason, 7000), canSupplement);
@@ -361,7 +374,7 @@ public class FlowEngine {
                 if (AgentDispatch.enabled(node) && !flow.assignments.containsKey(flow.node))
                     throw new IllegalStateException("此階段尚未由上游 agent 指派負責角色，拒絕使用預設角色：" + flow.node);
                 if (node.gate() == Gate.SERVICE && ServiceDelivery.readiness(flow) != null) {
-                    waitHuman(task, flow, ServiceDelivery.readiness(flow));
+                    waitHumanExplained(task, flow, ServiceDelivery.readiness(flow));
                     return;
                 }
                 if (node.gate() == Gate.VERIFICATION) {
@@ -375,7 +388,7 @@ public class FlowEngine {
                     String head = workspaces.headSha(task.id());
                     String block = FlowGates.publicationReason(flow, head);
                     if (block == null && flow.snapshot.definition().version() >= 2) block = verifier.blockingReason(flow, head);
-                    if (block != null || !workspaces.clean(task.id())) { waitHuman(task, flow, block == null ? "工作區尚有未提交修改" : block); return; }
+                    if (block != null || !workspaces.clean(task.id())) { waitHumanExplained(task, flow, block == null ? "工作區尚有未提交修改" : block); return; }
                     flow.approvalHead = head;
                     if (flow.ownerPublishBy != null) {
                         // 負責人先前以「開 PR」命令發布、為此補跑了審查：指令本身就是發布核准。
@@ -437,7 +450,7 @@ public class FlowEngine {
                                 redo = dependency;
                                 break;
                             }
-                            waitHuman(task, flow, "「" + flow.node + "」要開始前，需要「" + dependency + "」的有效結果，但系統手上沒有。"
+                            waitHumanExplained(task, flow, "「" + flow.node + "」要開始前，需要「" + dependency + "」的有效結果，但系統手上沒有。"
                                     + "\n原因是「" + dependency + "」的報告先前被系統規則否決了，而那份報告本身是合格的"
                                     + "（重新檢查已通過該階段的閘門）。"
                                     + (head == null ? "" : "\n目前工作區乾淨，commit=" + head)
@@ -469,7 +482,7 @@ public class FlowEngine {
                                 if (flow.systemRetries.putIfAbsent(key, 1) != null) {
                                     flow.lastBlockReason = ContractRecovery.DEPLOY_RETRY_STOP + "受阻原因：" + issueReason;
                                     audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, flow.lastBlockReason);
-                                    waitHuman(task, flow, flow.lastBlockReason);
+                                    waitHumanExplained(task, flow, flow.lastBlockReason);
                                     return;
                                 }
                             }
@@ -1044,7 +1057,7 @@ public class FlowEngine {
                                 + "\n（為什麼停下來、每個選項會怎樣，請看上方 " + role + " 的說明）");
                         return;
                     }
-                    waitHuman(task, flow, block == null
+                    waitHumanExplained(task, flow, block == null
                             ? describe(report, flow, node) + fullReportHint(task, flow.node)
                             : "阻礙：" + Diagnostics.clip(block, 500) + "\n"
                               + describe(report, flow, node) + fullReportHint(task, flow.node));
@@ -1055,7 +1068,7 @@ public class FlowEngine {
                         && !flow.systemRetries.containsKey(next + IssueTracker.DECISION_CONFIRM)) {
                     AutomaticHandoff.clear(flow);
                     flow.changeTarget = next;
-                    waitHuman(task, flow, "PM 提議重新確認需求，尚未授權變更。只有原需求負責人可補充「核准需求變更 具體變更內容」。\n" + report); return;
+                    waitHuman(task, flow, "PM 提議重新確認需求，尚未授權變更。只有原需求負責人可補充「核准需求變更 具體變更內容」。\n" + describe(report, flow, node)); return;
                 }
                 if (block == null && assignment != null) {
                     AgentDispatch.save(flow, assignment);
@@ -2051,7 +2064,7 @@ public class FlowEngine {
     private void finish(Task task, FlowRun flow) {
         String missing = IssueTracker.completionReason(flow);
         if (missing != null) {
-            waitHuman(task, flow, missing + IssueTracker.summary(flow));
+            waitHumanExplained(task, flow, missing + IssueTracker.summary(flow));
             return;
         }
         AutomaticHandoff.clear(flow);
@@ -2669,7 +2682,7 @@ public class FlowEngine {
             return "任務 #" + task.id() + " 還沒有確定的需求清單，不需要走需求變更；直接用「補充 #"
                     + task.id() + " <你的說明>」告訴它即可。";
         if (requirementsNode(flow) == null)
-            return "這個團隊配置沒有唯一的需求整理步驟，系統無法重訂需求；請通知管理者。";
+            return "這個團隊配置沒有唯一的需求整理步驟，系統無法重訂需求；這要修改團隊配置，請把任務編號交給維護這套系統的人（例如 Claude Code）。";
         return null;
     }
     private void requirePlanQueueTarget(FlowRun flow, String plan) {
@@ -3444,7 +3457,7 @@ public class FlowEngine {
             return;
         }
         if (task.state().isRunning() || task.state() == Task.State.QUEUED || task.state() == Task.State.RESUME_QUEUED)
-            waitHuman(task, flow, "服務重啟中斷，保留原配置、工作區與節點；不自動重跑。");
+            waitHumanExplained(task, flow, "服務重啟中斷，保留原配置、工作區與節點；不自動重跑。");
     }
     /** Administrator-selected recovery, bound to an executor-verified current-source journal. */
     public void resumeOperationTask(Task task, Consumer<Runnable> enqueue) {

@@ -48,7 +48,7 @@ class DiagnosticsTest {
         String text = Diagnostics.forUser(new IllegalStateException("git 逾時：git rev-parse HEAD", new IOException("inner")));
 
         assertThat(text).startsWith("系統處理時發生錯誤，不是你的操作造成的：git 逾時")
-                .contains("請通知管理者").doesNotContain("Exception").doesNotContain("呼叫脈絡");
+                .contains("交給維護這套系統的人").doesNotContain("Exception").doesNotContain("呼叫脈絡");
     }
 
     @Test void systemFailureWithoutMessageStillReadsAsASentence() {

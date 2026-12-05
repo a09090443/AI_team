@@ -83,6 +83,32 @@ public class AuditLog {
                 .stream().findFirst();
     }
 
+    /**
+     * 任務近期的狀態、退回、錯誤、恢復與按鈕紀錄（舊到新），每筆「HH:mm 角色 動作：內容」（台北時間），給停止說明當經過。
+     * 查詢失敗回空清單：停止說明少了經過仍要能貼出。
+     */
+    public java.util.List<String> recent(String taskId, int limit) {
+        try {
+            var zone = java.time.ZoneId.of("Asia/Taipei");
+            var format = java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(zone);
+            java.util.List<String> rows = new java.util.ArrayList<>(jdbc.query("""
+                    SELECT at, actor, action, detail FROM audit_log
+                    WHERE task_id=? AND action IN (?,?,?,?,?) ORDER BY id DESC LIMIT ?
+                    """, (rs, row) -> {
+                        String detail = rs.getString(4);
+                        if (detail != null && detail.length() > 300) detail = detail.substring(0, 300) + "…";
+                        String at;
+                        try { at = format.format(Instant.parse(rs.getString(1))); } catch (Exception e) { at = rs.getString(1); }
+                        return at + " " + rs.getString(2) + " " + rs.getString(3) + "：" + (detail == null ? "" : detail);
+                    }, taskId, ACTION_STATE, ACTION_REJECTED, ACTION_ERROR, ACTION_RECOVERY, ACTION_BUTTON, limit));
+            java.util.Collections.reverse(rows);
+            return rows;
+        } catch (Exception e) {
+            log.warn("讀取任務 {} 的近期稽核紀錄失敗", taskId, e);
+            return java.util.List.of();
+        }
+    }
+
     /** 狀態轉換是最常查的事件，給它一個專用入口確保格式一致。 */
     public void stateChange(Task task, Task.State from, Task.State to, String actor) {
         record(task.id(), actor, ACTION_STATE, from + " → " + to);

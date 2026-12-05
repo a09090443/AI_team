@@ -234,7 +234,7 @@ agent_team/
 │   │   │   ├── NodeInput.java        # 節點輸入指紋（判斷是否為相同輸入重跑）
 │   │   │   ├── ToolTrust.java        # 工具被拒卻宣稱完成時作廢結論
 │   │   │   ├── SystemFailure.java    # 區分系統沒跑起來與工作本身有問題
-│   │   │   ├── ErrorExplainer.java   # 請 agent 把系統錯誤翻成白話
+│   │   │   ├── ErrorExplainer.java   # 請 agent 依近期紀錄把停止原因翻成白話，判斷誰要處理並附維護者摘要
 │   │   │   └── PrReport.java         # PR 內文的驗收紀錄 Markdown
 │   │   ├── publish/
 │   │   │   ├── GitHubIssues.java     # 讀取 GitHub issue／留言、系統留言與關閉 issue（不給 agent）

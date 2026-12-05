@@ -50,7 +50,7 @@ public final class Diagnostics {
         String message = error == null ? null : error.getMessage();
         return "系統處理時發生錯誤，不是你的操作造成的"
                 + (message == null || message.isBlank() ? "。" : "：" + clip(message, 300))
-                + "\n完整細節已記錄在稽核紀錄，請通知管理者查看。";
+                + "\n這要修系統才能解決：請把任務編號與這段訊息交給維護這套系統的人（例如 Claude Code）。";
     }
 
     public static String describe(Throwable error) {
