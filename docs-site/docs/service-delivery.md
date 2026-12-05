@@ -214,11 +214,15 @@ service 節點通過完成閘門時（`ServiceArtifacts`），系統把本任務
 - 每項 `status=PASS`、整數 `exit_code=0`、非空 `evidence`（本次 log 或工具呼叫 ID）。
 - 每項列 `acceptance_ids`；全部檢查合計涵蓋需求基準的所有原子驗收項目（開發後部署只需對應部署相關項目，見上節）。
 - `uncertainties` 為空；缺項、失敗或僅產出檔案均不能完成。僅將需求基準或配置檢查要求而仍未核實的事項放入此欄；未要求的登入、資料寫入或重啟測試在摘要說明驗證邊界，不自行新增阻擋項。原需求有要求時仍須完成。
-- 若 service-context 已登錄 access_endpoints，固定 support 工具的本次探測須 healthy，摘要須含使用者 url 完整路徑；不能以 Agent VM 內部根網址交付。端點診斷與既有版本自修規範見[直接追問](direct-agent-requests.md)。
+- 若 service-context 已登錄 access_endpoints：報告交回時系統（`ServiceSupport.registeredDelivery`）從 Agent VM 以 GET 實測每個登錄的 `probe_url`
+  （未填時用 `url`；條件同下段），全部 2xx 且摘要含每個使用者 `url` 完整路徑才交付；不能以 Agent VM 內部根網址交付。
+  通過的實測同樣寫入稽核與「系統收據」。2026-12-05 起不再沿用模型前固定診斷的 `current.json`：它只有 10 分鐘有效期，
+  部署常超過這個時間，同一輪重跑又會沿用同一份結果，健康的服務會反覆以「缺少本次診斷證據」被退回；而且部署本身會改變服務狀態。
+  模型前診斷仍照常執行並注入給角色參考。端點診斷與既有版本自修規範見[直接追問](direct-agent-requests.md)。
 - 沒有 access_endpoints、但 service-context 有接沙箱時登錄的 `user_host`（2026-10-30）：service 角色的說明會帶這個位址，
   摘要要寫 `http://<user_host>:<對外埠><應用路徑>`。系統（`ServiceSupport.derivedDelivery`）從摘要取出主機等於 `user_host` 的網址（最多 4 筆），
   從 Agent VM 以 GET 實測（不走 proxy、不跟隨轉址、5 秒逾時），全部 2xx 才交付；摘要沒有這類網址、或任一筆非 2xx／連不上，
-  就退回同一節點修正，不停下來等人登錄入口。結果寫入稽核（「系統實測沙箱交付網址」），一樣不等於已從使用者電腦驗證。
+  就退回同一節點修正，不停下來等人登錄入口。結果寫入稽核（「系統實測交付網址」），一樣不等於已從使用者電腦驗證。
   2026-11-03 起，通過的實測也以「系統收據」寫入交接紀錄（`ServiceSupport.deliveryReceipt`），審查與之後的部署可直接引用，
   並提醒 agent 沙箱內連不上不代表網址失效；起因是審查在自己的沙箱連不出去、沒看到這份實測，登記「交付網址未驗證」。
   service 角色的說明同時寫明：所在沙箱連不上不代表服務失敗，目標端檢查通過就回 RUNNING、摘要只列應回 2xx 的 GET 網址，

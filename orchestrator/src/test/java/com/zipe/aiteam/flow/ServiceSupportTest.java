@@ -40,13 +40,29 @@ class ServiceSupportTest {
  @Test void trustedFallbackKeepsAudienceAndProbeLimit() throws Exception {
   evidence();assertThat(ServiceSupport.verifiedReply(home,"1049")).contains("Windows host","http://127.0.0.1:8088/view/chat","未宣稱已從你的電腦驗證");
  }
- @Test void deliveryMustProvideRegisteredFullUserEndpoint() throws Exception {
-  evidence();var json=new ObjectMapper();
-  assertThat(ServiceSupport.deliveryReason(home,"1049",json.readTree("{\"summary\":\"http://192.0.2.20/\"}"))).contains("使用者入口");
-  assertThat(ServiceSupport.deliveryReason(home,"1049",json.readTree("{\"summary\":\"http://127.0.0.1:8088/view/chat\"}"))).isNull();
+ void registered() throws Exception {
+  Path dir=Files.createDirectories(home.resolve("service-context"));
+  Files.writeString(dir.resolve("sit.json"),"{\"target\":\"sit\",\"access_endpoints\":[{\"audience\":\"Windows host\",\"url\":\"http://127.0.0.1:8088/view/chat\",\"probe_url\":\"http://192.0.2.20/view/chat\"}]}");
  }
- @Test void missingEvidenceDoesNotPassRegisteredDelivery() {
-  assertThat(ServiceSupport.deliveryReason(home,"1049",new ObjectMapper().createObjectNode())).contains("缺少本次診斷");
+ @Test void deliveryMustProvideRegisteredFullUserEndpoint() throws Exception {
+  registered();var json=new ObjectMapper();var probed=new java.util.ArrayList<String>();
+  java.util.function.Function<String,Integer> ok=u->{probed.add(u);return 206;};
+  assertThat(ServiceSupport.registeredDelivery(home,"sit",json.readTree("{\"summary\":\"http://192.0.2.20/\"}"),ok).block()).contains("使用者入口");
+  var pass=ServiceSupport.registeredDelivery(home,"sit",json.readTree("{\"summary\":\"http://127.0.0.1:8088/view/chat\"}"),ok);
+  assertThat(pass.block()).isNull();
+  assertThat(pass.evidence()).contains("Windows host","HTTP 206");
+  assertThat(probed).containsOnly("http://192.0.2.20/view/chat");
+ }
+ @Test void registeredDeliveryProbesAtReportTimeInsteadOfReusingPreModelDiagnostic() throws Exception {
+  // #1071：部署跑了 18 分鐘，模型前診斷已超過 10 分鐘有效期，健康的服務被當成「缺少本次診斷證據」退回。
+  registered();var json=new ObjectMapper();var report=json.readTree("{\"summary\":\"http://127.0.0.1:8088/view/chat\"}");
+  assertThat(ServiceSupport.current(home,"1049").has("endpoints")).isFalse();
+  assertThat(ServiceSupport.registeredDelivery(home,"sit",report,u->200).block()).isNull();
+  assertThat(ServiceSupport.registeredDelivery(home,"sit",report,u->null).block()).contains("未通過","連不上");
+  assertThat(ServiceSupport.registeredDelivery(home,"sit",report,u->502).block()).contains("HTTP 502");
+  assertThat(ServiceSupport.registeredDelivery(home,"missing",report,u->200).block()).contains("讀不到登錄內容");
+  Files.writeString(home.resolve("service-context/sit.json"),"{\"target\":\"sit\",\"access_endpoints\":[{\"audience\":\"a\"}]}");
+  assertThat(ServiceSupport.registeredDelivery(home,"sit",report,u->200).block()).contains("url／probe_url");
  }
  @Test void sandboxUserHostOnlyAppliesWithoutRegisteredEndpoints() throws Exception {
   // #1003：接沙箱時登錄的位址讓系統自己實測交付網址；管理者登錄入口時仍以登錄為準。

@@ -176,7 +176,7 @@ public final class ServiceSupport {
     }
     /** 交給後續節點的系統實測收據；agent 沙箱通常連不出去，只能引用這份，不能拿自己連不上當成網址失效。 */
     public static String deliveryReceipt(String evidence) {
-        return "系統收據：系統已從 Agent VM 實測沙箱交付網址（未從使用者電腦驗證）："+evidence
+        return "系統收據：系統已從 Agent VM 實測交付網址（未從使用者電腦驗證）："+evidence
                 +"審查與部署可直接引用此收據作為交付網址的驗證證據；你所在的 agent 沙箱可能無法連線到沙箱主機，"
                 +"在沙箱內連不上不代表網址失效，不要據此登記問題。";
     }
@@ -191,12 +191,36 @@ public final class ServiceSupport {
         }catch(InterruptedException e){Thread.currentThread().interrupt();return null;}
         catch(Exception e){return null;}
     }
-    public static String deliveryReason(Path home,String task,JsonNode report) {
-        JsonNode evidence=current(home,task);
-        if(!evidence.has("endpoints"))return "已登錄服務入口但缺少本次診斷證據，先修復工具或補驗證";
-        if(!evidence.path("healthy").asBoolean())return "系統服務入口探測未通過，先診斷並修復，不能宣稱交付完成";
-        for(JsonNode endpoint:evidence.path("endpoints"))
-            if(!report.path("summary").asText().contains(endpoint.path("url").asText()))return "服務摘要缺少已登錄的使用者入口與完整應用路徑";
-        return null;
+    /**
+     * 已登錄入口的交付查核：部署報告交回時由系統從 Agent VM 實測每個登錄的 probe_url。
+     * 不沿用模型前診斷：部署本身會改變服務狀態，且部署常超過診斷的 10 分鐘有效期（#1071 因此被退回並反覆重跑）。
+     */
+    public static Delivery registeredDelivery(Path home,String target,JsonNode report,java.util.function.Function<String,Integer> status) {
+        JsonNode endpoints=JSON.createArrayNode();
+        try {
+            Path file=home.resolve("service-context").resolve(target+".json");
+            if(target.matches("[a-z0-9][a-z0-9-]{0,63}")&&Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)&&Files.size(file)<=32768)
+                endpoints=JSON.readTree(file.toFile()).path("access_endpoints");
+        }catch(Exception ignored){ /* 讀不到就視為沒有可實測的登錄入口 */ }
+        if(!endpoints.isArray()||endpoints.isEmpty())return new Delivery("已登錄服務入口但讀不到登錄內容，請管理者核對 service-context/"+target+".json","");
+        StringBuilder evidence=new StringBuilder();
+        for(JsonNode endpoint:endpoints) {
+            String url=endpoint.path("url").asText(),probe=endpoint.path("probe_url").asText(url);
+            if(!httpUrl(url)||!httpUrl(probe))
+                return new Delivery("已登錄服務入口缺少合法的 url／probe_url，請管理者修正 service-context/"+target+".json","");
+            Integer code=status.apply(probe);
+            evidence.append(endpoint.path("audience").asText("使用者")).append("：").append(url)
+                    .append("（探測 ").append(probe).append(" → ").append(code==null?"連不上":"HTTP "+code).append("）；");
+            if(code==null||code<200||code>=300)
+                return new Delivery("系統從 Agent VM 實測已登錄入口未通過："+evidence+"先診斷並修復，不能宣稱交付完成",evidence.toString());
+            if(!report.path("summary").asText().contains(url))
+                return new Delivery("服務摘要缺少已登錄的使用者入口與完整應用路徑："+url,evidence.toString());
+        }
+        return new Delivery(null,evidence.toString());
+    }
+    private static boolean httpUrl(String value) {
+        try { var uri=java.net.URI.create(value);
+            return ("http".equals(uri.getScheme())||"https".equals(uri.getScheme()))&&uri.getHost()!=null&&uri.getUserInfo()==null; }
+        catch(IllegalArgumentException e){return false;}
     }
 }

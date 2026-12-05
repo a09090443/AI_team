@@ -768,16 +768,16 @@ public class FlowEngine {
                 if (block == null && node.gate() == Gate.SERVICE)
                     block = SandboxE2e.deploymentReason(flow, flow.node, report, props.homePath(),
                             task.id(), workspaces.headSha(task.id()));
-                if (block==null && node.gate()==Gate.SERVICE && ServiceSupport.configured(props.homePath(),flow.snapshot.definition().project().serviceTarget().name()))
-                    block=ServiceSupport.deliveryReason(props.homePath(),task.id(),report);
-                else if (block==null && node.gate()==Gate.SERVICE) {
-                    // 沙箱目標未登錄入口時，以接沙箱時登錄的主機實測交付網址，不停下來等人登錄（#1003）。
-                    String host=ServiceSupport.userHost(props.homePath(),flow.snapshot.definition().project().serviceTarget().name());
-                    if (host!=null) {
-                        var delivery=ServiceSupport.derivedDelivery(host,report,ServiceSupport::httpStatus);
+                if (block==null && node.gate()==Gate.SERVICE) {
+                    // 已登錄入口：交回當下實測登錄的 probe_url（#1071）；未登錄時以接沙箱時登錄的主機實測交付網址（#1003）。
+                    String targetName=flow.snapshot.definition().project().serviceTarget().name();
+                    String host=ServiceSupport.configured(props.homePath(),targetName)?null:ServiceSupport.userHost(props.homePath(),targetName);
+                    if (host!=null || ServiceSupport.configured(props.homePath(),targetName)) {
+                        var delivery=host==null?ServiceSupport.registeredDelivery(props.homePath(),targetName,report,ServiceSupport::httpStatus)
+                                :ServiceSupport.derivedDelivery(host,report,ServiceSupport::httpStatus);
                         block=delivery.block();
                         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, block==null?AuditLog.ACTION_RECOVERY:AuditLog.ACTION_REJECTED,
-                                "系統實測沙箱交付網址（Agent VM，未從使用者電腦驗證）："+(block==null?delivery.evidence():block));
+                                "系統實測交付網址（Agent VM，未從使用者電腦驗證）："+(block==null?delivery.evidence():block));
                         // 收據也交給後續節點：#1012 審查在自己的沙箱連不出去，沒看到這份 206 實測就登記「交付網址未驗證」。
                         if (block==null) flow.context=FlowContext.append(flow.context,ServiceSupport.deliveryReceipt(delivery.evidence()));
                     }
