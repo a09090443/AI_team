@@ -39,6 +39,7 @@ triage 只跑 2 輪就花約 US$2。中斷又常是額度用完造成的，續�
   opencode 與找不到紀錄檔時維持接回舊 session。legacy `StageRunner` 不套用。
 - 唯讀節點在主 repo 執行時，副本會留在主 repo 的 `.ai-team-context/`（已排除於 git）。
 - 只有程式測試；省下多少 token 待真實任務的續跑實測。
+- 2026-12-05 起，codex session 停在模型串流停滯（見 [Codex CLI 參數契約](codex-cli-argument-contract.md#6-模型串流停滯提早中止2026-12-05)）時，即使未閒置滿門檻也改開新 session，用同一套交接方式。
 
 ## 自動續跑排程
 

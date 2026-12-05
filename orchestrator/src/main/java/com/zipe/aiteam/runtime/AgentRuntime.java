@@ -184,6 +184,13 @@ public interface AgentRuntime {
         return java.util.Optional.empty();
     }
 
+    /**
+     * 這個 session 是否停在模型串流停滯（續跑應改開新 session，不接回）；不支援偵測的 runtime 回 false。
+     */
+    default boolean sessionStalled(java.nio.file.Path home, String sessionId, java.time.Instant now) {
+        return false;
+    }
+
     class RuntimeExecutionException extends Exception {
         public RuntimeExecutionException(String message) { super(message); }
         public RuntimeExecutionException(String message, Throwable cause) { super(message, cause); }

@@ -287,14 +287,18 @@ public class ConfiguredExecutor {
             // 提示快取逾期後續用舊 session 會把整段舊對話重新計費；改開新 session，舊對話全文複製給它查閱。
             var transcript = runtime.sessionTranscript(props.userHome(), resumeSession);
             var idle = ResumeFreshness.idleMinutes(transcript, java.time.Instant.now());
-            if (ResumeFreshness.stale(idle, props.resumeIdleMinutes())) {
+            boolean stale = ResumeFreshness.stale(idle, props.resumeIdleMinutes());
+            // 停在模型串流停滯的 session：接回同一 session 實測會再停一次，改開新 session。
+            boolean stalled = !stale && transcript.isPresent()
+                    && runtime.sessionStalled(props.userHome(), resumeSession, java.time.Instant.now());
+            if (stale || stalled) {
                 String copied = null;
                 try {
                     copied = ResumeFreshness.handOver(cwd, transcript.get(), resumeSession);
                 } catch (java.io.IOException e) {
                     // 複製失敗不阻擋續跑；說明裡會請 agent 以工作區現況與已附報告為準。
                 }
-                context.append(ResumeFreshness.notice(idle.get(), copied));
+                context.append(stalled ? ResumeFreshness.stalledNotice(copied) : ResumeFreshness.notice(idle.get(), copied));
                 resumeSession = null;
             }
         }

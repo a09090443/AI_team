@@ -114,7 +114,7 @@ Linux 精確 cgroup 清理、獨立 SSH health 與原收據對帳已實測；所
      目標已受理（曾回過收據），或舊版建立、沒有 `remote_accepted` 欄位的 job，仍保守等待對帳到 deadline。ssh 自身失敗（結束碼 255，例如網路中斷）也照舊等待。
 5. 收據若先於模型回報轉為終態，協調器仍會依回報的原 job ID 與目標核對可信 journal。成功就接續未完成的步驟，失敗則以實際結束碼分流。
 
-模型逾時須為 RuntimeTimedOut、phase=MODEL 且 cleanup.status=CONFIRMED，FlowEngine 才啟動逾時對帳。清理只停止本次模型 sandbox unit 的整個 cgroup，保留 stdout／session，不會停止 Agent 獨立 executor 或遠端部署 job。
+模型逾時須為 RuntimeTimedOut、phase=MODEL 或 STALLED（codex 串流停滯提早中止）且 cleanup.status=CONFIRMED，FlowEngine 才啟動逾時對帳。清理只停止本次模型 sandbox unit 的整個 cgroup，保留 stdout／session，不會停止 Agent 獨立 executor 或遠端部署 job。
 
 :::warning
 

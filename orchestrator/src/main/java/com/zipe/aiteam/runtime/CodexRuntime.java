@@ -85,6 +85,12 @@ public class CodexRuntime implements AgentRuntime {
         return CommandRuns.codexTranscript(home.resolve(".codex"), sessionId);
     }
 
+    /** 停在模型輸出後、閒置達停滯門檻的 session 不接回：實測接回同一 session 會再停一次。 */
+    @Override public boolean sessionStalled(Path home, String sessionId, java.time.Instant now) {
+        return CodexStall.stalledSession(sessionTranscript(home, sessionId),
+                java.time.Duration.ofMinutes(props.codexStallMinutes()), now);
+    }
+
     /** codex 的 session、憑證與多個 sqlite 狀態檔都在 ~/.codex。 */
     @Override
     public List<Path> statePaths(Path home) {
@@ -162,8 +168,16 @@ public class CodexRuntime implements AgentRuntime {
                 stdin.flush();
             }
 
-            if (!SessionCapture.await(process, req.timeout(), stdoutLog, sessionStarted)) {
+            java.time.Duration stallAfter = java.time.Duration.ofMinutes(props.codexStallMinutes());
+            Path home = props.userHome();
+            CodexStall stall = new CodexStall(stdoutLog, home == null ? null : home.resolve(".codex"), stallAfter, System.nanoTime());
+            var outcome = SessionCapture.awaitCodex(process, req.timeout(), stdoutLog, sessionStarted, stall::stalled);
+            if (outcome != SessionCapture.Outcome.FINISHED) {
                 var cleanup = com.zipe.aiteam.sandbox.SandboxUnitCleanup.terminate(unit, process);
+                if (outcome == SessionCapture.Outcome.STALLED) {
+                    log.warn("[{}] {}（codex）串流停滯 {} 分鐘，提早中止", req.taskId(), req.role(), stallAfter.toMinutes());
+                    throw new RuntimeTimedOut(id(), RuntimeTimedOut.Phase.STALLED, stallAfter, stdoutLog, stderrLog, cleanup);
+                }
                 throw new RuntimeTimedOut(id(), req.timeout(), stdoutLog, stderrLog, cleanup);
             }
 

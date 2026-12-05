@@ -249,9 +249,9 @@ export const docs = [
     title: 'Codex CLI 參數契約',
     category: 'runtime',
     status: 'current',
-    summary: 'codex sandbox 與 codex exec／resume 參數不對稱、未呼叫模型的失敗不計次、schema 相容性、提示改由 stdin。',
+    summary: 'codex sandbox 與 codex exec／resume 參數不對稱、未呼叫模型的失敗不計次、schema 相容性、提示改由 stdin、串流停滯提早中止。',
     readWhen: '修改 CodexRuntime 參數，或升級 Codex CLI 版本後要重驗。',
-    code: ['orchestrator/src/main/java/com/zipe/aiteam/runtime/CodexRuntime.java', 'orchestrator/src/main/java/com/zipe/aiteam/runtime/CodexLocalTestPolicy.java'],
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/runtime/CodexRuntime.java', 'orchestrator/src/main/java/com/zipe/aiteam/runtime/CodexLocalTestPolicy.java', 'orchestrator/src/main/java/com/zipe/aiteam/runtime/CodexStall.java'],
   },
   {
     id: 'codex-nested-sandbox',

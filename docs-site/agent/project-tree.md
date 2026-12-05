@@ -250,7 +250,8 @@ agent_team/
 │   │   │   ├── OutputLanguage.java   # 附在所有 agent 系統提示的台灣繁體中文輸出規則
 │   │   │   ├── CodexLocalTestPolicy.java # localTestNetwork 的 Codex 權限設定
 │   │   │   ├── CodexSandboxPreparation.java # Codex 雙層沙箱掛載點準備
-│   │   │   ├── SessionCapture.java   # 從 JSONL 事件流取出 session id
+│   │   │   ├── SessionCapture.java   # 從 JSONL 事件流取出 session id，等待結束／逾時／停滯
+│   │   │   ├── CodexStall.java       # codex 串流停滯偵測與「停滯 session 不接回」判斷
 │   │   │   ├── QuotaExceeded.java    # 辨識供應商額度錯誤
 │   │   │   ├── ProviderAccessDenied.java # 辨識帳號／登入被供應商拒絕，產生固定中文說明
 │   │   │   ├── RuntimeTimedOut.java # 模型逾時型別與精確unit清理證據
@@ -313,6 +314,7 @@ agent_team/
 │   │   │   └── ServiceSupportTest.java # 入口對應、對話回覆與交付閘門測試
 │   │   ├── runtime/
 │   │   │   ├── RuntimeTimedOutTest.java # 逾時型別與證據保存
+│   │   │   ├── CodexStallTest.java # codex 串流停滯偵測與停滯 session 判斷
 │   │   │   └── RuntimeCleanupIntegrationTest.java # 三runtime逾時及中斷清理
 │   │   ├── sandbox/
 │   │   │   ├── SandboxUnitCleanupTest.java # 精確unit清理與失敗狀態

@@ -1097,7 +1097,7 @@ public class FlowEngine {
                 return;
             }
             RuntimeTimedOut timedOut = RuntimeTimedOut.find(e);
-            if (timedOut != null && timedOut.phase() == RuntimeTimedOut.Phase.MODEL
+            if (timedOut != null && timedOut.phase() != RuntimeTimedOut.Phase.PREFLIGHT
                     && timedOut.cleanup().status() == com.zipe.aiteam.sandbox.SandboxUnitCleanup.Status.CONFIRMED) {
                 Node interrupted = AgentDispatch.effective(flow, flow.node);
                 if (interrupted != null) {
@@ -1232,14 +1232,17 @@ public class FlowEngine {
         int limit = AutonomousRecovery.of(flow).modelTimeoutRecoveries();
         int elapsed = (int) Math.max(1, timedOut.timeout().toMinutes());
         int next = Math.max(1, AutonomousRecovery.timeoutSeconds(flow, flow.node, node) / 60);
-        flow.context = FlowContext.append(flow.context, AutonomousRecovery.timeoutContext(elapsed, next, workspace));
+        boolean stalled = timedOut.phase() == RuntimeTimedOut.Phase.STALLED;
+        flow.context = FlowContext.append(flow.context, stalled ? AutonomousRecovery.stallContext(elapsed, next, workspace)
+                : AutonomousRecovery.timeoutContext(elapsed, next, workspace));
         store.saveFlow(task.id(), flow);
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                "模型逾時自動接續（project.autonomy）：節點 " + flow.node + "，第 " + attempt + "／" + limit
-                        + " 次，沿用原 session，時限 " + next + " 分鐘；未重設計數、未新增權限或核准。"
+                (stalled ? "模型串流停滯自動重試" : "模型逾時自動接續") + "（project.autonomy）：節點 " + flow.node + "，第 " + attempt + "／" + limit
+                        + (stalled ? " 次，改開新 session" : " 次，沿用原 session") + "，時限 " + next + " 分鐘；未重設計數、未新增權限或核准。"
                         + Diagnostics.describe(timedOut));
         slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：「" + stepName(flow)
-                + "」跑了約 " + elapsed + " 分鐘碰到時限，工作沒有遺失。依管理者授權的自主恢復，系統自動接著做"
+                + (stalled ? "」的模型連續 " + elapsed + " 分鐘沒有任何回應，系統已提早中止，工作區修改沒有遺失。依管理者授權的自主恢復，系統改開新對話重試"
+                        : "」跑了約 " + elapsed + " 分鐘碰到時限，工作沒有遺失。依管理者授權的自主恢復，系統自動接著做")
                 + "（第 " + attempt + "／" + limit + " 次，時限 " + next + " 分鐘），這一步不需要你處理。");
         run(task);
         return true;

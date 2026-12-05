@@ -26,6 +26,23 @@ final class SessionCapture {
     static boolean await(Process process, Duration timeout, Path stdout, Consumer<String> started,
                          java.util.function.Function<com.fasterxml.jackson.databind.JsonNode, String> sessionId)
             throws Exception {
+        return await(process, timeout, stdout, started, sessionId, now -> false) == Outcome.FINISHED;
+    }
+
+    enum Outcome { FINISHED, TIMED_OUT, STALLED }
+
+    /** codex 加上停滯偵測：stalled 以 System.nanoTime() 判斷，成立時不等總時限直接回 STALLED。 */
+    static Outcome awaitCodex(Process process, Duration timeout, Path stdout, Consumer<String> started,
+                              java.util.function.LongPredicate stalled) throws Exception {
+        return await(process, timeout, stdout, started,
+                event -> "thread.started".equals(event.path("type").asText())
+                        ? event.path("thread_id").asText("") : "", stalled);
+    }
+
+    static Outcome await(Process process, Duration timeout, Path stdout, Consumer<String> started,
+                         java.util.function.Function<com.fasterxml.jackson.databind.JsonNode, String> sessionId,
+                         java.util.function.LongPredicate stalled)
+            throws Exception {
         long deadline = System.nanoTime() + timeout.toNanos();
         boolean captured = false;
         while (true) {
@@ -46,8 +63,10 @@ final class SessionCapture {
                     } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) { }
                 }
             }
-            if (finished) return true;
-            if (System.nanoTime() >= deadline) return false;
+            if (finished) return Outcome.FINISHED;
+            long now = System.nanoTime();
+            if (now >= deadline) return Outcome.TIMED_OUT;
+            if (stalled.test(now)) return Outcome.STALLED;
         }
     }
 

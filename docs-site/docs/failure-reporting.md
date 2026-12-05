@@ -133,7 +133,7 @@ Gate.SERVICE 不能以設定檔產出宣稱完成；啟動或健康檢查失敗�
 舊版曾先因模型逾時轉 AWAIT_HUMAN，之後遠端才產生 start 成功收據；未接單的 health 又被誤稱執行器離線。不能從模型逾時推論部署失敗，見[SSH 直連部署](direct-ssh-deployment.md)。
 
 1. 工具每次最多等待 100 秒後回 OPERATION_PENDING；`next=call_again` 時模型再執行同一指令接著等，同一 job 滿 300 秒（`next=handback`）才以 BLOCKED 交回（見 [SSH 直連部署](direct-ssh-deployment.md#持久長作業恢復)）。FlowEngine 以工作區外的可信 journal 判定是否等待，不只比對模型文字；保留中央執行槽，沒有模型長輪詢。
-2. 真正模型逾時拋 RuntimeTimedOut extends AgentRuntime.RuntimeExecutionException，可由 RuntimeTimedOut.find(Throwable) 取得。只有 phase=MODEL 且 cleanup=CONFIRMED 才先對帳；PREFLIGHT、清理 FAILED／UNKNOWN 或沒有有效 journal 不走此自動恢復。
+2. 真正模型逾時拋 RuntimeTimedOut extends AgentRuntime.RuntimeExecutionException，可由 RuntimeTimedOut.find(Throwable) 取得。只有 phase=MODEL 或 STALLED（codex 串流停滯提早中止，見 [Codex CLI 參數契約](codex-cli-argument-contract.md#6-模型串流停滯提早中止2026-12-05)）且 cleanup=CONFIRMED 才先對帳；PREFLIGHT、清理 FAILED／UNKNOWN 或沒有有效 journal 不走此自動恢復。
 3. 對帳綁 task、node、HEAD 及已驗證結果；執行中查原 job，成功只補缺少步驟，失敗先診斷，UNCERTAIN 不改稱成功或另送 start。續同 activeNode 不新計次，不拿部分模型輸出當完成報告。
 4. 結果指紋限制同一檢查點只恢復一次；timeout 恢復另受 SystemFailure.RETRY_LIMIT（2）限制，避免未知作業造成無限模型重開。
 
@@ -151,7 +151,7 @@ Linux cgroup 與獨立 SSH 背景 health 已實測，真實模型逾時／重啟
 
 | 欄位 | 設定例 | 行為 |
 |---|---|---|
-| `modelTimeoutRecoveries`（0～3） | 2 | 模型逾時（`RuntimeTimedOut`、MODEL、cleanup=CONFIRMED）且長作業對帳沒有可接續的作業時，自動沿用原 session 接著做，等同按「繼續執行」：activeNode 保留、不計節點次數。每任務最多這麼多次；同一節點在同一工作區狀態（HEAD＋未提交指紋）只接續一次，兩輪之間沒有任何變化就停給人。flow.context 會加上「上一輪跑了多久、目前工作區、不要重做已通過步驟」的說明，Slack 貼一則通知。 |
+| `modelTimeoutRecoveries`（0～3） | 2 | 模型逾時（`RuntimeTimedOut`、MODEL 或 STALLED、cleanup=CONFIRMED）且長作業對帳沒有可接續的作業時，自動沿用原 session 接著做（STALLED 改開新 session），等同按「繼續執行」：activeNode 保留、不計節點次數。每任務最多這麼多次；同一節點在同一工作區狀態（HEAD＋未提交指紋）只接續一次，兩輪之間沒有任何變化就停給人。flow.context 會加上「上一輪跑了多久、目前工作區、不要重做已通過步驟」的說明，Slack 貼一則通知。 |
 | `maxTimeoutSeconds`（0～3600） | 3600 | 自動接續過的節點之後改用這個時限（不會比節點原值短）。 |
 | `verificationContinuations`（0～3） | 2 | 系統獨立驗證用完 `verification.timeoutSeconds` 時，在**同一個 clone** 從被中止的那條指令重跑，剩下的指令給新的總時限（`IndependentVerifier.verify` 內）。這一輪至少要通過一條，否則停給人；同一 commit 最多續這麼多輪。2026-10-22 第一版改成「開新 clone、重用已通過的指令」，結果 npm ci 被重用、新目錄沒有 node_modules，build 出現 `vue-tsc: not found` 被誤判為程式失敗交回實作；同日改為同一 clone 續跑。基準驗證同樣在同一次執行內續跑剩下的指令，結果的 summary 註記「自動續驗第 N 輪後通過」。 |
 | `requirementChangeOptions` | true | `human_decision` 可提供 `change_requirements`。需求負責人按下會核准畫面上的提案版本，回到需求節點重訂基準。關閉此選項時，停止卡仍可用表單提交需求變更。提示要求範圍變更與一般 `decide` 分開，也不可自行把未解問題改成 `EXCLUDED`。見[計畫核准按鈕](plan-approval-buttons.md)。 |

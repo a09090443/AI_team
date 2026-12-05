@@ -457,6 +457,14 @@ class ConfiguredExecutorTest {
         assertThat(repo.resolve(".ai-team-context/previous-session-old-session.jsonl")).exists();
         assertThat(Files.readString(repo.resolve(".git/info/exclude"))).contains("/.ai-team-context/");
     }
+    @Test void stalledSessionStartsFreshEvenWhenRecent() throws Exception {
+        when(runtime.sessionStalled(any(), eq("old-session"), any())).thenReturn(true);
+        var request = resumeIntakeAfterIdle(20);
+        // 2026-12-05：接回停在串流停滯的 codex session 會再停一次。
+        assertThat(request.resumeSessionId()).isNull();
+        assertThat(request.prompt()).contains("模型串流停滯後改開新 session", ".ai-team-context/previous-session-old-session.jsonl")
+                .doesNotContain("長時間中斷後改開新 session");
+    }
     @Test void recentSessionIsStillResumed() throws Exception {
         var request = resumeIntakeAfterIdle(20);
         assertThat(request.resumeSessionId()).isEqualTo("old-session");

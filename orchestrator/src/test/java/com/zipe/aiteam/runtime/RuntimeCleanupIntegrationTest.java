@@ -56,6 +56,10 @@ class RuntimeCleanupIntegrationTest {
                 ((java.util.function.Consumer<String>)call.getArgument(3)).accept("captured-session");
                 if (interrupt) throw new InterruptedException(); return false;
             });
+            capture.when(() -> SessionCapture.awaitCodex(any(), any(), any(), any(), any())).thenAnswer(call -> {
+                ((java.util.function.Consumer<String>)call.getArgument(3)).accept("captured-session");
+                if (interrupt) throw new InterruptedException(); return SessionCapture.Outcome.TIMED_OUT;
+            });
             capture.when(() -> SessionCapture.await(any(), any(), any(), any(), any())).thenAnswer(call -> {
                 ((java.util.function.Consumer<String>)call.getArgument(3)).accept("captured-session");
                 if (interrupt) throw new InterruptedException(); return false;

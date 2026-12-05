@@ -258,6 +258,16 @@ public class AiTeamProperties {
 
     public int resumeIdleMinutes() { return Math.max(0, resumeIdleMinutes); }
 
+    /**
+     * Codex 串流停滯：沒有進行中的工具呼叫、事件流與 session 紀錄都超過幾分鐘沒有變化，就提早中止（0＝停用）。
+     * 內建 openai provider 的串流閒置逾時固定 5 分鐘、重試 5 次且無法以設定覆寫，停住時要約 30 分鐘才放棄；
+     * 實測正常的模型思考間隔最長約 6 分鐘。停滯過的 session 續跑時改開新 session。
+     */
+    @Value("${AI_TEAM_CODEX_STALL_MINUTES:12}")
+    private int codexStallMinutes = 12;
+
+    public int codexStallMinutes() { return Math.max(0, codexStallMinutes); }
+
     @Value("${AI_TEAM_PROGRESS_INTERVAL_SECONDS:300}")
     private long progressIntervalSeconds = 300;
 

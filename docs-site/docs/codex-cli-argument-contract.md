@@ -74,6 +74,40 @@ Codex API 會在建立 thread 前以 `invalid_json_schema` 拒絕 `uniqueItems`�
 （`recoveryGrants`／`recoveryRevisions`）原樣還原，清空 `activeNode`，並在 Slack 明說「本次未呼叫任何模型」。
 理由：系統自己的參數缺陷不該吃掉真人核准。額度（`QuotaExceeded`）走等待與自動續跑，兩者不共用。
 
+## 6. 模型串流停滯提早中止（2026-12-05）
+
+**現象**：codex 0.172.0、`gpt-5.6-sol` 的 deploy 節點，session 紀錄（`~/.codex/sessions/**/rollout-*.jsonl`）最後一筆是
+`response_item reasoning`，之後沒有工具呼叫、訊息或錯誤事件；`codex exec --json` 的事件流同樣停住，CLI 程序閒置（狀態 S、CPU 約 1%），
+直到節點時限 PT30M。接回同一 session 再跑，第一次也是推理後停住，第二次才正常完成。
+
+**已確認的事實**：
+
+- 官方原始碼（`codex-rs/model-provider-info`）的預設：`stream_idle_timeout_ms` 300000、`stream_max_retries` 5、
+  `request_max_retries` 4。內建 `openai` provider 不吃使用者設定：`model_providers.openai` 只會沿用 `model_catalog_url`，
+  其他欄位被靜默捨棄，所以 `-c model_providers.openai.stream_idle_timeout_ms=...` **不會生效**；也沒有頂層設定鍵。
+- 內建 `openai` provider 宣告 `supports_websockets: true`；二進位檔中 SSE 與 WebSocket 都有各自的 idle timeout 錯誤字樣。
+- ubuntu-dev 上 2026-11～12 的 296 份 session、326 個 turn 中，有 5 個 turn 沒有結束；其中 4 個是本現象（同兩個 thread 各兩次）。
+  約 2 萬個「模型思考」間隔裡，正常的最長約 5.7 分鐘；另有一次 15.3 分鐘的停頓之後自行恢復完成。
+- 卡住期間 stdout 與 stderr 都沒有任何重試或錯誤事件（stderr 只有與此無關的 skills 目錄唯讀錯誤）。
+
+**根因（待查假設，未證實）**：上游回應串流在推理項目後停止送資料。若 CLI 依 300 秒閒置逾時重試 5 次，每次都再停住，
+總計約 6×5＝30 分鐘才放棄，剛好與節點時限相同，所以看起來像「白等到逾時」；15.3 分鐘那次符合重試 3 次後成功。
+但 `--json` 事件流沒有看到重試通知，CLI 是否真的在重試、或 WebSocket 半開連線未觸發閒置逾時，目前沒有日誌可確認。
+沙箱網路（雙層沙箱、proxy）造成半開連線也未排除。追查時可在下一次發生時看 `RUST_LOG` 詳細日誌或連線狀態（`ss -tnp`）。
+
+**處理（`CodexStall`，所有團隊配置的 codex 節點都適用）**：
+
+- 執行中每次輪詢比對事件流與 session 紀錄的大小；**沒有未完成的 item**（`item.started` 後尚無 `item.completed`，
+  長指令執行中不算停滯），且兩者都超過 `AI_TEAM_CODEX_STALL_MINUTES`（預設 12，`0`＝停用）沒有變化，
+  就中止 unit，丟出 `RuntimeTimedOut`（`phase=STALLED`）。12 分鐘約為兩輪 CLI 閒置逾時，遠大於實測的正常思考間隔。
+- `STALLED` 與一般模型逾時走同一套處理：長作業對帳、`project.autonomy.modelTimeoutRecoveries` 自動重試（共用次數與「無進展就停」規則），
+  未開自主恢復時停給人；Slack 說明為「模型連續 N 分鐘沒有任何回應，改開新對話重試」。
+- 續跑（自動重試或真人按繼續）時，`ConfiguredExecutor` 以 `AgentRuntime.sessionStalled` 檢查舊 session：
+  最後一個 turn 沒有結束、最後一筆不是等待結果的工具呼叫、且紀錄已閒置達門檻，就**不接回**，
+  改開新 session 並沿用[長時間中斷後改開新 session](quota-continuation.md#長時間中斷後改開新-session2026-11-07)的交接方式
+  （舊紀錄複製到 `.ai-team-context/`）。被時限砍在長指令或剛輸出的 session 不符合，照常接回。
+- 只有程式測試（`CodexStallTest` 等）；真實任務中的停滯偵測與新 session 重試效果待觀察。
+
 ## 契約測試（升級 CLI 必跑）
 
 opt-in `AI_TEAM_CODEX_SANDBOX_SMOKE=true` 的 `CodexSandboxVmTest`，**零模型呼叫**：

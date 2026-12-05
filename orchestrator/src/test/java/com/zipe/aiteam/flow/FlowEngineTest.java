@@ -1586,10 +1586,12 @@ class FlowEngineTest {
                 store.saveCheckpoint(new Checkpoint("42", flow.node, "claude-code", "sonnet", "saved-session", "context", "head1", "quota"));
                 throw new QuotaExceeded("usage_limit_reached");
             }
-            if (mode.startsWith("modelTimeout") && flow.node.equals("implementation")
+            if ((mode.startsWith("modelTimeout") || mode.equals("modelStalled")) && flow.node.equals("implementation")
                     && (mode.equals("modelTimeoutAlways") || calls.stream().filter("implementation:builder"::equals).count() == 1)) {
                 store.saveCheckpoint(new Checkpoint("42", flow.node, "claude-code", "sonnet", "impl-session", "context", "head1", null));
-                throw new com.zipe.aiteam.runtime.RuntimeTimedOut("claude-code", java.time.Duration.ofSeconds(1800),
+                throw new com.zipe.aiteam.runtime.RuntimeTimedOut("claude-code", mode.equals("modelStalled")
+                        ? com.zipe.aiteam.runtime.RuntimeTimedOut.Phase.STALLED : com.zipe.aiteam.runtime.RuntimeTimedOut.Phase.MODEL,
+                        mode.equals("modelStalled") ? java.time.Duration.ofMinutes(12) : java.time.Duration.ofSeconds(1800),
                         tmp.resolve("stdout"), tmp.resolve("stderr"), new com.zipe.aiteam.sandbox.SandboxUnitCleanup.Result(
                                 com.zipe.aiteam.sandbox.SandboxUnitCleanup.Status.CONFIRMED, "ai-team-test.service", "test"));
             }
@@ -1872,6 +1874,15 @@ class FlowEngineTest {
         assertThat(AutonomousRecovery.timeoutSeconds(flow, "implementation",
                 flow.snapshot.definition().nodes().get("implementation"))).isEqualTo(3600);
         assertThat(flow.context).contains("系統自動接續");
+    }
+    @Test void modelStallRetriesAutomaticallyAndSaysSo() throws Exception {
+        enableAutonomy(); mode = "modelStalled";
+        engine.run(task);
+        // 2026-12-05：codex 推理後串流停滯，系統提早中止並自動重試；新 session 與否由 ConfiguredExecutor 依紀錄判斷。
+        assertThat(calls.stream().filter("implementation:builder"::equals)).hasSize(2);
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(store.flow("42").orElseThrow().context).contains("改開新對話接手");
+        verify(slack).post(any(), eq("c"), eq("t"), contains("連續 12 分鐘沒有任何回應"));
     }
     @Test void modelTimeoutWithoutAutonomyStillStopsForHuman() {
         mode = "modelTimeout";

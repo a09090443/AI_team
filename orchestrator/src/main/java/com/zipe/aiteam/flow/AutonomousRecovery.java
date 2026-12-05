@@ -56,6 +56,14 @@ public final class AutonomousRecovery {
                 + (workspace == null || workspace.isBlank() ? "" : "\n目前工作區（系統查得）：" + workspace);
     }
 
+    /** 模型串流停滯被提早中止後的重試說明；續跑由 ConfiguredExecutor 改開新 session，不沿用原對話。 */
+    static String stallContext(int stalledMinutes, int nextMinutes, String workspace) {
+        return "系統自動重試（管理者授權的自主恢復）：上一輪模型連續約 " + stalledMinutes + " 分鐘沒有任何輸出，被系統提早中止，"
+                + "這次改開新對話接手同一階段，時限 " + nextMinutes + " 分鐘。"
+                + "\n先確認工作區現況，已完成且通過的步驟不要重做；只跑完成需求必要、而且與本次變更有關的檢查。"
+                + (workspace == null || workspace.isBlank() ? "" : "\n目前工作區（系統查得）：" + workspace);
+    }
+
     /**
      * 驗證用完總時限時，是否沿用已通過的指令再跑一輪。每輪至少要多通過一條指令，否則停給人；
      * 同一個 commit 最多續 verificationContinuations 輪。
