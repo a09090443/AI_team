@@ -1138,6 +1138,9 @@ public class FlowEngine {
             QuotaExceeded quota = QuotaExceeded.find(e);
             com.zipe.aiteam.runtime.RuntimeUsageError usage = com.zipe.aiteam.runtime.RuntimeUsageError.find(e);
             com.zipe.aiteam.runtime.ProviderRefusal refusal = com.zipe.aiteam.runtime.ProviderRefusal.find(e);
+            // 「繼續執行」接回原 session 時不計次（countedNode 為 null），拒答仍屬於執行中的節點。
+            String refusalNode = refusal == null ? null : countedNode != null ? countedNode
+                    : flow.node != null && flow.node.equals(flow.activeNode) ? flow.node : null;
             if (quota != null && store.checkpoint(task.id()).isPresent()) {
                 store.saveFlow(task.id(), flow);
                 store.saveCheckpoint(store.checkpoint(task.id()).orElseThrow().withReason(quota.getMessage()));
@@ -1173,12 +1176,12 @@ public class FlowEngine {
                       + (usedAutomaticHandoff != null ? "及自動處理額度" : "")
                       + "已還原，用量與你的核准都不受影響。"
                       + "\n管理者修正並部署後直接續跑即可，不需重新核准。", e);
-            } else if (refusal != null && countedNode != null) {
-                // 供應商的安全機制拒答，模型沒有交出工作：還原本輪計數與一次性授權。
+            } else if (refusal != null && refusalNode != null) {
+                // 供應商的安全機制拒答，模型沒有交出工作：有計次就還原本輪計數與一次性授權；「繼續執行」接回原 session 時本來就不計次。
                 // 先開新對話重試，再被拒就換同節點另一個 runtime 的合格候選角色，都失敗才停給人（#1072）。
-                String current = AgentDispatch.effective(flow, countedNode).role();
-                String nextRole = flow.dialogue ? null : refusalRecoveryRole(flow, countedNode, current, refusal.runtime());
-                flow.visits.merge(countedNode, -1, Integer::sum);
+                String current = AgentDispatch.effective(flow, refusalNode).role();
+                String nextRole = flow.dialogue ? null : refusalRecoveryRole(flow, refusalNode, current, refusal.runtime());
+                if (countedNode != null) { flow.visits.merge(countedNode, -1, Integer::sum);
                 flow.transitions = Math.max(0, flow.transitions - 1);
                 flow.repeats.merge(countedNode, -1, Integer::sum);
                 if (usedRecovery) {
@@ -1189,7 +1192,7 @@ public class FlowEngine {
                         flow.remediationRecoveryKeys.remove(VerificationRecovery.remediationKey(flow,countedNode,usedRemediationHead));
                     }
                 }
-                AutomaticHandoff.restore(flow, usedAutomaticHandoff);
+                AutomaticHandoff.restore(flow, usedAutomaticHandoff); }
                 flow.activeNode = null; task.continuation(null);
                 if (nextRole == null) {
                     audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR,
@@ -1201,11 +1204,17 @@ public class FlowEngine {
                             + "或請管理者把這一步改由其他模型的角色負責，再按「繼續執行」。", e);
                 } else {
                     boolean switched = !nextRole.equals(current);
-                    int attempt = flow.systemRetries.merge(countedNode + REFUSAL_RETRY, 1, Integer::sum);
+                    int attempt = flow.systemRetries.merge(refusalNode + REFUSAL_RETRY, 1, Integer::sum);
                     var roles = flow.snapshot.definition().roles();
+                    if (countedNode == null) {
+                        // 接回原 session 的這輪沒計次，但改開新對話會被當成新的一輪計次：先抵銷，讓重試同樣不計次。
+                        flow.visits.merge(refusalNode, -1, Integer::sum);
+                        flow.transitions = Math.max(0, flow.transitions - 1);
+                        flow.repeats.merge(refusalNode, -1, Integer::sum);
+                    }
                     if (switched) {
-                        AgentDispatch.Assignment previous = flow.assignments.get(countedNode);
-                        AgentDispatch.save(flow, new AgentDispatch.Assignment(countedNode, countedNode, nextRole,
+                        AgentDispatch.Assignment previous = flow.assignments.get(refusalNode);
+                        AgentDispatch.save(flow, new AgentDispatch.Assignment(refusalNode, refusalNode, nextRole,
                                 "原負責角色 " + current + " 開新對話後仍被模型供應商拒答，系統改派同一階段另一個 runtime 的候選角色",
                                 previous != null ? previous.instruction() : "接手同一階段的工作，完成原本的階段契約。"));
                     }
@@ -1214,7 +1223,7 @@ public class FlowEngine {
                             + "先確認工作區現況，已完成的部分不要重做。");
                     store.saveFlow(task.id(), flow);
                     audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                            "模型拒答自動恢復（第 " + attempt + "／" + REFUSAL_RECOVERIES + " 次）：節點 " + countedNode
+                            "模型拒答自動恢復（第 " + attempt + "／" + REFUSAL_RECOVERIES + " 次）：節點 " + refusalNode
                                     + (switched ? "，改派 " + current + " → " + nextRole : "，同角色開新 session")
                                     + "；已還原本輪計數與一次性授權。" + Diagnostics.describe(e));
                     slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：「" + stepName(flow)

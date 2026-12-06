@@ -113,8 +113,9 @@ VM 供授權查核。格式檢查保證欄位存在，不保證 agent 自陳內�
   3. 仍被拒或沒有可換的角色：停給人。停止訊息寫明模型沒有做任何修改、次數已還原，並請使用者在討論串換個說法補充需求，
      或請管理者把這一步改由其他模型的角色負責，再按「繼續執行」。
 - 候選資格完全沿用管理者配置的 `candidateRoles`，不放寬權限、不略過核准；節點成功跑完即清除這個計數。對話模式（直接對角色說話）不自動換角色。
+- 按「繼續執行」接回原 session 時被拒答也一樣處理（2026-12-06 修正：最初版本只處理有計次的一輪，續跑時被拒會直接停給人）；續跑本來不計次，改開新對話的重試也抵銷計次。
 
-程式測試通過（`ProviderRefusalTest`、`FlowEngineTest.providerRefusal*`）；真實端對端未驗。
+程式測試通過（`ProviderRefusalTest`、`FlowEngineTest.providerRefusal*`、`refusalAfterResumingTheOriginalSessionRetriesInANewSession`）；真實端對端未驗。
 
 ### 帳號或登入被供應商拒絕（`ProviderAccessDenied`）
 

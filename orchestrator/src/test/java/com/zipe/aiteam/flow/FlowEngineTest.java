@@ -1580,6 +1580,8 @@ class FlowEngineTest {
                 return new AgentRuntime.RuntimeResult("session","",answer,0.1,false,tmp.resolve("log"),"model",null);
             }
             if (executing.continuation() != null) resumed.add(flow.node + ":" + executing.continuation().sessionId());
+            if (mode.equals("resumeRefusalOnce") && flow.node.equals("implementation") && executing.continuation() != null)
+                throw new com.zipe.aiteam.runtime.ProviderRefusal("claude-code", "stop_reason=refusal");
             if (mode.equals("interrupt") && flow.node.equals("implementation") && executing.continuation() == null) {
                 store.saveCheckpoint(new Checkpoint("42", flow.node, "claude-code", "sonnet", "kept-session", "context", "head1", null));
                 engine.interrupt(executing, "u");
@@ -3801,6 +3803,22 @@ class FlowEngineTest {
 
         assertThat(resumed).startsWith("implementation:kept-session");
         assertThat(store.flow("42").orElseThrow().visits.get("implementation")).isEqualTo(1);
+    }
+    /** #1072 實機：按「繼續執行」接回原 session（不計次）時被拒答，也要自動開新對話，不是直接停給人。 */
+    @Test void refusalAfterResumingTheOriginalSessionRetriesInANewSession() throws Exception {
+        engine.unitStopper = id -> true;
+        mode = "interrupt";
+        engine.run(task);
+        mode = "resumeRefusalOnce";
+
+        List<Runnable> jobs = new ArrayList<>();
+        engine.resume(task, "續跑", "u", jobs::add); jobs.forEach(Runnable::run);
+
+        assertThat(resumed).containsExactly("implementation:kept-session");
+        assertThat(calls.stream().filter(s -> s.startsWith("implementation:")).count()).isEqualTo(3);
+        assertThat(store.find("42").orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(store.flow("42").orElseThrow().visits.get("implementation")).isEqualTo(1);
+        verify(slack).post(any(), any(), any(), contains("系統已開新對話重試，這一步不需要你處理"));
     }
     @Test void interruptedVerificationIsNotSentBackToTheImplementer() throws Exception {
         engine.unitStopper = id -> true;
