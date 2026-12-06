@@ -354,6 +354,10 @@ Agent VM 的 systemd 固定部署執行器以 SSH 公鑰直連目標 VM；網路
 Linux 精確 cgroup 清理與獨立 SSH 背景 health 已實測；所有故障組合尚未全面演練。
 
 
+### 實作節點的系統代跑操作（2026-12-06，預設不啟用）
+
+實作節點設 `systemOperations` 時，稽核會多出「系統代跑固定操作 <ID>（節點 implementation）：exit=…；收據 …」。這是協調器在外層沙箱照配置執行的結果，不是模型自陳；查建置失敗原因時讀收據旁的 `.log`。顯示「拒絕」表示模型送了本節點沒有的操作 ID，系統沒有執行任何指令。詳見[本機測試能力](/docs/local-test-capabilities#實作節點的固定操作由系統代跑systemoperations2026-12-06)。
+
 ### 結案後服務/網址追問（已部署）
 
 使用者照常在原串@Infrastructure詢問「網址無法打開」。有已登錄service-context入口時系統先probe；必要且已啟用時經固定SSH repair原版本，再由agent直接回結果與指定使用位置的完整網址。正常清理的來源工作區不再阻斷COMPLETED任務之追問，且不要求重新部署。模型仍唯讀；系統固定診斷/修復有自己的持久證據。舊卡住對話由管理者一次AI_TEAM_RESUME_DIALOGUE_TASK恢復原問題，勿要求使用者重複描述。存取位置未登錄時不猜使用者網路可達性。

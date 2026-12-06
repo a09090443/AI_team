@@ -717,6 +717,8 @@ public class FlowEngine {
                 JsonNode report = result.structuredOutput();
                 store.saveStage(task.id(), new StageOutcome(flow.node, result.sessionId(), report, result.costEstimate(), (System.nanoTime() - started) / 1_000_000_000));
                 audit.record(task.id(), node.role(), AuditLog.ACTION_RUNTIME, "節點=" + flow.node + "；配置=" + flow.snapshot.revision(), result.costEstimate(), result.sessionId());
+                for (var operation : executor.lastSystemOperations(task.id()))
+                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RUNTIME, operation.auditLine(flow.node));
                 if (result.permissionDenials() != null && result.permissionDenials().isArray()) {
                     var failures = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
                     var denials = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
@@ -1615,7 +1617,10 @@ public class FlowEngine {
     }
     /** 固定操作的輸出目錄不屬於產品變更：排除後不進寫入稽核、也不會被代為提交（見 WorkspaceManager.excludeOutputDirs）。 */
     private void excludeOperationOutputs(Task task, FlowRun flow) throws Exception {
-        Set<String> dirs = OperationContract.outputDirs(flow.snapshot.definition());
+        Set<String> dirs = new java.util.TreeSet<>(OperationContract.outputDirs(flow.snapshot.definition()));
+        // 系統代跑的請求佇列（SystemOperationRunner）也不是產品變更；agent 自行 commit 時不能帶進去。
+        if (flow.snapshot.definition().nodes().values().stream().anyMatch(Node::runsSystemOperations))
+            dirs.add(SystemOperationRunner.QUEUE);
         if (!dirs.isEmpty()) workspaces.excludeOutputDirs(task.id(), dirs);
     }
     private void auditScope(Task task, FlowRun flow, Node node) throws Exception {

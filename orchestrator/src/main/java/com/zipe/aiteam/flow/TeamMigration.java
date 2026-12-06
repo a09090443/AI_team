@@ -33,7 +33,8 @@ public final class TeamMigration {
             throw new IllegalArgumentException("節點清單已變更，不能原地遷移");
         for (String node : before.definition().nodes().keySet()) {
             // timeoutSeconds 只是資源上限，不改路由或權限；#1053 實作逾時後需原地拉長才能續跑。
-            for (String field : List.of("writablePaths", "localTestNetwork", "timeoutSeconds"))
+            // systemOperations 只改由誰代跑同一組固定操作，不增加可執行的指令或寫入範圍（2026-12-06）。
+            for (String field : List.of("writablePaths", "localTestNetwork", "timeoutSeconds", "systemOperations"))
                 compareRemove((ObjectNode)left.path("nodes").get(node), (ObjectNode)right.path("nodes").get(node), field, "nodes." + node + ".", changes);
         }
         if (!left.equals(right)) throw new IllegalArgumentException("含 runtime、節點、基準分支、核准政策或其他非能力設定變更；請另建任務");

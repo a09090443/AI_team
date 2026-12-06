@@ -157,6 +157,7 @@ repo 由主 repo 的 `origin` 判斷，token 需要 **Issues: Read and write**�
 | `workspace` | 是否建立任務工作區；已有工作區的 READ_ONLY 節點仍唯讀查看該副本 |
 | `writablePaths` | `LIMITED` 可寫路徑，支援 `/`、`*`、`**` |
 | `localTestNetwork` | 只允許隔離 namespace 內本機 TCP；限 Codex、`LIMITED`、`VERIFICATION` 節點 |
+| `systemOperations` | 選填，預設不啟用。`true` 時本實作節點的固定操作由協調器在外層沙箱代跑，模型只送操作 ID（`system-op.py run <ID>`）。限 `IMPLEMENTATION`、`workspace: true`、未開 `localTestNetwork`，`requiredTools` 須含 `python3`。見[系統代跑](/docs/local-test-capabilities#實作節點的固定操作由系統代跑systemoperations2026-12-06) |
 | `plan` | 驗收節點引用的計畫節點 |
 | `next`、`blocked`、`routes` | 成功、受阻時的下一站，以及 agent 可回傳的 route 鍵；保留目標 `human`、`end`。需求節點可加 `"light": "plan"` 讓小修改略過設計（只能略過未執行的 REPORT 節點），見[團隊名單與精簡路線](/docs/configurable-team#團隊名單與精簡路線2026-10-28) |
 | `requires` | 必須先有有效收據的前置節點；`APPROVAL` 節點至少要涵蓋實作、計畫、驗收、審查 |

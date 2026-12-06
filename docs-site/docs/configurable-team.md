@@ -208,7 +208,7 @@ App-Level Token 留空**：發言與交接 tag 使用同一個角色身分，不
 | bash 腳本 | 不能當 operation 或系統驗證指令；寫在建置指示，由實作 agent 自行執行。**不能列為驗收項目**：測試計畫只能引用操作或內建 `inspect-content`，改由審查檢查 |
 | 依變更範圍跑後端 | 建置／測試指示可規定只有變更含後端目錄或版本設定時才跑後端編譯與測試，只改部署檔、前端或文件時不跑；`implementation.timeoutSeconds` 上限 3600 |
 | `.claude/` 文件修改 | Claude Code 實作角色寫不了 `.claude/`；實作節點設 `protectedPathFallback` 分段改派，啟用 `programRules` 時對已授權 Markdown rules 優先嘗試原角色唯讀提案、程式核對套用；skills 等仍交改派角色，其餘由原角色完成，見 [多 runtime](multi-runtime.md)。settings／hooks 等仍須真人處理 |
-| Codex 節點跑 Gradle | Codex 內層沙箱只開放工作區與 `/tmp` 可寫，且沒有網路 namespace 介面，Gradle 會出現「Failed to load native library」或「Could not determine a usable wildcard IP」。要跑 Gradle 的 Codex 節點（例如 QA）開 `localTestNetwork`；改派段只改 `.claude/` 檔案、不跑建置（實作節點不能開 `localTestNetwork`） |
+| Codex 節點跑 Gradle | Codex 內層沙箱只開放工作區與 `/tmp` 可寫，且沒有網路 namespace 介面，Gradle 會出現「Failed to load native library」或「Could not determine a usable wildcard IP」。要跑 Gradle 的 Codex 節點（例如 QA）開 `localTestNetwork`；改派段只改 `.claude/` 檔案、不跑建置（實作節點不能開 `localTestNetwork`）。2026-12-06 起實作節點可設 `systemOperations`，固定操作改由系統代跑，Codex 實作角色也能建置，見[本機測試能力](local-test-capabilities.md#實作節點的固定操作由系統代跑systemoperations2026-12-06) |
 | Codex 寫不了 `.agents/**` | Codex 內層沙箱把工作區的 `.agents` 掛成唯讀（[雙層沙箱](codex-nested-sandbox.md)），所以同時改 `.claude/` 與 `.agents/` 的需求要用分段改派，不能整節點改派 |
 | `docOnlyPaths` | 可列 `*.md`、`docs/**`、`.claude/**`、`.agents/**` 與文件網站的純 Markdown 目錄；變更全部在其中且通過文字副檔名及強制全跑檢查時略過系統建置。文件網站的設定檔、`src/`、`package.json` 照樣全跑 |
 | 系統獨立驗證 | 在全新 clone 與私有 HOME 執行，會重新下載相依（第一次較慢） |

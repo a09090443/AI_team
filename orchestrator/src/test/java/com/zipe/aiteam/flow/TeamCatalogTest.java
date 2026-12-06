@@ -32,6 +32,29 @@ class TeamCatalogTest {
         assertThatThrownBy(() -> TeamMigration.preview(before, after)).hasMessageContaining("不能原地遷移");
     }
 
+    /** systemOperations 只給實作節點：其他節點、開本機測試網路或未宣告 python3 都在配置載入時擋下。 */
+    @Test void systemOperationsAreLimitedToImplementationNodesWithPython() throws Exception {
+        Files.createDirectories(tmp.resolve(".git"));
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var base = TeamCatalog.load(Path.of("teams/gradle-fullstack.json"), key -> tmp.toString()).definition();
+        assertThat(base.nodes().values()).noneMatch(TeamDefinition.Node::runsSystemOperations);
+        java.util.function.BiFunction<String, java.util.function.Consumer<ObjectNode>, TeamDefinition> with = (node, change) -> {
+            ObjectNode tree = mapper.valueToTree(base);
+            ((ObjectNode) tree.path("nodes").path(node)).put("systemOperations", true);
+            change.accept(tree);
+            try { return mapper.treeToValue(tree, TeamDefinition.class); } catch (Exception e) { throw new IllegalStateException(e); }
+        };
+        var ok = with.apply("implementation", t -> {});
+        TeamCatalog.validate(ok);
+        assertThat(ok.nodes().get("implementation").runsSystemOperations()).isTrue();
+        assertThat(mapper.writeValueAsString(base)).doesNotContain("systemOperations");
+        assertThatThrownBy(() -> TeamCatalog.validate(with.apply("verification", t -> {}))).hasMessageContaining("systemOperations");
+        assertThatThrownBy(() -> TeamCatalog.validate(with.apply("implementation", t -> {
+            var tools = (com.fasterxml.jackson.databind.node.ArrayNode) t.path("project").path("requiredTools");
+            for (int i = tools.size() - 1; i >= 0; i--) if ("python3".equals(tools.get(i).asText())) tools.remove(i);
+        }))).hasMessageContaining("python3");
+    }
+
     @Test void bundledTeamsShareSandboxServiceOffByDefaultWithTeamsDirExpanded() throws Exception {
         Files.createDirectories(tmp.resolve(".git"));
         String root = Path.of("teams").toRealPath().toString().replace('\\', '/');

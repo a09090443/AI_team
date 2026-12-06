@@ -2,7 +2,7 @@
 
 外層沙箱預設會擋掉兩類驗收常用的操作：建立 localhost socket（例如 GreenMail SMTP 回報
 `Operation not permitted`），以及在唯讀的原始目錄執行 `npm ci`／Docusaurus 建置（`EROFS`）。
-本文說明系統開放的兩種有範圍能力。
+本文說明系統開放的兩種有範圍能力，以及實作節點改由系統代跑固定操作的選項。
 
 ## `localTestNetwork` 節點選項
 
@@ -74,9 +74,30 @@ Maven 使用 `-o`；QA 沙箱不為此開放套件站外連。依賴（含升級
 QA 遇到快取缺件時，代表實作階段沒有跑過對應建置，要退回實作補跑，不是維運問題。
 （`testInstructions` 應這樣寫；若寫成「快取不足須回報，不得下載」，升級依賴的任務會停下等維運補快取。）
 
+## 實作節點的固定操作由系統代跑（`systemOperations`，2026-12-06）
+
+`localTestNetwork` 只給驗收節點，所以 Codex（以及其他有內層沙箱的 runtime）在實作節點跑不了 Gradle、Next.js 建置這類需要寫共用快取或綁 localhost 的固定操作。
+曾有任務的實作角色選到 Codex，`sample-jars-build`、`backend-compile`、`ui-build` 全部失敗（唯讀 Gradle 快取、Turbopack 綁連接埠被拒），由分流換成 Claude Code 角色重做。
+實作節點設 `"systemOperations": true` 後，改由協調器代跑本節點的固定操作：
+
+- **模型只送操作 ID**：提示列出的指令變成 `python3 <AI_TEAM_HOME>/system-operations/system-op.py run <操作ID>`，原始 argv 只作說明。
+  argv、目錄與寫入範圍一律取自任務的配置快照，模型改不了。client 回 `OPERATION_PENDING`／`next=call_again` 時，再執行同一指令接著等原作業，不會重跑。
+- **權限不變**：只代跑角色本來就被授予的操作（`permitsCommand` 以原 argv 判斷），沒授予的操作仍列為配置缺口。
+  Claude Code 角色會自動多一條只放行這支 client 的工具樣式；Codex／opencode 不以樣式過濾。
+- **在哪裡執行**：與 agent 同一套外層 systemd 沙箱包裝（`ExecutionSandbox.wrap`，網路條件相同），但可寫範圍只有**該操作的 `writes`、核准的 `cachePaths` 與私有 `/tmp`**。
+  工作區其他部分、`.git` 與保護路徑唯讀，所以比 agent 自己的外層政策更窄。不經過 runtime 的內層沙箱，也沒有放寬它。
+- **收據**：結果寫在模型寫不到的 `AI_TEAM_HOME/system-operations/<task>/<id>.json`（含 argv、結束碼、完整紀錄與 SHA-256），
+  稽核多一行「系統代跑固定操作 …」。工作區的 `.ai-team-ops/` 只是請求佇列與給 client 看的輸出副本：已排除在 git 之外，節點結束時清掉，不算證據。
+- **核對**：有代跑收據的操作，`CommandEvidence` 以收據的結束碼為準；模型若在自己的沙箱直接跑同一 argv，那些紀錄不再拿來核對該操作。
+  本功能沒有新增「必須跑過哪些操作」的規則：操作沒跑仍不會被擋，這是既有限制。
+- **時限與停止**：每個操作的上限是節點逾時；模型回合結束（完成、逾時或「中斷這一輪」）時，正在跑的操作 unit 一併停止。unit 名帶任務編號，`TaskUnits` 停任務時也會停到它。
+
+限制：只支援 `IMPLEMENTATION` 實作節點（需獨立工作區、不可同時開 `localTestNetwork`），專案 `requiredTools` 須含 `python3`。驗收節點仍用 `localTestNetwork`。
+內附範例預設不啟用。驗證狀態：程式測試通過，真實端對端未驗。
+
 ## 讓既有任務取得這項能力
 
-既有任務使用建立時的配置快照，不會自動取得新能力。能力遷移可預覽 nodes 的 `writablePaths`／`localTestNetwork`／`timeoutSeconds`，
+既有任務使用建立時的配置快照，不會自動取得新能力。能力遷移可預覽 nodes 的 `writablePaths`／`localTestNetwork`／`timeoutSeconds`／`systemOperations`，
 但不得夾帶 runtime、路由、scope、保護路徑或重跑／回合上限變更（同一 runtime 內換模型是允許的）；操作步驟（檢視配置更新 → 核准配置更新 → 核准恢復驗收 → 重新核准測試計畫）
 見 [INSTALL §6.1](INSTALL.md#61-真人核准閘門必讀否則全管線驗收會停住) 與 [跨專案執行契約](cross-project-execution.md)。
 僅更新服務或核准配置，都不會自動多給一次執行機會；流程總上限仍是硬限制，PR 核准獨立。

@@ -184,6 +184,10 @@ public class TeamCatalog {
                 require(!n.localTestNetwork() || (n.scope() == Scope.LIMITED && n.gate() == Gate.VERIFICATION
                         && "codex".equals(d.roles().get(n.role()).runtime()) && d.project().requiredTools().contains("node")),
                         "本機測試網路只支援 Codex LIMITED 驗收，並須宣告 node 工具：" + id);
+                require(!n.runsSystemOperations()
+                        || (n.workspace() && n.gate() == Gate.IMPLEMENTATION && !n.localTestNetwork()
+                            && d.project().requiredTools().contains("python3")),
+                        "systemOperations 只支援實作節點（獨立工作區、未開本機測試網路），並須宣告 python3 工具：" + id);
                 // 節點逾時上限 3600 秒：#1053 實作含安裝、建置與前端測試，30 分鐘不夠；獨立驗證仍維持 1800 秒。
                 require(n.maxVisits() >= 1 && n.maxVisits() <= 3 && n.timeoutSeconds() >= 1 && n.timeoutSeconds() <= 3600 && n.maxTurns() >= 1 && n.maxTurns() <= 80, "節點資源上限無效：" + id);
                 require(n.scope() == Scope.READ_ONLY || n.workspace(), "寫入只能在獨立工作區：" + id);

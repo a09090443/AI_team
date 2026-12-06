@@ -216,6 +216,7 @@ agent_team/
 │   │   │   ├── ServiceSupport.java # 持久診斷等待、結案後證據與回覆檢查、沙箱交付網址實測
 │   │   │   ├── OperationContract.java # 專案操作契約（operations）
 │   │   │   ├── OperationPreflight.java # 各階段沙箱內的操作預檢
+│   │   │   ├── SystemOperationRunner.java # 實作節點 systemOperations：模型送操作 ID、系統在外層沙箱代跑並寫收據
 │   │   │   ├── PathRules.java        # 專案相對路徑與 ** 比對
 │   │   │   ├── PlanApproval.java     # 測試計畫真人核准收據
 │   │   │   ├── HumanOptions.java     # 停止時「現在可以做什麼」的選項
@@ -301,6 +302,8 @@ agent_team/
 │   │       └── WorkspaceReclaimer.java # 磁碟不足／閒置時回收工作區建置產物
 │   ├── src/main/resources/
 │   │   ├── application.yml           # Spring 設定：SQLite 路徑、無 HTTP server
+│   │   ├── system-operations/
+│   │   │   └── system-op.py          # 系統代跑操作的模型端 client（啟動時安裝到 AI_TEAM_HOME）
 │   │   └── schema.sql                # 資料表 DDL 唯一來源（啟動時執行，無遷移機制）
 │   ├── src/test/java/com/zipe/aiteam/ # 測試，套件結構同主程式
 │   │   ├── SpringWiringTest.java
@@ -310,6 +313,7 @@ agent_team/
 │   │   │   ├── AttachmentsTest.java  # 附件路徑逃逸、機密檔、上限與舊快照不變
 │   │   │   ├── ProjectSkillsTest.java # skill 索引上限與目錄、提案 schema／形式檢查、配置驗證
 │   │   │   ├── OperationJobsTest.java # 跨專案作業日誌、來源綁定及取消
+│   │   │   ├── SystemOperationRunnerTest.java # 代跑只認配置操作、拒絕他任務／symlink／超大請求、收據與清理
 │   │   │   ├── ServiceArtifactsTest.java # 部署檔保存排除機密、只補缺檔、竄改與超量
 │   │   │   └── ServiceSupportTest.java # 入口對應、對話回覆與交付閘門測試
 │   │   ├── runtime/
@@ -329,7 +333,8 @@ agent_team/
 │   ├── teams/                        # 配置式團隊定義（現行模式），修改後重啟、只影響新任務
 │   │   ├── scripts/
 │   │   │   ├── verify-gradle-jars.py # 複製配置的範例根目錄、建置 Gradle／Maven plain JAR 並檢查封裝
-│   │   │   └── test_verify_gradle_jars.py # 範例 JAR 空包、Boot layout、損毀與路徑邊界測試
+│   │   │   ├── test_verify_gradle_jars.py # 範例 JAR 空包、Boot layout、損毀與路徑邊界測試
+│   │   │   └── test_system_op.py   # 系統代跑 client：等待接續、結束碼透傳、收據不符與離線
 │   │   ├── skills/                   # 由 .agents 同步的 Slack runtime skill 套件
 │   │   │   └── service-build/
 │   │   │       ├── SKILL.md          # 建置流程（不得手改產生檔）

@@ -737,6 +737,93 @@ class ConfiguredExecutorTest {
         assertThat(ConfiguredExecutor.commandPatterns(definition.roles().get("tester"), codex, operations, false)).doesNotContain("NO_PROXY");
     }
 
+    /** #1072：systemOperations 節點列的是 client 指令，原始 argv 只作說明；授權仍看原 argv。 */
+    @Test void systemOperationNodesShowTheClientCommandInsteadOfTheRawArgv() throws Exception {
+        var definition = springDefinition();
+        AgentRuntime codex = mock(AgentRuntime.class);
+        when(codex.permitsCommand(any(), any())).thenReturn(true);
+        Path home = tmp.resolve("home");
+        String text = ConfiguredExecutor.commandPatterns(definition.roles().get("tester"), codex,
+                OperationContract.forNode(definition, "verification"), false, home);
+        assertThat(text).contains("由系統代跑")
+                .contains("python3 " + SystemOperationRunner.clientPath(home) + " run qa-docs-dir")
+                .contains("代跑 `mkdir -p target/qa-docs`").contains("call_again").contains("不要直接執行原始指令");
+
+        var claude = new ClaudeCodeRuntime(null, null);
+        String denied = ConfiguredExecutor.commandPatterns(definition.roles().get("builder"), claude, Map.of(
+                "publish", new TeamDefinition.Operation(List.of("implementation"), ".", List.of("npm", "publish"), List.of())), false, home);
+        assertThat(denied).contains("執行不了").contains("publish").doesNotContain("由系統代跑");
+    }
+
+    @Test void systemOperationsAddOnlyTheClientPatternToRoleTools() throws Exception {
+        var role = springDefinition().roles().get("builder");
+        Path home = tmp.resolve("home");
+        assertThat(ConfiguredExecutor.tools(role, false, home)).isEqualTo(role.tools());
+        assertThat(ConfiguredExecutor.tools(role, true, home)).containsAll(role.tools())
+                .contains(SystemOperationRunner.clientToolPattern(home)).hasSize(role.tools().size() + 1);
+    }
+
+    /** 模型回合期間代跑器在線：送出的請求由系統執行，回合結束後收據與指令紀錄可供核對，佇列被清掉。 */
+    @Test void systemOperationsRunDuringTheModelTurnAndLeaveReceipts() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var tree = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.valueToTree(flow.snapshot.definition());
+        ((com.fasterxml.jackson.databind.node.ObjectNode) tree.path("nodes").path("implementation")).put("systemOperations", true);
+        flow = new FlowRun(new TeamDefinition.Snapshot(flow.snapshot.revision(), mapper.treeToValue(tree, TeamDefinition.class),
+                flow.snapshot.repository(), flow.snapshot.assets()));
+        flow.node = "implementation"; flow.workspaceReady = true;
+        var node = flow.snapshot.definition().nodes().get("implementation");
+        var ops = OperationContract.forNode(flow.snapshot.definition(), "implementation");
+        String op = ops.keySet().iterator().next();
+        for (var o : ops.values()) Files.createDirectories(OperationContract.resolve(repo, o.directory()));
+        List<List<String>> launched = new java.util.concurrent.CopyOnWriteArrayList<>();
+        when(runtime.permitsCommand(any(), any())).thenReturn(true);
+        var spied = spy(executor);
+        doReturn((SystemOperationRunner.Launcher) (unit, policy, dir, argv, log, timeout) -> {
+            launched.add(argv); Files.writeString(log, "ok\n"); return 0;
+        }).when(spied).launcher();
+        AtomicReference<AgentRuntime.RuntimeRequest> captured = new AtomicReference<>();
+        when(runtime.execute(any(), any())).thenAnswer(c -> {
+            captured.set(c.getArgument(0));
+            Path queue = repo.resolve(SystemOperationRunner.QUEUE);
+            String id = "a".repeat(32);
+            Files.writeString(queue.resolve(id + ".request.json"), mapper.createObjectNode().put("id", id)
+                    .put("operation", op).put("task", "42").put("created", 1).toString());
+            long until = System.currentTimeMillis() + 15000;
+            while (!Files.exists(queue.resolve(id + ".result.json")) && System.currentTimeMillis() < until) Thread.sleep(100);
+            assertThat(queue.resolve(id + ".result.json")).exists();
+            return null;
+        });
+        spied.execute(new Task("42", "c", "t", "u", "做功能"), flow, node);
+        assertThat(launched).containsExactly(ops.get(op).argv());
+        assertThat(captured.get().prompt()).contains("由系統代跑").contains(SystemOperationRunner.clientPath(tmp.resolve("app")).toString());
+        assertThat(spied.lastSystemOperations("42")).singleElement().satisfies(r -> assertThat(r.exitCode()).isZero());
+        assertThat(repo.resolve(SystemOperationRunner.QUEUE)).doesNotExist();
+        assertThat(tmp.resolve("app/system-operations/42/" + "a".repeat(32) + ".json")).exists();
+    }
+
+    @Test void systemOperationsOnlyAcceptOperationsTheRoleWasGranted() {
+        AgentRuntime claude = mock(AgentRuntime.class);
+        var compile = new TeamDefinition.Operation(List.of("implementation"), ".", List.of("gradle", "compileJava"), List.of());
+        var publish = new TeamDefinition.Operation(List.of("implementation"), ".", List.of("npm", "publish"), List.of());
+        when(claude.permitsCommand(any(), eq(compile.argv()))).thenReturn(true);
+        var role = new TeamDefinition.Role("b", "claude-code", null, "p", null, null, List.of("Bash(gradle *)"));
+        assertThat(ConfiguredExecutor.grantedOperations(role, claude, Map.of("compile", compile, "publish", publish)))
+                .containsOnlyKeys("compile");
+    }
+
+    /** 有代跑收據的操作以收據為準；模型在自己沙箱直接跑同一 argv 的失敗紀錄不再拿來核對。 */
+    @Test void systemReceiptsReplaceRuntimeRunsOfTheSameOperation() {
+        var ops = Map.of(
+                "compile", new TeamDefinition.Operation(List.of("implementation"), ".", List.of("gradle", "compileJava"), List.of()),
+                "lint", new TeamDefinition.Operation(List.of("implementation"), ".", List.of("npm", "run", "lint"), List.of()));
+        var runtimeRuns = List.of(new CommandRuns.CommandRun("gradle compileJava", 1), new CommandRuns.CommandRun("npm run lint", 2));
+        var receipt = new SystemOperationRunner.Receipt("a".repeat(32), "compile", List.of("gradle", "compileJava"), ".", 0,
+                "s", "f", "r", null);
+        var rejected = new SystemOperationRunner.Receipt("b".repeat(32), "lint", List.of(), ".", 126, "s", "f", "r", "拒絕");
+        var merged = ConfiguredExecutor.mergeRuns(runtimeRuns, List.of(receipt, rejected), ops);
+        assertThat(merged).containsExactly(new CommandRuns.CommandRun("npm run lint", 2), new CommandRuns.CommandRun("gradle compileJava", 0));
+    }
+
     /** #1055：系統已在全新 clone 通過的指令列給 QA，請它引用收據、不要在沙箱重跑。 */
     @Test void verificationIsToldWhichCommandsTheSystemAlreadyPassed() throws Exception {
         var flow = new FlowRun(TeamCatalog.load(Path.of("teams/maven-library.json"), key -> repo.toString()));

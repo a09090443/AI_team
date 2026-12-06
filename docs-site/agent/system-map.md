@@ -217,6 +217,7 @@ agent 不能自行指定角色或跳到任意節點。
 | 階段 log | `AI_TEAM_LOGS/<id>/`，例如 `verification.codex.jsonl`、`*.stderr.log` |
 | 固定執行器 journal（2026-10-20 來源新增） | AI_TEAM_HOME/operation-jobs/&lt;task&gt;/&lt;id&gt;.json，在模型工作區外 |
 | 沙箱 E2E 截圖與影片（2026-12-04 起） | AI_TEAM_HOME/operation-artifacts/&lt;task&gt;/&lt;job&gt;/，固定執行器自沙箱取回，見 [browser-e2e](/docs/browser-e2e) |
+| 系統代跑固定操作收據（2026-12-06） | AI_TEAM_HOME/system-operations/&lt;task&gt;/&lt;id&gt;.json 與同名 .log；client 在 AI_TEAM_HOME/system-operations/system-op.py；工作區 `.ai-team-ops/` 只是請求佇列，見 [本機測試能力](/docs/local-test-capabilities) |
 | 取消要求／執行器心跳（來源新增） | AI_TEAM_HOME/operation-cancellations/&lt;task&gt;/&lt;id&gt;.json、AI_TEAM_HOME/operation-executor-heartbeat |
 | 服務 log | `~/ai-team/orchestrator.log` |
 

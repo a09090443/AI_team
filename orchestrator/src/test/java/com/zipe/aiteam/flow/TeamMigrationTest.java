@@ -38,6 +38,11 @@ class TeamMigrationTest {
         assertThat(flow.automaticHandoffExtraBudget).isZero();
         assertThat(flow.automaticHandoffExtensionKeys).containsExactly("used-token");
     }
+    @Test void enablingSystemOperationsIsACapabilityMigration() throws Exception {
+        ((ObjectNode)target.path("nodes").path("implementation")).put("systemOperations", true);
+        var preview = TeamMigration.preview(original, snapshot());
+        assertThat(preview.changes()).containsExactly("nodes.implementation.systemOperations：null → true");
+    }
     @Test void modelChangeWithinSameRuntimeIsListedAndStartsFreshSession() throws Exception {
         String before = original.definition().roles().get("builder").model();
         ((ObjectNode)target.path("roles").path("builder")).put("model", "haiku");

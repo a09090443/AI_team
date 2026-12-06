@@ -203,8 +203,9 @@ public class ConfiguredExecutor {
         if (!flow.dialogue && node.gate() == Gate.IMPLEMENTATION && flow.snapshot.definition().project().verification() != null)
             context.append(DocOnlyChanges.implementationNotice(flow.snapshot.definition().project().verification().docOnlyPaths()));
         if (!flow.dialogue && node.gate() == Gate.VERIFICATION) context.append(changedFiles(task, flow));
+        boolean systemOperations = !flow.dialogue && node.runsSystemOperations();
         if (!flow.dialogue) context.append(commandPatterns(role, runtime, OperationContract.forNode(flow.snapshot.definition(), flow.node),
-                node.localTestNetwork()));
+                node.localTestNetwork(), systemOperations ? props.homePath() : null));
         if (!flow.dialogue) context.append(protectedPathNotice(flow.snapshot.definition(), flow.node, node.role(), runtimes::require));
         // 同一角色常同時負責訂計畫與驗收，角色提示會提到驗收要引用 plan_revision；
         // 但 plan_revision 是系統在計畫完成後依計畫內容計算的，訂計畫時本來就不存在。
@@ -311,17 +312,93 @@ public class ConfiguredExecutor {
                         + (deferUnverifiable ? DeferredAcceptance.INSTRUCTIONS : "")
                         + (skillProposals ? ProjectSkills.PROPOSAL_INSTRUCTIONS : "")
                         + (browserE2eOffer ? BrowserE2e.OFFER_INSTRUCTIONS : ""),
-                flow.dialogue ? List.of("Read", "Grep", "Glob") : role.tools(), FailureReport.extendSchema(schema, requirementChange), cp.sessionId(),
+                flow.dialogue ? List.of("Read", "Grep", "Glob") : tools(role, systemOperations), FailureReport.extendSchema(schema, requirementChange), cp.sessionId(),
                 node.maxTurns(), Duration.ofSeconds(timeoutSeconds), selectedPolicy, cp.model(), role.reasoningEffort());
         java.time.Instant started = java.time.Instant.now();
         commandRuns.remove(task.id());
-        AgentRuntime.RuntimeResult result = runtime.execute(request, session -> store.saveCheckpoint(cp.withSession(session)));
+        systemOperationReceipts.remove(task.id());
+        SystemOperationRunner runner = systemOperations ? SystemOperationRunner.start(task.id(), flow.node, props.unitPrefix(), cwd,
+                props.homePath(), grantedOperations(role, runtime, OperationContract.forNode(flow.snapshot.definition(), flow.node)),
+                op -> systemOperationPolicy(flow, cwd, selectedPolicy, op), launcher(), timeoutSeconds) : null;
+        AgentRuntime.RuntimeResult result;
         try {
-            commandRuns.put(task.id(), List.copyOf(runtime.commandRuns(request, result, started)));
+            result = runtime.execute(request, session -> store.saveCheckpoint(cp.withSession(session)));
+        } finally {
+            if (runner != null) { runner.close(); systemOperationReceipts.put(task.id(), runner.receipts()); }
+        }
+        try {
+            commandRuns.put(task.id(), mergeRuns(runtime.commandRuns(request, result, started),
+                    systemOperationReceipts.getOrDefault(task.id(), List.of()),
+                    OperationContract.forNode(flow.snapshot.definition(), flow.node)));
         } catch (RuntimeException e) {
             // 指令紀錄只是交叉核對的證據；讀不到不能讓已完成的節點失敗。
         }
         return result;
+    }
+
+    /** 系統代跑的收據；FlowEngine 據此寫稽核。 */
+    private final Map<String, List<SystemOperationRunner.Receipt>> systemOperationReceipts = new java.util.concurrent.ConcurrentHashMap<>();
+    public List<SystemOperationRunner.Receipt> lastSystemOperations(String taskId) {
+        return systemOperationReceipts.getOrDefault(taskId, List.of());
+    }
+    /** 代跑只接受角色本來就被授予的操作；管理者沒給的操作不因改由系統執行而變成可用。 */
+    static Map<String, Operation> grantedOperations(Role role, AgentRuntime runtime, Map<String, Operation> operations) {
+        Map<String, Operation> granted = new LinkedHashMap<>();
+        operations.forEach((id, op) -> { if (runtime.permitsCommand(role.tools(), op.argv())) granted.put(id, op); });
+        return granted;
+    }
+    /** 測試可替換；預設以外層 systemd 沙箱執行。 */
+    SystemOperationRunner.Launcher launcher() { return SystemOperationRunner.systemd(sandbox); }
+
+    /** 代跑時 Claude Code 角色要能呼叫 client；Codex／opencode 不以樣式過濾，多一筆無影響。 */
+    static List<String> tools(Role role, boolean systemOperations, Path home) {
+        if (!systemOperations || role.tools() == null) return role.tools();
+        List<String> tools = new ArrayList<>(role.tools());
+        tools.add(SystemOperationRunner.clientToolPattern(home));
+        return List.copyOf(tools);
+    }
+    private List<String> tools(Role role, boolean systemOperations) { return tools(role, systemOperations, props.homePath()); }
+
+    /**
+     * 系統收據對有代跑的操作是權威證據：模型若也在自己的沙箱直接跑同一 argv（例如 Codex 內層必定失敗），
+     * 那些紀錄不再拿來核對該操作；沒有代跑的操作仍看 runtime 紀錄。
+     */
+    static List<CommandRuns.CommandRun> mergeRuns(List<CommandRuns.CommandRun> runtimeRuns, List<SystemOperationRunner.Receipt> receipts,
+                                                  Map<String, Operation> operations) {
+        Set<String> systemRun = new HashSet<>();
+        for (var r : receipts) if (r.reason() == null) systemRun.add(String.join(" ", r.argv()));
+        List<CommandRuns.CommandRun> merged = new ArrayList<>();
+        for (var run : runtimeRuns == null ? List.<CommandRuns.CommandRun>of() : runtimeRuns)
+            if (systemRun.stream().noneMatch(expected -> CommandEvidence.matches(run.command(), expected))) merged.add(run);
+        for (var r : receipts) if (r.reason() == null) merged.add(r.asRun());
+        return List.copyOf(merged);
+    }
+
+    /**
+     * 代跑操作的沙箱：只開該操作宣告的 writes 與核准快取（含 /tmp 私有），工作區其餘部分、.git 與保護路徑唯讀。
+     * 不含 runtime 自身狀態目錄；網路與 agent 的外層包裝相同。
+     */
+    SandboxPolicy systemOperationPolicy(FlowRun flow, Path cwd, SandboxPolicy agent, Operation op) {
+        try {
+            List<Path> writable = new ArrayList<>();
+            for (String write : op.writes()) writable.add(OperationContract.resolve(cwd, write));
+            var caches = flow.snapshot.definition().project().cachePaths();
+            if (caches != null) for (String cache : caches) {
+                validateCache(cache);
+                Path path = props.userHome().resolve(cache);
+                if (Files.exists(path)) {
+                    if (!path.toRealPath().equals(path.toAbsolutePath().normalize())) throw new IllegalStateException("快取含 symlink，拒絕扩大寫入權限");
+                    writable.add(path);
+                }
+            }
+            List<Path> pins = new ArrayList<>(agent.readOnlyPins());
+            pins.add(cwd.resolve(".git"));
+            return new SandboxPolicy(List.copyOf(writable), List.copyOf(pins), agent.memoryMaxMb(), agent.cpuQuotaPct(), agent.tasksMax(), false);
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("代跑操作的沙箱政策無法建立：" + e.getMessage(), e);
+        }
     }
 
     /** 每個任務最近一次 execute 期間 agent 實際執行的指令；同一實例同一時間只跑一個任務的一個節點。 */
@@ -434,6 +511,11 @@ public class ConfiguredExecutor {
     static final List<String> LOOPBACK_NO_PROXY = List.of("env", "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1");
 
     static String commandPatterns(Role role, AgentRuntime runtime, Map<String, Operation> operations, boolean localTestNetwork) {
+        return commandPatterns(role, runtime, operations, localTestNetwork, null);
+    }
+
+    /** systemHome 不為 null 時，固定操作改由系統代跑（節點 systemOperations），提示列出 client 指令而非 argv。 */
+    static String commandPatterns(Role role, AgentRuntime runtime, Map<String, Operation> operations, boolean localTestNetwork, Path systemHome) {
         // 本階段配置的固定操作是管理者明確授予的，必須列為可執行 ——
         // 只列角色樣式時，#1016 的驗收 agent 讀到「只能 mvn／git／ls」，就不敢執行已授予的
         // 文件隔離驗收操作（mkdir、git archive、npm），整段驗收自判受阻；上一輪沒有這段提示時是跑得成功的。
@@ -441,11 +523,21 @@ public class ConfiguredExecutor {
         operations.forEach((id, op) -> {
             List<String> shown = new ArrayList<>(localTestNetwork ? LOOPBACK_NO_PROXY : List.of());
             shown.addAll(op.argv());
-            String line = id + "：在 `" + op.directory() + "` 執行 `" + String.join(" ", shown) + "`";
+            String line = systemHome == null
+                    ? id + "：在 `" + op.directory() + "` 執行 `" + String.join(" ", shown) + "`"
+                    : id + "：執行 `" + String.join(" ", SystemOperationRunner.clientCommand(systemHome, id))
+                      + "`（系統會在 `" + op.directory() + "` 代跑 `" + String.join(" ", op.argv()) + "`）";
+            // 授權仍以操作本身的 argv 判斷：代跑不替角色新增管理者沒授予的操作。
             (runtime.permitsCommand(role.tools(), op.argv()) ? granted : unusable).add(line);
         });
         StringBuilder text = new StringBuilder();
-        if (!granted.isEmpty()) text.append("\n本階段已授予的固定操作，照 argv 原樣執行即可，不需其他授權：\n・")
+        if (!granted.isEmpty() && systemHome != null) text.append("\n本階段已授予的固定操作由系統代跑：")
+                .append("系統讀配置的指令、在你的沙箱之外執行，寫入範圍只限該操作宣告的輸出與核准快取。")
+                .append("請用下列 client 指令，不要直接執行原始指令（你的沙箱可能缺快取寫入或本機網路，直接跑會失敗，也不算數）。")
+                .append("client 回 OPERATION_PENDING／next=call_again 時，執行同一指令接著等原作業，不會重跑；")
+                .append("完成時印出輸出尾段與結果，結束碼就是操作的結束碼。驗證結論以系統收據為準：\n・")
+                .append(String.join("\n・", granted));
+        else if (!granted.isEmpty()) text.append("\n本階段已授予的固定操作，照 argv 原樣執行即可，不需其他授權：\n・")
                 .append(String.join("\n・", granted));
         if (!granted.isEmpty() && localTestNetwork)
             text.append("\n開頭的 `env NO_PROXY=…` 讓測試連本機（localhost）時不經沙箱的 proxy；照原樣保留，不要拿掉，也不要加入其他主機。");
