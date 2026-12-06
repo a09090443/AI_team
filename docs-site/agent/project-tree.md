@@ -314,6 +314,7 @@ agent_team/
 │   │   │   ├── ProjectSkillsTest.java # skill 索引上限與目錄、提案 schema／形式檢查、配置驗證
 │   │   │   ├── OperationJobsTest.java # 跨專案作業日誌、來源綁定及取消
 │   │   │   ├── SystemOperationRunnerTest.java # 代跑只認配置操作、拒絕他任務／symlink／超大請求、收據與清理
+│   │   │   ├── SystemOperationRunnerVmTest.java # Linux 實測代跑沙箱：只開 writes、可綁 localhost、逾時停止
 │   │   │   ├── ServiceArtifactsTest.java # 部署檔保存排除機密、只補缺檔、竄改與超量
 │   │   │   └── ServiceSupportTest.java # 入口對應、對話回覆與交付閘門測試
 │   │   ├── runtime/
