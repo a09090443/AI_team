@@ -208,6 +208,7 @@ public class ClaudeCodeRuntime implements AgentRuntime {
             int exit = process.exitValue();
             QuotaExceeded.check(id(), stdout, stdoutLog.toString());
             ProviderAccessDenied.check(id(), stdout, stdoutLog.toString());
+            ProviderRefusal.check(id(), stdout, stdoutLog.toString());
 
             if (exit != 0) {
                 if (missingResumeSession(req, stdout, stderrLog)) {

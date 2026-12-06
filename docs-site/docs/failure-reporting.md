@@ -99,6 +99,23 @@ VM 供授權查核。格式檢查保證欄位存在，不保證 agent 自陳內�
 原因字串本身的術語（例如逾時訊息的「依原作業收據對帳」）仍會出現在維護者摘要，白話段落偶爾沿用。
 程式測試通過（`ErrorExplainerTest`、`AuditLogTest`、`FlowEngineTest.blockedReportStopIsExplainedWithTheTasksRecentHistory`）；真實任務停止時的 Slack 訊息尚待觀察。
 
+### 模型被供應商的安全機制拒答（`ProviderRefusal`，2026-12-06）
+
+起因：一個實作步驟的 Claude Code 回報 `stop_reason=refusal`（供應商的安全機制拒絕回答，建議「在新 session 換個說法或換模型」），
+原本照一般失敗停給人，要等人回來才能繼續。拒答時帳號本身正常，別的對話或別的模型通常能完成，所以改成由系統自己處理：
+
+- `ClaudeCodeRuntime` 在額度與帳號判定之後以 `ProviderRefusal.check` 檢查結果 JSON 的 `stop_reason` 欄位；工具輸出與 agent 文字不採計。
+  Codex 與 opencode 尚未發現對應欄位，沒有接上。
+- 流程節點遇到時，先還原本輪重跑次數、一次性受控恢復授權與自動處理額度，再依同節點已自動恢復的次數（`systemRetries` 的 `<節點>#refusal`）處理：
+  1. 第一次：同一角色**開新對話**重做（清掉要接續的 session），Slack 說明「系統已開新對話重試，這一步不需要你處理」。
+  2. 第二次：從節點的 `candidateRoles` 依序找第一個 **runtime 與被拒角色不同**的角色，記成派工紀錄（沿用原交接工作）後接手。
+     同一供應商通常同樣拒答，所以不換到同 runtime 的角色；沒有 `candidateRoles` 或沒有其他 runtime 的候選時直接停給人。
+  3. 仍被拒或沒有可換的角色：停給人。停止訊息寫明模型沒有做任何修改、次數已還原，並請使用者在討論串換個說法補充需求，
+     或請管理者把這一步改由其他模型的角色負責，再按「繼續執行」。
+- 候選資格完全沿用管理者配置的 `candidateRoles`，不放寬權限、不略過核准；節點成功跑完即清除這個計數。對話模式（直接對角色說話）不自動換角色。
+
+程式測試通過（`ProviderRefusalTest`、`FlowEngineTest.providerRefusal*`）；真實端對端未驗。
+
 ### 帳號或登入被供應商拒絕（`ProviderAccessDenied`）
 
 起因：分析步驟遇到 Claude Code 回報「組織停用訂閱存取」時，說明 agent 也用同一帳號而同因失敗，

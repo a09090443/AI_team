@@ -255,6 +255,7 @@ agent_team/
 │   │   │   ├── CodexStall.java       # codex 串流停滯偵測與「停滯 session 不接回」判斷
 │   │   │   ├── QuotaExceeded.java    # 辨識供應商額度錯誤
 │   │   │   ├── ProviderAccessDenied.java # 辨識帳號／登入被供應商拒絕，產生固定中文說明
+│   │   │   ├── ProviderRefusal.java # 辨識供應商安全機制拒答（stop_reason=refusal），流程據此開新對話或換角色
 │   │   │   ├── RuntimeTimedOut.java # 模型逾時型別與精確unit清理證據
 │   │   │   ├── RuntimeUsageError.java # CLI 參數錯誤（未呼叫模型）
 │   │   │   └── Diagnostics.java      # 遮蔽後的診斷輸出與白話原因

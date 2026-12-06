@@ -1598,6 +1598,13 @@ class FlowEngineTest {
             if (mode.equals("accessDenied") && flow.node.equals("verification"))
                 throw new com.zipe.aiteam.runtime.ProviderAccessDenied(com.zipe.aiteam.runtime.ProviderAccessDenied.Kind.ORGANIZATION,
                         "claude-code", "供應商拒絕存取：status=403 code=oauth_not_allowed_for_organization");
+            if (mode.contains("Refusal") && flow.node.equals("implementation")) {
+                long mine = calls.stream().filter(v -> v.startsWith("implementation:")).count();
+                boolean refuse = mode.endsWith("Always") || (mode.endsWith("Once") && mine == 1)
+                        || (mode.endsWith("Twice") && node.role().equals("infrastructure"));
+                if (refuse) throw new com.zipe.aiteam.runtime.ProviderRefusal(
+                        flow.snapshot.definition().roles().get(node.role()).runtime(), "stop_reason=refusal");
+            }
             if (mode.equals("quota") && flow.node.equals("verification")) {
                 store.saveCheckpoint(new Checkpoint("42", flow.node, "claude-code", "sonnet", "saved-session", "context", "head1", "quota"));
                 throw new QuotaExceeded("usage_limit_reached");
@@ -2836,6 +2843,48 @@ class FlowEngineTest {
         verify(slack).post(any(), any(), any(), startsWith("🎯 email failover\n"), any());
         verify(slack, atLeastOnce()).update(any(), any(), any(), startsWith("🎯 email failover\n"), any());
         verifyNoInteractions(publisher);
+    }
+    /** #1072：供應商安全機制拒答一次，同角色開新對話重試，不計次也不停給人。 */
+    @Test void providerRefusalRetriesOnceInANewSessionWithoutCounting() throws Exception {
+        enableAgentDispatch(); mode = "dispatchRefusalOnce";
+        engine.run(task);
+        assertThat(calls.stream().filter("implementation:infrastructure"::equals).count()).isEqualTo(2);
+        assertThat(calls).doesNotContain("implementation:builder");
+        assertThat(resumed).noneMatch(r -> r.startsWith("implementation:"));
+        var flow = store.flow("42").orElseThrow();
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(flow.visits.get("implementation")).isEqualTo(1);
+        assertThat(flow.systemRetries).doesNotContainKey("implementation" + FlowEngine.REFUSAL_RETRY);
+        verify(slack).post(any(), any(), any(), contains("系統已開新對話重試，這一步不需要你處理"));
+    }
+    /** 開新對話仍被拒：改派同節點另一個 runtime 的候選角色接手。 */
+    @Test void providerRefusalTwiceSwitchesToACandidateOnAnotherRuntime() throws Exception {
+        enableAgentDispatch(); mode = "dispatchRefusalTwice";
+        engine.run(task);
+        assertThat(calls).containsSubsequence("implementation:infrastructure", "implementation:infrastructure", "implementation:builder");
+        var flow = store.flow("42").orElseThrow();
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(flow.assignments.get("implementation").role()).isEqualTo("builder");
+        assertThat(flow.assignments.get("implementation").instruction()).isEqualTo("完成 Compose 與驗證");
+        assertThat(flow.visits.get("implementation")).isEqualTo(1);
+        verify(audit).record(eq("42"), eq(AuditLog.ACTOR_SYSTEM), eq(AuditLog.ACTION_RECOVERY), contains("改派 infrastructure → builder"));
+    }
+    /** 換角色後仍被拒：停給人並說明誰處理，次數已還原。 */
+    @Test void providerRefusalStopsForHumanWhenEveryRecoveryIsRefused() throws Exception {
+        enableAgentDispatch(); mode = "dispatchRefusalAlways";
+        engine.run(task);
+        assertThat(calls.stream().filter(c -> c.startsWith("implementation:")).count()).isEqualTo(3);
+        var flow = store.flow("42").orElseThrow();
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        assertThat(flow.visits.getOrDefault("implementation", 0)).isZero();
+        verify(slack).post(any(), any(), any(), contains("*需要誰處理*"), any());
+    }
+    /** 沒有其他候選角色時，開新對話重試一次後就停給人。 */
+    @Test void providerRefusalWithoutCandidatesStopsAfterOneNewSession() throws Exception {
+        mode = "implRefusalAlways";
+        engine.run(task);
+        assertThat(calls.stream().filter(c -> c.startsWith("implementation:")).count()).isEqualTo(2);
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
     }
     @Test void quotaKeepsSnapshotNodeSessionAndOriginalWorkspace() throws Exception {
         mode = "quota"; engine.run(task);

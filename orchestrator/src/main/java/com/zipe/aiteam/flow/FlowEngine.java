@@ -712,6 +712,7 @@ public class FlowEngine {
                 }
                 // 這一步真的跑起來了：系統層重試次數歸零，之後若再遇到環境問題還有完整的自動重試。
                 flow.systemRetries.remove(flow.node);
+                flow.systemRetries.remove(flow.node + REFUSAL_RETRY);
                 auditScope(task, flow, node);
                 if (result.isError()) throw new IllegalStateException("runtime 回報 isError；診斷：" + result.diagnosticsLog());
                 JsonNode report = result.structuredOutput();
@@ -1136,6 +1137,7 @@ public class FlowEngine {
             }
             QuotaExceeded quota = QuotaExceeded.find(e);
             com.zipe.aiteam.runtime.RuntimeUsageError usage = com.zipe.aiteam.runtime.RuntimeUsageError.find(e);
+            com.zipe.aiteam.runtime.ProviderRefusal refusal = com.zipe.aiteam.runtime.ProviderRefusal.find(e);
             if (quota != null && store.checkpoint(task.id()).isPresent()) {
                 store.saveFlow(task.id(), flow);
                 store.saveCheckpoint(store.checkpoint(task.id()).orElseThrow().withReason(quota.getMessage()));
@@ -1171,6 +1173,57 @@ public class FlowEngine {
                       + (usedAutomaticHandoff != null ? "及自動處理額度" : "")
                       + "已還原，用量與你的核准都不受影響。"
                       + "\n管理者修正並部署後直接續跑即可，不需重新核准。", e);
+            } else if (refusal != null && countedNode != null) {
+                // 供應商的安全機制拒答，模型沒有交出工作：還原本輪計數與一次性授權。
+                // 先開新對話重試，再被拒就換同節點另一個 runtime 的合格候選角色，都失敗才停給人（#1072）。
+                String current = AgentDispatch.effective(flow, countedNode).role();
+                String nextRole = flow.dialogue ? null : refusalRecoveryRole(flow, countedNode, current, refusal.runtime());
+                flow.visits.merge(countedNode, -1, Integer::sum);
+                flow.transitions = Math.max(0, flow.transitions - 1);
+                flow.repeats.merge(countedNode, -1, Integer::sum);
+                if (usedRecovery) {
+                    flow.recoveryGrants.put(countedNode, flow.snapshot.revision());
+                    if (usedRemediationHead == null) flow.recoveryRevisions.remove(flow.snapshot.revision());
+                    else {
+                        flow.remediationRecoveryGrants.put(countedNode, usedRemediationHead);
+                        flow.remediationRecoveryKeys.remove(VerificationRecovery.remediationKey(flow,countedNode,usedRemediationHead));
+                    }
+                }
+                AutomaticHandoff.restore(flow, usedAutomaticHandoff);
+                flow.activeNode = null; task.continuation(null);
+                if (nextRole == null) {
+                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR,
+                            "模型拒答，自動重試與換角色都已用完或沒有可換的角色，停給人。" + Diagnostics.describe(e));
+                    waitHumanForError(task, flow, "「" + stepName(flow) + "」的 AI 模型被供應商的安全機制拒答，模型沒有做任何修改。"
+                            + "系統已自動開新對話重試，也試過換其他可用的角色，仍無法完成（或這一步沒有其他可換的角色）。"
+                            + "這一步的重跑次數已還原，這次不算一次失敗。"
+                            + "\n\n*需要誰處理*\n你：通常是需求或附件的某些字句觸發了安全機制。請在這串回覆中換個說法補充需求，"
+                            + "或請管理者把這一步改由其他模型的角色負責，再按「繼續執行」。", e);
+                } else {
+                    boolean switched = !nextRole.equals(current);
+                    int attempt = flow.systemRetries.merge(countedNode + REFUSAL_RETRY, 1, Integer::sum);
+                    var roles = flow.snapshot.definition().roles();
+                    if (switched) {
+                        AgentDispatch.Assignment previous = flow.assignments.get(countedNode);
+                        AgentDispatch.save(flow, new AgentDispatch.Assignment(countedNode, countedNode, nextRole,
+                                "原負責角色 " + current + " 開新對話後仍被模型供應商拒答，系統改派同一階段另一個 runtime 的候選角色",
+                                previous != null ? previous.instruction() : "接手同一階段的工作，完成原本的階段契約。"));
+                    }
+                    flow.context = FlowContext.append(flow.context, "系統自動重試：上一輪被模型供應商的安全機制拒答，沒有交出結果；"
+                            + (switched ? "這一輪改由 " + nextRole + " 接手同一階段。" : "這一輪改開新對話重做同一階段。")
+                            + "先確認工作區現況，已完成的部分不要重做。");
+                    store.saveFlow(task.id(), flow);
+                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                            "模型拒答自動恢復（第 " + attempt + "／" + REFUSAL_RECOVERIES + " 次）：節點 " + countedNode
+                                    + (switched ? "，改派 " + current + " → " + nextRole : "，同角色開新 session")
+                                    + "；已還原本輪計數與一次性授權。" + Diagnostics.describe(e));
+                    slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：「" + stepName(flow)
+                            + "」的 AI 模型被供應商的安全機制拒答，沒有做任何修改。"
+                            + (switched ? "系統已改由 " + roles.get(nextRole).name() + "（" + roles.get(nextRole).runtime() + "）接手"
+                                        : "系統已開新對話重試")
+                            + "，這一步不需要你處理。");
+                    run(task);
+                }
             } else if (com.zipe.aiteam.runtime.ProviderAccessDenied.find(e) != null) {
                 // 帳號／登入被供應商拒絕，模型沒有做任何工作：還原本輪計數與一次性授權，
                 // 否則帳號恢復前每按一次繼續都會吃掉重跑次數（#1042）。不自動重試：帳號何時恢復系統無從得知。
@@ -1230,6 +1283,25 @@ public class FlowEngine {
      * activeNode 保留、不計次），時限改用 autonomy.maxTimeoutSeconds。#1053 實作寫完檔案後只是時間不夠，
      * 卻要等人回來按一次繼續。次數與「沒有進展就停」的判斷在 {@link AutonomousRecovery}。
      */
+    /** systemRetries 的鍵尾：同一節點被模型拒答後已自動恢復的次數（節點成功跑完即清除）。 */
+    static final String REFUSAL_RETRY = "#refusal";
+    /** 第 1 次同角色開新對話，第 2 次換另一個 runtime 的候選角色。 */
+    static final int REFUSAL_RECOVERIES = 2;
+    /**
+     * 拒答後下一輪由誰做：第一次沿用原角色（開新對話），第二次換同節點候選清單中 runtime 不同的角色
+     * （同一供應商通常同樣拒答）；用完或沒有可換的角色回傳 null。候選資格由管理者的 candidateRoles 決定，不另外放寬。
+     */
+    static String refusalRecoveryRole(FlowRun flow, String nodeId, String current, String refusedRuntime) {
+        int used = flow.systemRetries.getOrDefault(nodeId + REFUSAL_RETRY, 0);
+        if (used == 0) return current;
+        if (used >= REFUSAL_RECOVERIES) return null;
+        Node node = flow.snapshot.definition().nodes().get(nodeId);
+        for (String role : AgentDispatch.roles(node)) {
+            Role r = flow.snapshot.definition().roles().get(role);
+            if (!role.equals(current) && r != null && !java.util.Objects.equals(r.runtime(), refusedRuntime)) return role;
+        }
+        return null;
+    }
     private boolean autonomousTimeoutRecovery(Task task, FlowRun flow, RuntimeTimedOut timedOut) {
         if (flow.dialogue || flow.node == null || !flow.node.equals(flow.activeNode) || aborted(task)) return false;
         Node node = AgentDispatch.effective(flow, flow.node);
