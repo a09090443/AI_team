@@ -2562,8 +2562,19 @@ public class FlowEngine {
                 audit.record(task.id(), user, AuditLog.ACTION_RECOVERY,
                         "核准恢復被系統規則否決的前置契約 " + dependency + "；commit=" + head
                                 + "；原始報告已重新通過節點閘門；未重跑、未重設任何計數或核准");
-                // 不自動續跑：恢復後通常還需要另一項授權（例如驗收次數已滿），
-                // 直接跑只會撞上上限、給出令人困惑的停止訊息。改為明講下一步並附按鈕。
+                // 恢復後與「繼續執行」按鈕同一套判斷：確定會前進就直接排入佇列，不讓人多按一次（#1073）。
+                // 卡在上限或還需要另一項授權（例如驗收次數已滿）時照舊停下，明講下一步並附按鈕。
+                if (!HumanOptions.stuckAtLimit(flow) && HumanOptions.resumeWillProceed(flow)
+                        && store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) {
+                    task.state(Task.State.RESUME_QUEUED);
+                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                            "恢復 " + dependency + " 後節點 " + flow.node + " 可直接前進，自動續跑；未重設任何計數或核准");
+                    slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：已把「"
+                            + dependency + "」的結果恢復為有效（commit=" + head + "），沒有重跑、沒有重設次數；接著自動執行「"
+                            + flow.node + "」，不需要再按「繼續執行」。");
+                    queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
+                    return;
+                }
                 waitHuman(task, flow, "已把「" + dependency + "」的結果恢復為有效（commit=" + head + "）。"
                         + "沒有重跑，也沒有重設任何次數。\n任務仍停在「" + flow.node + "」，還需要你再決定下一步。");
             } catch (Exception e) {

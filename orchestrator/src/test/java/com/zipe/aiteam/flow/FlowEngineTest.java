@@ -4108,6 +4108,7 @@ class FlowEngineTest {
             var flow = store.flow(task.id()).orElseThrow();
             flow.node = "verification"; flow.activeNode = null;
             flow.blockedFindings.put("frontend", flow.receipts.remove("frontend"));
+            flow.receipts.remove("verification"); flow.blockedFindings.remove("verification");
             flow.attemptHeads.put("frontend", workspaceHead);
             if (gateOnly) flow.systemRetries.put("frontend" + ContractRecovery.GATE_ONLY, 1);
             else flow.systemRetries.remove("frontend" + ContractRecovery.GATE_ONLY);
@@ -4120,6 +4121,12 @@ class FlowEngineTest {
             } else {
                 assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_HUMAN);
                 assertThat(calls).isEmpty();
+                // #1073：真人按「恢復」後，下一步確定會前進就直接續跑，不必再按「繼續執行」。
+                List<Runnable> jobs = new ArrayList<>();
+                engine.resume(store.find(task.id()).orElseThrow(), "核准恢復前置契約 frontend " + workspaceHead, "u", jobs::add);
+                assertThat(jobs).hasSize(1); jobs.getFirst().run();
+                verify(audit).record(eq("42"), eq(AuditLog.ACTOR_SYSTEM), eq(AuditLog.ACTION_RECOVERY), contains("自動續跑"));
+                assertThat(calls).contains("verification:tester").doesNotContain("frontend:frontend");
             }
         }
     }
