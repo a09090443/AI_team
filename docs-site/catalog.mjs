@@ -316,7 +316,7 @@ export const docs = [
     status: 'decision',
     summary: '受阻發現另存 flow.blockedFindings 無條件注入下游；工具被拒卻宣稱完成的報告作廢（ToolTrust）。',
     readWhen: '分流看不到先前受阻原因，或角色工具白名單與報告證據不一致。',
-    code: ['orchestrator/src/main/java/com/zipe/aiteam/flow/ToolTrust.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/FlowContext.java'],
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/flow/ToolTrust.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/FlowContext.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/ContractRecovery.java'],
   },
   {
     id: 'backend-qa-decisions',

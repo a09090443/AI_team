@@ -45,6 +45,22 @@ class ContractRecoveryTest {
                 flow.receipts.get("implementation"), flow)).isNull();
     }
 
+    /** #1072：只被節點閘門否決、原因已排除且 commit 相同才自動恢復；其他否決來源（指令紀錄矛盾等）仍要真人。 */
+    @Test void automaticOnlyForGateOnlyRejectionsOnTheSameCommit() throws Exception {
+        var implementation = flow.snapshot.definition().nodes().get("implementation");
+        flow.blockedFindings.put("implementation", successfulImplementation());
+        flow.attemptHeads.put("implementation", HEAD);
+        assertThat(ContractRecovery.automatic(flow, "implementation", implementation, HEAD)).isFalse();
+
+        flow.systemRetries.put("implementation" + ContractRecovery.GATE_ONLY, 1);
+        assertThat(ContractRecovery.automatic(flow, "implementation", implementation, HEAD)).isTrue();
+        assertThat(ContractRecovery.automatic(flow, "implementation", implementation, "other")).isFalse();
+        assertThat(ContractRecovery.automatic(flow, "implementation", implementation, null)).isFalse();
+
+        ContractRecovery.restore(flow, "implementation", HEAD);
+        assertThat(flow.systemRetries).doesNotContainKey("implementation" + ContractRecovery.GATE_ONLY);
+    }
+
     @Test void refusesAReportThatGenuinelyFailedItsGate() throws Exception {
         // 真正失敗的報告不是被誤判，不能靠這條路洗成有效。
         flow.blockedFindings.put("implementation", mapper.readTree("{\"execution_status\":\"COMPLETED\","

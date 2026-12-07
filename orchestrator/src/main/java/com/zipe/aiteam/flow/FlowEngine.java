@@ -450,6 +450,18 @@ public class FlowEngine {
                                 redo = dependency;
                                 break;
                             }
+                            // 只被節點閘門否決、現在同一份報告已通過同一道閘門、commit 也沒變：系統沒有比人少的資訊，
+                            // 自動恢復（#1072 部署報告因待決問題被否決，分流處理完後仍停給人按「恢復」）。
+                            if (ContractRecovery.automatic(flow, dependency, needed, head)) {
+                                ContractRecovery.restore(flow, dependency, head);
+                                store.saveFlow(task.id(), flow);
+                                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                                        "自動恢復前置契約 " + dependency + "：先前只被節點閘門否決，原始報告現已重新通過閘門"
+                                                + (head == null ? "" : "，commit=" + head + " 與當時相同") + "；未重跑、未重設任何計數或核准");
+                                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：「" + dependency
+                                        + "」先前被否決的原因已經排除，原報告重新檢查通過，系統直接沿用並接著執行「" + flow.node + "」，這一步不需要你處理。");
+                                continue;
+                            }
                             waitHumanExplained(task, flow, "「" + flow.node + "」要開始前，需要「" + dependency + "」的有效結果，但系統手上沒有。"
                                     + "\n原因是「" + dependency + "」的報告先前被系統規則否決了，而那份報告本身是合格的"
                                     + "（重新檢查已通過該階段的閘門）。"
@@ -601,6 +613,10 @@ public class FlowEngine {
                     }
                     // 只確認待決問題時需求不變：保留基準與下游收據，由回報後的路線決定誰重跑。
                     if (!confirming) Traceability.invalidate(flow, flow.node);
+                    // 這個節點已決定重跑：它自己的前次結果不再能沿用。否則格式重送、拒答換 session、逾時恢復等
+                    // 以 activeNode=null 重新進入時，會被 ReceiptReuse 判成「輸入沒變」而原樣沿用剛被取代的舊結果
+                    // （#1072：分流退回計畫補反例操作，計畫格式重送時沿用了舊計畫，多跑一整輪且同因再失敗）。
+                    flow.priorReceipts.remove(flow.node);
                     if (node.scope() == Scope.WORKSPACE) {
                         for (var entry : flow.snapshot.definition().nodes().entrySet()) {
                             if (entry.getValue().gate() == Gate.VERIFICATION || entry.getValue().gate() == Gate.REVIEW) {
@@ -776,8 +792,11 @@ public class FlowEngine {
                     flow.systemRetries.remove(flow.node + IssueTracker.FORMAT_RETRY);
                     flow.systemRetries.remove(flow.node + IssueTracker.OWNER_REPLY_RETRY);
                 }
+                // 只被節點閘門否決（之後的系統核對都還沒跑）時另外記下：之後重新檢查通過可自動恢復（ContractRecovery.GATE_ONLY）。
+                String gateReason = operation == OperationDisposition.FAILED || consultBlock != null || issueBlock != null
+                        ? null : FlowGates.currentNodeReason(node, report, flow);
                 String block = operation == OperationDisposition.FAILED ? flow.lastBlockReason
-                        : consultBlock != null ? consultBlock : issueBlock == null ? FlowGates.currentNodeReason(node, report, flow) : issueBlock;
+                        : consultBlock != null ? consultBlock : issueBlock != null ? issueBlock : gateReason;
                 // 下面幾種檢查自己會記 REJECTED；受阻出口只補記其餘的，否則同一次退回記兩筆，停止說明會誤判「同一原因出現 2 次」。
                 boolean blockAudited = false;
                 if (block == null && consultBlock == null && issueBlock == null && FlowGates.dispatchesBlockedWork(node, report, flow))
@@ -939,6 +958,7 @@ public class FlowEngine {
                     if (keptBaseline != null) audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
                             "需求節點依負責人回覆確認待決問題；沿用原需求基準=" + flow.baselineRevision + "，本次回報的需求內容不採用");
                     flow.blockedFindings.remove(flow.node);
+                    flow.systemRetries.remove(flow.node + ContractRecovery.GATE_ONLY);
                     if (node.gate() == Gate.TEST_PLAN && flow.browserE2eOffer == null && flow.browserE2eSetup == null
                             && BrowserE2e.offerReason(report) != null && BrowserE2e.policy(flow) != null) {
                         flow.browserE2eOffer = new FlowRun.BrowserE2eOffer(BrowserE2e.offerReason(report), null);
@@ -980,6 +1000,8 @@ public class FlowEngine {
                     flow.lastBlockReason = Diagnostics.clip("節點 " + flow.node + "：" + block
                             + "\n" + SlackReport.render(report), 4500);
                     flow.blockedFindings.put(flow.node, report);
+                    if (gateReason != null && gateReason.equals(block)) flow.systemRetries.put(flow.node + ContractRecovery.GATE_ONLY, 1);
+                    else flow.systemRetries.remove(flow.node + ContractRecovery.GATE_ONLY);
                     flow.context = FlowContext.append(flow.context, "節點 " + flow.node + " 受阻：\n" + block + "\n報告：" + report);
                     // 受阻原因要進稽核：#1071 部署報告兩次被同一規則退回，稽核只有狀態轉換，停止說明看不出「同一原因已退回兩次」。
                     if (!blockAudited)

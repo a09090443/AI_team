@@ -1684,7 +1684,8 @@ class FlowEngineTest {
             if (node.gate() == TeamDefinition.Gate.TEST_PLAN || node.gate() == TeamDefinition.Gate.VERIFICATION)
                 ((ObjectNode) report).put("baseline_revision", flow.baselineRevision);
             if (node.gate() == TeamDefinition.Gate.TEST_PLAN && (mode.equals("planConflictAlways")
-                    || (mode.equals("planConflictOnce") && calls.stream().filter(v -> v.startsWith("plan:")).count() == 1))) {
+                    || ((mode.equals("planConflictOnce") || mode.equals("replanConflictOnce"))
+                        && calls.stream().filter(v -> v.startsWith("plan:")).count() == 1))) {
                 var item = ((ObjectNode) report).putArray("deferred_acceptance").addObject();
                 item.put("acceptance_id", "R1-A1").put("reason", "環境缺能力").put("needs", "固定操作");
             }
@@ -4097,6 +4098,38 @@ class FlowEngineTest {
         assertThat(ReceiptReuse.reusable(flow, "implementation", implementation, "other-head", true)).isNull();
         assertThat(ReceiptReuse.reusable(flow, "implementation", implementation, workspaceHead, false)).isNull();
         assertThat(ReceiptReuse.reusable(flow, "triage", flow.snapshot.definition().nodes().get("triage"), workspaceHead, true)).isNull();
+    }
+
+    /** #1072：前置報告只被節點閘門否決、現在重新通過且 commit 相同，系統自動恢復，不停給人按「恢復」。 */
+    @Test void gateOnlyRejectedDependencyIsRestoredAutomaticallyButOtherRejectionsStillAskAHuman() throws Exception {
+        engine.run(task);
+        for (boolean gateOnly : List.of(true, false)) {
+            calls.clear(); clearInvocations(audit);
+            var flow = store.flow(task.id()).orElseThrow();
+            flow.node = "verification"; flow.activeNode = null;
+            flow.blockedFindings.put("frontend", flow.receipts.remove("frontend"));
+            flow.attemptHeads.put("frontend", workspaceHead);
+            if (gateOnly) flow.systemRetries.put("frontend" + ContractRecovery.GATE_ONLY, 1);
+            else flow.systemRetries.remove("frontend" + ContractRecovery.GATE_ONLY);
+            store.saveFlow(task.id(), flow);
+            Task current = store.find(task.id()).orElseThrow();
+            engine.run(current);
+            if (gateOnly) {
+                verify(audit).record(eq("42"), eq(AuditLog.ACTOR_SYSTEM), eq(AuditLog.ACTION_RECOVERY), contains("自動恢復前置契約 frontend"));
+                assertThat(calls).contains("verification:tester").doesNotContain("frontend:frontend");
+            } else {
+                assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_HUMAN);
+                assertThat(calls).isEmpty();
+            }
+        }
+    }
+
+    /** #1072：分流退回計畫後，計畫格式自動重送不可沿用退回前的舊計畫，否則分流要求的修正被吞掉。 */
+    @Test void planFormatRetryAfterTriageRouteRerunsPlanInsteadOfReusingTheOldOne() throws Exception {
+        enablePlanDeferral(); mode = "blocked"; engine.run(task); mode = "replanConflictOnce"; calls.clear(); clearInvocations(audit);
+        List<Runnable> jobs = new ArrayList<>(); engine.resume(store.find("42").orElseThrow(), "測試計畫缺漏", "u", jobs::add); jobs.getFirst().run();
+        assertThat(calls).containsSubsequence("triage:coordinator", "plan:tester", "plan:tester");
+        verify(audit, never()).record(eq("42"), eq(AuditLog.ACTOR_SYSTEM), eq(AuditLog.ACTION_RECOVERY), contains("沿用節點 plan 前次結果"));
     }
 
     @Test void planRepairRerunsImplementationAndVerification() {
