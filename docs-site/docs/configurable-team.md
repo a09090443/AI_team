@@ -80,6 +80,8 @@ node-web 的 `frontend` 角色 2026-11-08 起使用 UI/UX prompt `prompts/fronte
 :::warning
 
 **修改實例配置**：改 overlay 的檔案，再複製到 `teams/`（或等下次部署帶入）並重啟；只改 `teams/` 會讓下次部署擋停。
+`deploy-orchestrator.sh` 只比對 JAR：候選 JAR 與線上相同時直接結束（「候選版本與線上相同，不需部署」），不會合併 overlay，也不會重啟。
+所以只改配置時，要先以 `--validate-team` 靜態驗證，再複製到 `teams/`，用 `service.sh stop`、`service.sh start` 重啟（有執行中或排隊任務時 stop 會拒絕）。
 
 :::
 
