@@ -348,6 +348,31 @@ def output_tail(path, lines=30):
     return ["".join(c for c in x if c.isprintable())[:300] for x in picked[-lines:]]
 
 
+EVIDENCE_PREFIX = "AI_TEAM_EVIDENCE:"
+EVIDENCE_LIMIT = 120
+
+
+def declared_evidence(path, limit=EVIDENCE_LIMIT):
+    """Lines the script declared as evidence (AI_TEAM_EVIDENCE:), from the whole log, redacted like the tail.
+
+    The receipt otherwise keeps only the last 30 lines, so reviewers could not see early results (#1073).
+    The full log never leaves the target; only these declared lines and the tail do."""
+    picked, total = [], 0
+    with path.open("rb") as log:
+        for raw in log:
+            line = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw.decode("utf-8", errors="replace")).strip()
+            if not line.startswith(EVIDENCE_PREFIX):
+                continue
+            total += 1
+            text = redact_diagnostic(line[len(EVIDENCE_PREFIX):].strip())
+            picked.append("".join(c for c in text if c.isprintable())[:300])
+            if len(picked) > limit:
+                picked.pop(0)
+    omitted = total - len(picked)
+    return (["EXEC_EVIDENCE_OMITTED: " + str(omitted) + " earlier lines"] if omitted else []) + \
+        ["EXEC_EVIDENCE: " + x for x in picked]
+
+
 def sandbox_exec(archive_file, target):
     """Run an agent-authored script as root on a sandbox target; output is returned only as a redacted tail."""
     data = Path(archive_file).read_bytes()
@@ -377,6 +402,8 @@ def sandbox_exec(archive_file, target):
                                   stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, timeout=6600).returncode
         except subprocess.TimeoutExpired:
             code = None
+    for line in declared_evidence(log):
+        print(line)
     for line in output_tail(log):
         print("EXEC_OUTPUT: " + line)
     if code is not None and (code < 0 or code == 137):

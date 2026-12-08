@@ -27,6 +27,32 @@ def payload(entries):
     return direct.pack([(name, content, False) for name, content in entries])
 
 
+class DeclaredEvidenceTests(unittest.TestCase):
+    def log(self, tmp, text):
+        path = Path(tmp) / "run.log"
+        path.write_bytes(text.encode("utf-8"))
+        return path
+
+    def test_collects_only_declared_lines_from_the_whole_log_and_redacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.log(tmp, "AI_TEAM_EVIDENCE: jar entry ok\n" + "x" * 200000 + "\n"
+                            + "\x1b[32mAI_TEAM_EVIDENCE: url=https://u:secret@host/x\x1b[0m\nplain\n")
+            self.assertEqual(["EXEC_EVIDENCE: jar entry ok", "EXEC_EVIDENCE: url=[REDACTED]@host/x"],
+                             guest.declared_evidence(path))
+
+    def test_keeps_the_latest_lines_and_reports_how_many_were_omitted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.log(tmp, "".join("AI_TEAM_EVIDENCE: %d\n" % i for i in range(130)))
+            lines = guest.declared_evidence(path)
+            self.assertEqual("EXEC_EVIDENCE_OMITTED: 10 earlier lines", lines[0])
+            self.assertEqual(["EXEC_EVIDENCE: 10", "EXEC_EVIDENCE: 129"], [lines[1], lines[-1]])
+            self.assertEqual(121, len(lines))
+
+    def test_no_declared_lines_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual([], guest.declared_evidence(self.log(tmp, "hello\nEXEC_OUTPUT: x\n")))
+
+
 class TargetModeTests(unittest.TestCase):
     def test_install_config_sandbox_service_is_optional(self):
         self.assertEqual({"mode": "sandbox"}, guest.install_config({"mode": "sandbox"}))
@@ -167,6 +193,35 @@ class TargetEntryTests(unittest.TestCase):
                                     "noise\nEXEC_OUTPUT: hello\nEXEC_PASS: exit=0; run=x\n")
             self.assertEqual(0, result["exit_code"])
             self.assertEqual(["EXEC_OUTPUT: hello", "EXEC_PASS: exit=0; run=x"], result["evidence"])
+
+    def test_declared_evidence_survives_long_output_and_is_kept_apart_from_tail(self):
+        # #1073：前段證據被長輸出擠出最後 30 行，審查讀不到。
+        early = "EXEC_EVIDENCE: JAR entry=com.example.Order exit=0"
+        noise = "".join("EXEC_OUTPUT: line %d\n" % i for i in range(200))
+        with tempfile.TemporaryDirectory() as tmp:
+            result, _ = self.submit(tmp, "exec", payload([("run.sh", b"true")]), "sandbox",
+                                    early + "\n" + noise + "EXEC_PASS: exit=0; run=x\n")
+            self.assertEqual(0, result["exit_code"])
+            self.assertEqual(early, result["evidence"][0])
+            self.assertEqual("EXEC_PASS: exit=0; run=x", result["evidence"][-1])
+            self.assertEqual(41, len(result["evidence"]))
+
+    def test_declared_evidence_is_trimmed_to_fit_the_reply_budget(self):
+        declared = "".join("EXEC_EVIDENCE: 案例%03d %s\n" % (i, "結" * 280) for i in range(120))
+        with tempfile.TemporaryDirectory() as tmp:
+            result, _ = self.submit(tmp, "exec", payload([("run.sh", b"true")]), "sandbox",
+                                    declared + "EXEC_OUTPUT: tail\nEXEC_PASS: exit=0; run=x\n")
+            self.assertLessEqual(len(json.dumps(result)), target.REPLY_BUDGET)
+            self.assertTrue(result["evidence"][0].startswith("EXEC_EVIDENCE_OMITTED: "))
+            self.assertIn("案例119", result["evidence"][-3])
+            self.assertEqual(["EXEC_OUTPUT: tail", "EXEC_PASS: exit=0; run=x"], result["evidence"][-2:])
+
+    def test_failed_exec_keeps_declared_evidence_after_the_failure_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, _ = self.submit(tmp, "exec", payload([("run.sh", b"false")]), "sandbox",
+                                    "EXEC_EVIDENCE: case=a exit=16\nEXEC_FAILED: exit=1\n", returncode=1)
+            self.assertTrue(result["evidence"][0].startswith("Target operation failed"))
+            self.assertEqual("EXEC_EVIDENCE: case=a exit=16", result["evidence"][1])
 
     def test_sandbox_exec_failure_keeps_output_for_diagnosis(self):
         with tempfile.TemporaryDirectory() as tmp:

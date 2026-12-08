@@ -58,7 +58,7 @@ deploy/bootstrap/sandbox-onboard.sh <實例 home> <target> <IP> <known_hosts 檔
 - **工具與套件**：prepare 裝好 SSH、Docker、Compose 與 rootless Docker；其餘由 agent 的腳本安裝，不交回使用者。
 - **送出的來源太大**：exec 回 `SOURCE_TOO_LARGE` 時，agent 在腳本同目錄寫 `source-paths`（一行一個路徑），重新 exec。
   只能縮小管理者的 `source_paths`，超出回 `SOURCE_PATHS_OUTSIDE`，所以不是擴權。
-- **腳本錯誤**：依收據最後 30 行輸出修正後重跑；部署腳本在交付後保存到實例的 `service-context/<target>.files/`，下次部署自動還原。
+- **腳本錯誤**：依收據最後 30 行輸出修正後重跑（前段的關鍵結果要以 `AI_TEAM_EVIDENCE:` 印出才會進收據，見[服務交付](service-delivery.md)）；部署腳本在交付後保存到實例的 `service-context/<target>.files/`，下次部署自動還原。
 
 ## rootless Docker
 

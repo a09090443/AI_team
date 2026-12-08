@@ -27,7 +27,7 @@ agent 使用已提交且乾淨的工作區自行 prepare、start、health 與修
 請求 ID、target、action、來源 digest 必須與收據完全相符；成功還須有對應完成標記與整數結束碼。
 相同 ID 已完成就取回收據，不重建；不確定中斷保留 running 標記與原請求。
 目標 job unit 以 `OOMPolicy=continue` 執行：記憶體不足時只停掉吃爆的程序，記錄程序照常寫回收據。若 systemd 已確認 unit 停止（failed／inactive）卻沒有收據，
-查詢結果時改記為 `FAILED`／`WORKER_DIED`（附 systemd 結果，exec 另附最後 30 行輸出）並清除 running 標記，不再無限等待；unit 狀態不明或仍在執行時照舊回不確定。
+查詢結果時改記為 `FAILED`／`WORKER_DIED`（附 systemd 結果，exec 另附腳本宣告的 `EXEC_EVIDENCE` 證據行與最後 30 行輸出）並清除 running 標記，不再無限等待；unit 狀態不明或仍在執行時照舊回不確定。
 舊 Windows worker 已接單但沒有收據時不能直接換通道重做，須核對舊現場。
 歷史成功只作背景，本次需實際啟動與健康檢查；回報列程式／服務名稱、版本、目標、網址和限制。
 

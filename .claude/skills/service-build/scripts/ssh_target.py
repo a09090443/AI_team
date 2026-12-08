@@ -21,6 +21,28 @@ PAYLOAD_ACTIONS = {"start", "exec", "upgrade"}
 # artifact carries the SHA-256 of one file from a finished exec job manifest, not an uploaded payload.
 DIGEST_ACTIONS = PAYLOAD_ACTIONS | {"artifact"}
 MARKERS = ("PREPARED:","START_PASS:","HEALTH_PASS:","DIAGNOSIS:","REPAIR_PASS:","EXEC_PASS:","EXEC_FAILED:","EXEC_OUTPUT:")
+EVIDENCE_MARKERS = ("EXEC_EVIDENCE_OMITTED:","EXEC_EVIDENCE:")
+# The client rejects replies over 64 KiB; keep room for the other receipt fields.
+REPLY_BUDGET = 56 * 1024
+
+
+def fit_evidence(result, budget=REPLY_BUDGET):
+    """Drop the oldest declared evidence lines until the JSON reply fits; the tail and pass marker always stay."""
+    evidence = result.get("evidence") or []
+    if not any(x.startswith(EVIDENCE_MARKERS) for x in evidence):
+        return result
+    at = next(i for i, x in enumerate(evidence) if x.startswith(EVIDENCE_MARKERS))
+    declared = [x for x in evidence if x.startswith("EXEC_EVIDENCE:")]
+    rest = [x for x in evidence if not x.startswith(EVIDENCE_MARKERS)]
+    before, after = rest[:at], rest[at:]
+    omitted = sum(int(x.split()[1]) for x in evidence if x.startswith("EXEC_EVIDENCE_OMITTED:") and x.split()[1].isdigit())
+    while True:
+        head = (["EXEC_EVIDENCE_OMITTED: " + str(omitted) + " earlier lines"] if omitted else []) + declared
+        result["evidence"] = before + head + after
+        if not declared or len(json.dumps(result)) <= budget:
+            return result
+        declared.pop(0); omitted += 1
+
 
 def request(text, expected_target):
     parts = text.split()
@@ -165,9 +187,9 @@ def worker_died(job, status, config):
         import guest
         log = guest.SANDBOX_BASE / config["target"] / "runs" / job / "run.log"
         if log.is_file() and not log.is_symlink():
-            evidence += ["EXEC_OUTPUT: " + line for line in guest.output_tail(log)]
-    result = dict(id=job,target=config["target"],action=action,source_sha256=digest,completed=int(time.time()),
-                  exit_code=1,state="FAILED",error_kind="WORKER_DIED",evidence=evidence)
+            evidence += guest.declared_evidence(log) + ["EXEC_OUTPUT: " + line for line in guest.output_tail(log)]
+    result = fit_evidence(dict(id=job,target=config["target"],action=action,source_sha256=digest,completed=int(time.time()),
+                  exit_code=1,state="FAILED",error_kind="WORKER_DIED",evidence=evidence))
     atomic_record(STATE / (job+".json"), result)
     (STATE / (job+".running")).unlink(missing_ok=True)
     return result
@@ -336,15 +358,17 @@ def worker(text):
                                         env=dict(os.environ,AI_TEAM_OPERATION_ID=job))
                 expected={"prepare":"PREPARED:","start":"START_PASS:","health":"HEALTH_PASS:","diagnose":"DIAGNOSIS:","repair":"REPAIR_PASS:","exec":"EXEC_PASS:"}[action]
                 with log.open("rb") as source:
-                    source.seek(0,2);source.seek(max(0,source.tell()-65536))
-                    tail=source.read(65536).decode("utf-8",errors="replace")
+                    source.seek(0,2);source.seek(max(0,source.tell()-524288))
+                    tail=source.read(524288).decode("utf-8",errors="replace")
+                # Declared evidence (guest caps it) is kept apart from the marker tail so long output cannot push it out.
+                declared=[line.strip()[:1450] for line in tail.splitlines() if line.startswith(EVIDENCE_MARKERS)]
                 lines=[line.strip()[:1450] for line in tail.splitlines()
                        if line.startswith(MARKERS)][-(40 if action == "exec" else 20):]
                 if proc.returncode or not any(line.startswith(expected) for line in lines):
-                    result.update(exit_code=1,evidence=["Target operation failed; protected target log: "+str(log)]
+                    result.update(exit_code=1,evidence=["Target operation failed; protected target log: "+str(log)] + declared
                                   + [line for line in lines if line.startswith(("DIAGNOSIS:","EXEC_"))])
                 else:
-                    result.update(exit_code=0,evidence=lines)
+                    result.update(exit_code=0,evidence=declared + lines)
                     if action == "exec":
                         try:
                             sys.path.insert(0, str(LIB))
@@ -354,6 +378,7 @@ def worker(text):
                             manifest = []
                         if manifest:
                             result["artifacts"] = manifest
+                fit_evidence(result)
         except subprocess.TimeoutExpired:
             result.update(exit_code=75,evidence=["Target operation timed out; inspect target; data retained"])
             result["state"] = "UNCERTAIN"

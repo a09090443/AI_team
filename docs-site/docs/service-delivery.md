@@ -86,6 +86,9 @@ operations 與角色工具白名單裡的 client 路徑是各實例的部署設�
   （含未提交修改，排除 `.env*`、`.secrets`、`.ssh`、`.git`）打包成固定順序的 tar，SHA256 綁定 job；目標在
   `/opt/ai-team-sandbox/<target>/runs/<job>/source` 執行，`AI_TEAM_SANDBOX_HOME=/opt/ai-team-sandbox/<target>/home` 跨次保留，只留最近 5 次執行。
 - 收據：成功 `EXEC_PASS`，失敗 `EXEC_FAILED: exit=N`，都附最後 30 行輸出（每行最多 300 字，遮蔽密碼／token 樣式）。
+  2026-12-08 起，腳本印出的 `AI_TEAM_EVIDENCE: <內容>` 行另以 `EXEC_EVIDENCE:` 放在尾段之前：從整份輸出挑出、同樣遮蔽與每行 300 字，最多保留最後 120 行；
+  目標入口再依回覆上限（56 KB）從最舊的證據行刪起，有刪減時第一行是 `EXEC_EVIDENCE_OMITTED: N earlier lines`。尾段與 `EXEC_PASS` 一律保留。
+  完整 log 仍只留在目標（`guest.declared_evidence`、`ssh_target.fit_evidence`；只在 VM 直連入口生效，legacy broker 不支援）。
   沿用既有的 job ID、OPERATION_PENDING、取消與同 ID 對帳；同 ID 重送時工作樹內容不同會判為不確定，不會換內容重跑。
   腳本或子程序被訊號中止（exit 137 或負值）時，收據多一行「疑似記憶體不足、目標總記憶體 N MiB」的提示，agent 應調低建置記憶體後重試；
   作業程序本身被系統停掉而沒有收據時，回 `WORKER_DIED`（見 [SSH 直連部署](direct-ssh-deployment.md#執行方式與權限)）。

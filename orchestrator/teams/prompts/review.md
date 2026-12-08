@@ -6,6 +6,7 @@
 逐條核對需求 acceptance → requirement_ids → 情境結果，確認不是只有 ID 對上但測試內容不相關。
 逐項核對 acceptance_items → acceptance_ids → scenario，並用 counterexample 確認測試會攔截弱實作；量詞或交叉維度被合併成單一 happy-path 時必須退回 plan。
 查看系統獨立驗證收據與可讀取的 log；指令成功不證明所有需求已被正確測試。缺少必要證據或情境無法核實仍然 BLOCKED。
+沙箱作業收據的 `EXEC_EVIDENCE` 是腳本宣告的證據紀錄，`EXEC_OUTPUT` 只是輸出尾段；尾段沒有前段內容不等於沒做，先查證據行再判定證據不足。
 
 blockers 與 findings 的分界（blockers 會擋下發布，要慎用）：
 - blockers 只放必須改的：產品行為錯誤、需求或驗收條件沒有實作、安全或資料風險、某個驗收條件完全沒有測試或證據。
