@@ -164,12 +164,91 @@ public class FlowEngine {
         flow.lastBlockReason = "釘選腳本改版待負責人核准：" + pending.script() + "（" + pending.operation() + "）"
                 + pending.expected() + " → " + pending.actual() + "，commit=" + pending.head();
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, flow.lastBlockReason + "；尚未執行部署或驗收");
-        String diff = null;
-        try { diff = workspaces.fileDiffSinceBase(task.id(), pending.head(), pending.script()); }
+        String diff = null, from = flow.approvedPinHeads.get(pending.operation());
+        try { diff = workspaces.fileDiff(task.id(), from, pending.head(), pending.script()); }
         catch (Exception e) {
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "無法取得驗收腳本差異：" + Diagnostics.describe(e));
         }
-        waitHuman(task, flow, ScriptPinChange.notice(pending, diff));
+        String review = ScriptPinReview.enabled(flow) && flow.pinReviewed.contains(ScriptPinReview.key(pending))
+                ? ScriptPinReview.notice(flow.pinReviewOutcome, flow.systemRetries.getOrDefault(ScriptPinReview.RETRY, 0)) : "";
+        waitHuman(task, flow, ScriptPinChange.notice(pending, diff, from, review));
+    }
+
+    /**
+     * 釘選腳本改版、停給負責人前的 agent 預審（{@link ScriptPinReview}）。有缺口且未達上限時交回實作節點並接續，回 true；
+     * 其他情況（未開啟、已審過、沒有可用的計畫、預審失敗、沒有缺口、已達上限）回 false，照原本停給負責人。
+     * 預審是 agent 自陳，只能退回、不能代替核准；不計入節點次數與自動交接額度。
+     */
+    private boolean reviewScriptPin(Task task, FlowRun flow, ScriptPinChange.Pending pending) throws Exception {
+        if (!ScriptPinReview.enabled(flow)) return false;
+        String key = ScriptPinReview.key(pending);
+        if (flow.pinReviewed.contains(key)) return false;
+        flow.pinReviewed.add(key);
+        flow.pinReviewOutcome = null;
+        String planNode = ScriptPinReview.planNode(flow);
+        String current = flow.node;
+        if (planNode == null) {
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "驗收腳本預審略過：找不到唯一一份已完成的測試計畫，照原本請負責人核准");
+            return false;
+        }
+        Node reviewer = ScriptPinReview.reviewer(AgentDispatch.effective(flow, planNode));
+        String from = flow.approvedPinHeads.get(pending.operation());
+        String diff = null;
+        List<String> changed = List.of();
+        try { diff = workspaces.fileDiff(task.id(), from, pending.head(), pending.script()); } catch (Exception ignored) {}
+        try { changed = workspaces.changedPathsBetween(task.id(), from != null ? from : workspaces.baseSha(task.id()).trim(), pending.head()); }
+        catch (Exception ignored) {}
+        var request = new ScriptPinReview.Request(pending, ScriptPinChange.origin(from), diff, changed, null);
+        var prior = store.checkpoint(task.id());
+        Checkpoint continuation = task.continuation();
+        JsonNode report = null;
+        String problem = null;
+        state(task, Task.State.STAGE_RUNNING, "任務 #" + task.id() + " 驗收腳本預審中（送負責人核准前）");
+        try {
+            flow.node = planNode; flow.pinReview = request; task.continuation(null);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                AgentRuntime.RuntimeResult result = executor.execute(task, flow, reviewer);
+                audit.record(task.id(), reviewer.role(), AuditLog.ACTION_RUNTIME, "驗收腳本預審 " + pending.script() + "；節點=" + planNode
+                        + "；配置=" + flow.snapshot.revision(), result.costEstimate(), result.sessionId());
+                report = result.structuredOutput();
+                problem = result.isError() ? "預審執行回報錯誤" : ScriptPinReview.reason(flow, planNode, pending.operation(), report);
+                if (problem == null || result.isError()) break;
+                flow.pinReview = request.withCorrection(ScriptPinReview.correction(problem));
+            }
+        } catch (Exception e) {
+            if (Thread.currentThread().isInterrupted()) throw e;
+            problem = Diagnostics.describe(e);
+        } finally {
+            flow.node = current; flow.pinReview = null; task.continuation(continuation);
+            store.saveCheckpoint(prior.orElse(new Checkpoint(task.id(), ScriptPinReview.CHECKPOINT_ROLE, "", "", null, null, null, null)));
+        }
+        if (problem != null) {
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "驗收腳本預審沒有完成，照原本請負責人核准：" + problem);
+            store.saveFlow(task.id(), flow);
+            return false;
+        }
+        var outcome = ScriptPinReview.outcome(report);
+        flow.pinReviewOutcome = outcome;
+        int used = flow.systemRetries.getOrDefault(ScriptPinReview.RETRY, 0);
+        Node at = AgentDispatch.effective(flow, current);
+        String owner = at == null ? null : implementationOwner(flow, at);
+        if (outcome.ready() || used >= ScriptPinReview.MAX_SEND_BACKS || owner == null) {
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "驗收腳本預審" + (outcome.ready() ? "未發現缺口" : "仍有缺口"
+                    + (owner == null ? "，找不到唯一的實作節點" : "，已退回 " + used + " 次達上限")) + "，請負責人核准：" + pending.script());
+            store.saveFlow(task.id(), flow);
+            return false;
+        }
+        flow.systemRetries.put(ScriptPinReview.RETRY, used + 1);
+        flow.node = owner; flow.activeNode = null;
+        flow.context = FlowContext.append(flow.context, ScriptPinReview.sendBack(pending, outcome));
+        store.saveFlow(task.id(), flow);
+        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "驗收腳本預審發現 " + outcome.gaps().size() + " 個缺口，交回實作節點 "
+                + owner + "（第 " + (used + 1) + "／" + ScriptPinReview.MAX_SEND_BACKS + " 次）；未請負責人核准、未新增權限：" + pending.script());
+        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + " 修改了驗收腳本 `" + pending.script()
+                + "`。送你核准前，系統先請訂計畫的角色對照測試計畫預審，發現 " + outcome.gaps().size() + " 個缺口，已交回實作修改；"
+                + "改好後會再預審，沒問題才請你核准。不需要你操作。");
+        run(task);
+        return true;
     }
     /** 給人看的步驟名稱：節點 id 是配置裡的英文代號，說明裡用中文。 */
     private static String stepName(FlowRun flow) {
@@ -1192,6 +1271,12 @@ public class FlowEngine {
                     AutomaticHandoff.restore(flow, usedAutomaticHandoff);
                 }
                 flow.activeNode = null; task.continuation(null);
+                try {
+                    if (reviewScriptPin(task, flow, pinChanged.pending())) return;
+                } catch (Exception interrupted) {
+                    if (aborted(task)) return;
+                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "驗收腳本預審中斷，照原本請負責人核准：" + Diagnostics.describe(interrupted));
+                }
                 waitForScriptPin(task, flow, pinChanged.pending());
                 return;
             }
@@ -2425,12 +2510,12 @@ public class FlowEngine {
             postHumanOptions(task, flow, "目前沒有等待核准的驗收腳本。\n", true); return;
         }
         if (feedback.equals(ScriptPinChange.DIFF)) {
-            String diff;
-            try { diff = workspaces.fileDiffSinceBase(task.id(), pending.head(), pending.script()); }
+            String diff, approvedFrom = flow.approvedPinHeads.get(pending.operation());
+            try { diff = workspaces.fileDiff(task.id(), approvedFrom, pending.head(), pending.script()); }
             catch (Exception e) { diff = null; audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "無法取得驗收腳本差異：" + Diagnostics.describe(e)); }
             slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), diff == null
                     ? "暫時無法取得 `" + pending.script() + "` 的差異；可以在工作區或 PR 查看 commit " + pending.head() + "。"
-                    : ScriptPinChange.diffMessage(pending, diff));
+                    : ScriptPinChange.diffMessage(pending, diff, approvedFrom));
             return;
         }
         if (!user.equals(flow.acceptanceOwner)) {

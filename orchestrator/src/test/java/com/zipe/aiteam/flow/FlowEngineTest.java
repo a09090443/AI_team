@@ -1531,6 +1531,8 @@ class FlowEngineTest {
     List<String> resumed = new ArrayList<>();
     List<String> consults = new ArrayList<>();
     String mode = "normal";
+    /** 驗收腳本預審被呼叫時看到的新版雜湊（ScriptPinReview）。 */
+    final List<String> pinReviews = new ArrayList<>();
     boolean inboxSeen;
     String deniedAt;
     boolean provisioned;
@@ -1575,6 +1577,18 @@ class FlowEngineTest {
             FlowRun flow = c.getArgument(1); TeamDefinition.Node node = c.getArgument(2); calls.add(flow.node + ":" + node.role());
             if (Files.exists(tmp.resolve("repo/.ai-team-inbox/c-t/m1/F1-a.txt"))) inboxSeen = true;
             Task executing = c.getArgument(0);
+            if (flow.pinReview != null) {
+                pinReviews.add(flow.pinReview.pending().actual());
+                if (mode.equals("pinReviewError")) throw new IllegalStateException("預審 runtime 失敗");
+                boolean gaps = mode.equals("pinGapsAlways") || (mode.equals("pinGapsOnce") && pinReviews.size() == 1);
+                var r = mapper.createObjectNode().put("verdict", gaps ? "GAPS" : "READY").put("summary", "對照計畫逐項檢查");
+                var coverage = r.putArray("coverage");
+                for (String id : ScriptPinReview.scenarioIds(flow, flow.node, flow.pinReview.pending().operation()))
+                    coverage.addObject().put("scenario_id", id).put("how", "check.sh:3 斷言");
+                if (gaps) r.putArray("gaps").addObject().put("scenario_id", "S1").put("problem", "只比對部分字串");
+                else r.putArray("gaps");
+                return new AgentRuntime.RuntimeResult("pin-session", "", r, 0.1, false, tmp.resolve("log"), "model", null);
+            }
             if (mode.equals("dialogueWrongUrl")) {
                 var answer=mapper.createObjectNode().put("answer","請開http://192.0.2.20/").put("execution_status","COMPLETED").putNull("failure_report");
                 return new AgentRuntime.RuntimeResult("session","",answer,0.1,false,tmp.resolve("log"),"model",null);
@@ -4030,6 +4044,73 @@ class FlowEngineTest {
 
         jobs.getFirst().run();
         assertThat(calls).contains("verification:tester");
+    }
+    void enableScriptPinReview() throws Exception {
+        enableAutonomy();
+        var flow = store.flow(task.id()).orElseThrow();
+        ObjectNode definition = mapper.valueToTree(flow.snapshot.definition());
+        ((ObjectNode) definition.path("project").path("autonomy")).put("scriptPinReview", true);
+        flow.snapshot = new TeamDefinition.Snapshot(flow.snapshot.revision(), mapper.treeToValue(definition, TeamDefinition.class),
+                flow.snapshot.repository(), flow.snapshot.assets());
+        store.saveFlow(task.id(), flow);
+    }
+    /** 每次實作都改出不同版本的驗收腳本。 */
+    void scriptChangesOnEveryImplementation() throws Exception {
+        when(workspace.readCommittedText(eq("42"), anyString(), eq("qa/check.sh"), eq(1_048_576))).thenAnswer(c ->
+                "echo v" + calls.stream().filter("implementation:builder"::equals).count() + "\n");
+    }
+
+    /** #1073：驗收腳本第一版斷言太弱，核准跑完才被發現、又核准一次。開啟預審後，缺口在送負責人前就交回實作。 */
+    @Test void pinReviewSendsGapsBackToImplementationThenStopsForTheOwnerWithItsSummary() throws Exception {
+        pinVerificationScript(); enableScriptPinReview(); scriptChangesOnEveryImplementation(); mode = "pinGapsOnce";
+
+        engine.run(task);
+
+        var stopped = store.flow(task.id()).orElseThrow();
+        assertThat(pinReviews).containsExactly(ScriptPinChange.sha256("echo v1\n"), ScriptPinChange.sha256("echo v2\n"));
+        assertThat(calls.stream().filter("implementation:builder"::equals).count()).isEqualTo(2);
+        assertThat(calls).doesNotContain("verification:tester");
+        assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        assertThat(stopped.pendingScriptPin.actual()).isEqualTo(ScriptPinChange.sha256("echo v2\n"));
+        assertThat(stopped.systemRetries).containsEntry(ScriptPinReview.RETRY, 1);
+        assertThat(stopped.visits.getOrDefault("verification", 0)).isZero();
+        assertThat(stopped.visits.getOrDefault("plan", 0)).isEqualTo(1);
+        assertThat(store.checkpoint(task.id()).map(Checkpoint::role).orElse("")).isNotEqualTo("plan");
+        verify(slack).post(any(), any(), any(), contains("已交回實作修改"));
+        verify(slack, atLeastOnce()).post(any(), any(), any(), argThat((String t) -> t.contains("需要你確認新版驗收腳本")
+                && t.contains("agent 預審") && t.contains("不是核准")), any());
+
+        // 核准後記下核准點；下一次改版的差異從這裡算起。
+        List<Runnable> jobs = new ArrayList<>();
+        engine.resume(store.find(task.id()).orElseThrow(), ScriptPinChange.approveCommand(stopped.pendingScriptPin), "u", jobs::add);
+        assertThat(store.flow(task.id()).orElseThrow().approvedPinHeads).containsEntry("pinned-check", workspaceHead);
+    }
+    @Test void pinReviewThatKeepsFindingGapsStopsForTheOwnerAfterTheLimit() throws Exception {
+        pinVerificationScript(); enableScriptPinReview(); scriptChangesOnEveryImplementation(); mode = "pinGapsAlways";
+
+        engine.run(task);
+
+        assertThat(pinReviews).hasSize(ScriptPinReview.MAX_SEND_BACKS + 1);
+        assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        verify(slack, atLeastOnce()).post(any(), any(), any(), argThat((String t) -> t.contains("需要你確認新版驗收腳本")
+                && t.contains("仍有缺口（已退回修改 " + ScriptPinReview.MAX_SEND_BACKS + " 次）")), any());
+    }
+    @Test void failedPinReviewFallsBackToTheOwnerAndTheSameVersionIsNotReviewedTwice() throws Exception {
+        pinVerificationScript(); enableScriptPinReview(); mode = "pinReviewError";
+        when(workspace.readCommittedText(eq("42"), anyString(), eq("qa/check.sh"), eq(1_048_576))).thenReturn("echo new\n");
+
+        engine.run(task);
+
+        assertThat(pinReviews).hasSize(1);
+        assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        assertThat(calls.stream().filter("implementation:builder"::equals).count()).isEqualTo(1);
+        verify(slack, atLeastOnce()).post(any(), any(), any(), argThat((String t) -> t.contains("需要你確認新版驗收腳本")
+                && !t.contains("agent 預審")), any());
+        // 只按續跑：同一版本不重審，直接再停在核准卡。
+        List<Runnable> jobs = new ArrayList<>();
+        engine.resume(store.find(task.id()).orElseThrow(), "續跑", "u", jobs::add);
+        jobs.forEach(Runnable::run);
+        assertThat(pinReviews).hasSize(1);
     }
     @Test void missingPrerequisiteResultSendsTheFlowBackInsteadOfFailing() {
         // #1016／#1017：分流把流程送到驗收，實作的報告卻沒被採用；舊版每次都丟 IllegalStateException。

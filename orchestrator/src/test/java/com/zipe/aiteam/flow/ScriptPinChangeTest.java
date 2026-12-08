@@ -107,11 +107,12 @@ class ScriptPinChangeTest {
         FlowRun flow = flow();
         var pending = new ScriptPinChange.Pending("pinned-check", "qa/check.sh", OLD, NEW, "cdec8e5aaaa");
         String diff = "--- a/qa/check.sh\n+++ b/qa/check.sh\n@@ -1 +1,2 @@\n-old\n+new\n+more\n";
-        assertThat(ScriptPinChange.notice(pending, diff)).contains("qa/check.sh").contains("+2／−1 行（commit cdec8e5）")
+        assertThat(ScriptPinChange.notice(pending, diff)).contains("qa/check.sh").contains("+2／−1 行（從任務起點到 commit cdec8e5）")
                 .contains("核准新版驗收腳本").doesNotContain("Exception").doesNotContain("SHA-256");
         assertThat(ScriptPinChange.diffMessage(pending, diff)).contains("```").contains("+more");
         var nodes = flow.snapshot.definition().nodes();
-        assertThat(ScriptPinChange.agentNotice(flow.snapshot.definition(), nodes.get("plan"))).contains("qa/check.sh").contains("負責人核准");
+        assertThat(ScriptPinChange.agentNotice(flow.snapshot.definition(), nodes.get("plan"))).contains("qa/check.sh").contains("負責人核准")
+                .contains("AI_TEAM_EVIDENCE").contains("輔助檔");
         assertThat(ScriptPinChange.agentNotice(flow.snapshot.definition(), nodes.get("review"))).isEmpty();
     }
 }

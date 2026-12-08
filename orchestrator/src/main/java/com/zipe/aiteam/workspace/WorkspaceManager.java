@@ -603,12 +603,18 @@ public class WorkspaceManager {
 
     /** 任務基準 commit 到指定 commit 之間，單一檔案的 unified diff（給人審閱用，不做判定）。基準未記錄時拋 WorkspaceException。 */
     public String fileDiffSinceBase(String taskId, String commit, String path) throws WorkspaceException {
-        Path ws = pathFor(taskId);
-        String base = gitOutput(ws, "config", "--local", "--get", BASE_SHA_CONFIG_KEY);
-        if (base.isBlank()) throw new WorkspaceException("工作區沒有記錄基準 commit，無法列出差異");
-        return gitOutput(ws, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", base + ".." + commit, "--", path);
+        return fileDiff(taskId, null, commit, path);
     }
 
+    /** 任務基準 commit（{@code from} 為 null 時）或指定 commit 到 {@code commit} 之間，單一檔案的 unified diff。 */
+    public String fileDiff(String taskId, String from, String commit, String path) throws WorkspaceException {
+        Path ws = pathFor(taskId);
+        if (from == null) {
+            from = gitOutput(ws, "config", "--local", "--get", BASE_SHA_CONFIG_KEY);
+            if (from.isBlank()) throw new WorkspaceException("工作區沒有記錄基準 commit，無法列出差異");
+        } else if (!from.matches("[0-9a-f]{40}|[0-9a-f]{64}")) throw new WorkspaceException("無效的起點 commit");
+        return gitOutput(ws, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", from.trim() + ".." + commit, "--", path);
+    }
     /**
      * 讀主 repo 遠端基準（refs/remotes/origin/&lt;基準&gt;）已提交的檔案，不看工作樹。
      * 主 repo 的工作樹可能因為有修改或分歧而沒快轉，用它判斷「專案目前有什麼」會落後（例如 PR 已合併卻判成未就緒）。

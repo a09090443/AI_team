@@ -195,7 +195,7 @@ bash deploy/bootstrap/check-source.sh
 
 選填，null＝停用。欄位 `modelTimeoutRecoveries`（0～3）、`maxTimeoutSeconds`（0～3600）、`verificationContinuations`（0～3）、
 `requirementChangeOptions`、`channelCommandRouting`、`deferUnverifiable`（2026-10-23，缺欄位為 false）、
-`pullRequestSyncRounds`（0～3，缺欄位為 0）、`pullRequestSyncAutoPush`（缺欄位為 false）、`reviewCoverage`（2026-12-08，缺欄位為 false；審查逐項交代所有驗收項目，見 [逐項審查](/docs/review-gate#逐項審查2026-12-08選用)）。各欄位可分別開關，只開部分欄位時其餘行為與未設定相同。
+`pullRequestSyncRounds`（0～3，缺欄位為 0）、`pullRequestSyncAutoPush`（缺欄位為 false）、`reviewCoverage`（2026-12-08，缺欄位為 false；審查逐項交代所有驗收項目，見 [逐項審查](/docs/review-gate#逐項審查2026-12-08選用)）、`scriptPinReview`（2026-12-08，缺欄位為 false；釘選驗收腳本改版時，停給負責人前先由訂計畫的角色唯讀預審，見 [核准前的 agent 預審](/docs/browser-e2e#核准前的-agent-預審2026-12-08選用)）。各欄位可分別開關，只開部分欄位時其餘行為與未設定相同。
 
 可原地配置遷移。PR 衝突同步的兩個欄位讀**目前**配置（舊任務快照沒有），見 [已開 PR 的衝突同步](/docs/engineering-workflow#已開-pr-的衝突同步2026-10-23)。
 行為與邊界見 [失敗回報](/docs/failure-reporting)「管理者授權的自主恢復」一節。

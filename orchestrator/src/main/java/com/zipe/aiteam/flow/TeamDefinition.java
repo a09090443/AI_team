@@ -163,10 +163,18 @@ public record TeamDefinition(int version, String id, Project project, Map<String
      * @param pullRequestSyncRounds    已開 PR 與基準衝突時，回原任務解衝突並推回同一分支的每個 PR 輪數上限（0..3，0＝停用；#1056）
      * @param pullRequestSyncAutoPush  同步輪的證據全部通過時直接推回原 PR，不再停在核准 PR；首次開 PR 仍須真人核准
      * @param reviewCoverage           審查每輪逐項交代所有驗收項目（acceptance_checks），再次審查帶入上一輪判定（{@link ReviewCoverage}，2026-12-08）
+     * @param scriptPinReview          釘選驗收腳本改版時，停給負責人前先由訂計畫的角色對照計畫唯讀預審，有缺口交回實作（{@link ScriptPinReview}，2026-12-08）
      */
     public record Autonomy(int modelTimeoutRecoveries, int maxTimeoutSeconds, int verificationContinuations,
                            boolean requirementChangeOptions, boolean channelCommandRouting, boolean deferUnverifiable,
-                           int pullRequestSyncRounds, boolean pullRequestSyncAutoPush, boolean reviewCoverage) {
+                           int pullRequestSyncRounds, boolean pullRequestSyncAutoPush, boolean reviewCoverage,
+                           boolean scriptPinReview) {
+        public Autonomy(int modelTimeoutRecoveries, int maxTimeoutSeconds, int verificationContinuations,
+                        boolean requirementChangeOptions, boolean channelCommandRouting, boolean deferUnverifiable,
+                        int pullRequestSyncRounds, boolean pullRequestSyncAutoPush, boolean reviewCoverage) {
+            this(modelTimeoutRecoveries, maxTimeoutSeconds, verificationContinuations, requirementChangeOptions,
+                    channelCommandRouting, deferUnverifiable, pullRequestSyncRounds, pullRequestSyncAutoPush, reviewCoverage, false);
+        }
         public Autonomy(int modelTimeoutRecoveries, int maxTimeoutSeconds, int verificationContinuations,
                         boolean requirementChangeOptions, boolean channelCommandRouting, boolean deferUnverifiable,
                         int pullRequestSyncRounds, boolean pullRequestSyncAutoPush) {

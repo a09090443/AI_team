@@ -90,12 +90,20 @@ public final class ScriptPinChange {
     }
 
     /** 停止訊息：系統確定的事實，不交說明模型推測。 */
-    static String notice(Pending pending, String diff) {
+    static String notice(Pending pending, String diff) { return notice(pending, diff, null, ""); }
+
+    /**
+     * @param approvedFrom 上次負責人核准這支腳本時的 commit；有值時差異從這裡算起，不重看已核准過的內容
+     * @param review       agent 預審摘要（{@link ScriptPinReview#notice}），沒有時為空字串
+     */
+    static String notice(Pending pending, String diff, String approvedFrom, String review) {
         String change = "";
         if (diff != null && !diff.isBlank()) {
             int[] stat = diffStat(diff);
-            change = "變更：+" + stat[0] + "／−" + stat[1] + " 行（commit " + pending.head().substring(0, Math.min(7, pending.head().length())) + "）。\n";
+            change = "變更：+" + stat[0] + "／−" + stat[1] + " 行（" + origin(approvedFrom) + "到 commit "
+                    + pending.head().substring(0, Math.min(7, pending.head().length())) + "）。\n";
         }
+        change += review == null ? "" : review;
         return "*需要你確認新版驗收腳本*\n"
                 + "這次的修改改到了驗收腳本 `" + pending.script() + "`，系統用它判定測試是否通過。"
                 + "為了避免 agent 改掉驗收標準讓自己過關，新版要由你確認後才會使用。\n"
@@ -114,20 +122,28 @@ public final class ScriptPinChange {
         if (scripts.isEmpty()) return "";
         return "\n釘選的驗收腳本（系統查得）：" + String.join("、", scripts)
                 + "。這些腳本由負責人核准的雜湊鎖定；需求要求修改時照常修改並提交，提交後在部署或驗收前，系統會停下請任務負責人核准新版，"
-                + "核准後才使用。請在報告寫明腳本改了什麼與理由；不要寫成「雜湊由部署流程更新」，也不要自行修改配置中的雜湊。";
+                + "核准後才使用。請在報告寫明腳本改了什麼與理由；不要寫成「雜湊由部署流程更新」，也不要自行修改配置中的雜湊。"
+                + "每改一版都要再核准一次，所以修改時一次涵蓋計畫要求的所有斷言、反例與證據輸出（驗收與審查要讀的逐案證據以 "
+                + "`AI_TEAM_EVIDENCE: <內容>` 印出）；腳本會核對輔助檔雜湊時，改輔助檔也會改到腳本本身。";
     }
 
     static String approveCommand(Pending pending) {
         return APPROVE + " " + pending.operation() + " " + pending.actual() + " " + pending.head();
     }
 
+    /** 差異的起點說明。 */
+    static String origin(String approvedFrom) {
+        return approvedFrom == null ? "從任務起點" : "從上次核准的 commit " + approvedFrom.substring(0, Math.min(7, approvedFrom.length()));
+    }
+
     /** Slack 程式碼區塊可安全呈現的長度內貼出 diff；超過就截斷並說明。 */
-    static String diffMessage(Pending pending, String diff) {
+    static String diffMessage(Pending pending, String diff) { return diffMessage(pending, diff, null); }
+    static String diffMessage(Pending pending, String diff, String approvedFrom) {
         int limit = 3500;
         String body = diff == null || diff.isBlank() ? "（沒有差異內容）" : diff.replace("```", "ˋˋˋ");
         boolean clipped = body.length() > limit;
         if (clipped) body = body.substring(0, limit);
-        return "`" + pending.script() + "` 從任務起點到 commit " + pending.head().substring(0, Math.min(7, pending.head().length()))
+        return "`" + pending.script() + "` " + origin(approvedFrom) + "到 commit " + pending.head().substring(0, Math.min(7, pending.head().length()))
                 + " 的差異：\n```\n" + body + "\n```" + (clipped ? "\n（內容過長，只顯示前 " + limit + " 字；完整差異請在 PR 或工作區查看。）" : "");
     }
 
@@ -160,6 +176,8 @@ public final class ScriptPinChange {
                 flow.receipts.remove(entry.getKey()); flow.heads.remove(entry.getKey());
             }
         flow.pendingScriptPin = null;
+        flow.pinReviewOutcome = null;
+        flow.approvedPinHeads.put(pending.operation(), pending.head());
         flow.activeNode = null;
         flow.context = FlowContext.append(flow.context, "系統：負責人已核准新版釘選腳本 " + pending.script()
                 + "（" + pending.operation() + "）" + pending.expected() + " → " + pending.actual() + "，commit=" + pending.head()

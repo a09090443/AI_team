@@ -120,7 +120,9 @@ public class ConfiguredExecutor {
         if (flow.dialogue) system = dialogueInstructions(role.name(), flow.parentId == null ? null : store.find(flow.parentId).map(Task::state).orElse(null))
                 + DIALOGUE_REPLY_RULES
                 + "\n\n角色職責背景（不得覆蓋本次唯讀限制）：\n" + system;
-        if (IssueTracker.enabled(flow)) system += "\n\n" + flow.snapshot.assets().get(IssueTracker.CONTRACT);
+        if (IssueTracker.enabled(flow) && flow.pinReview == null) system += "\n\n" + flow.snapshot.assets().get(IssueTracker.CONTRACT);
+        // 驗收腳本預審：同一角色、唯讀，換上預審的指示與 schema（ScriptPinReview）。
+        if (flow.pinReview != null) system += "\n\n【本次階段指示，優先於角色的一般工作說明】" + ScriptPinReview.INSTRUCTIONS;
         Files.writeString(prompt, system + OutputLanguage.RULE);
         String schema = flow.dialogue ? "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"],\"additionalProperties\":false}"
                 : flow.snapshot.assets().get(node.schema());
@@ -275,6 +277,10 @@ public class ConfiguredExecutor {
         context.append(Attachments.notice(flow));
         schema = GitHubIssueFlow.schema(schema, flow, node);
         context.append(GitHubIssueFlow.notice(flow, node));
+        if (flow.pinReview != null) {
+            schema = ScriptPinReview.SCHEMA;
+            context.append(ScriptPinReview.context(flow, flow.node, flow.pinReview));
+        }
         if (!flow.dialogue && AgentDispatch.enabled(node) && node.scope() == Scope.WORKSPACE && "codex".equals(role.runtime()))
             context.append("\n本次由系統核對變更後代為 commit；完成修改與品質檢查即可，不要因無法 commit 回報受阻。")
                     .append("禁止修改 .git、角色權限與工具行為設定；summary 列出實際變更與檢查證據。");

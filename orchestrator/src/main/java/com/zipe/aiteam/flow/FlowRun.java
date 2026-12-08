@@ -172,6 +172,18 @@ public class FlowRun {
     /** 已提交的釘選腳本改版、等負責人核准（{@link ScriptPinChange}）；空值不寫入 JSON，舊 JAR 仍能讀取。 */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public ScriptPinChange.Pending pendingScriptPin;
+    /** 已預審過的釘選腳本版本（操作@新雜湊），同一版本不重審（{@link ScriptPinReview}）；空值不寫入 JSON。 */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Set<String> pinReviewed = new LinkedHashSet<>();
+    /** 最近一次預審的結果，附在核准卡上；空值不寫入 JSON。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public ScriptPinReview.Outcome pinReviewOutcome;
+    /** 各釘選操作上次由負責人核准的 commit；核准卡的差異從這裡算起（{@link ScriptPinChange}）。空值不寫入 JSON。 */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Map<String, String> approvedPinHeads = new LinkedHashMap<>();
+    /** 預審執行期間才有值，給執行器組提示；不保存。 */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public ScriptPinReview.Request pinReview;
     /*
      * 角色諮詢與共享看板（collaboration 未設定時永遠是空值）。空值不寫入 JSON：
      * 沒用到協作的任務，快照仍能被不認得這些欄位的舊 JAR 讀取，回滾時不必還原 DB。

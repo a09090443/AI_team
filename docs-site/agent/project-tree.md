@@ -230,6 +230,7 @@ agent_team/
 │   │   │   ├── BrowserE2e.java       # project.browserE2e：展開固定 E2E 操作、就緒判定、計畫詢問與安裝任務文字
 │   │   │   ├── SandboxE2e.java       # 部署後 QA 路線與同部署的瀏覽器驗收收據
 │   │   │   ├── ScriptPinChange.java  # 釘選驗收腳本改版時停下請負責人核准，核准後修補任務快照
+│   │   │   ├── ScriptPinReview.java  # 送負責人核准前由訂計畫的角色唯讀預審新版驗收腳本（autonomy.scriptPinReview）
 │   │   │   ├── PinnedConfigUpdater.java # 核准新版釘選腳本後同步改寫 overlay 與線上 teams（先備份）
 │   │   │   ├── PullRequestSync.java  # 已開 PR 與基準衝突時回原任務解衝突、推回同一個 PR 的判斷與核對
 │   │   │   ├── BaseSync.java         # 實作節點每輪動手前併入最新基準：衝突交該輪角色解的紀錄與提示
