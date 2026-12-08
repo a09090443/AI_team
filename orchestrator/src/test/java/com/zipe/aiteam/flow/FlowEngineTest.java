@@ -1747,6 +1747,13 @@ class FlowEngineTest {
                 ((ObjectNode) report.path("scenarios").get(0)).put("method", "補上缺漏情境後的方法");
             if (editBaseline && flow.node.equals("intake") && !flow.baselineHistory.isEmpty())
                 ((ObjectNode) report.path("requirements").get(0)).put("description", "寄送郵件並記錄寄送結果");
+            if (ReviewCoverage.enabled(flow) && node.gate() == TeamDefinition.Gate.REVIEW) {
+                var checks = ((ObjectNode) report).putArray("acceptance_checks");
+                boolean firstReview = calls.stream().filter(s -> s.startsWith("review:")).count() == 1;
+                if (!(mode.equals("coverageOnce") && firstReview) && !mode.equals("coverageNever"))
+                    for (String id : ReviewCoverage.acceptanceIds(flow))
+                        checks.addObject().put("acceptance_id", id).put("status", "VERIFIED").put("evidence", "收據 job-1");
+            }
             if (IssueTracker.enabled(flow)) {
                 ObjectNode tracked = (ObjectNode) report;
                 tracked.put("issue_revision", IssueTracker.revision(flow));
@@ -4137,6 +4144,33 @@ class FlowEngineTest {
         List<Runnable> jobs = new ArrayList<>(); engine.resume(store.find("42").orElseThrow(), "測試計畫缺漏", "u", jobs::add); jobs.getFirst().run();
         assertThat(calls).containsSubsequence("triage:coordinator", "plan:tester", "plan:tester");
         verify(audit, never()).record(eq("42"), eq(AuditLog.ACTOR_SYSTEM), eq(AuditLog.ACTION_RECOVERY), contains("沿用節點 plan 前次結果"));
+    }
+
+    void enableReviewCoverage() throws Exception {
+        enableAutonomy();
+        var flow = store.flow(task.id()).orElseThrow();
+        ObjectNode definition = mapper.valueToTree(flow.snapshot.definition());
+        ((ObjectNode) definition.path("project").path("autonomy")).put("reviewCoverage", true);
+        flow.snapshot = new TeamDefinition.Snapshot(flow.snapshot.revision(), mapper.treeToValue(definition, TeamDefinition.class),
+                flow.snapshot.repository(), flow.snapshot.assets());
+        store.saveFlow(task.id(), flow);
+    }
+
+    /** #1073：審查沒有逐項交代全部驗收項目時，同節點補齊重送一次，不經分流、不計次；仍漏就照原受阻路線。 */
+    @Test void reviewThatSkipsAcceptanceItemsIsAskedToCompleteThemOnce() throws Exception {
+        enableReviewCoverage(); mode = "coverageOnce"; workspaceHead = "a".repeat(40);
+        engine.run(task);
+        assertThat(calls).containsSubsequence("verification:tester", "review:security_auditor", "review:security_auditor")
+                .doesNotContain("triage:coordinator");
+        verify(audit).record(eq("42"), eq(AuditLog.ACTOR_SYSTEM), eq(AuditLog.ACTION_RECOVERY), contains("逐項審查不完整"));
+        assertThat(store.find("42").orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(store.flow("42").orElseThrow().receipts.get("review").path("_reviewed_head").asText()).isEqualTo(workspaceHead);
+    }
+    @Test void reviewThatKeepsSkippingAcceptanceItemsFollowsTheNormalBlockedRoute() throws Exception {
+        enableReviewCoverage(); mode = "coverageNever";
+        engine.run(task);
+        assertThat(calls.stream().filter("review:security_auditor"::equals)).hasSize(2);
+        assertThat(calls).contains("triage:coordinator");
     }
 
     @Test void planRepairRerunsImplementationAndVerification() {

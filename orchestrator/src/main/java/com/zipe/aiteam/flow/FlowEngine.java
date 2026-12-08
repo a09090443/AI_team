@@ -819,6 +819,19 @@ public class FlowEngine {
                         : consultBlock != null ? consultBlock : issueBlock != null ? issueBlock : gateReason;
                 // 下面幾種檢查自己會記 REJECTED；受阻出口只補記其餘的，否則同一次退回記兩筆，停止說明會誤判「同一原因出現 2 次」。
                 boolean blockAudited = false;
+                // 逐項審查（ReviewCoverage）：漏列驗收項目或逐項判定不一致時，同節點補齊重送；只在沒有其他系統原因時套用。
+                String coverage = block == null || block.equals(gateReason) ? ReviewCoverage.reason(flow, node, report) : null;
+                if (coverage != null) block = coverage;
+                else if (node.gate() == Gate.REVIEW) {
+                    flow.systemRetries.remove(flow.node + ReviewCoverage.RETRY); // 這輪逐項判定完整：之後的輪次仍可補齊一次
+                    // 審查唯讀，回報時的 HEAD 就是它審查的版本。
+                    ReviewCoverage.stampHead(flow, report, flow.workspaceReady && workspaces.exists(task.id()) ? workspaces.headSha(task.id()) : null);
+                    var reopened = ReviewCoverage.reopened(flow, flow.node, report);
+                    if (!reopened.isEmpty()) audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                            "審查重新開啟上一輪已核實的驗收項目：" + Diagnostics.clip(reopened.entrySet().stream()
+                                    .map(e -> e.getKey() + "（" + e.getValue() + "）").reduce((a, b) -> a + "；" + b).orElse(""), 1500));
+                }
+                JsonNode previousFinding = flow.blockedFindings.get(flow.node);
                 if (block == null && consultBlock == null && issueBlock == null && FlowGates.dispatchesBlockedWork(node, report, flow))
                     audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "分流節點 " + flow.node
                             + " 附受阻報告（" + report.path("execution_status").asText() + "）但已指定 route=" + report.path("route").asText() + "，依其分流派工（受阻的是被分流的工作）");
@@ -881,6 +894,7 @@ public class FlowEngine {
                 if (block == null) {
                     flow.systemRetries.remove(flow.node + AgentDispatch.FORMAT_RETRY);
                     flow.systemRetries.remove(flow.node + SandboxE2e.MISSING_RUN_RETRY); // 下一次部署換代可再補跑一次
+                    flow.systemRetries.remove(flow.node + ReviewCoverage.RETRY);
                 }
                 if (block == null) commitAssignedImplementation(task, flow, node);
                 // PR 衝突同步：合併結果由系統核對，不採信實作角色的自陳（#1056）。
@@ -1057,6 +1071,11 @@ public class FlowEngine {
                         formatKey = flow.node + "#plan-format"; formatLabel = "測試計畫";
                     }
                     // 部署換代後 QA 沒跑 sandbox-e2e（#1073：被擋下後還繞一趟分流才回來補跑）：系統規則就能判定，直接請同節點補跑一次。
+                    boolean missingCoverage = correction == null && coverage != null && coverage.equals(block);
+                    if (missingCoverage) {
+                        correction = ReviewCoverage.correction(block);
+                        formatKey = flow.node + ReviewCoverage.RETRY; formatLabel = "逐項審查（acceptance_checks）";
+                    }
                     boolean missingE2e = correction == null && SandboxE2e.MISSING_RUN.equals(block);
                     if (missingE2e) {
                         correction = "沙箱 QA 補跑：" + block + "。請在本節點以已配置的 sandbox-e2e 操作對目前的部署執行已核准計畫，"
@@ -1066,6 +1085,8 @@ public class FlowEngine {
                     boolean formatRetry = correction != null && !flow.systemRetries.containsKey(formatKey);
                     if (formatRetry) {
                         flow.systemRetries.put(formatKey, 1);
+                        // 補齊逐項判定只是重寫同一輪報告：保留上一輪審查的受阻發現，再次審查仍能帶入上一輪的逐項判定。
+                        if (missingCoverage && previousFinding != null) flow.blockedFindings.put(flow.node, previousFinding);
                         if (countedNode != null) {
                             flow.visits.merge(countedNode, -1, Integer::sum);
                             flow.transitions = Math.max(0, flow.transitions - 1);
@@ -1083,9 +1104,11 @@ public class FlowEngine {
                         flow.context = FlowContext.append(flow.context, correction);
                         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, (missingE2e
                                 ? "節點 " + flow.node + " 未對目前部署執行 sandbox-e2e，請同節點補跑重送一次（不經分流）"
+                                : missingCoverage ? "節點 " + flow.node + " 的逐項審查不完整，請同節點補齊重送一次（不經分流）"
                                 : formatLabel + "格式不合格，請節點 " + flow.node + " 自動修正重送一次") + "；已還原本輪計數：" + block);
                         slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), missingE2e
                                 ? "任務 #" + task.id() + "：「" + flow.node + "」還沒對這次部署執行沙箱 E2E，系統已請它補跑後重送（不計次）。這一步不需要你處理。"
+                                : missingCoverage ? "任務 #" + task.id() + "：「" + flow.node + "」的審查沒有逐項交代全部驗收項目，系統已請它補齊後重送（不計次）。這一步不需要你處理。"
                                 : "上一份回報的" + formatLabel + "格式不對，系統已請它自動修正重送（不計次）。");
                     }
                     resend = repairDraft || formatRetry;

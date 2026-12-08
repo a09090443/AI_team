@@ -493,6 +493,7 @@ FlowRun.systemRetries 沿用以下持久鍵。管理者單次沙箱預覽另記 
 - operation-timeout:&lt;fingerprint&gt;：同一逾時觀察只恢復一次。
 - operation-timeout-total:&lt;node&gt;：同節點模型逾時恢復總數，上限 SystemFailure.RETRY_LIMIT（2）。
 - deploy-verification:&lt;digest&gt;：部署前置驗收因同一問題清單原因受阻時，自動退回驗收一次。摘要包含部署、驗收節點、HEAD、需求基準、計畫與具體原因。
+- &lt;審查節點&gt;#review-coverage：開啟 `autonomy.reviewCoverage` 時，審查的 `acceptance_checks` 不完整或不一致，系統已請同節點補齊重送一次；該節點報告逐項判定完整時移除（2026-12-08 起）。審查報告另由系統寫入 `_reviewed_head`（審查時的 commit），存在 `receipts`／`blockedFindings` 的報告 JSON 內，供下一輪列出變更檔案。
 - &lt;QA 節點&gt;#sandbox-e2e-missing：沙箱 QA 回報時，這次部署代號下完全沒有 sandbox-e2e 作業，系統已請同一 QA 節點補跑重送一次（不經分流、不計次）；該節點通過時移除，之後部署再換代可再補跑一次（2026-12-08 起）。
 - &lt;節點&gt;#gate-block：該節點最近一次受阻「只」因節點閘門（`FlowGates`）不通過，之後的系統核對都還沒跑（2026-12-07 起）。下游啟動前發現它的原始報告已重新通過閘門、工作區節點的 HEAD 等於它當時執行的 commit 時，系統自動恢復成有效契約（`ContractRecovery.automatic`），不停給人；節點通過、改因其他原因受阻或被恢復時移除。
 - &lt;需求節點&gt;#decision-confirm：經系統路線回到需求節點、只為依負責人回覆確認待決問題的這一趟（2026-11-17 起）；存在時不要求核准需求變更、不清除基準與下游收據，完成時沿用原需求報告並移除此鍵。見 [PM 分流](pm-triage.md)。
@@ -531,7 +532,7 @@ null 不寫入，未設定的配置 revision 與舊快照不變。設定後存�
 
 TeamDefinition.Project 新增選填 `autonomy`（modelTimeoutRecoveries、maxTimeoutSeconds、verificationContinuations、requirementChangeOptions、
 channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照缺欄位解析為 null（不啟用）。新 JAR 存回的快照一律帶 `"autonomy"` 鍵，
-舊 JAR 讀到未知欄位會失敗，回滾須搭配部署前 DB 備份（與 serviceTarget 相同）。2026-10-23 `autonomy` 新增 `deferUnverifiable`（boolean，缺欄位為 false），新 JAR 存回的 autonomy 一律帶此鍵。
+舊 JAR 讀到未知欄位會失敗，回滾須搭配部署前 DB 備份（與 serviceTarget 相同）。2026-10-23 `autonomy` 新增 `deferUnverifiable`（boolean，缺欄位為 false），新 JAR 存回的 autonomy 一律帶此鍵。2026-12-08 同樣新增 `reviewCoverage`（boolean，缺欄位為 false）。
 同日再新增 `pullRequestSyncRounds`（int，缺欄位為 0）與 `pullRequestSyncAutoPush`（boolean，缺欄位為 false），同樣一律帶鍵。
 自主恢復的次數放在既有 `FlowRun.systemRetries`（Map<String,Integer>），鍵為 `autonomy-timeout:<節點>:<HEAD:未提交指紋>`、
 `autonomy-timeout-total`、`autonomy-timeout-extended:<節點>`、`autonomy-verify:<commit>`；沒有新增 FlowRun 欄位或資料表。

@@ -130,6 +130,8 @@ public class ConfiguredExecutor {
             schema = JsonAdditionsComparison.extendSchema(schema);
         boolean deferUnverifiable = node.gate() == Gate.TEST_PLAN && DeferredAcceptance.enabled(flow);
         if (deferUnverifiable) schema = DeferredAcceptance.extendSchema(schema);
+        boolean reviewCoverage = node.gate() == Gate.REVIEW && ReviewCoverage.enabled(flow);
+        if (reviewCoverage) schema = ReviewCoverage.extendSchema(schema);
         boolean skillProposals = !flow.dialogue && node.gate() == Gate.REVIEW && ProjectSkills.proposalsEnabled(flow);
         if (skillProposals) schema = ProjectSkills.extendSchema(schema);
         // 瀏覽器 E2E：計畫與驗收階段告知專案是否已就緒；未就緒時計畫可提出詢問（BrowserE2e）。
@@ -253,6 +255,7 @@ public class ConfiguredExecutor {
         if (!flow.dialogue) context.append(ProjectSkills.index(cwd, ProjectSkills.policy(flow)));
         HandoffContext.appendReports(context, flow, node, root.resolve(flow.node + "-handoff-reports.json"));
         appendBlockedFindings(context, flow);
+        if (node.gate() == Gate.REVIEW) context.append(ReviewCoverage.priorNotice(flow, flow.node, changedSinceAttempt(task, flow)));
         if (!flow.dialogue && baseline != null) context.append(baseline.notice(flow.snapshot.definition()));
         context.append("\nroute 欄位只可選擇下列配置好的流程分支：")
                 .append(node.routes() == null ? Set.of() : node.routes().keySet());
@@ -310,6 +313,7 @@ public class ConfiguredExecutor {
         var request = new AgentRuntime.RuntimeRequest(task.id(), flow.node, cwd, prompt, context + FailureReport.INSTRUCTIONS
                         + (requirementChange ? FailureReport.REQUIREMENT_CHANGE_INSTRUCTIONS : "")
                         + (deferUnverifiable ? DeferredAcceptance.INSTRUCTIONS : "")
+                        + (reviewCoverage ? ReviewCoverage.INSTRUCTIONS : "")
                         + (skillProposals ? ProjectSkills.PROPOSAL_INSTRUCTIONS : "")
                         + (browserE2eOffer ? BrowserE2e.OFFER_INSTRUCTIONS : ""),
                 flow.dialogue ? List.of("Read", "Grep", "Glob") : tools(role, systemOperations), FailureReport.extendSchema(schema, requirementChange), cp.sessionId(),
@@ -752,6 +756,14 @@ public class ConfiguredExecutor {
         }
     }
     /** 驗收對照用：系統查得的本次已提交變更，不是 agent 自陳。查不到時明說，不讓驗收者自行推斷。 */
+    /** 上一輪受阻審查之後變更的檔案（系統查得）；沒有上一輪或查不到時回 null。 */
+    List<String> changedSinceAttempt(Task task, FlowRun flow) {
+        String previous = ReviewCoverage.priorHead(flow, flow.node);
+        if (previous == null || !flow.workspaceReady || !workspaces.exists(task.id())) return null;
+        try { return workspaces.changedPathsBetween(task.id(), previous, workspaces.headSha(task.id())); }
+        catch (Exception e) { return null; }
+    }
+
     String changedFiles(Task task, FlowRun flow) {
         if (!flow.workspaceReady || !workspaces.exists(task.id())) return "";
         try {

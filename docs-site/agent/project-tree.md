@@ -224,6 +224,7 @@ agent_team/
 │   │   │   ├── OwnerPublish.java     # 驗收負責人命令開 PR 的條件判斷與審查提醒等級放行
 │   │   │   ├── OwnerIssueDecision.java # 負責人裁定待決問題移出範圍，沿用驗收往 PR 核准走
 │   │   │   ├── ReceiptReuse.java     # 流程重走時沿用前次仍有效的設計、計畫、實作結果
+│   │   │   ├── ReviewCoverage.java   # 審查逐項交代所有驗收項目、再次審查帶入上一輪判定（autonomy.reviewCoverage）
 │   │   │   ├── DeferredAcceptance.java # 驗收環境驗不了的驗收項目在計畫延後、PR 列出
 │   │   │   ├── ProjectSkills.java    # 專案 repo 內 skill 的派工索引與審查提案（另開任務）
 │   │   │   ├── BrowserE2e.java       # project.browserE2e：展開固定 E2E 操作、就緒判定、計畫詢問與安裝任務文字
