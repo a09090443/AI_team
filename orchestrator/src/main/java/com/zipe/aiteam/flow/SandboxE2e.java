@@ -17,6 +17,11 @@ final class SandboxE2e {
     static final String OPERATION = "sandbox-e2e";
     private static final String GENERATION = "_sandbox_e2e_deployment";
     private static final String EVIDENCE = "_sandbox_e2e_receipt";
+    /** 沿用的部署收據：記下服務實際部署時的 HEAD 與後來只改了哪些檔案（系統寫入，不採信 agent）。 */
+    private static final String CARRIED = "_sandbox_e2e_carried";
+    /** 這次部署代號下 QA 完全沒有執行 sandbox-e2e：同節點補跑即可，不需分流。 */
+    static final String MISSING_RUN = "本次部署之後還沒有執行 sandbox-e2e（部署已換代，先前部署的 E2E 收據不適用）";
+    static final String MISSING_RUN_RETRY = "#sandbox-e2e-missing";
 
     private SandboxE2e() {}
 
@@ -183,6 +188,9 @@ final class SandboxE2e {
         String evidence = "";
         for (JsonNode check : report.path("checks"))
             if ("start".equals(check.path("name").asText())) evidence = check.path("evidence").asText();
+        // 沿用的部署（carryDeployment）：啟動收據在服務實際部署時的 HEAD 底下。
+        String deployed = report.path(CARRIED).path("head").asText("");
+        if (!deployed.isBlank()) head = deployed;
         var jobs = new OperationJobs(home).read(task, nodeId, head).jobs().stream()
                 .filter(job -> "SUCCEEDED".equals(job.state()) && target.name().equals(job.target())
                         && argv.get(2).equals(job.action()) && script.equals(job.script())
@@ -195,8 +203,56 @@ final class SandboxE2e {
 
     static void stampDeployment(FlowRun flow, JsonNode report) {
         Operation operation = operation(flow.snapshot.definition());
-        if (operation != null && deployments(flow.snapshot.definition(), operation.nodes().getFirst()).contains(flow.node))
+        if (operation != null && deployments(flow.snapshot.definition(), operation.nodes().getFirst()).contains(flow.node)) {
             ((ObjectNode) report).put(GENERATION, UUID.randomUUID().toString());
+            ((ObjectNode) report).remove(CARRIED); // 只有系統沿用時才會有；agent 自己寫的不算。
+        }
+    }
+
+    /** 可沿用的前次部署：恢復用的報告（已更新 CARRIED）、服務實際部署時的 HEAD、之後的變更檔案。 */
+    record Carry(JsonNode report, String deployedHead, List<String> changed) {}
+
+    /**
+     * 實作之後的新 commit 只改了 {@code serviceTarget.deployUnaffectedPaths} 宣告的路徑（例如驗收腳本）時，
+     * 沙箱上跑的服務與前次部署相同，沿用前次部署（保留部署代號），不重新部署（#1073：兩次只改 qa/ 仍各重跑一輪部署）。
+     * 條件全部由系統查得：配置版本與需求基準相同、工作區乾淨、git diff 全在宣告路徑內、沒有新的待處理問題、
+     * 前次啟動之後沒有其他作業動過同一目標、舊報告重新通過節點閘門。任何一項不成立就照常部署。
+     */
+    static Carry carryDeployment(FlowRun flow, String nodeId, Node node, String head, boolean clean,
+                                 WorkspaceManager workspaces, Path home, String task) {
+        var team = flow.snapshot == null ? null : flow.snapshot.definition();
+        var target = team == null ? null : team.project().serviceTarget();
+        if (target == null || target.deployUnaffectedPaths() == null || flow.dialogue || head == null || !clean) return null;
+        if (!ServiceDelivery.postDevelopment(node) || !isQa(team, node.next())) return null;
+        JsonNode prior = flow.priorReceipts.get(nodeId);
+        if (prior == null || !flow.snapshot.revision().equals(prior.path("configuration").asText())
+                || flow.baselineRevision == null || !flow.baselineRevision.equals(prior.path("baseline").asText(null))
+                || ReceiptReuse.newActionableIssues(flow, prior)) return null;
+        JsonNode report = prior.path("report");
+        if (!report.path(GENERATION).asText("").matches("[0-9a-f-]{36}")) return null;
+        String deployed = report.path(CARRIED).path("head").asText(prior.path("head").asText(""));
+        if (!deployed.matches("[0-9a-f]{40,64}") || deployed.equals(head)) return null;
+        List<String> changed;
+        try { changed = workspaces.changedPathsBetween(task, deployed, head); }
+        catch (WorkspaceManager.WorkspaceException | RuntimeException e) { return null; }
+        if (changed.isEmpty() || !changed.stream().allMatch(p -> PathRules.allows(target.deployUnaffectedPaths(), p))) return null;
+        if (deploymentReason(flow, nodeId, report, home, task, deployed) != null) return null;
+        // 前次啟動作業之後，任何其他作業（含其他任務）動過同一目標，就不能確定沙箱上還是這次的服務。
+        Operation start = team.project().operations().get(target.checks().get("start"));
+        String script = start.argv().size() == 4 ? start.argv().get(3) : "";
+        String evidence = "";
+        for (JsonNode check : report.path("checks"))
+            if ("start".equals(check.path("name").asText())) evidence = check.path("evidence").asText();
+        var jobs = new OperationJobs(home);
+        var started = OperationJobs.reported(jobs.read(task, nodeId, deployed).jobs().stream()
+                .filter(j -> "SUCCEEDED".equals(j.state()) && start.argv().get(2).equals(j.action()) && script.equals(j.script()))
+                .toList(), target.name(), evidence, "");
+        if (started == null || jobs.targetTouchedSince(target.name(), started.updated(), task, nodeId, deployed)) return null;
+        ObjectNode restored = report.deepCopy();
+        var carried = restored.putObject(CARRIED);
+        carried.put("head", deployed).put("start_job", started.id());
+        changed.stream().limit(50).forEach(carried.withArray("changed")::add);
+        return FlowGates.blockingReason(node, restored, flow) == null ? new Carry(restored, deployed, changed) : null;
     }
 
     static String attest(FlowRun flow, JsonNode report, Path home, String task, String head) {
@@ -215,7 +271,8 @@ final class SandboxE2e {
                 .filter(j -> "exec".equals(j.action()) && target.equals(j.target()) && script.equals(j.script())
                         && generation.equals(j.deploymentGeneration()))
                 .reduce((a, b) -> b).orElse(null);
-        if (job == null || !"SUCCEEDED".equals(job.state()) || !executedScenarios(job.result(), head))
+        if (job == null) return MISSING_RUN;
+        if (!"SUCCEEDED".equals(job.state()) || !executedScenarios(job.result(), head))
             return "缺少同版本、同次部署的沙箱 E2E 通過收據，或實際執行情境數為零";
         var media = media(home, task, job.id());
         int videos = (int) media.stream().filter(c -> BrowserE2e.isVideo(c.file())).count();

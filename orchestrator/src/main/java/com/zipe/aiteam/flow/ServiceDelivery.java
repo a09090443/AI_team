@@ -33,6 +33,18 @@ public final class ServiceDelivery {
                     && OperationContract.forNode(definition, entry.getKey()).containsKey(check.getValue()),
                     "服務檢查引用未配置給該節點的操作：" + check.getKey());
         }
+        var unaffected = target.deployUnaffectedPaths();
+        if (unaffected != null) {
+            TeamCatalog.require(!unaffected.isEmpty() && unaffected.size() <= 20, "serviceTarget.deployUnaffectedPaths 若有設定須為 1～20 條");
+            unaffected.forEach(DocOnlyChanges::validate);
+            // 部署與檢查本身執行的腳本一定影響部署結果，不能宣告為「不影響部署」。
+            for (String operation : target.checks().values()) {
+                var op = definition.project().operations().get(operation);
+                if (op != null && op.argv().size() == 4)
+                    TeamCatalog.require(!PathRules.allows(unaffected, op.argv().get(3)),
+                            "serviceTarget.deployUnaffectedPaths 不能涵蓋部署檢查腳本：" + op.argv().get(3));
+            }
+        }
     }
 
     static String readiness(FlowRun flow) {

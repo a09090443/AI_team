@@ -176,8 +176,15 @@ public record TeamDefinition(int version, String id, Project project, Map<String
             this(modelTimeoutRecoveries, maxTimeoutSeconds, verificationContinuations, requirementChangeOptions, channelCommandRouting, false);
         }
     }
-    /** 管理者核准的部署目標與檢查操作；模型不能用報告自行指定其他主機。 */
-    public record ServiceTarget(String name, Map<String, String> checks) {}
+    /**
+     * 管理者核准的部署目標與檢查操作；模型不能用報告自行指定其他主機。
+     *
+     * @param deployUnaffectedPaths 選填：不屬於已部署服務的路徑（例如驗收腳本 {@code qa/**}）。系統依 git diff 判定
+     *                              變更全部落在其中時，沿用前次沙箱部署而不重新部署（見 {@link SandboxE2e#carryDeployment}）；未設定＝一律重新部署。
+     */
+    public record ServiceTarget(String name, Map<String, String> checks, List<String> deployUnaffectedPaths) {
+        public ServiceTarget(String name, Map<String, String> checks) { this(name, checks, null); }
+    }
     /** 管理者固定的 argv；不能由模型的 command 欄位提供。 */
     /**
      * @param docOnlyPaths 選填。系統查得的變更檔案全部符合這些路徑（且不在 {@link DocOnlyChanges} 的強制全跑名單）時，

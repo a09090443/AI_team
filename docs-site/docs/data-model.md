@@ -484,6 +484,8 @@ OperationJobs 只讀取同 task／node／目前 HEAD 的有效記錄，拒絕 jo
 
 沙箱 E2E 使用原有收據與操作 journal。系統在部署收據加 `_sandbox_e2e_deployment`，固定執行器於 QA 作業保存該次 `deployment_generation`。驗收通過時由系統加 `_sandbox_e2e_receipt`，保存作業 ID、部署識別與 HEAD；2026-12-04 起另有 `screenshots`、`videos`（執行器取回到 `operation-artifacts/<task>/<job>/` 的張數，不是判定依據，舊收據沒有這兩個欄位）。操作 journal 的 sandbox QA 作業另記 `artifacts`（取回狀態 `DONE`／`FAILED`／`NONE`、檔名與嘗試次數）。使用既有 JSON，無資料庫遷移。
 
+2026-12-08 起，系統沿用前次沙箱部署時（`serviceTarget.deployUnaffectedPaths`，見[工程流程](engineering-workflow.md#延後驗收與沿用前次結果2026-10-23)），部署收據保留原 `_sandbox_e2e_deployment`，另加 `_sandbox_e2e_carried`：`head`（服務實際部署時的 commit，啟動收據以它查 journal）、`start_job`、`changed`（之後變更的檔案，最多 50 個）；`FlowRun.heads` 中部署節點記目前 commit。部署節點真的執行完成時系統移除此欄位，agent 自行寫入的不算。舊收據沒有此欄位。
+
 FlowRun.systemRetries 沿用以下持久鍵。管理者單次沙箱預覽另記 `sandbox-preview:<完整 commit>`，用來拒絕同一任務、同一提交的重複派工；部署與審查使用既有 `owner-forward-*` 回路額度。
 開 PR 前每收到一筆有效的問題回報，就遞增 `pr-feedback-revision`，用來辨識過期核准卡與輸入視窗。舊快照無此鍵時從 0 開始。`pr-feedback-pending` 在重新進入 PR 核准前阻止以文字指令直接開 PR。
 
@@ -491,6 +493,7 @@ FlowRun.systemRetries 沿用以下持久鍵。管理者單次沙箱預覽另記 
 - operation-timeout:&lt;fingerprint&gt;：同一逾時觀察只恢復一次。
 - operation-timeout-total:&lt;node&gt;：同節點模型逾時恢復總數，上限 SystemFailure.RETRY_LIMIT（2）。
 - deploy-verification:&lt;digest&gt;：部署前置驗收因同一問題清單原因受阻時，自動退回驗收一次。摘要包含部署、驗收節點、HEAD、需求基準、計畫與具體原因。
+- &lt;QA 節點&gt;#sandbox-e2e-missing：沙箱 QA 回報時，這次部署代號下完全沒有 sandbox-e2e 作業，系統已請同一 QA 節點補跑重送一次（不經分流、不計次）；該節點通過時移除，之後部署再換代可再補跑一次（2026-12-08 起）。
 - &lt;節點&gt;#gate-block：該節點最近一次受阻「只」因節點閘門（`FlowGates`）不通過，之後的系統核對都還沒跑（2026-12-07 起）。下游啟動前發現它的原始報告已重新通過閘門、工作區節點的 HEAD 等於它當時執行的 commit 時，系統自動恢復成有效契約（`ContractRecovery.automatic`），不停給人；節點通過、改因其他原因受阻或被恢復時移除。
 - &lt;需求節點&gt;#decision-confirm：經系統路線回到需求節點、只為依負責人回覆確認待決問題的這一趟（2026-11-17 起）；存在時不要求核准需求變更、不清除基準與下游收據，完成時沿用原需求報告並移除此鍵。見 [PM 分流](pm-triage.md)。
 

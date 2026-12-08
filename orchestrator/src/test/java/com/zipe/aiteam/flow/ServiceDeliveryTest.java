@@ -11,35 +11,10 @@ class ServiceDeliveryTest {
     final ObjectMapper mapper = new ObjectMapper();
 
     @Test void sandboxQaRequiresARealNonemptyRunForTheCurrentDeployment(@org.junit.jupiter.api.io.TempDir Path home) throws Exception {
-        FlowRun flow = flow(true);
-        Path runner = Files.createDirectories(home.resolve("qa")).resolve("sandbox-e2e.sh");
         String runnerText = "#!/bin/bash\nexit 0\n";
-        Files.writeString(runner, runnerText);
-        ObjectNode definition = mapper.valueToTree(flow.snapshot.definition());
-        ObjectNode project = (ObjectNode) definition.path("project");
-        project.put("requirePlanApproval", true);
-        if (java.util.stream.StreamSupport.stream(project.path("requiredTools").spliterator(), false)
-                .noneMatch(tool -> "python3".equals(tool.asText()))) project.withArray("requiredTools").add("python3");
-        ObjectNode operations = (ObjectNode) project.path("operations");
-        ((ObjectNode) operations.path("service-start")).putArray("writes").add("ai-team-sandbox");
-        ((ObjectNode) operations.path("service-start")).putArray("argv")
-                .add("python3").add("/opt/skills/service-build/scripts/client.py").add("exec").add("sit/start.sh");
-        operations.set("sandbox-e2e", mapper.readTree("""
-                {"nodes":["verification"],"directory":".","argv":["python3","/opt/skills/service-build/scripts/client.py","exec","qa/sandbox-e2e.sh"],
-                 "writes":["ai-team-sandbox"],"scriptSha256":"%s"}
-                """.formatted(IndependentVerifier.hash(runner))));
-        ObjectNode nodes = (ObjectNode) definition.path("nodes");
-        for (String id : java.util.List.of("service", "deploy")) {
-            var paths = ((ObjectNode) nodes.path(id)).withArray("writablePaths");
-            paths.add("ai-team-sandbox/**");
-        }
-        ((ObjectNode) nodes.path("deploy")).put("next", "verification").putArray("requires").add("intake").add("implementation");
-        ((ObjectNode) nodes.path("verification")).put("localTestNetwork", false).withArray("requires").add("deploy");
-        ((ObjectNode) nodes.path("verification")).withArray("writablePaths").add("ai-team-sandbox/**");
-        ((ObjectNode) nodes.path("approval")).withArray("requires").add("deploy");
-        TeamDefinition team = mapper.treeToValue(definition, TeamDefinition.class);
-        TeamCatalog.validate(team);
-        flow.snapshot = new TeamDefinition.Snapshot("sandbox", team, "/repo", java.util.Map.of());
+        FlowRun flow = sandboxFlow(home, runnerText, null);
+        TeamDefinition team = flow.snapshot.definition();
+        Path runner = home.resolve("qa/sandbox-e2e.sh");
         var workspace = mock(com.zipe.aiteam.workspace.WorkspaceManager.class);
         String deploymentHead = "a".repeat(40);
         when(workspace.pathFor("42")).thenReturn(home);
@@ -173,6 +148,122 @@ class ServiceDeliveryTest {
         flow.node = "deploy";
         SandboxE2e.stampDeployment(flow, deployment);
         assertThat(SandboxE2e.publicationReason(flow, head)).contains("沙箱 E2E");
+    }
+    @Test void unaffectedPathsCannotCoverTheDeploymentScripts(@org.junit.jupiter.api.io.TempDir Path home) {
+        assertThatThrownBy(() -> sandboxFlow(home, "x\n", java.util.List.of("sit/**"))).hasMessageContaining("部署檢查腳本");
+        assertThatThrownBy(() -> sandboxFlow(home, "x\n", java.util.List.of("**"))).hasMessageContaining("過寬");
+        assertThatThrownBy(() -> sandboxFlow(home, "x\n", java.util.List.of())).hasMessageContaining("1～20");
+    }
+
+    /** #1073：新 commit 只改 qa/ 時沿用前次沙箱部署與部署代號；任何疑慮（範圍外變更、他人動過目標、工作區不乾淨）都照常重新部署。 */
+    @Test void commitThatOnlyTouchesUnaffectedPathsCarriesTheSandboxDeployment(@org.junit.jupiter.api.io.TempDir Path home) throws Exception {
+        FlowRun flow = sandboxFlow(home, "#!/bin/bash\nexit 0\n", java.util.List.of("qa/**"));
+        TeamDefinition team = flow.snapshot.definition();
+        TeamDefinition.Node deploy = team.nodes().get("deploy");
+        flow.baselineRevision = "baseline";
+        String deployed = "a".repeat(40), head = "b".repeat(40), startId = "d".repeat(32);
+        var deployment = report();
+        ((ObjectNode) deployment.path("checks").get(0)).put("evidence", "job " + startId);
+        var start = mapper.createObjectNode().put("version", 1).put("task", "42").put("node", "deploy")
+                .put("id", startId).put("target", "sit-host").put("action", "exec").put("script", "sit/start.sh")
+                .put("state", "SUCCEEDED").put("verified", true).put("source_head", deployed).put("updated", 100)
+                .put("source_sha256", "f".repeat(64));
+        start.putObject("result").put("id", startId).put("target", "sit-host").put("action", "exec")
+                .put("source_sha256", "f".repeat(64)).put("exit_code", 0);
+        mapper.writeValue(Files.createDirectories(home.resolve("operation-jobs/42")).resolve(startId + ".json").toFile(), start);
+        flow.node = "deploy";
+        SandboxE2e.stampDeployment(flow, deployment);
+        String generation = deployment.path("_sandbox_e2e_deployment").asText();
+        flow.receipts.put("deploy", deployment);
+        flow.heads.put("deploy", deployed);
+        // 實作產生新 commit：部署收據失效並保存為前次結果。
+        Traceability.invalidate(flow, "implementation");
+        assertThat(flow.receipts).doesNotContainKey("deploy");
+        var workspace = mock(com.zipe.aiteam.workspace.WorkspaceManager.class);
+        when(workspace.changedPathsBetween("42", deployed, head)).thenReturn(java.util.List.of("qa/sandbox-e2e.sh", "qa/check.cjs"));
+
+        assertThat(SandboxE2e.carryDeployment(flow, "deploy", deploy, head, false, workspace, home, "42")).isNull();
+        // 其他任務在前次啟動之後動過同一目標：不能確定沙箱上還是這次的服務。
+        var other = start.deepCopy().put("task", "43").put("id", "e".repeat(32)).put("updated", 200);
+        Path otherJob = Files.createDirectories(home.resolve("operation-jobs/43")).resolve("e".repeat(32) + ".json");
+        mapper.writeValue(otherJob.toFile(), other);
+        assertThat(SandboxE2e.carryDeployment(flow, "deploy", deploy, head, true, workspace, home, "42")).isNull();
+        Files.delete(otherJob);
+
+        var carry = SandboxE2e.carryDeployment(flow, "deploy", deploy, head, true, workspace, home, "42");
+        assertThat(carry).isNotNull();
+        assertThat(carry.deployedHead()).isEqualTo(deployed);
+        assertThat(carry.report().path("_sandbox_e2e_deployment").asText()).isEqualTo(generation);
+        ReceiptReuse.restore(flow, "deploy", deploy, carry.report(), head);
+        // 啟動收據在實際部署的 commit 底下：QA 前的部署檢查與 QA 都以目前 HEAD 核對。
+        assertThat(SandboxE2e.deploymentReason(flow, "deploy", flow.receipts.get("deploy"), home, "42", head)).isNull();
+        flow.node = "verification";
+        var qa = mapper.createObjectNode();
+        assertThat(SandboxE2e.attest(flow, qa, home, "42", head)).isEqualTo(SandboxE2e.MISSING_RUN);
+        String jobId = "c".repeat(32);
+        var job = mapper.createObjectNode().put("version", 1).put("id", jobId).put("task", "42")
+                .put("action", "exec").put("state", "SUCCEEDED").put("verified", true).put("node", "verification")
+                .put("source_head", head).put("target", "sit-host").put("script", "qa/sandbox-e2e.sh")
+                .put("source_sha256", "c".repeat(64)).put("deployment_generation", generation);
+        job.putObject("result").put("id", jobId).put("action", "exec").put("target", "sit-host")
+                .put("source_sha256", "c".repeat(64)).put("exit_code", 0).putArray("evidence")
+                .add("EXEC_OUTPUT: AI_TEAM_SANDBOX_E2E_PASS " + head + " 2");
+        mapper.writeValue(home.resolve("operation-jobs/42/" + jobId + ".json").toFile(), job);
+        assertThat(SandboxE2e.attest(flow, qa, home, "42", head)).isNull();
+        flow.receipts.put("verification", qa);
+        assertThat(SandboxE2e.publicationReason(flow, head)).isNull();
+
+        // 連續兩次只改 qa/：以服務實際部署的 commit 比對，而不是上一次沿用時的 commit。
+        flow.node = "implementation";
+        Traceability.invalidate(flow, "implementation");
+        String next = "9".repeat(40);
+        when(workspace.changedPathsBetween("42", deployed, next)).thenReturn(java.util.List.of("qa/sandbox-e2e.sh"));
+        assertThat(SandboxE2e.carryDeployment(flow, "deploy", deploy, next, true, workspace, home, "42").deployedHead()).isEqualTo(deployed);
+        // 碰到範圍外的檔案就重新部署；agent 自己寫的沿用標記在部署完成時會被清掉。
+        when(workspace.changedPathsBetween("42", deployed, next)).thenReturn(java.util.List.of("qa/sandbox-e2e.sh", "src/App.java"));
+        assertThat(SandboxE2e.carryDeployment(flow, "deploy", deploy, next, true, workspace, home, "42")).isNull();
+        var forged = report().put("_sandbox_e2e_carried", "x");
+        flow.node = "deploy";
+        SandboxE2e.stampDeployment(flow, forged);
+        assertThat(forged.has("_sandbox_e2e_carried")).isFalse();
+        // 未設定 deployUnaffectedPaths：一律照常部署。
+        FlowRun off = sandboxFlow(home, "#!/bin/bash\nexit 0\n", null);
+        off.priorReceipts.putAll(flow.priorReceipts);
+        off.baselineRevision = "baseline";
+        assertThat(SandboxE2e.carryDeployment(off, "deploy", deploy, next, true, workspace, home, "42")).isNull();
+    }
+
+    FlowRun sandboxFlow(Path home, String runnerText, java.util.List<String> unaffected) throws Exception {
+        FlowRun flow = flow(true);
+        Path runner = Files.createDirectories(home.resolve("qa")).resolve("sandbox-e2e.sh");
+        Files.writeString(runner, runnerText);
+        ObjectNode definition = mapper.valueToTree(flow.snapshot.definition());
+        ObjectNode project = (ObjectNode) definition.path("project");
+        project.put("requirePlanApproval", true);
+        if (java.util.stream.StreamSupport.stream(project.path("requiredTools").spliterator(), false)
+                .noneMatch(tool -> "python3".equals(tool.asText()))) project.withArray("requiredTools").add("python3");
+        ObjectNode operations = (ObjectNode) project.path("operations");
+        ((ObjectNode) operations.path("service-start")).putArray("writes").add("ai-team-sandbox");
+        ((ObjectNode) operations.path("service-start")).putArray("argv")
+                .add("python3").add("/opt/skills/service-build/scripts/client.py").add("exec").add("sit/start.sh");
+        operations.set("sandbox-e2e", mapper.readTree("""
+                {"nodes":["verification"],"directory":".","argv":["python3","/opt/skills/service-build/scripts/client.py","exec","qa/sandbox-e2e.sh"],
+                 "writes":["ai-team-sandbox"],"scriptSha256":"%s"}
+                """.formatted(IndependentVerifier.hash(runner))));
+        ObjectNode nodes = (ObjectNode) definition.path("nodes");
+        for (String id : java.util.List.of("service", "deploy")) {
+            var paths = ((ObjectNode) nodes.path(id)).withArray("writablePaths");
+            paths.add("ai-team-sandbox/**");
+        }
+        ((ObjectNode) nodes.path("deploy")).put("next", "verification").putArray("requires").add("intake").add("implementation");
+        ((ObjectNode) nodes.path("verification")).put("localTestNetwork", false).withArray("requires").add("deploy");
+        ((ObjectNode) nodes.path("verification")).withArray("writablePaths").add("ai-team-sandbox/**");
+        ((ObjectNode) nodes.path("approval")).withArray("requires").add("deploy");
+        if (unaffected != null) ((ObjectNode) project.path("serviceTarget")).set("deployUnaffectedPaths", mapper.valueToTree(unaffected));
+        TeamDefinition team = mapper.treeToValue(definition, TeamDefinition.class);
+        TeamCatalog.validate(team);
+        flow.snapshot = new TeamDefinition.Snapshot("sandbox", team, "/repo", java.util.Map.of());
+        return flow;
     }
     FlowRun flow(boolean target) throws Exception {
         ObjectNode d = (ObjectNode) mapper.readTree(Files.readString(Path.of("teams/gradle-fullstack.json")));

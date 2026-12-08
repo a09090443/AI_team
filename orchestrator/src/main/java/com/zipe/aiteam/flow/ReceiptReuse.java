@@ -130,7 +130,7 @@ final class ReceiptReuse {
         return true;
     }
 
-    private static boolean newActionableIssues(FlowRun flow, JsonNode prior) {
+    static boolean newActionableIssues(FlowRun flow, JsonNode prior) {
         Set<String> before = new HashSet<>();
         prior.path("actionable_issues").forEach(id -> before.add(id.asText()));
         return flow.issueInventory.entrySet().stream()

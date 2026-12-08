@@ -530,6 +530,26 @@ public class FlowEngine {
                         store.saveFlow(task.id(), flow);
                         continue;
                     }
+                    // 新 commit 只改了配置宣告不影響部署的檔案（例如驗收腳本）：沙箱上的服務沒變，沿用前次部署與部署代號。
+                    SandboxE2e.Carry carry = reuseHead == null || node.gate() != Gate.SERVICE ? null
+                            : SandboxE2e.carryDeployment(flow, flow.node, node, reuseHead, workspaces.clean(task.id()),
+                                    workspaces, props.homePath(), task.id());
+                    if (carry != null) {
+                        SandboxE2e.requireDeploymentPin(flow, node, workspaces, task.id());
+                        String carriedNode = flow.node;
+                        String next = ReceiptReuse.restore(flow, carriedNode, node, carry.report(), reuseHead);
+                        String files = String.join("、", carry.changed().stream().limit(10).toList())
+                                + (carry.changed().size() > 10 ? " 等 " + carry.changed().size() + " 個檔案" : "");
+                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "沿用節點 " + carriedNode
+                                + " 前次沙箱部署（部署於 commit=" + carry.deployedHead() + "，部署代號不變）：commit=" + reuseHead
+                                + " 只改了 serviceTarget.deployUnaffectedPaths 內的檔案：" + files + "；未重新部署；接著 " + next);
+                        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：新的 commit 只改了不影響部署的檔案（"
+                                + Diagnostics.clip(files, 400) + "），沙箱上的服務不變，沿用前次部署，直接進入「" + next + "」。這一步不需要你處理。");
+                        HandoffContext.recordTransition(flow, next);
+                        flow.node = next;
+                        store.saveFlow(task.id(), flow);
+                        continue;
+                    }
                     boolean recoveryPermitted = VerificationRecovery.permitted(flow,flow.node);
                     // 先算這次的輸入指紋：只有「輸入完全相同的重跑」才算原地打轉。
                     String inputHead = node.workspace() && flow.workspaceReady && workspaces.exists(task.id())
@@ -858,7 +878,10 @@ public class FlowEngine {
                         } catch (IllegalArgumentException e) { block = "自主派工未通過：" + e.getMessage(); }
                     }
                 }
-                if (block == null) flow.systemRetries.remove(flow.node + AgentDispatch.FORMAT_RETRY);
+                if (block == null) {
+                    flow.systemRetries.remove(flow.node + AgentDispatch.FORMAT_RETRY);
+                    flow.systemRetries.remove(flow.node + SandboxE2e.MISSING_RUN_RETRY); // 下一次部署換代可再補跑一次
+                }
                 if (block == null) commitAssignedImplementation(task, flow, node);
                 // PR 衝突同步：合併結果由系統核對，不採信實作角色的自陳（#1056）。
                 if (block == null && PullRequestSync.resolving(flow, flow.node)) {
@@ -1033,6 +1056,13 @@ public class FlowEngine {
                                 + "保留所有原驗收要求、門檻與其他內容；不得自行刪除驗收項目或變更需求。修正後重送完整計畫。";
                         formatKey = flow.node + "#plan-format"; formatLabel = "測試計畫";
                     }
+                    // 部署換代後 QA 沒跑 sandbox-e2e（#1073：被擋下後還繞一趟分流才回來補跑）：系統規則就能判定，直接請同節點補跑一次。
+                    boolean missingE2e = correction == null && SandboxE2e.MISSING_RUN.equals(block);
+                    if (missingE2e) {
+                        correction = "沙箱 QA 補跑：" + block + "。請在本節點以已配置的 sandbox-e2e 操作對目前的部署執行已核准計畫，"
+                                + "依這次的執行器收據重送完整報告；先前部署的 E2E 作業不能沿用。";
+                        formatKey = flow.node + SandboxE2e.MISSING_RUN_RETRY; formatLabel = "沙箱 E2E";
+                    }
                     boolean formatRetry = correction != null && !flow.systemRetries.containsKey(formatKey);
                     if (formatRetry) {
                         flow.systemRetries.put(formatKey, 1);
@@ -1051,10 +1081,12 @@ public class FlowEngine {
                             AutomaticHandoff.restore(flow, usedAutomaticHandoff);
                         }
                         flow.context = FlowContext.append(flow.context, correction);
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                                formatLabel + "格式不合格，請節點 " + flow.node + " 自動修正重送一次；已還原本輪計數：" + block);
-                        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                                "上一份回報的" + formatLabel + "格式不對，系統已請它自動修正重送（不計次）。");
+                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, (missingE2e
+                                ? "節點 " + flow.node + " 未對目前部署執行 sandbox-e2e，請同節點補跑重送一次（不經分流）"
+                                : formatLabel + "格式不合格，請節點 " + flow.node + " 自動修正重送一次") + "；已還原本輪計數：" + block);
+                        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), missingE2e
+                                ? "任務 #" + task.id() + "：「" + flow.node + "」還沒對這次部署執行沙箱 E2E，系統已請它補跑後重送（不計次）。這一步不需要你處理。"
+                                : "上一份回報的" + formatLabel + "格式不對，系統已請它自動修正重送（不計次）。");
                     }
                     resend = repairDraft || formatRetry;
                     next = resend ? flow.node : node.blocked();

@@ -541,7 +541,9 @@ public class WorkspaceManager {
      */
     public List<String> changedPathsBetween(String taskId, String fromSha, String toSha)
             throws WorkspaceException {
-        String out = gitOutput(pathFor(taskId), "diff", "--name-only", fromSha + ".." + toSha);
+        // --no-renames：把檔案改名搬進允許路徑時，原路徑也要列出（沿用沙箱部署的判定靠這份清單）。
+        String out = gitOutput(pathFor(taskId), "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames",
+                fromSha + ".." + toSha);
         return out.lines().filter(s -> !s.isBlank()).toList();
     }
 

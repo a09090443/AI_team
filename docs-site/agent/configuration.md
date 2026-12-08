@@ -220,7 +220,7 @@ E2E 預設依授權環境選擇：已有 `serviceTarget` 時使用 `sandbox-e2e`
 
 ## 服務建置與指定腳本
 
-`project.serviceTarget` 指定管理者核准的服務目標名稱及檢查操作 ID（至少 start、health）；null 時不能啟動 service runtime，intake 也會被告知不要選 service 路線。三份內附範例都帶沙箱版 service 節點，`serviceTarget` 預設 null（關閉），實例填入即啟用（[內附範例](/docs/configurable-team#內附範例與實例-overlay)）。
+`project.serviceTarget` 指定管理者核准的服務目標名稱及檢查操作 ID（至少 start、health）；選填 `deployUnaffectedPaths`（不屬於已部署服務的路徑 glob，例如 `["qa/**"]`，只改這些路徑時沿用前次沙箱部署，見[服務建置](/docs/service-delivery#產品配置)）；null 時不能啟動 service runtime，intake 也會被告知不要選 service 路線。三份內附範例都帶沙箱版 service 節點，`serviceTarget` 預設 null（關閉），實例填入即啟用（[內附範例](/docs/configurable-team#內附範例與實例-overlay)）。
 
 操作 `argv` 與角色 `tools` 中的 `${teams}` 在載入時展開成配置所在的 teams 目錄（反斜線轉成斜線），只在這兩處展開；快照存展開後的路徑。
 `Gate.SERVICE` 限 LIMITED 工作區，成功直接 end，不套用開發 QA／PR 閘門；完整欄位與證據限制見 [服務建置](/docs/service-delivery)。

@@ -111,6 +111,35 @@ public final class OperationJobs {
             } catch (java.io.IOException e) { throw new IllegalStateException("作業取消要求無法保存",e); }
         }
     }
+    /**
+     * 自 since（epoch 秒）之後，是否有其他作業可能改變了 target 上跑的服務：任何任務、任何狀態都算，
+     * 只排除部署後 QA 作業（有 deployment_generation）與 own 指定的那次部署本身（同任務、同節點、同來源 HEAD）。
+     * 讀不到或格式不明時回 true（寧可重新部署，也不沿用可能已被換掉的服務）。
+     */
+    public boolean targetTouchedSince(String target, long since, String ownTask, String ownNode, String ownHead) {
+        if (home == null || target == null) return true;
+        Path base = home.resolve("operation-jobs");
+        if (Files.isSymbolicLink(base) || !Files.isDirectory(base, LinkOption.NOFOLLOW_LINKS)) return true;
+        try (var tasks = Files.list(base)) {
+            for (Path directory : tasks.toList()) {
+                if (!directory.getFileName().toString().matches("[0-9]+")) continue;
+                if (Files.isSymbolicLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) return true;
+                try (var files = Files.list(directory)) {
+                    for (Path file : files.toList()) {
+                        if (!file.getFileName().toString().matches("[0-9a-f]{32}\\.json")) continue;
+                        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > 65536) return true;
+                        JsonNode record = JSON.readTree(file.toFile());
+                        if (!target.equals(record.path("target").asText()) || record.path("updated").asLong() <= since) continue;
+                        if (!record.path("deployment_generation").asText().isBlank()) continue;
+                        if (ownTask.equals(record.path("task").asText()) && ownNode.equals(record.path("node").asText())
+                                && ownHead.equals(record.path("source_head").asText())) continue;
+                        return true;
+                    }
+                }
+            }
+        } catch (java.io.IOException | RuntimeException e) { return true; }
+        return false;
+    }
     public static String instruction() {
         return "\n【持久長作業執行契約】工具回OPERATION_PENDING表示已受理、尚在背景執行，不是失敗。回應next=call_again時再執行同一指令接著等原job（不會重送）；next=handback才結束本輪模型並以BLOCKED回報，在 failure_report.evidence 寫原 job ID，在 observed_error 寫 OPERATION_PENDING；系統會對帳後接續。不要每隔幾秒輪詢、不要新建同一start、不要要求真人重新授權。已成功的同來源操作沿用系統檢查點，只補缺少驗證。\n";
     }
