@@ -2,7 +2,8 @@
 
 :::warning
 
-狀態：**進行中，不能宣稱乾淨 VM 重建成功**。目前所有通過紀錄都來自既有 VM 或本機，不是乾淨 VM 重建驗收。
+狀態：**進行中，不能宣稱乾淨 VM 重建成功**。目前沒有任何一次紀錄完成下方全部驗收項目；
+2026-10-26 的新 VM 安裝也不算乾淨重建驗收（見下方「2026-10-26 新 VM 安裝進度」）。
 
 :::
 
@@ -20,6 +21,23 @@
 
 2026-11-09 更新：`deploy/bootstrap/test-bootstrap.sh` 的 SQLite fixture 原以雙引號寫字串值，在既有 VM 的 sqlite3 會中斷。
 來源已改用 SQL 單引號字串，乾淨 VM 驗收仍待完成。
+
+### 2026-10-26 新 VM 安裝進度（2026-12-09 補記）
+
+在新建的 Ubuntu VM 上全新安裝協調器，目標 repo 重新 clone，CLI 由使用者本人重新登入。對照上方清單：
+
+| 項目 | 進度 |
+|---|---|
+| 1 建立獨立 VM | 部分：以公開 Vagrant box（Ubuntu 24.04）建立；發行者未提供 checksum，映像來源未經獨立校驗 |
+| 2 工具鏈冷下載 | 部分：Node／Gradle 依官方 SHA256 下載驗證；未另存 `toolchain.tsv` |
+| 3 OS 前置條件 | 已實測：apt 補套件、user namespace（經使用者核准放寬 AppArmor 限制）、linger |
+| 4 空快取建置 | 部分：`install-app` 隔離建置與 Maven 測試通過；未記錄是否為空 Maven／npm 快取 |
+| 5 CLI 登入與 Slack | CLI 登入完成；Slack App 與團隊設定**沿用舊 VM**，不是獨立測試 App |
+| 6 完整管線與 PR | 未在此次演練完成；之後的真實任務屬日常運作，未使用隔離測試 repo |
+| 7 還原與接續演練 | 未進行 |
+
+不算乾淨重建驗收的原因：env.sh、team.env 與實例 overlay 從舊 VM 直接搬入，未驗證「只依 INSTALL 從零設定」；
+第 6、7 項未完成。
 
 ## bootstrap 工具的邊界
 

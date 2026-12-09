@@ -8,6 +8,10 @@
 > **這份報告的邊界**：所有結論都來自上述環境。VM（Linux、systemd 沙箱、
 > `ExecutionSandbox` 包裝）上的端對端執行**尚未進行**，見文末「尚未驗證」。
 > 不要把本文當成「opencode runtime 已在部署環境可用」的證據。
+>
+> **2026-12-09 更新**：上段是 2026-09-10 寫的邊界。之後的進度：第八節（2026-11-04）已在 VM 的
+> `ExecutionSandbox` 包裝下，完成一次**唯讀角色對話**的真實 Slack 端對端執行。寫入工作區的正式階段、
+> 較大的結構化 schema 與提權釘選仍未驗證（見第五節與第十節），所以仍不可標為已支援。
 
 ---
 
@@ -131,10 +135,12 @@ opencode 的狀態散在兩處，只給一處會讓認證或 resume 其中一項
 
 1. **`ExecutionSandbox` 包裝下的端對端執行** —— 含 systemd unit、`ReadWritePaths` 白名單、
    提權釘選是否真的擋得住寫入 `~/.config/opencode`。
+   （2026-12-09 註：唯讀角色對話已在沙箱下跑通，見第八節；寫入階段與提權釘選仍未驗證。）
 2. ~~**Linux 上的路徑**~~ —— 已於 2026-09-10 在 VM 上確認，見第七節。
    仍未確認是否會受 `XDG_CONFIG_HOME` / `XDG_DATA_HOME` 影響（VM 上兩者皆未設定）。
 3. **真實角色任務** —— schema 降級（把 schema 寫進 prompt）在真正的 PM／QA schema 下
    能不能穩定回出合法 JSON，只有跑過才知道。目前只驗證了解析器吃得下正確與錯誤兩種形狀。
+   （2026-12-09 註：小型的對話 `answer` schema 已在第八節由降級解析正確取回；PM／QA 等大型 schema 仍未跑過。）
 4. **額度／限流的樣態** —— `QuotaExceeded` 走的是既有的 JSONL 分支（逐行檢查 `error` 事件），
    對 opencode 的 `error` 事件結構成立，但實際的 429 用量訊息字樣尚未收集。
 5. **`--variant`（推理強度）** —— 未使用、未實測；`TeamCatalog` 目前仍只允許 codex 設 `reasoningEffort`。
