@@ -113,6 +113,36 @@ class DynamicPlanTest {
         assertThat(DynamicPlan.reason(p, definition, baseline)).contains("依賴不存在的 W9");
     }
 
+    @Test void bundledDynamicPlanConfigLoadsAndValidates() throws Exception {
+        // 內附的 dynamicPlan 示範配置必須能通過 TeamCatalog.load（含完整 validate）與資產讀取，證明資產真實可用。
+        java.nio.file.Path repo = tmp.resolve("dynrepo");
+        Files.createDirectories(repo.resolve(".git"));
+        var snapshot = TeamCatalog.load(Path.of("teams/node-web-dynamic.json"), key -> repo.toString());
+        var def = snapshot.definition();
+        assertThat(DynamicPlan.enabled(def)).isTrue();
+        var policy = def.project().dynamicPlan();
+        assertThat(policy.planner()).isEqualTo("planner");
+        assertThat(policy.templates().keySet()).contains("plan-tmpl", "impl-tmpl", "verify-tmpl", "review-tmpl");
+        assertThat(policy.observeDriftBudget()).isEqualTo(2);
+        assertThat(snapshot.assets()).containsKey("schemas/work-plan.json").containsKey("prompts/planner.md");
+
+        // 端到端：用這份配置的範本跑一個計畫，instantiate 後須通過完整 validate（證明範本真能組成合法流程）。
+        JsonNode base = mapper.readTree("{\"requirements\":[{\"id\":\"R1\",\"acceptance_items\":[{\"id\":\"AC1\"}]}]}");
+        JsonNode plan = mapper.readTree("""
+            {"final_goal":"交付","items":[
+              {"id":"wp","role":"tester","template":"plan-tmpl","objective":"計畫","depends_on":[],"acceptance_ids":["AC1"]},
+              {"id":"wi","role":"builder","template":"impl-tmpl","objective":"實作","depends_on":["wp"],"acceptance_ids":["AC1"]},
+              {"id":"wv","role":"tester","template":"verify-tmpl","objective":"驗收","depends_on":["wp","wi"],"acceptance_ids":["AC1"]},
+              {"id":"wr","role":"security_auditor","template":"review-tmpl","objective":"審查","depends_on":["wv"],"acceptance_ids":["AC1"]}
+            ]}""");
+        assertThat(DynamicPlan.reason(plan, def, base)).isNull();
+        assertThat(DynamicPlan.templateReason(plan, def, policy.templates())).isNull();
+        var regenerated = DynamicPlan.instantiate(def, policy.templates(), plan, "intake", "triage", "approval");
+        TeamCatalog.validate(regenerated); // 不合法會丟例外 → 測試失敗
+        assertThat(regenerated.nodes().keySet()).contains("wp", "wi", "wv", "wr");
+        assertThat(regenerated.project().dynamicPlan()).isNull(); // 重生後已清空
+    }
+
     @Test void rejectsEmptyItemsAndMissingGoal() throws Exception {
         assertThat(DynamicPlan.reason(plan("{\"final_goal\":\"g\",\"items\":[]}"), definition, baseline)).contains("缺少 items");
         assertThat(DynamicPlan.reason(plan("{\"items\":[{\"id\":\"w1\",\"role\":\"builder\",\"objective\":\"o\",\"acceptance_ids\":[\"AC1\"]}]}"),

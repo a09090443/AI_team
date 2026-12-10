@@ -315,6 +315,26 @@ public final class DynamicPlan {
         return new TeamDefinition.Snapshot(TeamCatalog.revision(def, repository, assets), def, repository, assets);
     }
 
+    /**
+     * planner 節點的脈絡：列出可引用的節點範本（id → gate／權限／預設角色）與團隊角色，讓 planner 能產出合法的
+     * {@code template}／{@code role} 引用。非 planner 節點回空字串。由 {@code ConfiguredExecutor} 注入。
+     */
+    public static String plannerNotice(FlowRun flow, TeamDefinition.Node node) {
+        var policy = flow.snapshot.definition().project().dynamicPlan();
+        if (policy == null || !flow.node.equals(policy.planner())) return "";
+        StringBuilder out = new StringBuilder("\n【動態拆解：可用的節點範本與角色（工作項的 template 與 role 只能從這裡選）】\n");
+        policy.templates().forEach((id, t) -> out.append("範本 ").append(id).append("：gate=").append(t.gate())
+                .append("、權限=").append(t.scope()).append("、預設角色=").append(t.role())
+                .append(t.scope() == Scope.READ_ONLY ? "（唯讀）" : "（可寫）").append('\n'));
+        out.append("角色：\n");
+        flow.snapshot.definition().roles().forEach((id, r) -> out.append("・").append(id).append("（").append(r.name()).append("）：")
+                .append(r.capabilities() == null || r.capabilities().isBlank() ? r.runtime() : r.capabilities()).append('\n'));
+        out.append("規則：每個工作項選一個範本與一個角色（可寫範本的角色須有 Write／Edit 工具）；"
+                + "depends_on 只引用其他工作項的 id、不得成環；全部工作項的 acceptance_ids 須涵蓋需求基準的每個驗收項目；"
+                + "工作項 id 用小寫英數與底線、開頭為字母，且不可與 intake／triage／approval 相同；不要自訂權限或 gate，權限只來自範本。\n");
+        return out.toString();
+    }
+
     /** 工作圖核准卡的計畫摘要（最終目標＋各工作項的角色、目標與依賴）；按鈕與貼文由 FlowEngine 負責。 */
     public static String approvalSummary(JsonNode plan) {
         StringBuilder sb = new StringBuilder("最終目標：").append(clip(plan.path("final_goal").asText())).append('\n');

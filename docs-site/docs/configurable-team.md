@@ -33,19 +33,20 @@ export AI_TEAM_DEFINITION="$AI_TEAM_HOME/teams/<project>.json"
 
 ## 內附範例與實例 overlay
 
-repo 的 `orchestrator/teams/` 只放共用 prompts、schemas、skills 與三份通用範例；各專案實例的配置不進公開 repo。
+repo 的 `orchestrator/teams/` 只放共用 prompts、schemas、skills 與四份通用範例（含一份任務導向動態拆解示範）；各專案實例的配置不進公開 repo。
 
 | 範例 | 用途 |
 |---|---|
 | `node-web.json` | Node 專案；功能開關全關，也是測試的對照組（因此驗證時會提醒沒有設定受保護路徑改派） |
 | `maven-library.json` | Maven 多模組函式庫；開延後驗收、角色諮詢、計畫自動核准、受保護路徑改派（`.claude/rules`、`.claude/skills`、`.mvn`） |
 | `gradle-fullstack.json` | Gradle 後端＋npm 前端＋文件站；啟用[功能開關一覽](#功能開關一覽)的全部項目（服務建置路線同下，service 節點另引用 `skills/service-build/references/project-template.md`） |
+| `node-web-dynamic.json` | 任務導向動態拆解示範（`project.dynamicPlan`）：intake→planner→approval 骨架＋四個節點範本（plan／impl／verify／review）＋觀察 budget，planner 產出工作計畫、核准後重生流程。見[任務導向動態拆解](#任務導向動態拆解2026-12-10) |
 
 Maven 與 Gradle 範例另設 `protectedPathFallback.programRules: true`，對已授權且已存在的 Markdown rules 優先嘗試原角色唯讀提案、系統套用，其他類型或提案未採用時仍走改派。
 node-web 維持關閉；實例 overlay 須自行明確加入此欄位並重啟，既有任務不自動啟用。
 此旗標不在現行 `TeamMigration` 白名單，既有任務須另建或承接，詳見 [rules 程式套用](multi-runtime.md#rules-由程式套用2026-11-06)。
 
-三份範例都內附同一組**沙箱版服務建置路線**（2026-10-29）：`infrastructure` 角色、`service`／`service_triage` 節點、intake 的 `service` 路線，
+`node-web`、`maven-library`、`gradle-fullstack` 三份範例都內附同一組**沙箱版服務建置路線**（2026-10-29；`node-web-dynamic` 示範動態拆解，不含此路線）：`infrastructure` 角色、`service`／`service_triage` 節點、intake 的 `service` 路線，
 以及 `service-prepare`／`service-start`／`service-health`／`service-diagnose` 四個操作（後三者以 `client.py exec` 執行 agent 寫在 `ai-team-sandbox/` 的腳本）。
 2026-10-31 起另有開發後部署：`deploy` 節點（複製 service，`requires: [intake, verification]`、`next: review`、`blocked: triage`）、
 triage 的 `"service": "deploy"` 路線，四個操作的 `nodes` 為 `["service","deploy"]`；見 [開發後部署](service-delivery.md#開發後部署2026-10-31)。
@@ -363,7 +364,7 @@ LIMITED 驗收節點若只在其核准的測試路徑留下未提交變更，系
 
 其他有效報告與完整受阻發現放在同一任務的 `flow-assets` 目錄，提示會給可查閱的路徑與節點名稱。
 接手者可依節點或問題 ID 查相關段落，原始報告仍保存在資料庫。查閱沿用角色原有工具與沙箱權限。
-三份內附配置都啟用此欄位；自訂配置省略或設 `false` 時仍附全部有效報告。使用中的實例須在自己的配置啟用，已保存的快照需由新任務承接。
+`node-web`、`maven-library`、`gradle-fullstack` 三份都啟用此欄位；自訂配置省略或設 `false` 時仍附全部有效報告。使用中的實例須在自己的配置啟用，已保存的快照需由新任務承接。
 直接對話、唯讀諮詢與受控 rules 提案維持各自的提示契約。重新附上的資料仍會計入新階段的提示輸入。
 同一節點因中斷或額度暫停而接回原 session 時，CLI 會沿用該 session 的對話，詳見 [額度暫停與自動續跑](quota-continuation.md)。
 比較用量時應分開看首筆模型呼叫的輸入與整個階段的累計。同一段提示在多次模型呼叫中被讀取，會多次計入快取讀取量。

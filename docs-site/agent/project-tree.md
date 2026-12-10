@@ -377,6 +377,7 @@ agent_team/
 │   │   ├── maven-library.json        # Maven 多模組函式庫範例配置（延後驗收、角色諮詢）
 │   │   ├── gradle-fullstack.json     # Gradle＋前端＋文件站範例配置（啟用全部功能開關，含服務建置路線）
 │   │   ├── node-web.json             # Node 專案範例配置（功能開關全關，作為對照組）
+│   │   ├── node-web-dynamic.json     # 任務導向動態拆解示範配置（dynamicPlan：planner＋範本調色盤＋觀察 budget）
 │   │   ├── prompts/                  # 節點提示
 │   │   │   ├── shared.md             # 所有角色共用的工作分類、任務效率與協作規則（sharedInstructions）
 │   │   │   ├── coordinator.md        # PM 協調角色的共用提示（需求、分流與直接對話共用）
@@ -391,7 +392,8 @@ agent_team/
 │   │   │   ├── api-guide.md          # API Guide Agent：依實際部署說明 API 呼叫方式（唯讀對話）
 │   │   │   ├── service.md            # 服務建置、啟動後檢查與自修
 │   │   │   ├── service-triage.md     # 服務受阻分流
-│   │   │   └── triage.md             # 受阻分流（PM）
+│   │   │   ├── triage.md             # 受阻分流（PM）
+│   │   │   └── planner.md            # 任務導向動態拆解 planner 的規劃提示（dynamicPlan）
 │   │   └── schemas/                  # 節點輸出 JSON schema
 │   │       ├── service.json          # 服務目標與逐項可用性證據
 │   │       ├── requirements.json
@@ -399,7 +401,8 @@ agent_team/
 │   │       ├── plan.json
 │   │       ├── implementation.json
 │   │       ├── verification.json
-│   │       └── review.json
+│   │       ├── review.json
+│   │       └── work-plan.json        # planner 工作計畫輸出 schema（dynamicPlan）
 │   ├── prompts/                      # legacy 五角色提示（未設 AI_TEAM_DEFINITION 時使用）
 │   │   ├── pm.md
 │   │   ├── pm_triage.md
