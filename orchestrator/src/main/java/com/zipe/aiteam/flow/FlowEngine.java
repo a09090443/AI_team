@@ -463,6 +463,23 @@ public class FlowEngine {
         }
     }
 
+    /** 把本輪 runtime 的工具權限拒絕與指令失敗紀錄寫入稽核；指令失敗另附入 context（是否解除須後續查核）。 */
+    private void auditToolActivity(Task task, FlowRun flow, Node node, AgentRuntime.RuntimeResult result) {
+        if (result.permissionDenials() == null || !result.permissionDenials().isArray()) return;
+        var failures = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
+        var denials = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
+        for (JsonNode event : result.permissionDenials()) {
+            (ToolTrust.isCommandFailure(event) ? failures : denials).add(event);
+        }
+        if (!denials.isEmpty()) audit.record(task.id(), node.role(), AuditLog.ACTION_DENIED, Diagnostics.toolFailures(denials));
+        if (!failures.isEmpty()) {
+            String evidence = "節點 " + flow.node + " 的指令失敗紀錄（不代表權限拒絕；是否解除須查核）：\n"
+                    + Diagnostics.toolFailures(failures);
+            audit.record(task.id(), node.role(), AuditLog.ACTION_RUNTIME, evidence);
+            flow.context = FlowContext.append(flow.context, evidence);
+        }
+    }
+
     /** 動態任務每個工作項轉移後，由觀察者（{@link WorkObserver}）貼出工作圖進度；回報失敗不影響流程。 */
     private void postWorkGraphProgress(Task task, FlowRun flow) {
         try {
@@ -915,20 +932,7 @@ public class FlowEngine {
                 audit.record(task.id(), node.role(), AuditLog.ACTION_RUNTIME, "節點=" + flow.node + "；配置=" + flow.snapshot.revision(), result.costEstimate(), result.sessionId());
                 for (var operation : executor.lastSystemOperations(task.id()))
                     audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RUNTIME, operation.auditLine(flow.node));
-                if (result.permissionDenials() != null && result.permissionDenials().isArray()) {
-                    var failures = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
-                    var denials = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
-                    for (JsonNode event : result.permissionDenials()) {
-                        (ToolTrust.isCommandFailure(event) ? failures : denials).add(event);
-                    }
-                    if (!denials.isEmpty()) audit.record(task.id(), node.role(), AuditLog.ACTION_DENIED, Diagnostics.toolFailures(denials));
-                    if (!failures.isEmpty()) {
-                        String evidence = "節點 " + flow.node + " 的指令失敗紀錄（不代表權限拒絕；是否解除須查核）：\n"
-                                + Diagnostics.toolFailures(failures);
-                        audit.record(task.id(), node.role(), AuditLog.ACTION_RUNTIME, evidence);
-                        flow.context = FlowContext.append(flow.context, evidence);
-                    }
-                }
+                auditToolActivity(task, flow, node, result);
                 OperationDisposition operation = reconcileOperations(task, flow, node, report, false);
                 if (operation == OperationDisposition.STOP) return;
                 if (operation == OperationDisposition.RESUME) continue;
@@ -2741,233 +2745,18 @@ public class FlowEngine {
             closeByOwner(task, flow, from, user, command.substring(HumanOptions.CLOSE_COMMAND.length()).trim());
             return;
         }
-        if (feedback != null && feedback.startsWith("核准延長自動交接")) {
-            if (from != Task.State.AWAIT_HUMAN || !user.equals(flow.acceptanceOwner)) return;
-            String[] parts = feedback.trim().split("\\s+");
-            try {
-                if (parts.length != 2 || !parts[0].equals("核准延長自動交接"))
-                    throw new IllegalArgumentException("格式：核准延長自動交接 <授權碼>");
-                AutomaticHandoff.normalizeLegacyKeys(flow);
-                String head = flow.workspaceReady && workspaces.exists(task.id()) ? workspaces.headSha(task.id()) : null;
-                AutomaticHandoff.authorizeExtension(flow, parts[1], head);
-                if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return;
-                task.state(Task.State.RESUME_QUEUED);
-                store.saveFlow(task.id(), flow);
-                audit.record(task.id(), user, AuditLog.ACTION_RECOVERY,
-                        "核准目前受阻證據延長自動交接；已用 " + flow.automaticHandoffs + "，目前上限="
-                                + AutomaticHandoff.effectiveLimit(flow) + "；未重設歷史計數、核准或節點上限");
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                        "任務 #" + task.id() + " 已取得一次性自動交接延長並排入中央佇列；現在還能再自動處理 "
-                                + AutomaticHandoff.remaining(flow) + " 件，沒有重設歷史計數或略過既有核准。");
-                queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
-            } catch (Exception e) {
-                tellUser(task, "", e);
-            }
-            return;
-        }
-        if (feedback != null && feedback.startsWith("核准恢復前置契約")) {
-            if (from != Task.State.AWAIT_HUMAN || !user.equals(flow.acceptanceOwner)) return;
-            String[] parts = feedback.trim().split("\\s+");
-            try {
-                if (parts.length != 3 || !parts[0].equals("核准恢復前置契約"))
-                    throw new IllegalArgumentException("格式：核准恢復前置契約 <前置節點> <commit>");
-                String dependency = parts[1];
-                Node needed = flow.snapshot.definition().nodes().get(dependency);
-                String head = null; boolean clean = true;
-                if (needed != null && needed.workspace()) {
-                    requireWorkspace(task, flow);
-                    head = workspaces.headSha(task.id());
-                    clean = workspaces.clean(task.id());
-                    if (!head.equals(parts[2])) throw new IllegalArgumentException("commit 與目前工作區 HEAD 不符，請重新查核");
-                }
-                String invalid = ContractRecovery.blockingReason(flow, dependency, head, clean);
-                if (invalid != null) throw new IllegalArgumentException(invalid);
-                ContractRecovery.restore(flow, dependency, head);
-                store.saveFlow(task.id(), flow);
-                audit.record(task.id(), user, AuditLog.ACTION_RECOVERY,
-                        "核准恢復被系統規則否決的前置契約 " + dependency + "；commit=" + head
-                                + "；原始報告已重新通過節點閘門；未重跑、未重設任何計數或核准");
-                // 恢復後與「繼續執行」按鈕同一套判斷：確定會前進就直接排入佇列，不讓人多按一次（#1073）。
-                // 卡在上限或還需要另一項授權（例如驗收次數已滿）時照舊停下，明講下一步並附按鈕。
-                if (!HumanOptions.stuckAtLimit(flow) && HumanOptions.resumeWillProceed(flow)
-                        && store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) {
-                    task.state(Task.State.RESUME_QUEUED);
-                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                            "恢復 " + dependency + " 後節點 " + flow.node + " 可直接前進，自動續跑；未重設任何計數或核准");
-                    slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：已把「"
-                            + dependency + "」的結果恢復為有效（commit=" + head + "），沒有重跑、沒有重設次數；接著自動執行「"
-                            + flow.node + "」，不需要再按「繼續執行」。");
-                    queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
-                    return;
-                }
-                waitHuman(task, flow, "已把「" + dependency + "」的結果恢復為有效（commit=" + head + "）。"
-                        + "沒有重跑，也沒有重設任何次數。\n任務仍停在「" + flow.node + "」，還需要你再決定下一步。");
-            } catch (Exception e) {
-                tellUser(task, "", e);
-            }
-            return;
-        }
-        if (feedback != null && feedback.startsWith(OwnerIssueDecision.COMMAND)) {
-            if (from != Task.State.AWAIT_HUMAN) return;
-            String[] parts = feedback.trim().split("\\s+");
-            try {
-                if (parts.length != 4 || !parts[0].equals(OwnerIssueDecision.COMMAND) || !parts[2].equals(OwnerIssueDecision.EXCLUDE))
-                    throw new IllegalArgumentException("格式：" + OwnerIssueDecision.COMMAND + " <問題 ID> " + OwnerIssueDecision.EXCLUDE + " <授權碼>");
-                requireWorkspace(task, flow);
-                String head = workspaces.headSha(task.id());
-                String description = flow.issueInventory.containsKey(parts[1])
-                        ? flow.issueInventory.get(parts[1]).path("description").asText() : parts[1];
-                var applied = OwnerIssueDecision.apply(flow, parts[1], parts[3], user, head,
-                        workspaces.clean(task.id()), java.time.Instant.now().toString());
-                if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return;
-                task.state(Task.State.RESUME_QUEUED);
-                store.saveFlow(task.id(), flow);
-                var mode = applied.mode();
-                audit.record(task.id(), user, AuditLog.ACTION_RECOVERY, "需求負責人裁定問題 " + parts[1] + " 移出本任務範圍；"
-                        + (!applied.proceed() ? "仍有其他待決問題，任務繼續等待"
-                        : mode == OwnerIssueDecision.Mode.REUSE ? "沿用節點 " + applied.node() + " 在 commit=" + head + " 已通過的結果，接著執行 " + flow.node
-                        : mode == OwnerIssueDecision.Mode.WAIVE ? "節點 " + applied.node() + " 只剩未核實事項，待負責人以開 PR 放行"
-                        : "節點 " + applied.node() + " 的結果引用舊問題清單，在 commit=" + head + " 只重跑該節點")
-                        + "；未重設任何計數，PR 仍需真人核准");
-                String decided = "已依你的裁定把「" + Diagnostics.clip(description, 200) + "」移出本任務範圍（保留在問題清單，供後續任務處理）。";
-                if (!applied.proceed() || mode == OwnerIssueDecision.Mode.WAIVE) {
-                    if (store.claimState(task.id(), Task.State.RESUME_QUEUED, Task.State.AWAIT_HUMAN)) task.state(Task.State.AWAIT_HUMAN);
-                    postHumanOptions(task, flow, decided + (!applied.proceed() ? "還有其他待決問題要決定，任務繼續停著。"
-                            : "\n「" + applied.node() + "」其他都已通過，只剩這個環境無法核實的事項；按「開 PR」由你放行，"
-                                    + "系統會補跑審查後直接開 PR，不重跑需求到驗收。"), true);
-                    return;
-                }
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + " " + decided
-                        + (mode == OwnerIssueDecision.Mode.REUSE ? "\n同一個 commit 的驗收結果沿用，不重跑需求到驗收的各階段；接著執行「" + flow.node + "」"
-                        : "\n驗收之後問題清單又被更新過，舊的驗收結果不能直接沿用；在同一個 commit 只重跑「" + flow.node
-                                + "」，不重跑需求到實作")
-                        + "，通過後仍要你核准 PR。沒有重設任何次數。");
-                queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
-            } catch (Exception e) {
-                tellUser(task, "", e);
-            }
-            return;
-        }
-        if (feedback != null && feedback.startsWith("核准人工修復重驗")) {
-            if (from != Task.State.AWAIT_HUMAN) return;
-            String[] parts=feedback.trim().split("\\s+");
-            try {
-                if(parts.length!=3 || !parts[0].equals("核准人工修復重驗"))
-                    throw new IllegalArgumentException("格式：核准人工修復重驗 <驗收節點> <commit>");
-                requireWorkspace(task,flow);
-                String head=workspaces.headSha(task.id());
-                if(!workspaces.clean(task.id())) throw new IllegalArgumentException("工作區有未提交修改，不能授權重驗");
-                if(!head.equals(parts[2])) throw new IllegalArgumentException("commit 與目前工作區 HEAD 不符，請重新查核");
-                VerificationRecovery.authorizeRemediation(flow,parts[1],head,user);
-                if (!store.claimState(task.id(),from,Task.State.RESUME_QUEUED)) return;
-                store.saveFlow(task.id(),flow);
-                if(store.claimState(task.id(),Task.State.RESUME_QUEUED,Task.State.AWAIT_HUMAN)) task.state(Task.State.AWAIT_HUMAN);
-                audit.record(task.id(),user,AuditLog.ACTION_BUTTON,"核准人工修復後一次重驗 "+parts[1]+"，配置="+flow.snapshot.revision()+"；commit="+head+"；未重設計數，待重新核准測試計畫");
-                slack.post(Identity.SYSTEM,task.slackChannel(),task.slackThreadTs(),"已依人工修復 commit 授權一次重驗，不清空歷史次數；尚未派工。請重新審閱並核准下列測試計畫，核准後才會執行 QA。\ncommit="+head);
-                presentPlan(task,flow,flow.snapshot.definition().nodes().get(parts[1]).plan());
-            } catch(Exception e) { tellUser(task, "", e); }
-            return;
-        }
-        if (feedback != null && feedback.startsWith("核准恢復驗收")) {
-            if (from != Task.State.AWAIT_HUMAN) return;
-            String[] parts=feedback.trim().split("\\s+");
-            try {
-                if(parts.length!=3 || !parts[0].equals("核准恢復驗收")) throw new IllegalArgumentException("格式：核准恢復驗收 <驗收節點> <配置版本>");
-                VerificationRecovery.authorize(flow,parts[1],parts[2],user);
-                Node recovered = flow.snapshot.definition().nodes().get(parts[1]);
-                if (!store.claimState(task.id(),from,Task.State.RESUME_QUEUED)) return;
-                store.saveFlow(task.id(),flow);
-                if (recovered.gate() == Gate.VERIFICATION) {
-                    if(store.claimState(task.id(),Task.State.RESUME_QUEUED,Task.State.AWAIT_HUMAN)) task.state(Task.State.AWAIT_HUMAN);
-                    audit.record(task.id(),user,AuditLog.ACTION_BUTTON,"核准一次受控恢復 "+parts[1]+"，配置="+parts[2]+"；未重設計數，待重新核准測試計畫");
-                    slack.post(Identity.SYSTEM,task.slackChannel(),task.slackThreadTs(),"已授權此配置一次受控驗收，不清空歷史次數；尚未派工。請重新審閱並核准下列測試計畫，核准後才會自動執行 QA。");
-                    presentPlan(task,flow,recovered.plan());
-                } else {
-                    // 其他節點沒有計畫卡要重新核准，直接照新配置重新執行這一步。
-                    task.state(Task.State.RESUME_QUEUED);
-                    audit.record(task.id(),user,AuditLog.ACTION_BUTTON,"核准一次受控恢復 "+parts[1]+"，配置="+parts[2]+"；未重設計數，已排入重新執行");
-                    slack.post(Identity.SYSTEM,task.slackChannel(),task.slackThreadTs(),"已依新配置重新執行「"+parts[1]+"」一次，不清空歷史次數。");
-                    queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
-                }
-            } catch(IllegalArgumentException e) { slack.post(Identity.SYSTEM,task.slackChannel(),task.slackThreadTs(),e.getMessage()); }
-            return;
-        }
+        if (handleExtendHandoff(task, flow, feedback, user, from, enqueue)) return;
+        if (handleRestoreContract(task, flow, feedback, user, from, enqueue)) return;
+        if (handleOwnerIssueDecision(task, flow, feedback, user, from, enqueue)) return;
+        if (handleRemediationRecovery(task, flow, feedback, user, from)) return;
+        if (handleVerificationRecovery(task, flow, feedback, user, from, enqueue)) return;
         if (feedback != null && (feedback.equals(ScriptPinChange.DIFF) || feedback.startsWith(ScriptPinChange.APPROVE + " "))) {
             approveScriptPin(task, flow, feedback, user, from, enqueue);
             return;
         }
-        if (feedback != null && feedback.startsWith("核准測試計畫")) {
-            if (from != Task.State.AWAIT_HUMAN) {
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "請在任務停止等待人工時核准計畫；未改動額度排程或任務狀態。"); return;
-            }
-            String[] parts = feedback.trim().split("\\s+");
-            if (parts.length != 3 || !"核准測試計畫".equals(parts[0])) {
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "格式：核准測試計畫 <計畫節點> <plan_revision>；未核准或續跑。"); return;
-            }
-            try {
-                PlanApproval approved = PlanApproval.approve(flow, parts[1], parts[2], user);
-                requirePlanQueueTarget(flow, parts[1]);
-                if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return;
-                task.state(Task.State.RESUME_QUEUED);
-                flow.planApprovals.put(parts[1], approved); flow.pendingPlanRevision = null; store.saveFlow(task.id(), flow);
-                audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "真人測試計畫核准：" + approved);
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "已保存測試計畫核准，QA 已排入中央佇列，無需再輸入續跑。這不代表 QA 已通過或核准 PR。");
-                queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
-            } catch (IllegalArgumentException e) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), e.getMessage()); }
-            return;
-        }
-        if (feedback != null && feedback.startsWith("核准工作圖")) {
-            if (from != Task.State.AWAIT_HUMAN) {
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "請在任務停止等待人工時核准工作圖；未改動額度排程或任務狀態。"); return;
-            }
-            String[] parts = feedback.trim().split("\\s+");
-            if (parts.length != 3 || !"核准工作圖".equals(parts[0])) {
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "格式：核准工作圖 <planner 節點> <plan_revision>；未核准或續跑。"); return;
-            }
-            try {
-                GraphApproval approved = GraphApproval.approve(flow, parts[1], parts[2], user);
-                if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return;
-                task.state(Task.State.RESUME_QUEUED);
-                flow.workGraphApproval = approved; store.saveFlow(task.id(), flow);
-                audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "真人工作圖核准：" + approved);
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                        "已保存工作圖核准，系統會依計畫重生流程並排入中央佇列，無需再輸入續跑。這不代表任何階段已通過或核准 PR。");
-                queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
-            } catch (IllegalArgumentException e) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), e.getMessage()); }
-            return;
-        }
-        if (feedback != null && (feedback.equals("檢視配置更新") || feedback.startsWith("核准配置更新"))) {
-            if (from != Task.State.AWAIT_HUMAN || !user.equals(flow.acceptanceOwner) || flow.changeTarget != null) {
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "只允許原負責人在停止等待人工且無待核准需求變更時處理配置更新。"); return;
-            }
-            try {
-                var target = catalog.snapshot();
-                var preview = TeamMigration.preview(flow.snapshot, target);
-                if (preview.changes().isEmpty()) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "沒有可套用的配置差異。"); return; }
-                if (feedback.equals("檢視配置更新")) {
-                    String detail = String.join("\n", preview.changes());
-                    if (detail.length() > 5000) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "配置差異超過 Slack 可安全完整呈現的長度，請管理者縮小變更；未產生核准指令。"); return; }
-                    String text = "*配置有更新（尚未套用）*\n" + detail
-                            + "\n\n套用後保留歷史與工作區，舊的驗收與核准證據會失效，不會自動續跑。"
-                            + "\n確認沒問題就按「核准配置更新」。";
-                    var approve = new HumanOptions.Option(HumanOptions.CONFIG_APPROVE, "核准配置更新",
-                            "套用新配置", "核准配置更新 " + preview.token());
-                    if (slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), text,
-                            HumanGate.blocks(task.id(), text, java.util.List.of(approve))) == null)
-                        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                                text + "\n（按鈕無法顯示時可輸入：補充 #" + task.id() + " 核准配置更新 " + preview.token() + "）");
-                    return;
-                }
-                if (!feedback.equals("核准配置更新 " + preview.token())) throw new IllegalArgumentException("核准指令或版本不符，請重新檢視配置更新");
-                TeamMigration.apply(flow, target, preview.token());
-                if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return;
-                store.saveFlow(task.id(), flow);
-                audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "核准配置更新 " + preview);
-                if (store.claimState(task.id(), Task.State.RESUME_QUEUED, Task.State.AWAIT_HUMAN)) task.state(Task.State.AWAIT_HUMAN);
-                postHumanOptions(task, flow, "已套用新配置並保存原快照；還沒有重新執行，舊的計畫核准已失效。PR 仍需另行核准。", true);
-            } catch (IllegalArgumentException e) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), e.getMessage()); }
-            return;
-        }
+        if (handleApprovePlan(task, flow, feedback, user, from, enqueue)) return;
+        if (handleGraphApproval(task, flow, feedback, user, from, enqueue)) return;
+        if (handleConfigUpdate(task, flow, feedback, user, from)) return;
         boolean confirmPendingDecision = user.equals(flow.acceptanceOwner) && from == Task.State.AWAIT_HUMAN
                 && (feedback == null || !feedback.startsWith("核准需求變更 ")) && IssueTracker.pendingDecisionConfirmation(flow);
         if (flow.changeTarget != null && !confirmPendingDecision && (!user.equals(flow.acceptanceOwner) || feedback == null
@@ -3029,6 +2818,253 @@ public class FlowEngine {
         store.saveFlow(task.id(), flow);
         slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + " 已排隊，將使用原配置與節點續跑，不代表已核准 PR。");
         queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
+    }
+
+    /** 處理「核准工作圖 &lt;planner 節點&gt; &lt;計畫版本&gt;」；非此指令回 false（{@link GraphApproval}）。 */
+    private boolean handleGraphApproval(Task task, FlowRun flow, String feedback, String user, Task.State from, Consumer<Runnable> enqueue) {
+        if (feedback == null || !feedback.startsWith("核准工作圖")) return false;
+        if (from != Task.State.AWAIT_HUMAN) {
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "請在任務停止等待人工時核准工作圖；未改動額度排程或任務狀態。"); return true;
+        }
+        String[] parts = feedback.trim().split("\\s+");
+        if (parts.length != 3 || !"核准工作圖".equals(parts[0])) {
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "格式：核准工作圖 <planner 節點> <plan_revision>；未核准或續跑。"); return true;
+        }
+        try {
+            GraphApproval approved = GraphApproval.approve(flow, parts[1], parts[2], user);
+            if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return true;
+            task.state(Task.State.RESUME_QUEUED);
+            flow.workGraphApproval = approved; store.saveFlow(task.id(), flow);
+            audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "真人工作圖核准：" + approved);
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                    "已保存工作圖核准，系統會依計畫重生流程並排入中央佇列，無需再輸入續跑。這不代表任何階段已通過或核准 PR。");
+            queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
+        } catch (IllegalArgumentException e) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), e.getMessage()); }
+        return true;
+    }
+
+    /** 處理「核准測試計畫 &lt;節點&gt; &lt;版本&gt;」；非此指令回 false。 */
+    private boolean handleApprovePlan(Task task, FlowRun flow, String feedback, String user, Task.State from, Consumer<Runnable> enqueue) {
+        if (feedback == null || !feedback.startsWith("核准測試計畫")) return false;
+        if (from != Task.State.AWAIT_HUMAN) {
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "請在任務停止等待人工時核准計畫；未改動額度排程或任務狀態。"); return true;
+        }
+        String[] parts = feedback.trim().split("\\s+");
+        if (parts.length != 3 || !"核准測試計畫".equals(parts[0])) {
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "格式：核准測試計畫 <計畫節點> <plan_revision>；未核准或續跑。"); return true;
+        }
+        try {
+            PlanApproval approved = PlanApproval.approve(flow, parts[1], parts[2], user);
+            requirePlanQueueTarget(flow, parts[1]);
+            if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return true;
+            task.state(Task.State.RESUME_QUEUED);
+            flow.planApprovals.put(parts[1], approved); flow.pendingPlanRevision = null; store.saveFlow(task.id(), flow);
+            audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "真人測試計畫核准：" + approved);
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "已保存測試計畫核准，QA 已排入中央佇列，無需再輸入續跑。這不代表 QA 已通過或核准 PR。");
+            queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
+        } catch (IllegalArgumentException e) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), e.getMessage()); }
+        return true;
+    }
+
+    /** 處理「核准延長自動交接 &lt;授權碼&gt;」；非此指令回 false。 */
+    private boolean handleExtendHandoff(Task task, FlowRun flow, String feedback, String user, Task.State from, Consumer<Runnable> enqueue) {
+        if (feedback == null || !feedback.startsWith("核准延長自動交接")) return false;
+        if (from != Task.State.AWAIT_HUMAN || !user.equals(flow.acceptanceOwner)) return true;
+        String[] parts = feedback.trim().split("\\s+");
+        try {
+            if (parts.length != 2 || !parts[0].equals("核准延長自動交接"))
+                throw new IllegalArgumentException("格式：核准延長自動交接 <授權碼>");
+            AutomaticHandoff.normalizeLegacyKeys(flow);
+            String head = flow.workspaceReady && workspaces.exists(task.id()) ? workspaces.headSha(task.id()) : null;
+            AutomaticHandoff.authorizeExtension(flow, parts[1], head);
+            if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return true;
+            task.state(Task.State.RESUME_QUEUED);
+            store.saveFlow(task.id(), flow);
+            audit.record(task.id(), user, AuditLog.ACTION_RECOVERY,
+                    "核准目前受阻證據延長自動交接；已用 " + flow.automaticHandoffs + "，目前上限="
+                            + AutomaticHandoff.effectiveLimit(flow) + "；未重設歷史計數、核准或節點上限");
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                    "任務 #" + task.id() + " 已取得一次性自動交接延長並排入中央佇列；現在還能再自動處理 "
+                            + AutomaticHandoff.remaining(flow) + " 件，沒有重設歷史計數或略過既有核准。");
+            queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
+        } catch (Exception e) {
+            tellUser(task, "", e);
+        }
+        return true;
+    }
+
+    /** 處理「核准恢復前置契約 &lt;前置節點&gt; &lt;commit&gt;」；非此指令回 false（{@link ContractRecovery}）。 */
+    private boolean handleRestoreContract(Task task, FlowRun flow, String feedback, String user, Task.State from, Consumer<Runnable> enqueue) {
+        if (feedback == null || !feedback.startsWith("核准恢復前置契約")) return false;
+        if (from != Task.State.AWAIT_HUMAN || !user.equals(flow.acceptanceOwner)) return true;
+        String[] parts = feedback.trim().split("\\s+");
+        try {
+            if (parts.length != 3 || !parts[0].equals("核准恢復前置契約"))
+                throw new IllegalArgumentException("格式：核准恢復前置契約 <前置節點> <commit>");
+            String dependency = parts[1];
+            Node needed = flow.snapshot.definition().nodes().get(dependency);
+            String head = null; boolean clean = true;
+            if (needed != null && needed.workspace()) {
+                requireWorkspace(task, flow);
+                head = workspaces.headSha(task.id());
+                clean = workspaces.clean(task.id());
+                if (!head.equals(parts[2])) throw new IllegalArgumentException("commit 與目前工作區 HEAD 不符，請重新查核");
+            }
+            String invalid = ContractRecovery.blockingReason(flow, dependency, head, clean);
+            if (invalid != null) throw new IllegalArgumentException(invalid);
+            ContractRecovery.restore(flow, dependency, head);
+            store.saveFlow(task.id(), flow);
+            audit.record(task.id(), user, AuditLog.ACTION_RECOVERY,
+                    "核准恢復被系統規則否決的前置契約 " + dependency + "；commit=" + head
+                            + "；原始報告已重新通過節點閘門；未重跑、未重設任何計數或核准");
+            // 恢復後與「繼續執行」按鈕同一套判斷：確定會前進就直接排入佇列，不讓人多按一次（#1073）。
+            // 卡在上限或還需要另一項授權（例如驗收次數已滿）時照舊停下，明講下一步並附按鈕。
+            if (!HumanOptions.stuckAtLimit(flow) && HumanOptions.resumeWillProceed(flow)
+                    && store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) {
+                task.state(Task.State.RESUME_QUEUED);
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                        "恢復 " + dependency + " 後節點 " + flow.node + " 可直接前進，自動續跑；未重設任何計數或核准");
+                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：已把「"
+                        + dependency + "」的結果恢復為有效（commit=" + head + "），沒有重跑、沒有重設次數；接著自動執行「"
+                        + flow.node + "」，不需要再按「繼續執行」。");
+                queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
+                return true;
+            }
+            waitHuman(task, flow, "已把「" + dependency + "」的結果恢復為有效（commit=" + head + "）。"
+                    + "沒有重跑，也沒有重設任何次數。\n任務仍停在「" + flow.node + "」，還需要你再決定下一步。");
+        } catch (Exception e) {
+            tellUser(task, "", e);
+        }
+        return true;
+    }
+
+    /** 處理「負責人裁定問題 &lt;ID&gt; 排除 &lt;授權碼&gt;」；非此指令回 false（{@link OwnerIssueDecision}）。 */
+    private boolean handleOwnerIssueDecision(Task task, FlowRun flow, String feedback, String user, Task.State from, Consumer<Runnable> enqueue) {
+        if (feedback == null || !feedback.startsWith(OwnerIssueDecision.COMMAND)) return false;
+        if (from != Task.State.AWAIT_HUMAN) return true;
+        String[] parts = feedback.trim().split("\\s+");
+        try {
+            if (parts.length != 4 || !parts[0].equals(OwnerIssueDecision.COMMAND) || !parts[2].equals(OwnerIssueDecision.EXCLUDE))
+                throw new IllegalArgumentException("格式：" + OwnerIssueDecision.COMMAND + " <問題 ID> " + OwnerIssueDecision.EXCLUDE + " <授權碼>");
+            requireWorkspace(task, flow);
+            String head = workspaces.headSha(task.id());
+            String description = flow.issueInventory.containsKey(parts[1])
+                    ? flow.issueInventory.get(parts[1]).path("description").asText() : parts[1];
+            var applied = OwnerIssueDecision.apply(flow, parts[1], parts[3], user, head,
+                    workspaces.clean(task.id()), java.time.Instant.now().toString());
+            if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return true;
+            task.state(Task.State.RESUME_QUEUED);
+            store.saveFlow(task.id(), flow);
+            var mode = applied.mode();
+            audit.record(task.id(), user, AuditLog.ACTION_RECOVERY, "需求負責人裁定問題 " + parts[1] + " 移出本任務範圍；"
+                    + (!applied.proceed() ? "仍有其他待決問題，任務繼續等待"
+                    : mode == OwnerIssueDecision.Mode.REUSE ? "沿用節點 " + applied.node() + " 在 commit=" + head + " 已通過的結果，接著執行 " + flow.node
+                    : mode == OwnerIssueDecision.Mode.WAIVE ? "節點 " + applied.node() + " 只剩未核實事項，待負責人以開 PR 放行"
+                    : "節點 " + applied.node() + " 的結果引用舊問題清單，在 commit=" + head + " 只重跑該節點")
+                    + "；未重設任何計數，PR 仍需真人核准");
+            String decided = "已依你的裁定把「" + Diagnostics.clip(description, 200) + "」移出本任務範圍（保留在問題清單，供後續任務處理）。";
+            if (!applied.proceed() || mode == OwnerIssueDecision.Mode.WAIVE) {
+                if (store.claimState(task.id(), Task.State.RESUME_QUEUED, Task.State.AWAIT_HUMAN)) task.state(Task.State.AWAIT_HUMAN);
+                postHumanOptions(task, flow, decided + (!applied.proceed() ? "還有其他待決問題要決定，任務繼續停著。"
+                        : "\n「" + applied.node() + "」其他都已通過，只剩這個環境無法核實的事項；按「開 PR」由你放行，"
+                                + "系統會補跑審查後直接開 PR，不重跑需求到驗收。"), true);
+                return true;
+            }
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + " " + decided
+                    + (mode == OwnerIssueDecision.Mode.REUSE ? "\n同一個 commit 的驗收結果沿用，不重跑需求到驗收的各階段；接著執行「" + flow.node + "」"
+                    : "\n驗收之後問題清單又被更新過，舊的驗收結果不能直接沿用；在同一個 commit 只重跑「" + flow.node
+                            + "」，不重跑需求到實作")
+                    + "，通過後仍要你核准 PR。沒有重設任何次數。");
+            queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
+        } catch (Exception e) {
+            tellUser(task, "", e);
+        }
+        return true;
+    }
+
+    /** 處理「核准人工修復重驗 &lt;驗收節點&gt; &lt;commit&gt;」；非此指令回 false（{@link VerificationRecovery}）。 */
+    private boolean handleRemediationRecovery(Task task, FlowRun flow, String feedback, String user, Task.State from) {
+        if (feedback == null || !feedback.startsWith("核准人工修復重驗")) return false;
+        if (from != Task.State.AWAIT_HUMAN) return true;
+        String[] parts = feedback.trim().split("\\s+");
+        try {
+            if (parts.length != 3 || !parts[0].equals("核准人工修復重驗"))
+                throw new IllegalArgumentException("格式：核准人工修復重驗 <驗收節點> <commit>");
+            requireWorkspace(task, flow);
+            String head = workspaces.headSha(task.id());
+            if (!workspaces.clean(task.id())) throw new IllegalArgumentException("工作區有未提交修改，不能授權重驗");
+            if (!head.equals(parts[2])) throw new IllegalArgumentException("commit 與目前工作區 HEAD 不符，請重新查核");
+            VerificationRecovery.authorizeRemediation(flow, parts[1], head, user);
+            if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return true;
+            store.saveFlow(task.id(), flow);
+            if (store.claimState(task.id(), Task.State.RESUME_QUEUED, Task.State.AWAIT_HUMAN)) task.state(Task.State.AWAIT_HUMAN);
+            audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "核准人工修復後一次重驗 " + parts[1] + "，配置=" + flow.snapshot.revision() + "；commit=" + head + "；未重設計數，待重新核准測試計畫");
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "已依人工修復 commit 授權一次重驗，不清空歷史次數；尚未派工。請重新審閱並核准下列測試計畫，核准後才會執行 QA。\ncommit=" + head);
+            presentPlan(task, flow, flow.snapshot.definition().nodes().get(parts[1]).plan());
+        } catch (Exception e) { tellUser(task, "", e); }
+        return true;
+    }
+
+    /** 處理「核准恢復驗收 &lt;驗收節點&gt; &lt;配置版本&gt;」；非此指令回 false（{@link VerificationRecovery}）。 */
+    private boolean handleVerificationRecovery(Task task, FlowRun flow, String feedback, String user, Task.State from, Consumer<Runnable> enqueue) {
+        if (feedback == null || !feedback.startsWith("核准恢復驗收")) return false;
+        if (from != Task.State.AWAIT_HUMAN) return true;
+        String[] parts = feedback.trim().split("\\s+");
+        try {
+            if (parts.length != 3 || !parts[0].equals("核准恢復驗收")) throw new IllegalArgumentException("格式：核准恢復驗收 <驗收節點> <配置版本>");
+            VerificationRecovery.authorize(flow, parts[1], parts[2], user);
+            Node recovered = flow.snapshot.definition().nodes().get(parts[1]);
+            if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return true;
+            store.saveFlow(task.id(), flow);
+            if (recovered.gate() == Gate.VERIFICATION) {
+                if (store.claimState(task.id(), Task.State.RESUME_QUEUED, Task.State.AWAIT_HUMAN)) task.state(Task.State.AWAIT_HUMAN);
+                audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "核准一次受控恢復 " + parts[1] + "，配置=" + parts[2] + "；未重設計數，待重新核准測試計畫");
+                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "已授權此配置一次受控驗收，不清空歷史次數；尚未派工。請重新審閱並核准下列測試計畫，核准後才會自動執行 QA。");
+                presentPlan(task, flow, recovered.plan());
+            } else {
+                // 其他節點沒有計畫卡要重新核准，直接照新配置重新執行這一步。
+                task.state(Task.State.RESUME_QUEUED);
+                audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "核准一次受控恢復 " + parts[1] + "，配置=" + parts[2] + "；未重設計數，已排入重新執行");
+                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "已依新配置重新執行「" + parts[1] + "」一次，不清空歷史次數。");
+                queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
+            }
+        } catch (IllegalArgumentException e) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), e.getMessage()); }
+        return true;
+    }
+
+    /** 處理「檢視配置更新」／「核准配置更新 &lt;token&gt;」；非此指令回 false（{@link TeamMigration}）。 */
+    private boolean handleConfigUpdate(Task task, FlowRun flow, String feedback, String user, Task.State from) {
+        if (feedback == null || !(feedback.equals("檢視配置更新") || feedback.startsWith("核准配置更新"))) return false;
+        if (from != Task.State.AWAIT_HUMAN || !user.equals(flow.acceptanceOwner) || flow.changeTarget != null) {
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "只允許原負責人在停止等待人工且無待核准需求變更時處理配置更新。"); return true;
+        }
+        try {
+            var target = catalog.snapshot();
+            var preview = TeamMigration.preview(flow.snapshot, target);
+            if (preview.changes().isEmpty()) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "沒有可套用的配置差異。"); return true; }
+            if (feedback.equals("檢視配置更新")) {
+                String detail = String.join("\n", preview.changes());
+                if (detail.length() > 5000) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "配置差異超過 Slack 可安全完整呈現的長度，請管理者縮小變更；未產生核准指令。"); return true; }
+                String text = "*配置有更新（尚未套用）*\n" + detail
+                        + "\n\n套用後保留歷史與工作區，舊的驗收與核准證據會失效，不會自動續跑。"
+                        + "\n確認沒問題就按「核准配置更新」。";
+                var approve = new HumanOptions.Option(HumanOptions.CONFIG_APPROVE, "核准配置更新",
+                        "套用新配置", "核准配置更新 " + preview.token());
+                if (slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), text,
+                        HumanGate.blocks(task.id(), text, java.util.List.of(approve))) == null)
+                    slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                            text + "\n（按鈕無法顯示時可輸入：補充 #" + task.id() + " 核准配置更新 " + preview.token() + "）");
+                return true;
+            }
+            if (!feedback.equals("核准配置更新 " + preview.token())) throw new IllegalArgumentException("核准指令或版本不符，請重新檢視配置更新");
+            TeamMigration.apply(flow, target, preview.token());
+            if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return true;
+            store.saveFlow(task.id(), flow);
+            audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "核准配置更新 " + preview);
+            if (store.claimState(task.id(), Task.State.RESUME_QUEUED, Task.State.AWAIT_HUMAN)) task.state(Task.State.AWAIT_HUMAN);
+            postHumanOptions(task, flow, "已套用新配置並保存原快照；還沒有重新執行，舊的計畫核准已失效。PR 仍需另行核准。", true);
+        } catch (IllegalArgumentException e) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), e.getMessage()); }
+        return true;
     }
 
     /** 配置中唯一的需求節點；沒有或不唯一時回 null。 */
