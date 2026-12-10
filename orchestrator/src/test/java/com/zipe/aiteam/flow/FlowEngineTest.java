@@ -136,6 +136,94 @@ class FlowEngineTest {
         assertThat(flow.blockedFindings).doesNotContainKey("intake").containsKey("triage");
     }
 
+    // --- 工作圖重構 B2b 回歸錨點：非 dynamic 配置的行為與快照必須完全不變 ---
+
+    @Test void nonDynamicNodeWebRunsTheStaticSequenceAndKeepsItsSnapshot() throws Exception {
+        String revisionBefore = store.flow(task.id()).orElseThrow().snapshot.revision();
+        engine.run(task);
+        assertThat(calls).containsExactly("intake:coordinator", "plan:tester", "implementation:builder",
+                "frontend:frontend", "verification:tester", "review:security_auditor");
+        assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        // B2b 守門：沒有開 dynamicPlan 的配置不得重生快照（revision 必須與建立時相同）。
+        assertThat(store.flow(task.id()).orElseThrow().snapshot.revision()).isEqualTo(revisionBefore);
+    }
+
+    @Test void springNonDynamicMavenLibraryRunsTheStaticSequenceAndKeepsItsSnapshot() throws Exception {
+        String revisionBefore = store.flow(task.id()).orElseThrow().snapshot.revision();
+        engine.run(task);
+        assertThat(calls.stream().map(c -> c.split(":")[0]).toList())
+                .containsExactly("intake", "design", "plan", "implementation", "verification", "review");
+        assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(store.flow(task.id()).orElseThrow().snapshot.revision()).isEqualTo(revisionBefore);
+    }
+
+    /** 動態拆解骨架：intake→planner→approval ＋ triage，project.dynamicPlan 帶四個以 node-web 節點為樣板的範本。 */
+    private TeamDefinition.Snapshot dynamicSkeleton() throws Exception {
+        TeamDefinition base = TeamCatalog.load(Path.of("teams/node-web.json"), key -> tmp.resolve("repo").toString()).definition();
+        Map<String, TeamDefinition.Node> templates = new LinkedHashMap<>();
+        templates.put("plan-tmpl", base.nodes().get("plan"));
+        templates.put("impl-tmpl", base.nodes().get("implementation"));
+        templates.put("verify-tmpl", base.nodes().get("verification"));
+        templates.put("review-tmpl", base.nodes().get("review"));
+        var dp = new TeamDefinition.DynamicPlanPolicy("planner", "triage", "approval", templates);
+        Map<String, TeamDefinition.Node> nodes = new LinkedHashMap<>();
+        nodes.put("intake", new TeamDefinition.Node(TeamDefinition.Kind.AGENT, "coordinator", "schemas/requirements.json",
+                TeamDefinition.Scope.READ_ONLY, TeamDefinition.Gate.REQUIREMENTS, false, List.of(), null, "planner", "human",
+                Map.of("question", "end", "human", "human"), List.of(), 3, 900, 40, null));
+        nodes.put("planner", new TeamDefinition.Node(TeamDefinition.Kind.AGENT, "coordinator", "schemas/analysis.json",
+                TeamDefinition.Scope.READ_ONLY, TeamDefinition.Gate.REPORT, false, List.of(), null, "approval", "human",
+                Map.of(), List.of("intake"), 3, 900, 40, null));
+        nodes.put("triage", new TeamDefinition.Node(TeamDefinition.Kind.AGENT, "coordinator", "schemas/analysis.json",
+                TeamDefinition.Scope.READ_ONLY, TeamDefinition.Gate.REPORT, false, List.of(), null, "human", "human",
+                Map.of("implementation", "implementation", "verification", "verification", "plan", "plan", "requirements", "intake", "human", "human"),
+                List.of(), 3, 900, 40, null));
+        nodes.put("approval", new TeamDefinition.Node(TeamDefinition.Kind.APPROVAL, null, null, null, null, false, List.of(),
+                null, null, null, null, List.of("intake"), 1, 1, 1, null));
+        var pj = base.project();
+        var project = new TeamDefinition.Project(pj.name(), pj.repositoryEnv(), pj.baseBranch(), pj.buildInstructions(),
+                pj.testInstructions(), pj.protectedPaths(), pj.cachePaths(), pj.requiredTools(), pj.verification(), Map.of(),
+                false, false, null, null, null, null, null, null, dp);
+        var def = new TeamDefinition(2, "node-web", project, base.roles(), "intake", 24, nodes);
+        String repo = tmp.resolve("repo").toString();
+        return new TeamDefinition.Snapshot(TeamCatalog.revision(def, repo, Map.of()), def, repo, Map.of());
+    }
+
+    @Test void dynamicPlanTaskAwaitsGraphApprovalThenRegeneratesAndDrivesWorkItems() throws Exception {
+        mode = "dynamic";
+        // 續跑佇列以重新載入的 Task 物件執行 run，與 setup 的 provision(eq(task),…) 參考比對不符，故放寬 matcher。
+        when(workspace.provision(any(), any(), any())).thenAnswer(c -> { provisioned = true; return tmp; });
+        var snapshot = dynamicSkeleton();
+        when(catalog.snapshot()).thenReturn(snapshot);
+        // 沿用 prepare 建立的 flow（保留 acceptanceOwner="u"），只換成動態骨架快照。
+        var seed = store.flow(task.id()).orElseThrow();
+        seed.snapshot = snapshot; seed.node = snapshot.definition().entry();
+        store.saveFlow(task.id(), seed);
+
+        engine.run(task);
+        // intake→planner 後停在工作圖核准（尚未重生）。
+        assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        assertThat(calls).containsExactly("intake:coordinator", "planner:coordinator");
+        var pending = store.flow(task.id()).orElseThrow();
+        assertThat(pending.workGraphInstantiated).isFalse();
+        assertThat(pending.snapshot.definition().project().dynamicPlan()).isNotNull();
+        String skeletonRevision = pending.snapshot.revision();
+
+        // 真人核准工作圖 → 重生快照 → 依拓樸序驅動工作項。
+        String digest = Traceability.digest(pending.receipts.get("planner"));
+        List<Runnable> jobs = new ArrayList<>();
+        engine.resume(task, "核准工作圖 planner " + digest, "u", jobs::add);
+        assertThat(jobs).hasSize(1);
+        jobs.getFirst().run();
+
+        var done = store.flow(task.id()).orElseThrow();
+        assertThat(done.workGraphInstantiated).isTrue();
+        assertThat(done.snapshot.revision()).isNotEqualTo(skeletonRevision);
+        assertThat(done.snapshot.definition().project().dynamicPlan()).isNull(); // 重生後已清空
+        assertThat(done.snapshot.definition().nodes().keySet()).contains("wp", "wi", "wv", "wr");
+        assertThat(calls).containsSubsequence("planner:coordinator", "wp:tester", "wi:builder", "wv:tester", "wr:security_auditor");
+        assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+    }
+
     @Test void browserE2eScreenshotsFromTheIndependentCheckArePostedToTheThread() throws Exception {
         // #1049：E2E 通過但 PR 與討論串都看不到畫面；截圖要由系統貼到討論串，失敗不影響流程。
         doAnswer(c -> {
@@ -1589,6 +1677,18 @@ class FlowEngineTest {
                 else r.putArray("gaps");
                 return new AgentRuntime.RuntimeResult("pin-session", "", r, 0.1, false, tmp.resolve("log"), "model", null);
             }
+            if (mode.equals("dynamic") && flow.node.equals("planner")) {
+                JsonNode plan = mapper.readTree("""
+                    {"execution_status":"COMPLETED","failure_report":null,
+                     "final_goal":"動態拆解交付郵件功能",
+                     "items":[
+                       {"id":"wp","role":"tester","template":"plan-tmpl","objective":"測試計畫","depends_on":[],"acceptance_ids":["R1-A1"]},
+                       {"id":"wi","role":"builder","template":"impl-tmpl","objective":"實作","depends_on":["wp"],"acceptance_ids":["R1-A1"]},
+                       {"id":"wv","role":"tester","template":"verify-tmpl","objective":"驗收","depends_on":["wp","wi"],"acceptance_ids":["R1-A1"]},
+                       {"id":"wr","role":"security_auditor","template":"review-tmpl","objective":"審查","depends_on":["wv"],"acceptance_ids":["R1-A1"]}
+                     ]}""");
+                return new AgentRuntime.RuntimeResult("session", "", plan, 0.1, false, tmp.resolve("log"), "model", null);
+            }
             if (mode.equals("dialogueWrongUrl")) {
                 var answer=mapper.createObjectNode().put("answer","請開http://192.0.2.20/").put("execution_status","COMPLETED").putNull("failure_report");
                 return new AgentRuntime.RuntimeResult("session","",answer,0.1,false,tmp.resolve("log"),"model",null);
@@ -1645,6 +1745,7 @@ class FlowEngineTest {
                                 "ai-team-test.service","test"));
             }
             JsonNode report = report(node.gate());
+            if (mode.equals("dynamic") && flow.node.equals("intake")) ((ObjectNode)report).remove("route"); // 走 intake.next=planner
             if (mode.startsWith("service") && flow.node.equals("intake")) ((ObjectNode)report).put("route", "service");
             if (mode.equals("light") && flow.node.equals("intake")) ((ObjectNode)report).put("route", "light");
             if (mode.equals("issueQuestion") && flow.node.equals("intake") && issueUnclear) {

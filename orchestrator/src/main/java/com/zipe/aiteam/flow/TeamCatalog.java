@@ -64,6 +64,13 @@ public class TeamCatalog {
             JsonNode schema = mapper.readTree(assets.get(node.schema()));
             require(schema.isObject() && schema.path("properties").isObject(), "schema 必須是具 properties 的 object：" + node.schema());
         }
+        // 動態拆解的範本不在 nodes 內，但實例化後會成為節點：載入時就把它們的 schema／instructions／skills 讀進資產，供重生快照使用。
+        if (definition.project().dynamicPlan() != null)
+            for (Node template : definition.project().dynamicPlan().templates().values()) {
+                if (template.instructions() != null) readAsset(root, template.instructions(), assets);
+                if (template.skills() != null) for (String skill : template.skills()) readAsset(root, skill, assets);
+                readAsset(root, template.schema(), assets);
+            }
         // Freeze the shared contract in new v2 snapshots; existing persisted snapshots remain unchanged.
         if (definition.version() >= 2) assets.put(IssueTracker.CONTRACT, IssueTracker.INSTRUCTIONS);
         String repository = env.apply(definition.project().repositoryEnv());
@@ -217,7 +224,10 @@ public class TeamCatalog {
                     require(prerequisite != null && prerequisite.kind() == Kind.AGENT, "核准條件引用不存在的執行節點");
                     gates.add(prerequisite.gate());
                 }
-                require(gates.containsAll(Set.of(Gate.IMPLEMENTATION, Gate.TEST_PLAN, Gate.VERIFICATION, Gate.REVIEW)), "發布不可省略實作、測試計畫、驗收與獨立審查");
+                // 動態拆解的靜態骨架（intake→planner→approval）沒有實作／測試／驗收／審查節點：這些 gate 的覆蓋在核准後重生的
+                // 定義上強制（重生時 dynamicPlan 已清空，enabled=false 走此處完整檢查），故骨架階段略過此項。
+                if (!DynamicPlan.enabled(d))
+                    require(gates.containsAll(Set.of(Gate.IMPLEMENTATION, Gate.TEST_PLAN, Gate.VERIFICATION, Gate.REVIEW)), "發布不可省略實作、測試計畫、驗收與獨立審查");
                 if (d.version() >= 2) require(gates.contains(Gate.REQUIREMENTS), "發布不可省略需求基準");
                 Set<String> writers = new HashSet<>();
                 n.requires().stream().map(d.nodes()::get).filter(p -> p.gate() == Gate.IMPLEMENTATION).forEach(p -> writers.add(p.role()));
@@ -238,6 +248,7 @@ public class TeamCatalog {
         Attachments.validate(d);
         ProjectSkills.validate(d);
         BrowserE2e.validate(d);
+        DynamicPlan.validatePolicy(d);
         if (d.githubIssues() != null)
             require(d.githubIssues().clarifyRounds() >= 1 && d.githubIssues().clarifyRounds() <= 5, "githubIssues.clarifyRounds 須為 1～5");
         for (String id : d.nodes().keySet()) dependencies(d, id, new HashSet<>());

@@ -428,6 +428,36 @@ public class FlowEngine {
         // 中斷要求只對當下這一輪有效；任務若以其他方式先停下，不能留到下一次續跑才生效。
         try { runFlow(task); } finally { interruptRequests.remove(task.id()); }
     }
+
+    /** 工作圖待核准時貼出計畫摘要與核准按鈕；摘要內容由 {@link DynamicPlan#approvalSummary} 產生。 */
+    private void presentGraph(Task task, FlowRun flow, String plannerNode, JsonNode plan) {
+        String command = "核准工作圖 " + plannerNode + " " + Traceability.digest(plan);
+        String text = "*工作圖待核准（任務 #" + task.id() + "）*\n" + DynamicPlan.approvalSummary(plan)
+                + "\n核准後系統依此重生流程並開始執行（不代表核准 PR）。";
+        var approve = new HumanOptions.Option(HumanOptions.GRAPH_APPROVE, "核准工作圖", "依此計畫重生流程並執行", command);
+        if (slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), text,
+                HumanGate.blocks(task.id(), text, java.util.List.of(approve))) == null)
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                    text + "\n（按鈕無法顯示時可輸入：補充 #" + task.id() + " " + command + "）");
+    }
+
+    /** 核准後重生快照並指向第一個工作項（路線 1）。重生的純計算在 {@link DynamicPlan#regenerate}；這裡只更新流程狀態與回報。 */
+    private void instantiateWorkGraph(Task task, FlowRun flow, String plannerNode, JsonNode plan) throws Exception {
+        String intakeId = requirementsNode(flow);
+        var newSnapshot = DynamicPlan.regenerate(flow.snapshot.definition(), plan, Traceability.baseline(flow),
+                flow.snapshot.repository(), flow.snapshot.assets(), intakeId);
+        // 重生不是 TeamMigration（節點整組換成工作項）：不寫入 migrationHistory，否則受控遷移恢復會以為是配置漂移而比對失敗。
+        flow.snapshot = newSnapshot;
+        flow.workGraphInstantiated = true;
+        String first = newSnapshot.definition().nodes().get(intakeId).next();
+        flow.node = first; flow.activeNode = null;
+        store.saveFlow(task.id(), flow);
+        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
+                "工作圖已核准並實例化：重生配置 revision=" + newSnapshot.revision() + "；工作項=" + newSnapshot.definition().nodes().keySet()
+                        + "；接著執行 " + first);
+        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                "任務 #" + task.id() + "：工作圖已核准，系統依計畫重生流程，接著執行「" + first + "」。");
+    }
     private void runFlow(Task task) {
         FlowRun flow = store.flow(task.id()).orElseThrow();
         AutomaticHandoff.Normalization normalization = AutomaticHandoff.normalizeLegacyKeys(flow);
@@ -447,6 +477,18 @@ public class FlowEngine {
                 // 中斷時 agent 剛好已經交出結果：照常處理結果，停在下一步開始前。
                 if (stopForInterrupt(task, flow)) return;
                 if (flow.dialogue) { runDialogue(task, flow); return; }
+                // 任務導向動態拆解：planner 產出工作計畫後，核准才實例化並重生快照驅動（路線 1）。
+                // 重生時 dynamicPlan 已清空，enabled 轉 false，此後不再進入本分支，走一般靜態驅動。
+                if (DynamicPlan.enabled(flow.snapshot.definition()) && !flow.workGraphInstantiated) {
+                    String plannerNode = flow.snapshot.definition().project().dynamicPlan().planner();
+                    JsonNode workPlan = flow.receipts.get(plannerNode);
+                    if (workPlan != null) {
+                        String approvalBlock = GraphApproval.blockingReason(flow, plannerNode);
+                        if (approvalBlock != null) { waitHuman(task, flow, approvalBlock); presentGraph(task, flow, plannerNode, workPlan); return; }
+                        instantiateWorkGraph(task, flow, plannerNode, workPlan);
+                        continue;
+                    }
+                }
                 if (flow.node.equals("end")) { finish(task, flow); return; }
                 Node node = AgentDispatch.effective(flow, flow.node);
                 if (node == null) throw new IllegalStateException("快照缺少節點，禁止猜測恢復路徑");
@@ -2827,6 +2869,26 @@ public class FlowEngine {
                 flow.planApprovals.put(parts[1], approved); flow.pendingPlanRevision = null; store.saveFlow(task.id(), flow);
                 audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "真人測試計畫核准：" + approved);
                 slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "已保存測試計畫核准，QA 已排入中央佇列，無需再輸入續跑。這不代表 QA 已通過或核准 PR。");
+                queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
+            } catch (IllegalArgumentException e) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), e.getMessage()); }
+            return;
+        }
+        if (feedback != null && feedback.startsWith("核准工作圖")) {
+            if (from != Task.State.AWAIT_HUMAN) {
+                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "請在任務停止等待人工時核准工作圖；未改動額度排程或任務狀態。"); return;
+            }
+            String[] parts = feedback.trim().split("\\s+");
+            if (parts.length != 3 || !"核准工作圖".equals(parts[0])) {
+                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "格式：核准工作圖 <planner 節點> <plan_revision>；未核准或續跑。"); return;
+            }
+            try {
+                GraphApproval approved = GraphApproval.approve(flow, parts[1], parts[2], user);
+                if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return;
+                task.state(Task.State.RESUME_QUEUED);
+                flow.workGraphApproval = approved; store.saveFlow(task.id(), flow);
+                audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "真人工作圖核准：" + approved);
+                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                        "已保存工作圖核准，系統會依計畫重生流程並排入中央佇列，無需再輸入續跑。這不代表任何階段已通過或核准 PR。");
                 queue(enqueue, task, () -> run(store.find(task.id()).orElseThrow()));
             } catch (IllegalArgumentException e) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), e.getMessage()); }
             return;

@@ -64,7 +64,19 @@ public record TeamDefinition(int version, String id, Project project, Map<String
                           /** 選填：專案 repo 內的 skill 索引與提案。未設定＝停用（舊快照一律如此），見 {@link ProjectSkills}。 */
                           @JsonInclude(JsonInclude.Include.NON_NULL) SkillPolicy projectSkills,
                           /** 選填：瀏覽器 E2E 預設能力；載入時展開成固定操作，專案就緒才生效。未設定＝停用，見 {@link BrowserE2e}。 */
-                          @JsonInclude(JsonInclude.Include.NON_NULL) BrowserE2ePolicy browserE2e) {
+                          @JsonInclude(JsonInclude.Include.NON_NULL) BrowserE2ePolicy browserE2e,
+                          /** 選填：任務導向動態拆解（planner 產出工作圖、核准後重生快照）。未設定＝停用（舊快照一律如此），見 {@link DynamicPlan}。 */
+                          @JsonInclude(JsonInclude.Include.NON_NULL) DynamicPlanPolicy dynamicPlan) {
+        public Project(String name, String repositoryEnv, String baseBranch, String buildInstructions,
+                       String testInstructions, List<String> protectedPaths, List<String> cachePaths,
+                       List<String> requiredTools, Verification verification, Map<String, Operation> operations,
+                       boolean requirePlanApproval, boolean autoApprovePlanWhenValid, ServiceTarget serviceTarget,
+                       Autonomy autonomy, Boolean jsonAdditionsComparison, Boolean focusedHandoffs, SkillPolicy projectSkills,
+                       BrowserE2ePolicy browserE2e) {
+            this(name, repositoryEnv, baseBranch, buildInstructions, testInstructions, protectedPaths, cachePaths,
+                    requiredTools, verification, operations, requirePlanApproval, autoApprovePlanWhenValid, serviceTarget,
+                    autonomy, jsonAdditionsComparison, focusedHandoffs, projectSkills, browserE2e, null);
+        }
         public Project(String name, String repositoryEnv, String baseBranch, String buildInstructions,
                        String testInstructions, List<String> protectedPaths, List<String> cachePaths,
                        List<String> requiredTools, Verification verification, Map<String, Operation> operations,
@@ -142,6 +154,16 @@ public record TeamDefinition(int version, String id, Project project, Map<String
     public record BrowserE2ePolicy(String directory, Boolean offer) {
         public boolean offers() { return offer == null || offer; }
     }
+    /**
+     * 任務導向動態拆解（{@link DynamicPlan}）。planner 節點產出工作計畫，真人核准後系統以 templates 把它實例化成
+     * 一份全新 v2 定義並重生快照；權限一律來自 templates（管理者宣告），planner 只決定拆解、角色、依賴與引用哪個範本。
+     *
+     * @param planner   產出工作計畫的唯讀 AGENT 節點 ID（通常接在需求節點之後）
+     * @param triage    受阻去處的 AGENT 節點 ID（實例化後各工作項 blocked 指向它）
+     * @param approval  發布核准 APPROVAL 節點 ID（實例化後涵蓋所有工作項）
+     * @param templates 執行範本調色盤：範本 ID → 節點樣板（gate／scope／schema／權限由管理者宣告，role／邊由實例化時填）
+     */
+    public record DynamicPlanPolicy(String planner, String triage, String approval, Map<String, Node> templates) {}
     /** 管理者宣告各節點的必要操作；不接受模型新增權限。writes 相對於 repository 根目錄。 */
     public record Operation(List<String> nodes, String directory, List<String> argv, List<String> writes, String scriptSha256,
                             @JsonInclude(JsonInclude.Include.NON_NULL) Integer qaRehearsalOrder) {

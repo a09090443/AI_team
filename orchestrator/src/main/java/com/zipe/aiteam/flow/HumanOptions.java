@@ -67,6 +67,7 @@ public final class HumanOptions {
     public static final String RECOVER = "RECOVER";
     public static final String CONFIG_UPDATE = "CONFIG_UPDATE";
     public static final String CONFIG_APPROVE = "CONFIG_APPROVE";
+    public static final String GRAPH_APPROVE = "GRAPH_APPROVE";
     public static final String STATUS = "STATUS";
     public static final String STATUS_COMMAND = "狀態";
     public static final String PUBLISH = "PUBLISH";

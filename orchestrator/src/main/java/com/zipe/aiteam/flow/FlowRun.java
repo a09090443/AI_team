@@ -168,6 +168,12 @@ public class FlowRun {
     public Map<String,String> attemptHeads = new LinkedHashMap<>();
     public Map<String,OperationPreflight.Evidence> executionContexts = new LinkedHashMap<>();
     public Map<String,PlanApproval> planApprovals = new LinkedHashMap<>();
+    /** 工作圖核准（{@link GraphApproval}）；只在 project.dynamicPlan 啟用時使用，空值不寫入 JSON，舊 JAR 可讀。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public GraphApproval workGraphApproval;
+    /** 動態工作圖已實例化並重生快照；重生後 dynamicPlan 已清空（enabled=false），此旗標另記供稽核與防重入。空值不寫入 JSON。 */
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    public boolean workGraphInstantiated;
     public List<TeamDefinition.Snapshot> migrationHistory = new ArrayList<>();
     /** 已提交的釘選腳本改版、等負責人核准（{@link ScriptPinChange}）；空值不寫入 JSON，舊 JAR 仍能讀取。 */
     @JsonInclude(JsonInclude.Include.NON_NULL)

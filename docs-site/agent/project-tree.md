@@ -178,6 +178,11 @@ agent_team/
 │   │   │   ├── FlowEngine.java       # 流程引擎：節點轉移、受阻路由、停止、承接新任務
 │   │   │   ├── FlowRun.java          # 每任務的流程快照（存於 flow_run 表）
 │   │   │   ├── AgentDispatch.java    # Agent 選擇角色、派工契約驗證與歷史保存
+│   │   │   ├── WorkGraph.java        # 任務導向工作圖：把 nodes 投影成帶依賴工作項，readyItems／拓樸排序／環偵測
+│   │   │   ├── WorkItem.java         # 工作圖的一個工作項（配置節點的投影：角色、依賴、目標、驗收連結）
+│   │   │   ├── WorkScheduler.java    # 工作圖排程判斷：循序順序、依賴尊重檢查、下一個待執行項（純函式）
+│   │   │   ├── DynamicPlan.java      # 動態拆解（project.dynamicPlan）：planner 計畫驗證、範本實例化成合法定義、重生快照
+│   │   │   ├── GraphApproval.java    # 工作圖真人核准收據（仿 PlanApproval，綁計畫 digest／基準／配置／負責人）
 │   │   │   ├── Consultation.java     # 角色互相諮詢：暫停提問、唯讀回答、原 session 接續與額度
 │   │   │   ├── TeamBoard.java        # 團隊共享看板：決策／假設／問題／風險，承接時帶走
 │   │   │   ├── Attachments.java      # 報告宣告的附件：schema 注入、路徑與機密檔檢查，供上傳到討論串

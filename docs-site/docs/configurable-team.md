@@ -192,9 +192,29 @@ App-Level Token 留空**：發言與交接 tag 使用同一個角色身分，不
 | 計畫自動核准 | `autoApprovePlanWhenValid` |
 | 角色對話前代查固定參考網址（例如 API 呼叫說明角色） | 角色 `references`，見[直接對角色提出請求](direct-agent-requests.md#系統代查的固定參考網址2026-11-03) |
 | 附件上傳到討論串 | `attachments` |
+| 任務導向動態拆解 | `project.dynamicPlan`（見[任務導向動態拆解](#任務導向動態拆解2026-12-10)） |
 
 內附範例的啟用情形見[內附範例與實例 overlay](#內附範例與實例-overlay)。
 各部署實例實際啟用哪些功能、為何這樣設定，屬於該實例的維運紀錄，由維運者自行保存在本機（例如 `.ai/records/`），不寫在本文件。
+
+## 任務導向動態拆解（2026-12-10）
+
+:::warning[狀態]
+
+只有程式測試（含 FlowEngine 端到端驅動）通過，**尚未在真實 Slack／CLI 端對端驗證**。`project.dynamicPlan` 未設定＝停用，既有配置與快照逐位元不變。目前沒有內附範例啟用它。
+
+:::
+
+一般配置的流程圖是管理者在 JSON 固定寫好的。啟用 `project.dynamicPlan` 後，改成由 planner 角色**依任務當下分析，產出一份工作計畫**（要由哪些工作項完成、各自哪個角色、彼此依賴、每項連結哪些驗收項目），真人核准後系統再把它實例化成流程來跑。核心機制（`DynamicPlan`、`WorkGraph`、`WorkScheduler`、`GraphApproval`）：
+
+- **權限不由模型決定**：`dynamicPlan.templates` 是管理者宣告的「節點範本」調色盤，gate／scope／schema／可寫路徑等權限都寫在範本裡。planner 只能選範本、指派角色、宣告依賴與驗收連結，**不能自訂 gate／scope**（不自我擴權）。
+- **依賴即排程依據**：工作項的 `depends_on` 是「要等哪一步完成才能開始」的唯一依據，保證無環；沒有依賴的工作項彼此獨立（未來可平行，目前仍以拓樸線性序依序執行）。
+- **真人核准工作圖**：planner 產出並通過結構驗證（ID 合法唯一、角色存在、依賴無環、驗收完整覆蓋需求基準）後停下，由需求負責人在 Slack 核准（指令 `核准工作圖 <planner 節點> <計畫版本>`，或按鈕）。核准綁計畫 digest／需求基準／配置版本／負責人，任一改變即失效。
+- **核准後重生快照**：系統以範本把工作項實例化成一份全新 v2 `TeamDefinition`，**通過與一般配置相同的完整 `TeamCatalog.validate`**（唯一需求節點、發布涵蓋全部 gate、依賴一致、可達性、獨立審查非實作角色…），再換掉該任務的流程快照；此後 `FlowEngine` 原樣驅動這張重生的圖，動態圖因此受同一套安全不變量約束。重生後 `dynamicPlan` 清空，不再重入此流程。
+
+配置欄位：`project.dynamicPlan.{ planner, triage, approval, templates }`。`planner` 是產出工作計畫的唯讀 AGENT 節點 ID（通常接在需求節點後）；`triage` 是受阻去處；`approval` 是發布核准節點；`templates` 是範本 ID → 節點樣板。範本不可為需求基準 gate，可寫範本的角色須有寫入工具。
+
+限制與邊界：真並行執行尚未開放（工作圖以拓樸線性序驅動）；動態工作項目前不由範本帶入固定操作（`operations`），因此重生圖一般沒有可用操作，由系統獨立驗證與審查把關；舊快照不會自動取得此能力，啟用後只對新任務生效。
 
 ## 配置經驗（Gradle、前端與多 runtime 專案）
 
