@@ -16,6 +16,70 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class ConfiguredExecutorTest {
+    @Test void enforcedIntakeRecordsExactlyTheRuntimeInputAndFullCheckpoint() throws Exception {
+        flow.snapshot = TeamCatalog.load(Path.of("teams/node-web.json"), key -> repo.toString());
+        flow.node = "intake";
+        var captured = new AtomicReference<AgentRuntime.RuntimeRequest>();
+        when(runtime.execute(any(), any())).thenAnswer(c -> { captured.set(c.getArgument(0)); return null; });
+        executor.execute(new Task("42", "c", "t", "u", "原始需求"), flow, flow.snapshot.definition().nodes().get(flow.node));
+        var request = captured.get();
+        assertThat(Files.readString(request.systemPromptFile().resolveSibling("prompt.md"))).isEqualTo(request.prompt());
+        assertThat(Files.readString(request.systemPromptFile().resolveSibling("schema.json"))).isEqualTo(request.jsonSchema());
+        var checkpoint = org.mockito.ArgumentCaptor.forClass(com.zipe.aiteam.task.Checkpoint.class);
+        verify(store).saveCheckpoint(checkpoint.capture());
+        assertThat(checkpoint.getValue().upstream()).isEqualTo(request.prompt());
+        assertThat(Files.readString(request.systemPromptFile().resolveSibling("input.json"))).contains("ENFORCED", "PASS");
+    }
+
+    @Test void enforcedMissingInstructionsNeverReachTheRuntimeOrCheckpoint() throws Exception {
+        flow.snapshot = TeamCatalog.load(Path.of("teams/node-web.json"), key -> repo.toString());
+        flow.node = "intake";
+        var assets = new TreeMap<>(flow.snapshot.assets()); assets.remove(flow.snapshot.definition().nodes().get(flow.node).instructions());
+        flow.snapshot = new TeamDefinition.Snapshot(flow.snapshot.revision(), flow.snapshot.definition(), flow.snapshot.repository(), assets);
+        assertThatThrownBy(() -> executor.execute(new Task("42", "c", "t", "u", "原始需求"), flow,
+                flow.snapshot.definition().nodes().get(flow.node))).isInstanceOf(DispatchInput.Rejected.class);
+        verify(runtime, never()).execute(any(), any());
+        verify(store, never()).saveCheckpoint(any());
+    }
+
+    private static TeamDefinition.Snapshot legacy(TeamDefinition.Snapshot snapshot) {
+        var assets = new TreeMap<>(snapshot.assets()); assets.remove(DispatchInput.CONTRACT);
+        return new TeamDefinition.Snapshot(snapshot.revision(), snapshot.definition(), snapshot.repository(), assets);
+    }
+    @Test void finalRuntimeInputKeepsInstructionOrderAndTheFailureContract() throws Exception {
+        flow.node = "intake";
+        var assets = new TreeMap<>(flow.snapshot.assets());
+        var node = flow.snapshot.definition().nodes().get(flow.node);
+        var role = flow.snapshot.definition().roles().get(node.role());
+        assets.put(role.prompt(), "ROLE_SENTINEL");
+        assets.put(flow.snapshot.definition().sharedInstructions(), "SHARED_SENTINEL");
+        assets.put(node.instructions(), "STAGE_SENTINEL");
+        flow.snapshot = new TeamDefinition.Snapshot(flow.snapshot.revision(), flow.snapshot.definition(), flow.snapshot.repository(), assets);
+        var captured = new AtomicReference<AgentRuntime.RuntimeRequest>();
+        when(runtime.execute(any(), any())).thenAnswer(c -> { captured.set(c.getArgument(0)); return null; });
+        executor.execute(new Task("42", "c", "t", "u", "REQUEST_SENTINEL"), flow, node);
+        var request = captured.get();
+        assertThat(Files.readString(request.systemPromptFile())).containsSubsequence(
+                "ROLE_SENTINEL", "SHARED_SENTINEL", "STAGE_SENTINEL", OutputLanguage.RULE);
+        assertThat(request.prompt()).contains("REQUEST_SENTINEL", com.zipe.aiteam.task.FailureReport.INSTRUCTIONS);
+        assertThat(new com.fasterxml.jackson.databind.ObjectMapper().readTree(request.jsonSchema()).path("properties").has("failure_report")).isTrue();
+    }
+
+    @Test void dialogueDoesNotInheritSharedOrStageInstructions() throws Exception {
+        flow.dialogue = true; flow.node = "intake";
+        var assets = new TreeMap<>(flow.snapshot.assets());
+        var node = flow.snapshot.definition().nodes().get(flow.node);
+        assets.put(flow.snapshot.definition().sharedInstructions(), "SHARED_SENTINEL");
+        assets.put(node.instructions(), "STAGE_SENTINEL");
+        flow.snapshot = new TeamDefinition.Snapshot(flow.snapshot.revision(), flow.snapshot.definition(), flow.snapshot.repository(), assets);
+        var captured = new AtomicReference<AgentRuntime.RuntimeRequest>();
+        when(runtime.execute(any(), any())).thenAnswer(c -> { captured.set(c.getArgument(0)); return null; });
+        executor.execute(new Task("42", "c", "t", "u", "查核"), flow, node);
+        assertThat(Files.readString(captured.get().systemPromptFile())).contains("本次僅唯讀對話")
+                .doesNotContain("SHARED_SENTINEL", "STAGE_SENTINEL");
+        assertThat(captured.get().allowedTools()).containsExactly("Read", "Grep", "Glob");
+    }
+
     @Test void rulesProposalUsesFreshReadOnlySessionAndDoesNotReplaceCheckpoint() throws Exception {
         flow.node = "implementation";
         var captured = org.mockito.ArgumentCaptor.forClass(AgentRuntime.RuntimeRequest.class);
@@ -55,7 +119,7 @@ class ConfiguredExecutorTest {
     }
     @Test void serviceContextReachesTheRuntimePrompt() throws Exception {
         // 範本預設不啟用服務目標；這裡模擬實例配置填入 serviceTarget。
-        var loaded = TeamCatalog.load(Path.of("teams/gradle-fullstack.json"), key -> repo.toString());
+        var loaded = legacy(TeamCatalog.load(Path.of("teams/gradle-fullstack.json"), key -> repo.toString()));
         var tree = (com.fasterxml.jackson.databind.node.ObjectNode) new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(loaded.definition());
         ((com.fasterxml.jackson.databind.node.ObjectNode) tree.path("project")).set("serviceTarget", new com.fasterxml.jackson.databind.ObjectMapper().readTree(
                 "{\"name\":\"example-dev\",\"checks\":{\"prepare\":\"service-prepare\",\"start\":\"service-start\",\"health\":\"service-health\"}}"));
@@ -71,7 +135,7 @@ class ConfiguredExecutorTest {
     }
     /** 精簡交接下計畫階段不附完整部署歷史，改附一段沙箱現況，避免以為沒有測試環境或拿舊部署當證據。 */
     @Test void testPlanGetsTheShortSandboxNoticeInsteadOfTheFullHistory() throws Exception {
-        var loaded = TeamCatalog.load(Path.of("teams/gradle-fullstack.json"), key -> repo.toString());
+        var loaded = legacy(TeamCatalog.load(Path.of("teams/gradle-fullstack.json"), key -> repo.toString()));
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         var tree = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.valueToTree(loaded.definition());
         ((com.fasterxml.jackson.databind.node.ObjectNode) tree.path("project")).set("serviceTarget", mapper.readTree(
@@ -220,7 +284,7 @@ class ConfiguredExecutorTest {
     }
 
     @Test void focusedReassignmentKeepsContractsAndFindingsButMovesOldReportsOutOfThePrompt() throws Exception {
-        var loaded = TeamCatalog.load(Path.of("teams/gradle-fullstack.json"), key -> repo.toString());
+        var loaded = legacy(TeamCatalog.load(Path.of("teams/gradle-fullstack.json"), key -> repo.toString()));
         var json = new com.fasterxml.jackson.databind.ObjectMapper();
         var definition = json.valueToTree(loaded.definition());
         // 範例的漂移檢查需由產品提供腳本與雜湊，交接測試不執行產品操作。
@@ -472,7 +536,7 @@ class ConfiguredExecutorTest {
         assertThat(repo.resolve(".ai-team-context")).doesNotExist();
     }
     @Test void qaUsesSnapshotModelAndReasoningEffort() throws Exception {
-        flow = new FlowRun(TeamCatalog.load(Path.of("teams/maven-library.json"), key -> repo.toString()));
+        flow = new FlowRun(legacy(TeamCatalog.load(Path.of("teams/maven-library.json"), key -> repo.toString())));
         flow.node = "plan";
         when(runtime.id()).thenReturn("codex");
         executor = new ConfiguredExecutor(props, new RuntimeRegistry(List.of(runtime)), mock(ExecutionSandbox.class), workspace, store, preflight);
@@ -498,6 +562,10 @@ class ConfiguredExecutorTest {
         Files.writeString(repo.resolve("AGENTS.md"), "本專案使用 TypeScript，不可修改正式憑證");
         Files.createDirectories(tmp.resolve("user"));
         flow = new FlowRun(TeamCatalog.load(Path.of("teams/node-web.json"), key -> repo.toString()));
+        // 既有測試刻意只準備單一節點；用舊快照驗證原有組裝行為，新契約另以完整輸入測試。
+        var legacyAssets = new TreeMap<>(flow.snapshot.assets());
+        legacyAssets.remove(DispatchInput.CONTRACT);
+        flow.snapshot = new TeamDefinition.Snapshot(flow.snapshot.revision(), flow.snapshot.definition(), flow.snapshot.repository(), legacyAssets);
         when(props.homePath()).thenReturn(tmp.resolve("app")); when(props.userHome()).thenReturn(tmp.resolve("user"));
         when(workspace.pathFor("42")).thenReturn(repo);
         when(runtime.id()).thenReturn("claude-code"); when(runtime.statePaths(any())).thenReturn(List.of(tmp.resolve("state")));

@@ -23,6 +23,30 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class FlowEngineTest {
+    @Test void dispatchInputFailureUsesTheConfiguredTriageWithoutInventingAModelReport() throws Exception {
+        mode = "inputRejectedOnce";
+        engine.run(task);
+        assertThat(calls).contains("triage:coordinator");
+        assertThat(store.find(task.id()).orElseThrow().state())
+                .as("calls=%s; lastBlock=%s; context=%s", calls, store.flow(task.id()).orElseThrow().lastBlockReason,
+                        store.flow(task.id()).orElseThrow().context).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(store.flow(task.id()).orElseThrow().receipts).containsKey("implementation");
+        verify(audit, atLeastOnce()).record(eq(task.id()), eq(AuditLog.ACTOR_SYSTEM), eq(AuditLog.ACTION_REJECTED), contains("派工輸入核對"));
+        verifyNoInteractions(publisher);
+    }
+
+    @Test void repeatedDispatchInputFailuresStillObeyExistingLimits() throws Exception {
+        mode = "inputRejectedAlways";
+        engine.run(task);
+        var stopped = store.flow(task.id()).orElseThrow();
+        assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        assertThat(calls.stream().filter(c -> c.startsWith("implementation:")).count()).isGreaterThan(1);
+        assertThat(calls.size()).isLessThanOrEqualTo(stopped.snapshot.definition().maxTransitions());
+        assertThat(FlowLimits.canStart(stopped, stopped.snapshot.definition().nodes().get(stopped.node))).isFalse();
+        assertThat(stopped.blockedFindings.get("implementation").path("source").asText()).isEqualTo("dispatch-input");
+        assertThat(stopped.blockedFindings.get("implementation").toString()).doesNotContain("call-");
+        verifyNoInteractions(publisher);
+    }
     @Test void legacyFlowJsonInitializesManualRecoveryTrackingFields() throws Exception {
         ObjectNode json=mapper.valueToTree(new FlowRun(catalog.snapshot()));
         json.remove(List.of("remediationRecoveryGrants","remediationRecoveryKeys","attemptHeads",
@@ -1694,6 +1718,10 @@ class FlowEngineTest {
             workspaceClean = true; workspaceHead = "head-qa-tests"; return workspaceHead; });
         when(executor.execute(any(), any(), any())).thenAnswer(c -> {
             FlowRun flow = c.getArgument(1); TeamDefinition.Node node = c.getArgument(2); calls.add(flow.node + ":" + node.role());
+            if (flow.node.equals("implementation") && (mode.equals("inputRejectedAlways")
+                    || mode.equals("inputRejectedOnce") && calls.stream().filter(s -> s.startsWith("implementation:")).count() == 1))
+                throw new DispatchInput.Rejected(List.of(new DispatchInput.Problem("SYSTEM_PART", "stage", "階段提示缺失")),
+                        tmp.resolve("call-" + calls.size()).resolve("input.json"));
             if (Files.exists(tmp.resolve("repo/.ai-team-inbox/c-t/m1/F1-a.txt"))) inboxSeen = true;
             Task executing = c.getArgument(0);
             if (flow.pinReview != null) {
@@ -1858,6 +1886,7 @@ class FlowEngineTest {
                     && calls.stream().filter(s -> s.startsWith("review:")).count() == 1)
                 ((ObjectNode) report).withArray("findings").addObject().put("severity", "HIGH").put("detail", "使用者要求的部署還沒執行");
             if (flow.node.equals("triage")) ((ObjectNode)report).put("route", mode.equals("deployAfterReview") ? "service"
+                    : mode.startsWith("inputRejected") ? "implementation"
                     : mode.equals("repair") ? "verification"
                     : mode.equals("dirtyVerification") ? "verification"
                     : mode.equals("automaticRepair") ? "implementation" : mode.equals("change") ? "requirements"

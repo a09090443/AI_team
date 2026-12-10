@@ -22,6 +22,8 @@ public class ConfiguredExecutor {
     private final WorkspaceManager workspaces;
     private final TaskStore store;
     private final OperationPreflight preflight;
+    private final Map<String, Path> inputRecords = new java.util.concurrent.ConcurrentHashMap<>();
+    public Path lastInputManifest(String taskId) { return inputRecords.get(taskId); }
     /** 基準驗證結果；同一配置版本最新一次有失敗時，以系統事實告訴每個節點。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     BaselineVerifier baseline;
@@ -97,7 +99,12 @@ public class ConfiguredExecutor {
                 throw new IllegalStateException("QA 試跑操作未授權給 " + qa.role() + "：" + entry.getKey());
     }
     public AgentRuntime.RuntimeResult execute(Task task, FlowRun flow, Node node) throws Exception {
+        inputRecords.remove(task.id());
         sandbox.requireReadyForCodeChanges();
+        Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
+        Files.createDirectories(root);
+        Path call = Files.createTempDirectory(root, flow.node + "-call-");
+        DispatchInput.requireAssets(flow, node, call);
         Role role = flow.snapshot.definition().roles().get(node.role());
         AgentRuntime runtime = runtimes.require(role.runtime());
         Path cwd = workingDirectory(task, flow, node);
@@ -110,8 +117,7 @@ public class ConfiguredExecutor {
             evidence = preflight.check(task.id(), flow, node, cwd, selectedPolicy, runtime);
             flow.executionContexts.put(flow.node, evidence); store.saveFlow(task.id(), flow);
         }
-        Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
-        Files.createDirectories(root);
+        Path handoff = call.resolve(flow.node + "-handoff-reports.json");
         Path prompt = root.resolve(flow.node + ".md");
         String system = flow.snapshot.assets().get(role.prompt());
         String shared = flow.snapshot.definition().sharedInstructions();
@@ -256,7 +262,7 @@ public class ConfiguredExecutor {
             else context.append("\nAGENTS.md：\n").append(Diagnostics.clip(Files.readString(agents), 16000));
         }
         if (!flow.dialogue) context.append(ProjectSkills.index(cwd, ProjectSkills.policy(flow)));
-        HandoffContext.appendReports(context, flow, node, root.resolve(flow.node + "-handoff-reports.json"));
+        HandoffContext.appendReports(context, flow, node, handoff);
         appendBlockedFindings(context, flow);
         if (node.gate() == Gate.REVIEW) context.append(ReviewCoverage.priorNotice(flow, flow.node, changedSinceAttempt(task, flow)));
         if (!flow.dialogue && baseline != null) context.append(baseline.notice(flow.snapshot.definition()));
@@ -313,18 +319,28 @@ public class ConfiguredExecutor {
                 resumeSession = null;
             }
         }
-        Checkpoint cp = new Checkpoint(task.id(), flow.node, role.runtime(), Objects.toString(role.model(), ""),
-                resumeSession, context.toString(), flow.beforeHead, null);
-        store.saveCheckpoint(cp);
         boolean requirementChange = !flow.dialogue && AutonomousRecovery.requirementChangeOptions(flow);
-        var request = new AgentRuntime.RuntimeRequest(task.id(), flow.node, cwd, prompt, context + FailureReport.INSTRUCTIONS
+        String completePrompt = context + FailureReport.INSTRUCTIONS
                         + (requirementChange ? FailureReport.REQUIREMENT_CHANGE_INSTRUCTIONS : "")
                         + (deferUnverifiable ? DeferredAcceptance.INSTRUCTIONS : "")
                         + (reviewCoverage ? ReviewCoverage.INSTRUCTIONS : "")
                         + (skillProposals ? ProjectSkills.PROPOSAL_INSTRUCTIONS : "")
-                        + (browserE2eOffer ? BrowserE2e.OFFER_INSTRUCTIONS : ""),
-                flow.dialogue ? List.of("Read", "Grep", "Glob") : tools(role, systemOperations), FailureReport.extendSchema(schema, requirementChange), cp.sessionId(),
-                node.maxTurns(), Duration.ofSeconds(timeoutSeconds), selectedPolicy, cp.model(), role.reasoningEffort());
+                        + (browserE2eOffer ? BrowserE2e.OFFER_INSTRUCTIONS : "");
+        var assembled = new AgentRuntime.RuntimeRequest(task.id(), flow.node, cwd, prompt, completePrompt,
+                flow.dialogue ? List.of("Read", "Grep", "Glob") : tools(role, systemOperations), FailureReport.extendSchema(schema, requirementChange), resumeSession,
+                node.maxTurns(), Duration.ofSeconds(timeoutSeconds), selectedPolicy, Objects.toString(role.model(), ""), role.reasoningEffort());
+        // 查閱檔是本輪可信資料的衍生產物，遺失／損壞時只重建一次，不呼叫模型、不改原始證據。
+        var inputProblems = DispatchInput.inspect(task, flow, node, assembled, system + OutputLanguage.RULE, handoff);
+        if (inputProblems.stream().anyMatch(p -> p.code().equals("HANDOFF_FILE"))) {
+            HandoffContext.appendReports(new StringBuilder(), flow, node, handoff);
+            inputProblems = DispatchInput.inspect(task, flow, node, assembled, system + OutputLanguage.RULE, handoff);
+        }
+        var prepared = DispatchInput.prepare(task, flow, node, assembled, system + OutputLanguage.RULE, call, handoff, inputProblems);
+        inputRecords.put(task.id(), prepared.manifest());
+        var request = prepared.request();
+        Checkpoint cp = new Checkpoint(task.id(), flow.node, role.runtime(), Objects.toString(role.model(), ""),
+                resumeSession, completePrompt, flow.beforeHead, null);
+        store.saveCheckpoint(cp);
         java.time.Instant started = java.time.Instant.now();
         commandRuns.remove(task.id());
         systemOperationReceipts.remove(task.id());
@@ -456,7 +472,7 @@ public class ConfiguredExecutor {
                 Math.min(node.maxTurns(), 10), Duration.ofSeconds(Math.min(node.timeoutSeconds(), 300)),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());
-        return runtime.execute(request, session -> {});
+        return runtime.execute(DispatchInput.readOnly(task, flow, node.role(), request, root), session -> {});
     }
     /**
      * 回答一題諮詢：與提問節點相同的工作目錄，強制唯讀沙箱與唯讀工具，新 session。
@@ -489,7 +505,7 @@ public class ConfiguredExecutor {
                 List.of("Read", "Grep", "Glob"), Consultation.ANSWER_SCHEMA, null, 15, Duration.ofSeconds(600),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());
-        return runtime.execute(request, session -> {});
+        return runtime.execute(DispatchInput.readOnly(task, flow, question.role(), request, root), session -> {});
     }
 
     /**
@@ -514,7 +530,7 @@ public class ConfiguredExecutor {
                 List.of("Read", "Grep", "Glob"), WorkObserver.OBSERVER_SCHEMA, null, 10, Duration.ofSeconds(300),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());
-        return runtime.execute(request, session -> {});
+        return runtime.execute(DispatchInput.readOnly(task, flow, flow.observerRole, request, root), session -> {});
     }
     /**
      * 明講這個角色能執行哪些指令樣式。

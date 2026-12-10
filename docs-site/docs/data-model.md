@@ -194,6 +194,11 @@ data    TEXT NOT NULL
 中斷階段的最小可恢復現場，對應 `com.zipe.aiteam.task.Checkpoint`。
 工作樹與未提交檔案不在這裡，另外留在工作區。
 
+派工輸入核對沿用 `snapshot.assets` 的字串 Map，新載入的 v2 快照保存 `contracts/dispatch-input-v1=dispatch-input-v1`，不新增資料表或序列化型別欄位。
+無此標記的既有快照維持相容模式，不自動補標記或改寫 revision；新標記納入新快照 revision。
+每次最終請求、提示來源與核對結果另外存於 `AI_TEAM_HOME/flow-assets/<task>/<revision>/<node>-call-<unique>/input.json` 及同目錄的提示／schema 檔。
+系統派工拒絕的未解證據沿用 `blockedFindings`，`source=dispatch-input`，不寫成 agent 的 `stage_result`。
+
 | JSON 欄位 | 說明 |
 |---|---|
 | `taskId` | 對應 `task.id` |
@@ -201,7 +206,7 @@ data    TEXT NOT NULL
 | `runtime` | `claude` / `codex` / `opencode`。與配置不符時拒絕跨引擎續跑 |
 | `model` | 當時使用的模型；opencode 是 `provider/model` 格式，與另兩者不通用。同樣會比對 |
 | `sessionId` | 供 `--resume` 接回同一個 session。中斷太早可能為 null，此時以新 session 接手同一階段 |
-| `upstream` | **兩條路徑意義不同**：legacy 存上游階段摘要，v2 存累積的 `flow.context` |
+| `upstream` | **兩條路徑意義不同**：legacy 存上游階段摘要，v2 存本次完整任務提示（含交接、系統證據及追加的失敗處理等契約），不是只有 `flow.context`；系統提示與 schema 另存 `flow-assets` |
 | `qaHead` | **兩條路徑意義不同**：legacy 存 `task.qaBaseline()`，v2 存 `flow.beforeHead`（限寫階段起始 commit） |
 | `reason` | 中斷原因 |
 

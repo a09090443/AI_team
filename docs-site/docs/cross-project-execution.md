@@ -99,6 +99,10 @@ Codex 沒有細粒度 CLI 工具白名單，不能把前置宣告當成命令限
 
 ## 真人核准與自動測試分離
 
+派工的提示與任務資料另由 `DispatchInput` 在最終請求組好後核對，與上方的操作／環境預檢分工。
+新 v2 快照以資產契約標記啟用，舊快照僅記錄問題；查閱檔可自動重建一次，其餘失敗走配置原有受阻路由，不新增真人確認步驟。
+提示核對不取代沙箱 probe、計畫核准或成果證據。完整輸入與來源保存在每次呼叫自己的 `flow-assets` 目錄，詳見[配置式團隊的最終輸入核對](configurable-team.md#派工前的最終輸入核對)。
+
 `project.requirePlanApproval=true` 時，在進入 VERIFICATION 前以及發布驗收檢查時，
 要求 `planApprovals` 收據。收據包含計畫節點、完整 plan revision、需求基準、配置版本、
 原需求負責人與時間。不是 agent 報告中的 approved 欄位，也不是 independentEvidence。

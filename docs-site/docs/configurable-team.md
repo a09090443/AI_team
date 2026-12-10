@@ -465,9 +465,10 @@ PM 角色同時負責需求、分流與直接對話。角色提示 `prompts/coor
 ### 提示檔的組裝與寫作慣例（2026-12-04 補記）
 
 `teams/prompts/*.md` 不是給人閱讀的文件，而是提示片段，執行時由 `ConfiguredExecutor` 依序串成一份系統提示：
-角色的 `prompt` → `【團隊共用工作規則】`＋`sharedInstructions` → 專案 skill 索引 → `【本次階段指示，優先於角色的一般工作說明】`＋節點的 `instructions`
+角色的 `prompt` → `【團隊共用工作規則】`＋`sharedInstructions` → 節點 `skills` 全文（設定時）→ `【本次階段指示，優先於角色的一般工作說明】`＋節點的 `instructions`
 → 問題清單契約（啟用時）→ `OutputLanguage.RULE`。直接 @ 對話不附共用規則與階段指示，改以唯讀對話規則開頭，再附角色提示當背景。
 輸出格式由節點的 `schema` 決定，自主派工、延後驗收等欄位由程式在執行時擴充，不寫在提示檔。
+目標專案的 skill 名稱／說明索引（`ProjectSkills.index`）則附在任務上下文，與上方的節點 skill 全文不同。
 
 因此提示檔採用以下寫法：
 - **不寫 `#` 標題**：各段標題由程式插入，檔案自帶標題會在串接後出現多個互相衝突的同級標題。
@@ -478,6 +479,27 @@ PM 角色同時負責需求、分流與直接對話。角色提示 `prompts/coor
 
 內容在建立任務時固定進快照的 `snapshot.assets`，修改只影響新任務，並且需要重新部署 teams 才會生效。
 `orchestrator/prompts/` 是 legacy 流程用的提示，配置式團隊不會讀取。
+
+### 派工前的最終輸入核對
+
+`ConfiguredExecutor` 組完系統提示、任務上下文及各項契約擴充後，由 `DispatchInput` 核對同一份最終 `RuntimeRequest`，通過後才呼叫 runtime。
+新載入的 v2 配置在 `snapshot.assets` 保存 `contracts/dispatch-input-v1` 版本標記；既有快照沒有標記時只記錄發現，不新增強制阻擋，也不回填標記或改寫 revision。
+不新增配置開關、角色、模型呼叫或真人核准步驟。legacy 管線不適用。
+
+核對範圍包括：原始需求、角色與階段提示的來源及順序、配置／工作目錄／模型身分、最終 schema、必要交接報告、完整需求與測試計畫、未解阻礙及問題清單；驗收另核對計畫核准與已有獨立驗證收據的版本。
+必要報告與合法略過依 `HandoffContext`、`FlowGates`、`Traceability` 及 `PlanApproval` 判定，不以角色名稱或專案種類硬編碼。操作能力與沙箱預檢仍由原本的 `OperationPreflight` 負責。
+對話、腳本預審、唯讀諮詢、rules 提案與觀察者維持各自契約；輔助呼叫另核對唯讀工具、新 session、唯讀工作目錄與 schema，不強加原工作節點的完成條件。
+
+每次呼叫在 `AI_TEAM_HOME/flow-assets/<task>/<revision>/<node>-call-<unique>/` 保存 `system.md`、`prompt.md`、`schema.json` 與 `input.json`，不覆蓋前次呼叫。
+`input.json` 記錄最終請求、核對結果、角色／runtime／session／權限、來源及 SHA256；精簡交接的完整查閱檔也放在該次呼叫目錄。
+必要資產在組裝前即缺失時保存 `rejected.json`，不啟動模型；完整請求已能組裝時則連同拒絕原因保存到 `input.json`。
+這些檔案屬於任務資料，依既有主機存取與備份政策管理，不貼到 Slack；不額外讀取憑證、環境變數或 CLI 登入檔。
+
+查閱檔遺失或損壞時，由同一份可信報告重建一次再核對。其餘強制核對失敗由系統記錄 `dispatch-input` 受阻證據，依節點原有 `blocked` 路由交責任角色；不偽造 agent 完成報告，不自動修改配置或核准收據。
+同原因重派仍受原節點與整輪上限約束；原配置無自動路線或既有額度耗盡時，維持原失敗處置。輸入的留存雜湊不取代 `NodeInput`，也不因時間或檔案路徑變動重設防循環計數。
+
+此處的完整輸入指協調器交給 runtime 的內容與可識別來源，不代表掌握 CLI 私有系統提示、外掛或歷史對話全文，也不保證自然語言沒有歧義。
+專案規則檔只記錄可讀取檔案的雜湊與載入方式，不能當成 runtime 已實際載入的證明。成果仍須通過既有獨立驗證、QA、審查與發布閘門。
 
 ### 輸出語言（2026-11-07）
 

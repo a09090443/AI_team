@@ -463,6 +463,31 @@ public class FlowEngine {
         }
     }
 
+    /** 系統派工檢查失敗沒有模型報告；循配置受阻路由，保留原次數上限。 */
+    private boolean routeRejectedInput(Task task, FlowRun flow, Node node, DispatchInput.Rejected rejected) throws Exception {
+        String reason = rejected.getMessage();
+        flow.lastBlockReason = reason;
+        flow.blockedFindings.put(flow.node, com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+                .put("source", "dispatch-input").put("status", "BLOCKED").put("summary", reason));
+        flow.context = FlowContext.append(flow.context, "系統派工輸入檢查失敗，未呼叫工作模型：" + reason
+                + "。請依已有證據與既有權限處理，不得修改配置、補造核准或放寬權限。");
+        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED,
+                reason + (rejected.evidence == null ? "" : "；輸入紀錄=" + rejected.evidence));
+        flow.activeNode = null;
+        task.continuation(null);
+        String target = node.blocked();
+        if (flow.dialogue || target == null || "human".equals(target) || target.equals(flow.node)) {
+            store.saveFlow(task.id(), flow);
+            waitHuman(task, flow, "派工前發現輸入不完整，未啟動工作模型：" + Diagnostics.clip(reason, 1200));
+            return false;
+        }
+        handoff(task, flow, node, AgentDispatch.effective(flow, target), true);
+        HandoffContext.recordTransition(flow, target);
+        flow.node = target;
+        store.saveFlow(task.id(), flow);
+        return true;
+    }
+
     /** 把本輪 runtime 的工具權限拒絕與指令失敗紀錄寫入稽核；指令失敗另附入 context（是否解除須後續查核）。 */
     private void auditToolActivity(Task task, FlowRun flow, Node node, AgentRuntime.RuntimeResult result) {
         if (result.permissionDenials() == null || !result.permissionDenials().isArray()) return;
@@ -898,7 +923,13 @@ public class FlowEngine {
                 long started = System.nanoTime();
                 Node runner = actingNode(task, flow, node);
                 // 分段改派：受保護檔案先交給改派角色；改派段沒完成時以它的結果當本節點結果，交一般判定處理。
-                result = runner == node ? runDelegatedPart(task, flow, node) : null;
+                try { result = runner == node ? runDelegatedPart(task, flow, node) : null; }
+                catch (DispatchInput.Rejected rejected) {
+                    auditScope(task, flow, node);
+                    countedNode = null; // 此次拒絕已計入上限，後續錯誤不得還原另一節點的計數。
+                    if (routeRejectedInput(task, flow, node, rejected)) continue;
+                    return;
+                }
                 if (aborted(task)) return;
                 if (result == null && interruptRequests.containsKey(task.id()) && stopForInterrupt(task, flow)) return;
                 if (result == null) {
@@ -909,6 +940,12 @@ public class FlowEngine {
                     try (var progress = new StageProgress(slack, store, task,
                             flow.snapshot.definition().roles().get(runner.role()).executionLabel() + "／" + flow.node, props.progressIntervalSeconds(), true)) {
                         result = executor.execute(task, flow, runner);
+                    }
+                    catch (DispatchInput.Rejected rejected) {
+                        auditScope(task, flow, node);
+                        countedNode = null;
+                        if (routeRejectedInput(task, flow, node, rejected)) continue;
+                        return;
                     }
                     catch (Exception e) { auditScope(task, flow, node); auditFallback(task, flow, node, runner); throw e; }
                     finally { releaseInbox(task, flow, inbox); }
@@ -929,7 +966,8 @@ public class FlowEngine {
                 if (result.isError()) throw new IllegalStateException("runtime 回報 isError；診斷：" + result.diagnosticsLog());
                 JsonNode report = result.structuredOutput();
                 store.saveStage(task.id(), new StageOutcome(flow.node, result.sessionId(), report, result.costEstimate(), (System.nanoTime() - started) / 1_000_000_000));
-                audit.record(task.id(), node.role(), AuditLog.ACTION_RUNTIME, "節點=" + flow.node + "；配置=" + flow.snapshot.revision(), result.costEstimate(), result.sessionId());
+                audit.record(task.id(), node.role(), AuditLog.ACTION_RUNTIME, "節點=" + flow.node + "；配置=" + flow.snapshot.revision()
+                        + (executor.lastInputManifest(task.id()) == null ? "" : "；輸入紀錄=" + executor.lastInputManifest(task.id())), result.costEstimate(), result.sessionId());
                 for (var operation : executor.lastSystemOperations(task.id()))
                     audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RUNTIME, operation.auditLine(flow.node));
                 auditToolActivity(task, flow, node, result);

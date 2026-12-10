@@ -103,7 +103,7 @@ final class HandoffContext {
         }
     }
 
-    private static Set<String> requiredReports(FlowRun flow, Node node) {
+    static Set<String> requiredReports(FlowRun flow, Node node) {
         Set<String> required = new LinkedHashSet<>();
         if (node.requires() != null) required.addAll(node.requires());
         if (node.plan() != null) required.add(node.plan());

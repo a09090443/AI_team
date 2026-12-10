@@ -43,6 +43,9 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 設定了 `project.projectSkills` 的團隊，`ConfiguredExecutor` 派工時以 `ProjectSkills.index` 列出專案 repo 內 skill 的名稱與說明；
 開啟提案時審查報告多一欄 `skill_proposal`，PR 開出後 `FlowEngine.openSkillProposal` 另開獨立任務，照正常流程與 PR 真人核准處理。
 詳見[專案 skill 索引與提案](/docs/configurable-team#專案-skill-索引與提案)。
+
+`ConfiguredExecutor` 在 runtime 呼叫前以 `DispatchInput` 核對最終輸入並按次保存提示／schema／來源／結果；新 v2 快照以資產契約標記強制，舊快照只觀察。缺失查閱檔可重建一次，其餘走原受阻路由，防循環與權限不變。詳見[最終輸入核對](/docs/configurable-team#派工前的最終輸入核對)。
+
 設定了 `project.browserE2e` 的團隊，`TeamCatalog.load` 以 `BrowserE2e.expand` 展開固定操作；`IndependentVerifier.effectiveSpec`
 只有沒有授權部署目標時，才在 HEAD 已有 Playwright 設定時追加本機 E2E 指令；測試計畫未就緒時可填 `browser_e2e_offer`，`FlowEngine.offerBrowserE2e` 貼詢問按鈕，
 負責人按下由 `enableBrowserE2e` 經 `openSystemTask` 另開安裝任務。詳見[瀏覽器 E2E 驗收](/docs/browser-e2e)。

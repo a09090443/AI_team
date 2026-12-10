@@ -73,6 +73,7 @@ public class TeamCatalog {
             }
         // Freeze the shared contract in new v2 snapshots; existing persisted snapshots remain unchanged.
         if (definition.version() >= 2) assets.put(IssueTracker.CONTRACT, IssueTracker.INSTRUCTIONS);
+        if (definition.version() >= 2) assets.put(DispatchInput.CONTRACT, DispatchInput.VERSION);
         String repository = env.apply(definition.project().repositoryEnv());
         require(repository != null && !repository.isBlank(), "未設定專案 repositoryEnv");
         Path repo = Path.of(repository).toRealPath();

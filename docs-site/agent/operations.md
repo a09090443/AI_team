@@ -6,6 +6,11 @@ description: Slack 上建立與操作任務的指令、按鈕語意，以及維�
 
 # 操作與指令
 
+派工輸入異常會先由系統核對並依原受阻路由處理，不新增確認按鈕。維運查核時可在
+`AI_TEAM_HOME/flow-assets/<task>/<revision>/<node>-call-<unique>/` 查看 `input.json` 與同次的 `system.md`、`prompt.md`、`schema.json`；
+必要資產在組裝前就缺失時查看 `rejected.json`。各次紀錄分開保存，不要只用節點最新的提示檔推論先前呼叫內容。
+詳見[最終輸入核對](/docs/configurable-team#派工前的最終輸入核對)。
+
 :::info[「主 App」（也寫作「主機器人」）是哪一個？]
 
 主 App 是用 `deploy/slack-app-manifest.yaml` 建立的 Slack App，每個服務實例（每個專案頻道）只有一個；
