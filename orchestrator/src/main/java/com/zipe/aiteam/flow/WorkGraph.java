@@ -25,7 +25,8 @@ import static com.zipe.aiteam.flow.TeamDefinition.*;
 public record WorkGraph(String entry, Map<String, WorkItem> items) {
 
     public WorkGraph {
-        items = Map.copyOf(items);
+        // 以 LinkedHashMap 保留插入順序（Map.copyOf 不保序）：進度回報與顯示需要確定的工作項順序。
+        items = Collections.unmodifiableMap(new LinkedHashMap<>(items));
     }
 
     /**

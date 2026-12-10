@@ -162,8 +162,15 @@ public record TeamDefinition(int version, String id, Project project, Map<String
      * @param triage    受阻去處的 AGENT 節點 ID（實例化後各工作項 blocked 指向它）
      * @param approval  發布核准 APPROVAL 節點 ID（實例化後涵蓋所有工作項）
      * @param templates 執行範本調色盤：範本 ID → 節點樣板（gate／scope／schema／權限由管理者宣告，role／邊由實例化時填）
+     * @param observeDriftBudget 選填（Phase C2b）：每任務喚唯讀 AI 觀察者判斷「工作項是否偏離目標」的次數上限（0＝關閉，預設）。
+     *                           決定性監控（越界／權限／契約／進度）由既有機制涵蓋；這只處理結構都過但疑似偏離目標的語意判斷。
      */
-    public record DynamicPlanPolicy(String planner, String triage, String approval, Map<String, Node> templates) {}
+    public record DynamicPlanPolicy(String planner, String triage, String approval, Map<String, Node> templates,
+                                    int observeDriftBudget) {
+        public DynamicPlanPolicy(String planner, String triage, String approval, Map<String, Node> templates) {
+            this(planner, triage, approval, templates, 0);
+        }
+    }
     /** 管理者宣告各節點的必要操作；不接受模型新增權限。writes 相對於 repository 根目錄。 */
     public record Operation(List<String> nodes, String directory, List<String> argv, List<String> writes, String scriptSha256,
                             @JsonInclude(JsonInclude.Include.NON_NULL) Integer qaRehearsalOrder) {

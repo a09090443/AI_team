@@ -126,6 +126,8 @@ class DynamicPlanInstantiateTest {
                 new DynamicPlanPolicy("planner", "approval", "approval", templates())))).hasMessageContaining("triage");
         assertThatThrownBy(() -> DynamicPlan.validatePolicy(baseWithDynamicPlan(
                 new DynamicPlanPolicy("planner", "triage", "approval", Map.of())))).hasMessageContaining("templates");
+        assertThatThrownBy(() -> DynamicPlan.validatePolicy(baseWithDynamicPlan(
+                new DynamicPlanPolicy("planner", "triage", "approval", templates(), 65)))).hasMessageContaining("observeDriftBudget");
     }
 
     @Test void rejectsUnknownTemplate() throws Exception {

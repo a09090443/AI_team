@@ -59,6 +59,8 @@ public final class DynamicPlan {
                 "dynamicPlan.triage 必須是 AGENT 節點：" + policy.triage());
         TeamCatalog.require(d.nodes().get(policy.approval()).kind() == Kind.APPROVAL,
                 "dynamicPlan.approval 必須是核准節點：" + policy.approval());
+        TeamCatalog.require(policy.observeDriftBudget() >= 0 && policy.observeDriftBudget() <= 64,
+                "dynamicPlan.observeDriftBudget 須為 0～64（0＝關閉語意偏離觀察）");
         TeamCatalog.require(policy.templates() != null && !policy.templates().isEmpty(), "dynamicPlan.templates 不能為空");
         policy.templates().forEach((id, t) -> {
             TeamCatalog.require(id != null && id.matches("[a-z][a-z0-9-]*"), "無效範本 ID：" + id);

@@ -174,6 +174,9 @@ public class FlowRun {
     /** 動態工作圖已實例化並重生快照；重生後 dynamicPlan 已清空（enabled=false），此旗標另記供稽核與防重入。空值不寫入 JSON。 */
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     public boolean workGraphInstantiated;
+    /** 已使用的語意偏離觀察者（唯讀 AI）次數；受 dynamicPlan.observeDriftBudget 上限約束（Phase C2b）。預設 0 不寫入 JSON。 */
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    public int observerChecksUsed;
     public List<TeamDefinition.Snapshot> migrationHistory = new ArrayList<>();
     /** 已提交的釘選腳本改版、等負責人核准（{@link ScriptPinChange}）；空值不寫入 JSON，舊 JAR 仍能讀取。 */
     @JsonInclude(JsonInclude.Include.NON_NULL)

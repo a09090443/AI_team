@@ -222,6 +222,8 @@ class FlowEngineTest {
         assertThat(done.snapshot.definition().nodes().keySet()).contains("wp", "wi", "wv", "wr");
         assertThat(calls).containsSubsequence("planner:coordinator", "wp:tester", "wi:builder", "wv:tester", "wr:security_auditor");
         assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        // 觀察者（WorkObserver）在工作項轉移時貼出工作圖進度（第 6 點）。
+        verify(slack, atLeastOnce()).post(any(), any(), any(), contains("工作圖 進度"));
     }
 
     @Test void browserE2eScreenshotsFromTheIndependentCheckArePostedToTheThread() throws Exception {

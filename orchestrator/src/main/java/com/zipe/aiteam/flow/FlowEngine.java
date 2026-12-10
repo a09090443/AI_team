@@ -441,6 +441,17 @@ public class FlowEngine {
                     text + "\n（按鈕無法顯示時可輸入：補充 #" + task.id() + " " + command + "）");
     }
 
+    /** 動態任務每個工作項轉移後，由觀察者（{@link WorkObserver}）貼出工作圖進度；回報失敗不影響流程。 */
+    private void postWorkGraphProgress(Task task, FlowRun flow) {
+        try {
+            WorkGraph graph = WorkGraph.fromDefinition(flow.snapshot.definition());
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                    "任務 #" + task.id() + " 工作圖 " + WorkObserver.progressLine(WorkObserver.statuses(graph, flow)));
+        } catch (RuntimeException e) {
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "工作圖進度回報略過：" + Diagnostics.clip(e.getMessage(), 200));
+        }
+    }
+
     /** 核准後重生快照並指向第一個工作項（路線 1）。重生的純計算在 {@link DynamicPlan#regenerate}；這裡只更新流程狀態與回報。 */
     private void instantiateWorkGraph(Task task, FlowRun flow, String plannerNode, JsonNode plan) throws Exception {
         String intakeId = requirementsNode(flow);
@@ -1288,6 +1299,7 @@ public class FlowEngine {
                 handoff(task, flow, node, target, block != null);
                 HandoffContext.recordTransition(flow, next);
                 flow.node = next; store.saveFlow(task.id(), flow);
+                if (flow.workGraphInstantiated) postWorkGraphProgress(task, flow);
             }
         } catch (Exception e) {
             if (aborted(task)) return;
