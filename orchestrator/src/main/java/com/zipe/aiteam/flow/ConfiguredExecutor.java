@@ -1,5 +1,6 @@
 package com.zipe.aiteam.flow;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.zipe.aiteam.config.AiTeamProperties;
 import com.zipe.aiteam.runtime.*;
 import com.zipe.aiteam.sandbox.*;
@@ -486,6 +487,31 @@ public class ConfiguredExecutor {
         context.append(Consultation.answerContext(flow, pending, index));
         var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt, context.toString(),
                 List.of("Read", "Grep", "Glob"), Consultation.ANSWER_SCHEMA, null, 15, Duration.ofSeconds(600),
+                SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
+                Objects.toString(role.model(), ""), role.reasoningEffort());
+        return runtime.execute(request, session -> {});
+    }
+
+    /**
+     * 唯讀 AI 工作圖觀察者（Phase C2b）：判斷剛完成的工作項是否偏離其宣告目標與最終目標。
+     * 與 {@link #consult} 同屬唯讀沙箱路徑，只給 Read／Grep／Glob，輸出 {@link WorkObserver#OBSERVER_SCHEMA}；
+     * 觀察者「只觀察」，不執行工作、不改檔。角色取 {@code flow.observerRole}（重生時存的 planner 角色）。
+     */
+    public AgentRuntime.RuntimeResult observe(Task task, FlowRun flow, WorkItem item, JsonNode report, String finalGoal) throws Exception {
+        sandbox.requireReadyForCodeChanges();
+        Role role = flow.snapshot.definition().roles().get(flow.observerRole);
+        AgentRuntime runtime = runtimes.require(role.runtime());
+        Node current = flow.snapshot.definition().nodes().get(flow.node);
+        Path cwd = workingDirectory(task, flow, current);
+        if (!Files.isDirectory(cwd.resolve(".git"))) throw new IllegalStateException("快照的工作目錄不存在或不是 repository：" + cwd);
+        String stage = flow.node + ".observe";
+        Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
+        Files.createDirectories(root);
+        Path prompt = root.resolve(stage + ".md");
+        Files.writeString(prompt, WorkObserver.observerSystem(role.name()) + OutputLanguage.RULE);
+        var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt,
+                WorkObserver.observerContext(item, finalGoal, report),
+                List.of("Read", "Grep", "Glob"), WorkObserver.OBSERVER_SCHEMA, null, 10, Duration.ofSeconds(300),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());
         return runtime.execute(request, session -> {});

@@ -211,8 +211,11 @@ App-Level Token 留空**：發言與交接 tag 使用同一個角色身分，不
 - **依賴即排程依據**：工作項的 `depends_on` 是「要等哪一步完成才能開始」的唯一依據，保證無環；沒有依賴的工作項彼此獨立（未來可平行，目前仍以拓樸線性序依序執行）。
 - **真人核准工作圖**：planner 產出並通過結構驗證（ID 合法唯一、角色存在、依賴無環、驗收完整覆蓋需求基準）後停下，由需求負責人在 Slack 核准（指令 `核准工作圖 <planner 節點> <計畫版本>`，或按鈕）。核准綁計畫 digest／需求基準／配置版本／負責人，任一改變即失效。
 - **核准後重生快照**：系統以範本把工作項實例化成一份全新 v2 `TeamDefinition`，**通過與一般配置相同的完整 `TeamCatalog.validate`**（唯一需求節點、發布涵蓋全部 gate、依賴一致、可達性、獨立審查非實作角色…），再換掉該任務的流程快照；此後 `FlowEngine` 原樣驅動這張重生的圖，動態圖因此受同一套安全不變量約束。重生後 `dynamicPlan` 清空，不再重入此流程。
+- **觀察者（`WorkObserver`）**：驅動期間觀察者只觀察、回報進度。
+  - 進度回報（第 6 點）：每個工作項轉移後貼出工作圖進度（完成／進行／受阻／待辦），決定性、零模型成本。
+  - 語意偏離（opt-in，`observeDriftBudget`&gt;0）：每個工作項完成、且決定性檢查（越界／權限／契約）都過後，喚唯讀 AI 觀察者（只給 Read／Grep／Glob）判斷它實際做的事是否仍服務宣告的目標與最終目標，受每任務 budget 約束。判定偏離時寫受阻發現、循**既有 `blocked` 路由**交 triage 重新處置；觀察者**不核准、不授權、不改快照、不停給真人**。
 
-配置欄位：`project.dynamicPlan.{ planner, triage, approval, templates }`。`planner` 是產出工作計畫的唯讀 AGENT 節點 ID（通常接在需求節點後）；`triage` 是受阻去處；`approval` 是發布核准節點；`templates` 是範本 ID → 節點樣板。範本不可為需求基準 gate，可寫範本的角色須有寫入工具。
+配置欄位：`project.dynamicPlan.{ planner, triage, approval, templates, observeDriftBudget }`。`planner` 是產出工作計畫的唯讀 AGENT 節點 ID（通常接在需求節點後）；`triage` 是受阻去處；`approval` 是發布核准節點；`templates` 是範本 ID → 節點樣板；`observeDriftBudget`（選填，0～64，預設 0＝關）是每任務喚語意偏離觀察者的次數上限。範本不可為需求基準 gate，可寫範本的角色須有寫入工具。
 
 限制與邊界：真並行執行尚未開放（工作圖以拓樸線性序驅動）；動態工作項目前不由範本帶入固定操作（`operations`），因此重生圖一般沒有可用操作，由系統獨立驗證與審查把關；舊快照不會自動取得此能力，啟用後只對新任務生效。
 

@@ -183,6 +183,7 @@ agent_team/
 │   │   │   ├── WorkScheduler.java    # 工作圖排程判斷：循序順序、依賴尊重檢查、下一個待執行項（純函式）
 │   │   │   ├── DynamicPlan.java      # 動態拆解（project.dynamicPlan）：planner 計畫驗證、範本實例化成合法定義、重生快照
 │   │   │   ├── GraphApproval.java    # 工作圖真人核准收據（仿 PlanApproval，綁計畫 digest／基準／配置／負責人）
+│   │   │   ├── WorkObserver.java     # 工作圖觀察者：每項狀態／進度摘要（決定性）＋語意偏離判定與 budget（opt-in 唯讀 AI）
 │   │   │   ├── Consultation.java     # 角色互相諮詢：暫停提問、唯讀回答、原 session 接續與額度
 │   │   │   ├── TeamBoard.java        # 團隊共享看板：決策／假設／問題／風險，承接時帶走
 │   │   │   ├── Attachments.java      # 報告宣告的附件：schema 注入、路徑與機密檔檢查，供上傳到討論串

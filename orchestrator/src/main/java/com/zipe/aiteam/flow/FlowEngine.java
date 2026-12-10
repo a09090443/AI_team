@@ -441,6 +441,28 @@ public class FlowEngine {
                     text + "\n（按鈕無法顯示時可輸入：補充 #" + task.id() + " " + command + "）");
     }
 
+    /**
+     * 對剛完成的動態工作項喚唯讀 AI 觀察者（{@link WorkObserver}）判是否偏離目標；回偏離原因或 null。
+     * 用掉一次 budget；觀察者執行失敗視為無偏離（輔助性質，不擋工作）。偏離時由呼叫端把它當 block 走既有 blocked 路由。
+     */
+    private String observeDrift(Task task, FlowRun flow, JsonNode report) {
+        if (flow.workPlan == null) return null;
+        try {
+            WorkItem item = DynamicPlan.toWorkGraph(flow.workPlan).item(flow.node);
+            if (item == null) return null; // 非計畫工作項（如 triage）不觀察
+            var result = executor.observe(task, flow, item, report, flow.workPlan.path("final_goal").asText(""));
+            flow.observerChecksUsed++;
+            String drift = WorkObserver.driftReason(result.structuredOutput(), item);
+            audit.record(task.id(), flow.observerRole, AuditLog.ACTION_STATE, "工作圖觀察者判定 " + flow.node + "："
+                    + (drift == null ? "ALIGNED" : "DRIFTING") + "（已用 " + flow.observerChecksUsed + "／" + flow.observeDriftBudget + "）");
+            if (drift != null) flow.context = FlowContext.append(flow.context, "工作圖觀察者：" + drift);
+            return drift;
+        } catch (Exception e) {
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "工作圖觀察者略過（執行失敗）：" + Diagnostics.clip(e.getMessage(), 200));
+            return null;
+        }
+    }
+
     /** 動態任務每個工作項轉移後，由觀察者（{@link WorkObserver}）貼出工作圖進度；回報失敗不影響流程。 */
     private void postWorkGraphProgress(Task task, FlowRun flow) {
         try {
@@ -455,6 +477,11 @@ public class FlowEngine {
     /** 核准後重生快照並指向第一個工作項（路線 1）。重生的純計算在 {@link DynamicPlan#regenerate}；這裡只更新流程狀態與回報。 */
     private void instantiateWorkGraph(Task task, FlowRun flow, String plannerNode, JsonNode plan) throws Exception {
         String intakeId = requirementsNode(flow);
+        // 重生後 dynamicPlan 會清空：先把觀察者需要的 budget、角色與計畫存進 flow（取自目前骨架的政策）。
+        var policy = flow.snapshot.definition().project().dynamicPlan();
+        flow.observeDriftBudget = policy.observeDriftBudget();
+        flow.observerRole = flow.snapshot.definition().nodes().get(policy.planner()).role();
+        flow.workPlan = plan;
         var newSnapshot = DynamicPlan.regenerate(flow.snapshot.definition(), plan, Traceability.baseline(flow),
                 flow.snapshot.repository(), flow.snapshot.assets(), intakeId);
         // 重生不是 TeamMigration（節點整組換成工作項）：不寫入 migrationHistory，否則受控遷移恢復會以為是配置漂移而比對失敗。
@@ -1028,6 +1055,10 @@ public class FlowEngine {
                     flow.systemRetries.remove(flow.node + SandboxE2e.MISSING_RUN_RETRY); // 下一次部署換代可再補跑一次
                     flow.systemRetries.remove(flow.node + ReviewCoverage.RETRY);
                 }
+                // 工作圖觀察者（Phase C2b，opt-in＋有界 budget）：決定性檢查都過後，對動態工作項喚唯讀 AI 判是否偏離目標；
+                // 判定 DRIFTING 時 block 轉非空，交既有 blocked 路由（工作項的 blocked＝triage），觀察者本身不擴權、不停人。
+                if (block == null && flow.workGraphInstantiated && WorkObserver.canObserve(flow))
+                    block = observeDrift(task, flow, report);
                 if (block == null) commitAssignedImplementation(task, flow, node);
                 // PR 衝突同步：合併結果由系統核對，不採信實作角色的自陳（#1056）。
                 if (block == null && PullRequestSync.resolving(flow, flow.node)) {

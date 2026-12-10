@@ -174,9 +174,18 @@ public class FlowRun {
     /** 動態工作圖已實例化並重生快照；重生後 dynamicPlan 已清空（enabled=false），此旗標另記供稽核與防重入。空值不寫入 JSON。 */
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     public boolean workGraphInstantiated;
-    /** 已使用的語意偏離觀察者（唯讀 AI）次數；受 dynamicPlan.observeDriftBudget 上限約束（Phase C2b）。預設 0 不寫入 JSON。 */
+    /** 已使用的語意偏離觀察者（唯讀 AI）次數；受 observeDriftBudget 上限約束（Phase C2b）。預設 0 不寫入 JSON。 */
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     public int observerChecksUsed;
+    /** 語意偏離觀察者次數上限，重生快照時從 dynamicPlan.observeDriftBudget 複製（重生後 dynamicPlan 已清空，故存這裡）。0＝關閉。 */
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    public int observeDriftBudget;
+    /** 執行語意偏離觀察者的角色 ID（重生時取 planner 的角色）；空值不寫入 JSON。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public String observerRole;
+    /** 已核准的工作計畫（planner 產出）：重生後供觀察者取各工作項的 objective 與最終目標。空值不寫入 JSON。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public JsonNode workPlan;
     public List<TeamDefinition.Snapshot> migrationHistory = new ArrayList<>();
     /** 已提交的釘選腳本改版、等負責人核准（{@link ScriptPinChange}）；空值不寫入 JSON，舊 JAR 仍能讀取。 */
     @JsonInclude(JsonInclude.Include.NON_NULL)

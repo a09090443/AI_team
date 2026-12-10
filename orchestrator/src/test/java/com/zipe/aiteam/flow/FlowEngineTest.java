@@ -157,15 +157,17 @@ class FlowEngineTest {
         assertThat(store.flow(task.id()).orElseThrow().snapshot.revision()).isEqualTo(revisionBefore);
     }
 
-    /** 動態拆解骨架：intake→planner→approval ＋ triage，project.dynamicPlan 帶四個以 node-web 節點為樣板的範本。 */
-    private TeamDefinition.Snapshot dynamicSkeleton() throws Exception {
+    private TeamDefinition.Snapshot dynamicSkeleton() throws Exception { return dynamicSkeleton(0); }
+
+    /** 動態拆解骨架：intake→planner→approval ＋ triage，project.dynamicPlan 帶四個以 node-web 節點為樣板的範本與觀察 budget。 */
+    private TeamDefinition.Snapshot dynamicSkeleton(int observeBudget) throws Exception {
         TeamDefinition base = TeamCatalog.load(Path.of("teams/node-web.json"), key -> tmp.resolve("repo").toString()).definition();
         Map<String, TeamDefinition.Node> templates = new LinkedHashMap<>();
         templates.put("plan-tmpl", base.nodes().get("plan"));
         templates.put("impl-tmpl", base.nodes().get("implementation"));
         templates.put("verify-tmpl", base.nodes().get("verification"));
         templates.put("review-tmpl", base.nodes().get("review"));
-        var dp = new TeamDefinition.DynamicPlanPolicy("planner", "triage", "approval", templates);
+        var dp = new TeamDefinition.DynamicPlanPolicy("planner", "triage", "approval", templates, observeBudget);
         Map<String, TeamDefinition.Node> nodes = new LinkedHashMap<>();
         nodes.put("intake", new TeamDefinition.Node(TeamDefinition.Kind.AGENT, "coordinator", "schemas/requirements.json",
                 TeamDefinition.Scope.READ_ONLY, TeamDefinition.Gate.REQUIREMENTS, false, List.of(), null, "planner", "human",
@@ -224,6 +226,33 @@ class FlowEngineTest {
         assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
         // 觀察者（WorkObserver）在工作項轉移時貼出工作圖進度（第 6 點）。
         verify(slack, atLeastOnce()).post(any(), any(), any(), contains("工作圖 進度"));
+    }
+
+    @Test void dynamicPlanObserverRoutesDriftingWorkItemToTriage() throws Exception {
+        mode = "dynamic";
+        when(workspace.provision(any(), any(), any())).thenAnswer(c -> { provisioned = true; return tmp; });
+        // 唯讀 AI 觀察者永遠回 DRIFTING；budget 1，第一個工作項會被判偏離並循 blocked 路由交 triage。
+        when(executor.observe(any(), any(), any(), any(), any())).thenAnswer(c -> new AgentRuntime.RuntimeResult(
+                "obs", "", mapper.readTree("{\"verdict\":\"DRIFTING\",\"evidence\":\"做了與目標無關的事\"}"),
+                0.01, false, tmp.resolve("log"), "model", null));
+        var snapshot = dynamicSkeleton(1);
+        when(catalog.snapshot()).thenReturn(snapshot);
+        var seed = store.flow(task.id()).orElseThrow();
+        seed.snapshot = snapshot; seed.node = snapshot.definition().entry();
+        store.saveFlow(task.id(), seed);
+
+        engine.run(task);
+        var pending = store.flow(task.id()).orElseThrow();
+        String digest = Traceability.digest(pending.receipts.get("planner"));
+        List<Runnable> jobs = new ArrayList<>();
+        engine.resume(task, "核准工作圖 planner " + digest, "u", jobs::add);
+        jobs.getFirst().run();
+
+        var done = store.flow(task.id()).orElseThrow();
+        // 觀察者被喚起一次、第一個工作項（wp）被判偏離而交 triage（drift 循既有 blocked 路由）。
+        verify(executor, atLeastOnce()).observe(any(), any(), any(), any(), any());
+        assertThat(done.observerChecksUsed).isEqualTo(1); // budget 1 用完
+        assertThat(calls).containsSubsequence("wp:tester", "triage:coordinator");
     }
 
     @Test void browserE2eScreenshotsFromTheIndependentCheckArePostedToTheThread() throws Exception {
