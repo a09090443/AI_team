@@ -51,7 +51,7 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 由 `SlackNotifier.uploadConfigured` 以角色身分上傳到討論串，失敗不影響流程。詳見[附件上傳到討論串](/docs/configurable-team#附件上傳到討論串2026-11-03)。
 反方向：使用者 @訊息的附檔由 `SlackListener` 經 `InboundFiles` 登錄（不連網），`FlowEngine.stageInbox` 在執行 agent 前以 `SlackNotifier.downloadFile` 下載並放進工作目錄的 `.ai-team-inbox/`（git exclude），PDF／Office 另由 `DocumentMarkdown` 轉出 `.md` 輔助版本。Linux 可讓 PDF 優先在隔離環境使用本機 `pdf2md`，失敗回退 PDFBox。詳見[接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06)。
 
-設定了 `project.dynamicPlan` 的團隊採任務導向動態拆解：planner 節點產出工作計畫（`DynamicPlan` 驗證），`FlowEngine` 在 planner 完成後停下請真人核准工作圖（`GraphApproval`），核准後以管理者範本把工作項實例化成全新 v2 定義（`DynamicPlan.instantiate`／`regenerate`，通過完整 `TeamCatalog.validate`）並重生該任務快照，之後原樣驅動；權限只來自範本，重生後 `dynamicPlan` 清空。工作圖模型與排程判斷在 `WorkGraph`／`WorkItem`／`WorkScheduler`；觀察者（`WorkObserver`）在驅動期回報工作圖進度（第 6 點），並在 `observeDriftBudget`&gt;0 時以唯讀 AI（有界 budget）判斷工作項是否偏離目標，偏離則循既有 `blocked` 路由交 triage，不自行擴權。未設定＝停用、既有配置不變。只有程式測試通過，真實端對端未驗。詳見[任務導向動態拆解](/docs/configurable-team#任務導向動態拆解2026-12-10)。
+設定了 `project.dynamicPlan` 的團隊採任務導向動態拆解：planner 節點產出工作計畫（`DynamicPlan` 驗證），`FlowEngine` 在 planner 完成後停下請真人核准工作圖（`GraphApproval`），核准後以管理者範本把工作項實例化成全新 v2 定義（`DynamicPlan.instantiate`／`regenerate`，通過完整 `TeamCatalog.validate`）並重生該任務快照，之後原樣驅動；權限只來自範本，重生後 `dynamicPlan` 清空。工作圖模型與排程判斷在 `WorkGraph`／`WorkItem`／`WorkScheduler`；觀察者（`WorkObserver`）在驅動期回報工作圖進度（第 6 點），並在 `observeDriftBudget`&gt;0 時以唯讀 AI（有界 budget）判斷工作項是否偏離目標，偏離則循既有 `blocked` 路由交 triage，不自行擴權。記憶採兩層：共同記憶（`flow_run` 快照裡的看板、問題清單、交接、報告收據、工作計畫與觀察者狀態）持久且跨 CLI／角色／session，是唯一交接面；角色私有記憶（各 CLI 的對話 session）僅限單次會話、非交接面。未設定＝停用、既有配置不變。只有程式測試通過，真實端對端未驗。詳見[任務導向動態拆解](/docs/configurable-team#任務導向動態拆解2026-12-10)與其中的[記憶分層](/docs/configurable-team#記憶分層)。
 
 ## 兩種執行模式
 
