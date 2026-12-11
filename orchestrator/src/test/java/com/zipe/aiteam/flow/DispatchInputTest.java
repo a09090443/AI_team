@@ -16,6 +16,12 @@ import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 
 class DispatchInputTest {
+    @Test void aWorkItemGoalCannotBeOmittedEvenWhenOtherInputsAreComplete() throws Exception {
+        flow.workPlan = json.readTree("{\"final_goal\":\"user goal\",\"items\":[{\"id\":\"intake\",\"objective\":\"item goal\",\"acceptance_ids\":[\"A1\"]}]}");
+        assertThat(inspect()).extracting(DispatchInput.Problem::code).contains("WORK_BRIEF");
+        request = request(request.prompt() + WorkBrief.notice(flow, node()), request.jsonSchema());
+        assertThat(inspect()).isEmpty();
+    }
     @TempDir Path tmp;
     final ObjectMapper json = new ObjectMapper();
     FlowRun flow;

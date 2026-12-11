@@ -182,6 +182,7 @@ final class DispatchInput {
                     var expected = JSON.readTree(base);
                     if (expected != null && expected.path("properties").isObject()) {
                         expected.path("properties").fields().forEachRemaining(entry -> {
+                            if (CentralDispatch.worker(flow, node) && Set.of("route", "handoff", "consult").contains(entry.getKey())) return;
                             var actual = schema.path("properties").path(entry.getKey());
                             if (actual.isMissingNode() || !Objects.equals(entry.getValue().get("type"), actual.get("type")))
                                 problems.add(new Problem("SCHEMA_MODE", entry.getKey(), "本階段的輸出欄位缺漏或型別不符"));
@@ -205,6 +206,20 @@ final class DispatchInput {
             return problems;
         }
         if (flow.pinReview != null) return problems; // 預審有自己的唯讀契約，不能強加原驗收前置條件。
+        String brief = WorkBrief.notice(flow, node);
+        if (!brief.isEmpty() && !request.prompt().contains(brief))
+            problems.add(new Problem("WORK_BRIEF", flow.node, "本輪目標、驗收與交付工作單缺漏或不符"));
+        if (CentralDispatch.worker(flow, node) && (!flow.workOrders.containsKey(flow.node)
+                || !Objects.equals(flow.workOrders.get(flow.node).role(), node.role())
+                || !Objects.equals(flow.workOrders.get(flow.node).configuration(), flow.snapshot.revision())
+                || !Objects.equals(flow.workOrders.get(flow.node).baseline(), flow.baselineRevision)))
+            problems.add(new Problem("WORK_ORDER", flow.node, "缺少此版本與角色的總控工作單"));
+        if (CentralDispatch.worker(flow, node) && flow.workOrders.containsKey(flow.node)) {
+            var order = flow.workOrders.get(flow.node);
+            if ((order.head() != null && flow.beforeHead != null && !order.head().equals(flow.beforeHead))
+                    || !Objects.equals(order.inputs(), CentralDispatch.inputs(flow, flow.node, order.head())))
+                problems.add(new Problem("WORK_ORDER_VERSION", flow.node, "工作單的起始版本或前置輸入已變，須由總控重新整理"));
+        }
         for (var entry : flow.blockedFindings.entrySet()) {
             if (!request.prompt().contains("\n來源節點 " + entry.getKey() + "：\n"
                     + com.zipe.aiteam.runtime.Diagnostics.clip(entry.getValue().toString(), 8000)))

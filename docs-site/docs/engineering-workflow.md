@@ -11,6 +11,8 @@
 新版 `TeamCatalog` 對所有新 v2 團隊快照加入 `contracts/issue-tracking-v1` 共用契約，與角色名稱、語言、專案名稱無關。
 既有快照沒有此標記則維持舊契約。程式測試通過，尚未執行新契約的真實模型端對端驗收；不能把程式測試當成模型端對端成功。
 
+2026-12-11 的選填 `coordination.dispatcher` 模式將新問題分類與派工集中到同一協調角色：專業角色只回報證據，`issue_updates=[]`，仍填有效 issue_revision／issue_checks；待決分類由總控核對全隊能力後登記。非空控制欄位會先被拒絕，不登錄問題也不觸發跨角色諮詢；舊模式維持下述各階段登錄契約。詳見[單一協調角色派工](configurable-team.md#單一協調角色派工2026-12-11)。
+
 - 每階段回傳 `issue_updates`（新發現／更新）、`issue_revision`（輸入清單版本）、`issue_checks`（逐項檢查）。
   需求階段另有 `work_intent=WORK|READ_ONLY` 與 `intent_evidence`。共用提示要求目標內查核問題自動派修；明確只讀或知識問答維持唯讀。
 - 每項有穩定 `id`、`description`、`evidence`、`scope`、`reason`、`requirement_ids`。範圍為 `REPAIR`、`DECISION`、`EXCLUDED`、`OBSERVATION`。

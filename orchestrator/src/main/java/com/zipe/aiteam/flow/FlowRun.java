@@ -75,6 +75,11 @@ public class FlowRun {
     /** 上游 agent 選擇的負責角色；同一輪續跑沿用，不借用 legacy fallback 欄位。 */
     public Map<String,AgentDispatch.Assignment> assignments = new LinkedHashMap<>();
     public List<AgentDispatch.Assignment> assignmentHistory = new ArrayList<>();
+    /** 唯一協調角色核發的結構化工作單；空值省略，不改舊快照序列化。 */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Map<String,CentralDispatch.Order> workOrders = new LinkedHashMap<>();
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public String pendingDispatch;
     /** 實際交接的來源與目的節點；只供提示選取上一棒的報告。 */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public HandoffEdge incomingHandoff;

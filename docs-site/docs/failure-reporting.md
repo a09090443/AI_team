@@ -12,6 +12,8 @@ cause、next_action、owner。cause_status 為 CONFIRMED 或 UNKNOWN。
 只知道「Read-only file system」不能宣稱已確認哪個設定導致錯誤。
 agent 自陳與 runtime 實際事件分開標示，不強迫模型杜撰未知根因。
 
+配置啟用 `coordination.dispatcher` 時，專業角色把本輪成果、問題及需協助事項交同一總控整理；不自行填 route／handoff／consult 或登記新 issue_updates。系統仍保留原始受阻報告並依配置回總控，工作單不取代本失敗回報契約，也不新增真人確認。詳見[單一協調角色派工](configurable-team.md#單一協調角色派工2026-12-11)。
+
 共用回報提示要求 summary 先以 2–4 句說明進度、具體原因、對使用者目標的影響與下一步處理者，
 再提供路徑、需求編號、節點與證據等技術補充。明確區分檔案產出、測試通過與環境啟動，不能混稱完成。
 待決事項以使用者可理解的結果與限制表達；細節見 [真人決定說明](plan-approval-buttons.md#由-agent-本人說明需要你決定的事)。

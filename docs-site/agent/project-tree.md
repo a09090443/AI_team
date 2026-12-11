@@ -195,6 +195,8 @@ agent_team/
 │   │   │   ├── ResumeFreshness.java  # 長時間中斷後改開新 session，舊對話全文複製到 .ai-team-context/
 │   │   │   ├── ConfiguredExecutor.java # 執行配置節點與角色對話：組 prompt、呼叫 runtime
 │   │   │   ├── DispatchInput.java    # 最終派工輸入核對、相容契約與每次呼叫的獨立留存
+│   │   │   ├── CentralDispatch.java  # 配置式單一協調角色、版本綁定工作單與派工權限核對
+│   │   │   ├── WorkBrief.java        # 將本輪目標、驗收條文、交付物與系統邊界固定注入提示
 │   │   │   ├── TeamDefinition.java   # 團隊配置 JSON 的型別與驗證
 │   │   │   ├── TeamCatalog.java      # 載入團隊配置與 prompt／schema 資產；核准新版釘選腳本後可重新載入
 │   │   │   ├── TeamMigration.java    # 舊任務的受控配置遷移（僅執行能力設定）

@@ -467,6 +467,7 @@ public class FlowEngine {
     private boolean routeRejectedInput(Task task, FlowRun flow, Node node, DispatchInput.Rejected rejected) throws Exception {
         String reason = rejected.getMessage();
         flow.lastBlockReason = reason;
+        if (CentralDispatch.worker(flow, node)) flow.pendingDispatch = flow.node;
         flow.blockedFindings.put(flow.node, com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
                 .put("source", "dispatch-input").put("status", "BLOCKED").put("summary", reason));
         flow.context = FlowContext.append(flow.context, "系統派工輸入檢查失敗，未呼叫工作模型：" + reason
@@ -572,6 +573,16 @@ public class FlowEngine {
                 if (flow.node.equals("end")) { finish(task, flow); return; }
                 Node node = AgentDispatch.effective(flow, flow.node);
                 if (node == null) throw new IllegalStateException("快照缺少節點，禁止猜測恢復路徑");
+                if (CentralDispatch.worker(flow, node) && !Objects.equals(flow.node, flow.activeNode)) {
+                    String dispatchHead = flow.workspaceReady ? workspaces.headSha(task.id()) : null;
+                    if (CentralDispatch.planned(flow, dispatchHead)) store.saveFlow(task.id(), flow);
+                    if (!CentralDispatch.valid(flow, node, dispatchHead)) {
+                        flow.pendingDispatch = flow.node;
+                        flow.node = CentralDispatch.dispatcher(flow);
+                        store.saveFlow(task.id(), flow);
+                        continue;
+                    }
+                }
                 if (AgentDispatch.enabled(node) && !flow.assignments.containsKey(flow.node))
                     throw new IllegalStateException("此階段尚未由上游 agent 指派負責角色，拒絕使用預設角色：" + flow.node);
                 if (node.gate() == Gate.SERVICE && ServiceDelivery.readiness(flow) != null) {
@@ -975,7 +986,8 @@ public class FlowEngine {
                 if (operation == OperationDisposition.STOP) return;
                 if (operation == OperationDisposition.RESUME) continue;
                 String consultBlock = null;
-                if (Consultation.requested(flow, report)) {
+                String centralViolation = CentralDispatch.controlViolation(flow, node, report);
+                if (centralViolation == null && Consultation.requested(flow, report)) {
                     String problem;
                     try {
                         List<Consultation.Question> questions = Consultation.parse(flow, node, report);
@@ -1008,7 +1020,7 @@ public class FlowEngine {
                     consultBlock = "諮詢請求不合格：" + problem;
                 } else flow.systemRetries.remove(flow.node + Consultation.FORMAT_RETRY);
                 // 諮詢請求本身不是成果：不登錄問題清單，直接走受阻路線。
-                String issueBlock = consultBlock == null ? IssueTracker.ingest(flow, node, report, task.id()) : null;
+                String issueBlock = consultBlock == null && centralViolation == null ? IssueTracker.ingest(flow, node, report, task.id()) : null;
                 if (issueBlock == null && consultBlock == null) {
                     flow.systemRetries.remove(flow.node + IssueTracker.FORMAT_RETRY);
                     flow.systemRetries.remove(flow.node + IssueTracker.OWNER_REPLY_RETRY);
@@ -1017,7 +1029,7 @@ public class FlowEngine {
                 String gateReason = operation == OperationDisposition.FAILED || consultBlock != null || issueBlock != null
                         ? null : FlowGates.currentNodeReason(node, report, flow);
                 String block = operation == OperationDisposition.FAILED ? flow.lastBlockReason
-                        : consultBlock != null ? consultBlock : issueBlock != null ? issueBlock : gateReason;
+                        : centralViolation != null ? centralViolation : consultBlock != null ? consultBlock : issueBlock != null ? issueBlock : gateReason;
                 // 下面幾種檢查自己會記 REJECTED；受阻出口只補記其餘的，否則同一次退回記兩筆，停止說明會誤判「同一原因出現 2 次」。
                 boolean blockAudited = false;
                 // 逐項審查（ReviewCoverage）：漏列驗收項目或逐項判定不一致時，同節點補齊重送；只在沒有其他系統原因時套用。
@@ -1079,17 +1091,23 @@ public class FlowEngine {
                         try {
                             assignment = AgentDispatch.choose(flow, node, destination, report);
                             if (assignment != null) {
-                                String written = report.path("handoff").path("role").asText("");
+                                String selector = CentralDispatch.coordinator(flow, node) ? "work_order" : "handoff";
+                                String written = report.path(selector).path("role").asText("");
                                 if (!written.equals(assignment.role()))
                                     audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                                            "節點 " + flow.node + " 的 handoff.role 填「" + Diagnostics.clip(written, 200)
+                                            "節點 " + flow.node + " 的 " + selector + ".role 填「" + Diagnostics.clip(written, 200)
                                                     + "」，系統對應為唯一合格角色 " + assignment.role());
                                 executor.validateAssignment(flow, assignment);
                             }
                         } catch (AgentDispatch.HandoffFormat e) {
                             block = "自主派工未通過：" + e.getMessage();
                             handoffCorrection = AgentDispatch.correction(flow, destination, e.getMessage());
-                        } catch (IllegalArgumentException e) { block = "自主派工未通過：" + e.getMessage(); }
+                        } catch (IllegalArgumentException e) {
+                            block = "自主派工未通過：" + e.getMessage();
+                            if (CentralDispatch.coordinator(flow, node)) {
+                                handoffCorrection = "總控工作單格式不合格：" + e.getMessage() + "。依集中協調指示補齊 work_order，不改原始需求、權限或驗收標準。";
+                            }
+                        }
                     }
                 }
                 if (block == null) {
@@ -1363,12 +1381,15 @@ public class FlowEngine {
                 }
                 if (block == null && assignment != null) {
                     AgentDispatch.save(flow, assignment);
+                    if (CentralDispatch.coordinator(flow, node))
+                        CentralDispatch.save(flow, CentralDispatch.parse(flow, node, next, report), flow.workspaceReady ? workspaces.headSha(task.id()) : null);
                     audit.record(task.id(), node.role(), AuditLog.ACTION_STATE, "自主派工：" + assignment);
                     slack.postConfigured(flow.snapshot.definition().roles().get(node.role()), task.slackChannel(), task.slackThreadTs(),
                             "指派 " + flow.snapshot.definition().roles().get(assignment.role()).name() + " 負責「" + next + "」\n原因："
                             + assignment.reason() + "\n交接工作：" + assignment.instruction());
                     target = AgentDispatch.effective(flow, next);
                 }
+                if (block != null && CentralDispatch.worker(flow, node)) flow.pendingDispatch = flow.node;
                 handoff(task, flow, node, target, block != null);
                 HandoffContext.recordTransition(flow, next);
                 flow.node = next; store.saveFlow(task.id(), flow);

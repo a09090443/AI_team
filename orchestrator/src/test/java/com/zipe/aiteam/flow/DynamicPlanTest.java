@@ -61,6 +61,22 @@ class DynamicPlanTest {
         assertThat(DynamicPlan.reason(p, definition, baseline)).contains("未覆蓋驗收項目", "AC3");
     }
 
+    @Test void optionalWorkOutputsAreBoundedAndOlderPlansStillWork() throws Exception {
+        var p = (com.fasterxml.jackson.databind.node.ObjectNode) plan("""
+            {"final_goal":"g","items":[{"id":"w1","role":"builder","objective":"o",
+              "depends_on":[],"acceptance_ids":["AC1","AC2","AC3"]}]}""");
+        assertThat(DynamicPlan.reason(p, definition, baseline)).isNull();
+        var item = (com.fasterxml.jackson.databind.node.ObjectNode) p.path("items").get(0);
+        item.putArray("deliverables").add("可重驗的成果");
+        item.putArray("completion_criteria").add("原始證據符合 AC1 至 AC3");
+        assertThat(DynamicPlan.reason(p, definition, baseline)).isNull();
+        assertThat(WorkBrief.outputs(item, "deliverables")).containsExactly("可重驗的成果");
+        item.putArray("completion_criteria").add(" ");
+        assertThat(DynamicPlan.reason(p, definition, baseline)).contains("completion_criteria");
+        item.putArray("completion_criteria").add("x".repeat(501));
+        assertThat(DynamicPlan.reason(p, definition, baseline)).contains("completion_criteria");
+    }
+
     @Test void rejectsUnknownAcceptanceId() throws Exception {
         JsonNode p = plan("""
             {"final_goal":"g","items":[

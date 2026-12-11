@@ -97,6 +97,7 @@ public final class AgentDispatch {
         return result;
     }
     static boolean offers(FlowRun flow, Node node) {
+        if (CentralDispatch.enabled(flow)) return false;
         return !flow.dialogue && targets(node).stream().anyMatch(id -> enabled(flow.snapshot.definition().nodes().get(id)));
     }
     static String schema(String original, FlowRun flow, Node node) throws Exception {
@@ -114,6 +115,7 @@ public final class AgentDispatch {
         return JSON.writeValueAsString(schema);
     }
     static String notice(FlowRun flow, Node node) {
+        if (CentralDispatch.enabled(flow)) return "";
         if (flow.dialogue) return "";
         StringBuilder out = new StringBuilder();
         Assignment current = flow.assignments.get(flow.node);
@@ -137,6 +139,11 @@ public final class AgentDispatch {
         return out.toString();
     }
     static Assignment choose(FlowRun flow, Node source, String next, JsonNode report) {
+        if (CentralDispatch.enabled(flow)) {
+            if (!CentralDispatch.coordinator(flow, source)) return null;
+            CentralDispatch.Order order = CentralDispatch.parse(flow, source, next, report);
+            return order == null ? null : new Assignment(flow.node, next, order.role(), order.reason(), order.objective());
+        }
         Node target = flow.snapshot.definition().nodes().get(next);
         JsonNode h = report.get("handoff");
         if (!enabled(target)) {

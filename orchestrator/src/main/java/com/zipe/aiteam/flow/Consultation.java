@@ -82,6 +82,7 @@ public final class Consultation {
                 .map(Answer::round).distinct().count();
     }
     static boolean offers(FlowRun flow, Node node) {
+        if (CentralDispatch.worker(flow, node)) return false;
         if (!enabled(flow) || node == null || node.consultRoles() == null || node.consultRoles().isEmpty()) return false;
         Collaboration c = limits(flow);
         return roundsUsed(flow) < c.consultPerVisit() && flow.consultUsed < c.consultPerTask();

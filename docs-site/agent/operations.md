@@ -11,6 +11,8 @@ description: Slack 上建立與操作任務的指令、按鈕語意，以及維�
 必要資產在組裝前就缺失時查看 `rejected.json`。各次紀錄分開保存，不要只用節點最新的提示檔推論先前呼叫內容。
 詳見[最終輸入核對](/docs/configurable-team#派工前的最終輸入核對)。
 
+啟用 `coordination.dispatcher` 的新任務，由同一協調角色核發工作單，專業角色的成果與問題回總控整理；動態工作圖正常轉移沿用已核准佇列。工作單可在上述 `prompt.md`／`input.json` 查核，舊快照不自動切換模式，不新增 Slack 指令、App 或確認按鈕。詳見[單一協調角色派工](/docs/configurable-team#單一協調角色派工2026-12-11)。
+
 :::info[「主 App」（也寫作「主機器人」）是哪一個？]
 
 主 App 是用 `deploy/slack-app-manifest.yaml` 建立的 Slack App，每個服務實例（每個專案頻道）只有一個；

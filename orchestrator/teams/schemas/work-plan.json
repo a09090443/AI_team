@@ -44,6 +44,14 @@
             "minLength": 1,
             "maxLength": 2000
           },
+          "deliverables": {
+            "type": "array", "minItems": 1, "maxItems": 8,
+            "items": { "type": "string", "minLength": 1, "maxLength": 500 }
+          },
+          "completion_criteria": {
+            "type": "array", "minItems": 1, "maxItems": 12,
+            "items": { "type": "string", "minLength": 1, "maxLength": 500 }
+          },
           "depends_on": {
             "type": "array",
             "items": {

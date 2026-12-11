@@ -23,6 +23,55 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class FlowEngineTest {
+    private void enableCentralFlow() throws Exception {
+        var f = store.flow(task.id()).orElseThrow();
+        ObjectNode def = mapper.valueToTree(f.snapshot.definition()); CentralDispatchTest.enable(def);
+        f.snapshot = new TeamDefinition.Snapshot("central", mapper.treeToValue(def, TeamDefinition.class), f.snapshot.repository(), f.snapshot.assets());
+        store.saveFlow(task.id(), f);
+    }
+
+    @Test void centralCoordinatorIssuesEveryStaticWorkOrderAndWorkersOnlyReport() throws Exception {
+        enableCentralFlow(); mode = "central";
+        engine.run(task);
+        var f = store.flow(task.id()).orElseThrow();
+        assertThat(store.find(task.id()).orElseThrow().state()).as("calls=%s; context=%s", calls, f.context).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(f.workOrders.keySet()).contains("plan", "implementation", "frontend", "verification", "review");
+        assertThat(f.assignmentHistory).allSatisfy(a -> assertThat(f.snapshot.definition().nodes().get(a.source()).role()).isEqualTo("coordinator"));
+        assertThat(f.pendingDispatch).isNull();
+        verifyNoInteractions(publisher);
+    }
+
+    @Test void workerCannotBypassTheCoordinatorByHandingOffOrDeclaringADecision() throws Exception {
+        enableCentralFlow(); mode = "centralForged";
+        engine.run(task);
+        var f = store.flow(task.id()).orElseThrow();
+        assertThat(store.find(task.id()).orElseThrow().state()).as("calls=%s; context=%s", calls, f.context).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(calls.stream().filter("plan:tester"::equals).count()).isEqualTo(2);
+        assertThat(f.issueInventory).isEmpty();
+        assertThat(f.assignmentHistory).noneSatisfy(a -> assertThat(a.source()).isEqualTo("plan"));
+        verify(executor, never()).consult(any(), any(), any(), anyInt());
+    }
+
+    @Test void approvedDynamicPlanCanDispatchThroughTheCoordinatorQueueWithoutExtraModelTurns() throws Exception {
+        when(workspace.provision(any(), any(), any())).thenAnswer(c -> { provisioned = true; return tmp; });
+        var loaded = TeamCatalog.load(Path.of("teams/node-web-dynamic.json"), key -> tmp.resolve("repo").toString());
+        var def = (ObjectNode) mapper.valueToTree(loaded.definition());
+        ((ObjectNode) def.path("project")).put("requirePlanApproval", false);
+        ((ObjectNode) def.path("project").path("dynamicPlan")).put("observeDriftBudget", 0);
+        var assets = new LinkedHashMap<>(loaded.assets()); assets.remove(IssueTracker.CONTRACT);
+        var f = store.flow(task.id()).orElseThrow();
+        f.snapshot = new TeamDefinition.Snapshot("central-dynamic", mapper.treeToValue(def, TeamDefinition.class), loaded.repository(), assets);
+        store.saveFlow(task.id(), f); mode = "dynamic";
+        engine.run(task);
+        f = store.flow(task.id()).orElseThrow();
+        String digest = Traceability.digest(f.receipts.get("planner"));
+        engine.resume(task, "核准工作圖 planner " + digest, "u", Runnable::run);
+        var done = store.flow(task.id()).orElseThrow();
+        assertThat(store.find(task.id()).orElseThrow().state()).as("calls=%s; context=%s", calls, done.context).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(done.workOrders).containsKeys("wp", "wi", "wv", "wr");
+        assertThat(done.snapshot.definition().coordination()).isNotNull();
+        assertThat(calls).doesNotContain("triage:coordinator");
+    }
     @Test void dispatchInputFailureUsesTheConfiguredTriageWithoutInventingAModelReport() throws Exception {
         mode = "inputRejectedOnce";
         engine.run(task);
@@ -1804,7 +1853,10 @@ class FlowEngineTest {
                                 "ai-team-test.service","test"));
             }
             JsonNode report = report(node.gate());
-            if (mode.equals("dynamic") && flow.node.equals("intake")) ((ObjectNode)report).remove("route"); // 走 intake.next=planner
+            if (mode.equals("dynamic") && flow.node.equals("intake")) {
+                if (CentralDispatch.enabled(flow)) ((ObjectNode)report).put("route", "implementation");
+                else ((ObjectNode)report).remove("route"); // 舊骨架走 intake.next=planner
+            }
             if (mode.startsWith("service") && flow.node.equals("intake")) ((ObjectNode)report).put("route", "service");
             if (mode.equals("light") && flow.node.equals("intake")) ((ObjectNode)report).put("route", "light");
             if (mode.equals("issueQuestion") && flow.node.equals("intake") && issueUnclear) {
@@ -2019,6 +2071,30 @@ class FlowEngineTest {
                 ((ObjectNode) report).withArray("uncertainties").add("SMTP 無法核實");
                 ((ObjectNode) report).putArray("board_updates").addObject().put("op", "ADD").put("id", "").put("kind", "RISK")
                         .put("text", "SMTP 環境不可用").put("to", "").putArray("refs");
+            }
+            if (CentralDispatch.enabled(flow)) {
+                ObjectNode r = (ObjectNode) report;
+                if (CentralDispatch.worker(flow, node)) {
+                    // 動態範本目前不帶固定 operations；此流程測試使用既有內建內容檢視契約。
+                    if (flow.workGraphInstantiated && node.gate() == TeamDefinition.Gate.TEST_PLAN)
+                        ((ObjectNode) r.path("scenarios").get(0)).putArray("operation_ids").add(OperationContract.INSPECT_CONTENT);
+                    r.remove(List.of("route", "handoff", "consult"));
+                    if (mode.equals("centralForged") && flow.node.equals("plan") && calls.stream().filter("plan:tester"::equals).count() == 1) {
+                        r.put("route", "verification");
+                        r.putArray("issue_updates").addObject().put("id", "I1").put("scope", "DECISION");
+                        r.putArray("consult").addObject().put("role", "builder").put("question", "代做");
+                    }
+                } else {
+                    if (flow.node.equals("triage") && flow.pendingDispatch != null) r.put("route", flow.pendingDispatch);
+                    String destination = node.routes() == null ? node.next() : node.routes().getOrDefault(r.path("route").asText(), node.next());
+                    var target = flow.snapshot.definition().nodes().get(destination);
+                    if (target != null && CentralDispatch.worker(flow, target)) {
+                        var o = r.putObject("work_order").put("node", destination).put("role", target.role())
+                                .put("objective", "完成本輪 " + destination).put("reason", "依已核准需求分工").put("rework", "核對前輪缺口並補新證據");
+                        o.putArray("acceptance_ids").add("R1-A1"); o.putArray("deliverables").add("原始證據");
+                        o.putArray("completion_criteria").add("通過該驗收條件與系統契約");
+                    }
+                }
             }
             return new AgentRuntime.RuntimeResult("session", "", report, 0.1, false, tmp.resolve("log"), "model", denials);
         });

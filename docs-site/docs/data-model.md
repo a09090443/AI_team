@@ -234,6 +234,7 @@ v2 配置式流程的整份執行快照，對應 `com.zipe.aiteam.flow.FlowRun`�
 **每次狀態變更整份覆寫**。這是四張表裡欄位最多、也最需要小心的一張。
 自主派工新增 assignments／assignmentHistory，以及 snapshot.definition 中的 candidateRoles／capabilities；
 新版寫入後舊 JAR 不能直接解析，回滾需配合升級前的資料庫與配置備份。
+2026-12-11 集中派工新增 `snapshot.definition.coordination.dispatcher`、`workOrders`、`pendingDispatch`；未啟用／空值時省略，新 JAR 可讀舊快照，舊任務不自動升級。含新欄位的任務不能交舊 JAR 解析，回滾須搭配升級前備份；沒有新增 DDL。新 v2 資產標記 `contracts/work-brief-v1` 固定注入工作項說明，`workPlan.items` 可選填 deliverables／completion_criteria，缺省沿用既有階段契約。
 2026-11-03 起 snapshot.definition 的角色可含 `references`（角色對話的固定參考網址）；含此欄位的快照同樣不能由舊 JAR 解析。
 2026-12-06 起 snapshot.definition 的節點可含 `systemOperations`（未設定時不序列化，舊快照與配置 revision 不變）；含此欄位的快照不能由舊 JAR 解析。代跑收據不在資料庫，寫在 AI_TEAM_HOME/system-operations/&lt;task&gt;/&lt;id&gt;.json（version、id、task、node、operation、argv、directory、exit_code、started_at、finished_at、verified、reason、log、log_sha256）。
 
@@ -309,6 +310,8 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `observeDriftBudget` | int | 語意偏離觀察次數上限，重生快照時從 `dynamicPlan.observeDriftBudget` 複製（重生後 `dynamicPlan` 已清空，故存此）。0＝關閉 |
 | `observerRole` | String | 執行語意偏離觀察者的角色 ID（重生時取 planner 的角色）；空值不寫入 JSON |
 | `workPlan` | JsonNode | 已核准的工作計畫（planner 產出）：重生後供觀察者取各工作項 `objective` 與 `final_goal`；空值不寫入 JSON |
+| `workOrders` | Map&lt;節點,`CentralDispatch.Order`&gt; | 集中派工的最新工作單；含 issuer、node、role、objective、acceptanceIds、deliverables、completionCriteria、reason、rework、baseline、configuration、head、inputs。inputs 綁前置報告、補充、問題版本及受阻發現；沒有有效工作單時先回總控。空 map 不寫入，舊快照預設空 |
+| `pendingDispatch` | String | 交總控整理的專業工作節點，核發工作單後清除；null 不寫入，舊快照預設 null |
 | `approvalHead` | String | 核准當下的 HEAD |
 | `executionContexts` | Map&lt;節點,`OperationPreflight.Evidence`&gt; | 沙箱預檢證據：`workspace`、`head`、`configuration`、`checkedAt`、`log`、`sha256` |
 | `independentEvidence` | `IndependentVerifier.Receipt` | 獨立驗證收據：`head`、`baseline`、`configuration`、`startedAt`、`completedAt`、`commands[]`（每項含 `argv`、`exitCode`、`log`、`sha256`）；`docOnlyChanges`（2026-10-03 新增）非 null 表示純文件變更、依配置略過建置測試，此時 `commands` 為空並列出判定依據的變更檔案。**回滾到舊 JAR 會讀不了含此欄位的任務**。`e2eScreenshots`（2026-11-15 新增，Integer，null 時不序列化）：本輪實際跑了瀏覽器 E2E 時保留的截圖張數，檔案在 `verification-runs/<task>/e2e-screenshots/<head>/`，不是判定依據；舊 JAR 讀到此欄位同樣會失敗。`e2eVideos`（2026-12-04 新增，Integer，null 時不序列化）：同一輪保留的 WebM 影片支數，與截圖放在同一目錄；之前的收據沒有此欄位，讀到時為 null；回滾到舊 JAR 讀到此欄位會失敗 |

@@ -16,6 +16,31 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class ConfiguredExecutorTest {
+    @Test void currentWorkItemObjectiveAndAcceptanceReachTheActualRuntime() throws Exception {
+        flow.node = "implementation";
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        flow.workPlan = json.readTree("{\"final_goal\":\"FINAL_SENTINEL\",\"items\":[{\"id\":\"implementation\",\"objective\":\"THIS_ITEM_SENTINEL\",\"acceptance_ids\":[\"AC_ITEM\"],\"deliverables\":[\"OUTPUT_SENTINEL\"],\"completion_criteria\":[\"DONE_SENTINEL\"]}]}");
+        flow.receipts.put("intake", json.readTree("{\"requirements\":[{\"acceptance_items\":[{\"id\":\"AC_ITEM\",\"criterion\":\"CRITERION_SENTINEL\"}]}]}"));
+        var captured = new AtomicReference<AgentRuntime.RuntimeRequest>();
+        when(runtime.execute(any(), any())).thenAnswer(c -> { captured.set(c.getArgument(0)); return null; });
+        executor.execute(new Task("42", "c", "t", "u", "原始需求"), flow, flow.snapshot.definition().nodes().get(flow.node));
+        assertThat(captured.get().prompt()).contains(WorkBrief.HEADER, "FINAL_SENTINEL", "THIS_ITEM_SENTINEL", "AC_ITEM", "CRITERION_SENTINEL", "OUTPUT_SENTINEL", "DONE_SENTINEL", "starting_head");
+    }
+
+    @Test void centralWorkerActuallyReceivesReportingOnlySchemaAndInstructions() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        com.fasterxml.jackson.databind.node.ObjectNode def = json.valueToTree(flow.snapshot.definition());
+        CentralDispatchTest.enable(def);
+        flow.snapshot = new TeamDefinition.Snapshot(flow.snapshot.revision(), json.treeToValue(def, TeamDefinition.class), flow.snapshot.repository(), flow.snapshot.assets());
+        flow.node = "implementation";
+        var captured = new AtomicReference<AgentRuntime.RuntimeRequest>();
+        when(runtime.execute(any(), any())).thenAnswer(c -> { captured.set(c.getArgument(0)); return null; });
+        executor.execute(new Task("42", "c", "t", "u", "原始需求"), flow, flow.snapshot.definition().nodes().get(flow.node));
+        var properties = json.readTree(captured.get().jsonSchema()).path("properties");
+        assertThat(properties.has("handoff") || properties.has("route") || properties.has("consult")).isFalse();
+        assertThat(properties.path("issue_updates").path("maxItems").asInt(-1)).isZero();
+        assertThat(captured.get().prompt()).contains("【集中協調】", "一律回報總協調者");
+    }
     @Test void enforcedIntakeRecordsExactlyTheRuntimeInputAndFullCheckpoint() throws Exception {
         flow.snapshot = TeamCatalog.load(Path.of("teams/node-web.json"), key -> repo.toString());
         flow.node = "intake";

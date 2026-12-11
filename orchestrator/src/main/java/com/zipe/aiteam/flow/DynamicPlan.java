@@ -96,6 +96,13 @@ public final class DynamicPlan {
             if (!text(item, "role") || !definition.roles().containsKey(item.path("role").asText()))
                 return "工作項 " + id + " 指派了不存在的角色：" + item.path("role").asText();
             if (!text(item, "objective")) return "工作項 " + id + " 缺少 objective";
+            for (String key : List.of("deliverables", "completion_criteria")) {
+                JsonNode values = item.get(key);
+                if (values != null && (!values.isArray() || values.isEmpty() || values.size() > (key.equals("deliverables") ? 8 : 12)
+                        || java.util.stream.StreamSupport.stream(values.spliterator(), false)
+                            .anyMatch(v -> !v.isTextual() || v.asText().isBlank() || v.asText().length() > 500)))
+                    return "工作項 " + id + " 的 " + key + " 必須是有界非空文字清單";
+            }
             List<String> deps = new ArrayList<>();
             JsonNode dependsNode = item.path("depends_on");
             if (!dependsNode.isMissingNode() && !dependsNode.isNull()) {
@@ -247,6 +254,7 @@ public final class DynamicPlan {
             String mapped = remapTriageTarget(route, intakeId, order, templateOf, templates);
             if (mapped != null) triageRoutes.put(route, mapped);
         });
+        if (base.coordination() != null) for (String id : order) triageRoutes.put(id, id);
         nodes.put(triageId, rewire(triage, "human", "human", triageRoutes, triage.requires()));
 
         // approval：涵蓋需求基準與所有工作項。
@@ -272,7 +280,7 @@ public final class DynamicPlan {
                 pj.autonomy(), pj.jsonAdditionsComparison(), pj.focusedHandoffs(), pj.projectSkills(), pj.browserE2e());
         return new TeamDefinition(base.version(), base.id(), cleared, base.roles(), intakeId,
                 base.maxTransitions(), nodes, base.collaboration(), base.sharedInstructions(), base.attachments(),
-                base.githubIssues());
+                base.githubIssues(), base.coordination());
     }
 
     /** 依路線名把 triage 的舊靜態目標映射到新工作項：requirements→intake、其餘→該 gate 的第一個工作項；無對應回 null。 */

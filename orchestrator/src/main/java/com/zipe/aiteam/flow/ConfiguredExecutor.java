@@ -173,6 +173,8 @@ public class ConfiguredExecutor {
         if (!flow.dialogue) context.append(ServiceDelivery.notice(flow, node, pendingCommits(task, flow, node)));
         if (!flow.dialogue) context.append(SandboxE2e.notice(flow, node));
         if (!flow.dialogue) context.append(DynamicPlan.plannerNotice(flow, node));
+        context.append(CentralDispatch.notice(flow, node));
+        context.append(WorkBrief.notice(flow, node));
         if (!flow.dialogue) context.append(ScriptPinChange.agentNotice(flow.snapshot.definition(), node));
         if (!flow.dialogue) {
             context.append(OperationJobs.instruction());
@@ -289,6 +291,7 @@ public class ConfiguredExecutor {
             schema = ScriptPinReview.SCHEMA;
             context.append(ScriptPinReview.context(flow, flow.node, flow.pinReview));
         }
+        schema = CentralDispatch.schema(schema, flow, node);
         if (!flow.dialogue && AgentDispatch.enabled(node) && node.scope() == Scope.WORKSPACE && "codex".equals(role.runtime()))
             context.append("\n本次由系統核對變更後代為 commit；完成修改與品質檢查即可，不要因無法 commit 回報受阻。")
                     .append("禁止修改 .git、角色權限與工具行為設定；summary 列出實際變更與檢查證據。");

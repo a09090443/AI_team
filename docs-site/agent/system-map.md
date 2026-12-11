@@ -58,7 +58,9 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 
 ## 兩種執行模式
 
-新 v2 快照共用 `IssueTracker`：各階段登錄問題，`FlowRun.issueInventory` 完整保存、承接不遺漏；
+新 v2 快照共用 `IssueTracker`：`FlowRun.issueInventory` 完整保存問題、承接不遺漏。
+啟用 `coordination.dispatcher` 時，新問題改由同一協調角色整理分類，專業角色只報證據與既有 issue_checks。`CentralDispatch` 核對角色／路線及版本綁定工作單，`WorkBrief` 固定注入工作項目標、驗收條文與交付條件；靜態工作無有效單先回總控，動態首次派發可沿用已核准工作圖，不額外呼叫總控模型。舊快照不升級，既有核准與次數上限不變。詳見[單一協調角色派工](/docs/configurable-team#單一協調角色派工2026-12-11)。
+
 需求映射與逐項驗收缺漏會被 `FlowGates` 擋下，沿既有責任路由修正。角色與專案名稱不參與判斷；
 舊快照維持舊契約，詳見[跨專案問題完整性](/docs/engineering-workflow#跨專案問題完整性2026-10-11)。
 

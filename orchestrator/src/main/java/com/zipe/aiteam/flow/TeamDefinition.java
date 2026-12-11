@@ -16,7 +16,15 @@ public record TeamDefinition(int version, String id, Project project, Map<String
                              /** 選填：agent 宣告、系統驗證後上傳到討論串的檔案。未設定＝停用（舊快照一律如此），見 {@link Attachments}。 */
                              @JsonInclude(JsonInclude.Include.NON_NULL) AttachmentPolicy attachments,
                              /** 選填：GitHub issue 接單、在 issue 提問釐清與合併後關單。未設定＝停用（舊快照一律如此），見 {@link GitHubIssueFlow}。 */
-                             @JsonInclude(JsonInclude.Include.NON_NULL) GithubIssues githubIssues) {
+                             @JsonInclude(JsonInclude.Include.NON_NULL) GithubIssues githubIssues,
+                             /** 選填：唯一派工角色的入口節點；舊快照省略時沿用上游交接。 */
+                             @JsonInclude(JsonInclude.Include.NON_NULL) Coordination coordination) {
+    public record Coordination(String dispatcher) {}
+    public TeamDefinition(int version, String id, Project project, Map<String, Role> roles,
+                          String entry, int maxTransitions, Map<String, Node> nodes, Collaboration collaboration,
+                          String sharedInstructions, AttachmentPolicy attachments, GithubIssues githubIssues) {
+        this(version, id, project, roles, entry, maxTransitions, nodes, collaboration, sharedInstructions, attachments, githubIssues, null);
+    }
     public TeamDefinition(int version, String id, Project project, Map<String, Role> roles,
                           String entry, int maxTransitions, Map<String, Node> nodes, Collaboration collaboration,
                           String sharedInstructions, AttachmentPolicy attachments) {

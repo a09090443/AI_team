@@ -1,6 +1,7 @@
 {
   "version": 2,
   "id": "node-web-dynamic",
+  "coordination": { "dispatcher": "triage" },
   "project": {
     "name": "Node Web 專案（任務導向動態拆解示範）",
     "repositoryEnv": "AI_TEAM_NODE_REPO",
@@ -93,7 +94,7 @@
       "kind": "AGENT", "role": "coordinator", "schema": "schemas/requirements.json", "scope": "READ_ONLY",
       "gate": "REQUIREMENTS", "workspace": false, "writablePaths": [], "plan": null,
       "next": "planner", "blocked": "human",
-      "routes": { "question": "end", "human": "human" },
+      "routes": { "question": "end", "implementation": "planner", "human": "human" },
       "requires": [], "maxVisits": 3, "timeoutSeconds": 900, "maxTurns": 40, "instructions": "prompts/intake.md"
     },
     "planner": {

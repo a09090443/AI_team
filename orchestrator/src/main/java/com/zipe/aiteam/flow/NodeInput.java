@@ -22,6 +22,13 @@ final class NodeInput {
                 .append("supplements=").append(flow.supplements).append('\n')
                 .append(flow.lastBlockReason == null ? "" : flow.lastBlockReason);
         if (flow.assignments.containsKey(flow.node)) raw.append("\nassignedRole=").append(node.role());
+        if (CentralDispatch.coordinator(flow, node)) {
+            raw.append("\npendingDispatch=").append(flow.pendingDispatch);
+            flow.receipts.forEach((id, report) -> {
+                if (CentralDispatch.worker(flow, flow.snapshot.definition().nodes().get(id)))
+                    raw.append('\n').append(id).append('=').append(Traceability.digest(report));
+            });
+        }
         if (IssueTracker.enabled(flow)) raw.append("\nissues=").append(IssueTracker.revision(flow));
         if (node.requires() != null) for (String dependency : node.requires()) {
             raw.append('\n').append(dependency).append('=')

@@ -74,6 +74,7 @@ public class TeamCatalog {
         // Freeze the shared contract in new v2 snapshots; existing persisted snapshots remain unchanged.
         if (definition.version() >= 2) assets.put(IssueTracker.CONTRACT, IssueTracker.INSTRUCTIONS);
         if (definition.version() >= 2) assets.put(DispatchInput.CONTRACT, DispatchInput.VERSION);
+        if (definition.version() >= 2) assets.put(WorkBrief.CONTRACT, "v1");
         String repository = env.apply(definition.project().repositoryEnv());
         require(repository != null && !repository.isBlank(), "未設定專案 repositoryEnv");
         Path repo = Path.of(repository).toRealPath();
@@ -250,6 +251,7 @@ public class TeamCatalog {
         ProjectSkills.validate(d);
         BrowserE2e.validate(d);
         DynamicPlan.validatePolicy(d);
+        CentralDispatch.validate(d);
         if (d.githubIssues() != null)
             require(d.githubIssues().clarifyRounds() >= 1 && d.githubIssues().clarifyRounds() <= 5, "githubIssues.clarifyRounds 須為 1～5");
         for (String id : d.nodes().keySet()) dependencies(d, id, new HashSet<>());
