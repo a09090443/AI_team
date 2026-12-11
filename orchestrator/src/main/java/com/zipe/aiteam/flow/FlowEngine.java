@@ -539,8 +539,71 @@ public class FlowEngine {
         slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
                 "任務 #" + task.id() + "：工作圖已核准，系統依計畫重生流程，接著執行「" + first + "」。");
     }
+    /** RECHECK 從已更新的流程狀態重新選節點，包含正常轉移與同節點重送。 */
+    private enum StepAction { PROCEED, RECHECK, STOP }
+
+    private record StepResult<T>(StepAction action, T value) {
+        static <T> StepResult<T> ready(T value) { return new StepResult<>(StepAction.PROCEED, value); }
+        static <T> StepResult<T> recheck() { return new StepResult<>(StepAction.RECHECK, null); }
+        static <T> StepResult<T> stop() { return new StepResult<>(StepAction.STOP, null); }
+    }
+
+    private record NodeExecution(Node runner, AgentRuntime.RuntimeResult result, JsonNode report) {}
+
+    private record ReportDecision(JsonNode report, String block, String consultBlock, String issueBlock,
+                                  String gateReason, boolean blockAudited, String coverage,
+                                  JsonNode previousFinding, AgentDispatch.Assignment assignment,
+                                  String handoffCorrection, String deferredDeployment) {}
+
+    private record BlockedRoute(String next, boolean resend) {}
+
+    /**
+     * 本輪真正計入的節點與消耗的額度。續跑原 session 不另計次。
+     * 保留到原本清除計次的位置，讓例外處理能在相同時機恢復額度。
+     */
+    private static final class NodeAttempt {
+        String countedNode;
+        boolean usedRecovery;
+        String usedRemediationHead;
+        AutomaticHandoff.Claim usedAutomaticHandoff;
+
+        void restore(FlowRun flow, boolean restoreRepeat) {
+            if (countedNode == null) return;
+            flow.visits.merge(countedNode, -1, Integer::sum);
+            flow.transitions = Math.max(0, flow.transitions - 1);
+            if (restoreRepeat) flow.repeats.merge(countedNode, -1, Integer::sum);
+            if (usedRecovery) {
+                flow.recoveryGrants.put(countedNode, flow.snapshot.revision());
+                if (usedRemediationHead == null) flow.recoveryRevisions.remove(flow.snapshot.revision());
+                else {
+                    flow.remediationRecoveryGrants.put(countedNode, usedRemediationHead);
+                    flow.remediationRecoveryKeys.remove(VerificationRecovery.remediationKey(flow, countedNode, usedRemediationHead));
+                }
+            }
+            AutomaticHandoff.restore(flow, usedAutomaticHandoff);
+        }
+    }
+
     private void runFlow(Task task) {
         FlowRun flow = store.flow(task.id()).orElseThrow();
+        normalizeHandoffHistory(task, flow);
+        NodeAttempt attempt = new NodeAttempt();
+        try {
+            if (aborted(task)) return;
+            if (task.statusMessageTs() == null) {
+                task.statusMessageTs(slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                        TaskGoal.line(task, flow) + "\n配置流程 #" + task.id() + " 開始處理"));
+                store.save(task);
+            }
+            while (!aborted(task)) {
+                if (runFlowStep(task, flow, attempt) == StepAction.STOP) return;
+            }
+        } catch (Exception e) {
+            handleFlowFailure(task, flow, attempt, e);
+        }
+    }
+
+    private void normalizeHandoffHistory(Task task, FlowRun flow) {
         AutomaticHandoff.Normalization normalization = AutomaticHandoff.normalizeLegacyKeys(flow);
         if (normalization.changed()) {
             store.saveFlow(task.id(), flow);
@@ -548,1055 +611,1097 @@ public class FlowEngine {
                     "自動交接舊制逐跳紀錄已合併為獨立事件：" + normalization.before() + "→" + normalization.after()
                             + "；未清除歷史證據、未新增額度或核准");
         }
-        // 只記錄「本輪確實計入」的節點，讓未送達模型的失敗能原樣還原，不影響其他路徑。
-        String countedNode = null; boolean usedRecovery = false; String usedRemediationHead = null;
-        AutomaticHandoff.Claim usedAutomaticHandoff = null;
-        try {
-            if (aborted(task)) return;
-            if (task.statusMessageTs() == null) { task.statusMessageTs(slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), TaskGoal.line(task, flow) + "\n配置流程 #" + task.id() + " 開始處理")); store.save(task); }
-            while (!aborted(task)) {
-                // 中斷時 agent 剛好已經交出結果：照常處理結果，停在下一步開始前。
-                if (stopForInterrupt(task, flow)) return;
-                if (flow.dialogue) { runDialogue(task, flow); return; }
-                // 任務導向動態拆解：planner 產出工作計畫後，核准才實例化並重生快照驅動（路線 1）。
-                // 重生時 dynamicPlan 已清空，enabled 轉 false，此後不再進入本分支，走一般靜態驅動。
-                if (DynamicPlan.enabled(flow.snapshot.definition()) && !flow.workGraphInstantiated) {
-                    String plannerNode = flow.snapshot.definition().project().dynamicPlan().planner();
-                    JsonNode workPlan = flow.receipts.get(plannerNode);
-                    if (workPlan != null) {
-                        String approvalBlock = GraphApproval.blockingReason(flow, plannerNode);
-                        if (approvalBlock != null) { waitHuman(task, flow, approvalBlock); presentGraph(task, flow, plannerNode, workPlan); return; }
-                        instantiateWorkGraph(task, flow, plannerNode, workPlan);
-                        continue;
-                    }
+    }
+
+    private StepAction runFlowStep(Task task, FlowRun flow, NodeAttempt attempt) throws Exception {
+        // 中斷時 agent 剛好已經交出結果：照常處理結果，停在下一步開始前。
+        if (stopForInterrupt(task, flow)) return StepAction.STOP;
+        if (flow.dialogue) {
+            runDialogue(task, flow);
+            return StepAction.STOP;
+        }
+        // 任務導向動態拆解：planner 產出工作計畫後，核准才實例化並重生快照驅動（路線 1）。
+        // 重生時 dynamicPlan 已清空，enabled 轉 false，此後不再進入本分支，走一般靜態驅動。
+        if (DynamicPlan.enabled(flow.snapshot.definition()) && !flow.workGraphInstantiated) {
+            String plannerNode = flow.snapshot.definition().project().dynamicPlan().planner();
+            JsonNode workPlan = flow.receipts.get(plannerNode);
+            if (workPlan != null) {
+                String approvalBlock = GraphApproval.blockingReason(flow, plannerNode);
+                if (approvalBlock != null) {
+                    waitHuman(task, flow, approvalBlock);
+                    presentGraph(task, flow, plannerNode, workPlan);
+                    return StepAction.STOP;
                 }
-                if (flow.node.equals("end")) { finish(task, flow); return; }
-                Node node = AgentDispatch.effective(flow, flow.node);
-                if (node == null) throw new IllegalStateException("快照缺少節點，禁止猜測恢復路徑");
-                if (CentralDispatch.worker(flow, node) && !Objects.equals(flow.node, flow.activeNode)) {
-                    String dispatchHead = flow.workspaceReady ? workspaces.headSha(task.id()) : null;
-                    if (CentralDispatch.planned(flow, dispatchHead)) store.saveFlow(task.id(), flow);
-                    if (!CentralDispatch.valid(flow, node, dispatchHead)) {
-                        flow.pendingDispatch = flow.node;
-                        flow.node = CentralDispatch.dispatcher(flow);
-                        store.saveFlow(task.id(), flow);
-                        continue;
-                    }
-                }
-                if (AgentDispatch.enabled(node) && !flow.assignments.containsKey(flow.node))
-                    throw new IllegalStateException("此階段尚未由上游 agent 指派負責角色，拒絕使用預設角色：" + flow.node);
-                if (node.gate() == Gate.SERVICE && ServiceDelivery.readiness(flow) != null) {
-                    waitHumanExplained(task, flow, ServiceDelivery.readiness(flow));
-                    return;
-                }
-                if (node.gate() == Gate.VERIFICATION) {
-                    autoApprovePlan(task, flow, node.plan());
-                    String approvalBlock = PlanApproval.blockingReason(flow, node.plan());
-                    if (approvalBlock != null) { waitHuman(task, flow, approvalBlock); presentPlan(task, flow, node.plan()); return; }
-                }
-                if (node.kind() == Kind.END) { finish(task, flow); return; }
-                if (node.kind() == Kind.APPROVAL) {
-                    AutomaticHandoff.clear(flow);
-                    String head = workspaces.headSha(task.id());
-                    String block = FlowGates.publicationReason(flow, head);
-                    if (block == null && flow.snapshot.definition().version() >= 2) block = verifier.blockingReason(flow, head);
-                    if (block != null || !workspaces.clean(task.id())) { waitHumanExplained(task, flow, block == null ? "工作區尚有未提交修改" : block); return; }
-                    flow.approvalHead = head;
-                    if (flow.ownerPublishBy != null) {
-                        // 負責人先前以「開 PR」命令發布、為此補跑了審查：指令本身就是發布核准。
-                        String by = flow.ownerPublishBy;
-                        flow.ownerPublishBy = null;
-                        store.saveFlow(task.id(), flow);
-                        audit.record(task.id(), by, AuditLog.ACTION_BUTTON, "負責人指令即核准配置流程的 PR（審查補跑後）；commit=" + head);
-                        state(task, Task.State.PUBLISH_RUNNING, "任務 #" + task.id() + " 依負責人指令發布中");
-                        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
-                                + " 審查已通過，依你先前的開 PR 指令推分支、開 PR；完成後會貼出 PR 連結。");
-                        publishApproved(task, flow);
-                        return;
-                    }
-                    var syncRound = flow.pullRequestSync;
-                    if (syncRound != null && syncRound.autoPush()) {
-                        // PR 衝突同步：原 PR 已由真人核准開出，需求與計畫沒變；證據在新 commit 上全部通過，依開始時的配置授權直接推回同一個 PR。
-                        store.saveFlow(task.id(), flow);
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "依 project.autonomy.pullRequestSyncAutoPush 自動推回 PR（同步第 "
-                                + syncRound.round() + " 輪，證據全部通過）；commit=" + head);
-                        state(task, Task.State.PUBLISH_RUNNING, "任務 #" + task.id() + " 自動推回 PR 中");
-                        publishApproved(task, flow);
-                        return;
-                    }
-                    flow.systemRetries.remove(PR_FEEDBACK_PENDING);
-                    store.saveFlow(task.id(), flow);
-                    state(task, Task.State.AWAIT_PR_APPROVAL, "任務 #" + task.id() + " 等待人工核准 PR");
-                    String message = "任務 #" + task.id() + " 已完成配置中的檢查，"
-                            + (flow.prUrl != null ? "請核准才會把解完衝突的 commit 推回既有 PR " + flow.prUrl : "請核准才會推分支與開 PR")
-                            + "（不代表產品已交付）。\ncommit=" + head
-                            + "\n需求基準=" + flow.baselineRevision + "\n需求／驗收負責人=<@" + flow.acceptanceOwner + ">"
-                            + IssueTracker.summary(flow) + DeferredAcceptance.summary(flow) + TeamBoard.summary(flow) + reviewSuggestions(flow, 8);
-                    postConfiguredApproval(task, flow, message);
-                    return;
-                }
-                if (flow.activeNode == null) {
-                    if (node.gate() == Gate.REQUIREMENTS && flow.baselineRevision != null && !flow.changeAuthorized
-                            && !confirmingDecision(flow, node)) {
-                        flow.changeTarget = flow.node;
-                        waitHuman(task, flow, "重新建立需求基準需要原需求負責人明確核准。請補充「核准需求變更 具體變更內容」。"); return;
-                    }
-                    String redo = null;
-                    if (node.requires() != null) for (String dependency : node.requires()) {
-                        String invalid = FlowGates.blockingReason(flow.snapshot.definition().nodes().get(dependency), flow.receipts.get(dependency), flow);
-                        Node needed = flow.snapshot.definition().nodes().get(dependency);
-                        String deployment = invalid == null && needed != null && needed.gate() == Gate.SERVICE
-                                ? SandboxE2e.deploymentReason(flow, dependency, flow.receipts.get(dependency),
-                                        props.homePath(), task.id(), workspaces.headSha(task.id())) : null;
-                        if (deployment == null && (invalid == null || FlowGates.bypassed(flow, dependency))) continue;
-                        // 能恢復就停下來讓人決定（附按鈕），不要丟成一般錯誤 —— 否則每次續跑都在同一處失敗。
-                        boolean workspaceNode = needed != null && needed.workspace() && workspaces.exists(task.id());
-                        String head = workspaceNode ? workspaces.headSha(task.id()) : null;
-                        boolean clean = !workspaceNode || workspaces.clean(task.id());
-                        if (deployment == null && ContractRecovery.blockingReason(flow, dependency, head, clean) == null) {
-                            if (ContractRecovery.resumeDeploy(flow, dependency, head)) {
-                                if (verifier.blockingReason(flow, head) == null) {
-                                    restoreDeferredDeploymentVerification(task, flow, dependency, needed, head);
-                                    continue;
-                                }
-                                redo = dependency;
-                                break;
-                            }
-                            // 只被節點閘門否決、現在同一份報告已通過同一道閘門、commit 也沒變：系統沒有比人少的資訊，
-                            // 自動恢復（#1072 部署報告因待決問題被否決，分流處理完後仍停給人按「恢復」）。
-                            if (ContractRecovery.automatic(flow, dependency, needed, head)) {
-                                ContractRecovery.restore(flow, dependency, head);
-                                store.saveFlow(task.id(), flow);
-                                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                                        "自動恢復前置契約 " + dependency + "：先前只被節點閘門否決，原始報告現已重新通過閘門"
-                                                + (head == null ? "" : "，commit=" + head + " 與當時相同") + "；未重跑、未重設任何計數或核准");
-                                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：「" + dependency
-                                        + "」先前被否決的原因已經排除，原報告重新檢查通過，系統直接沿用並接著執行「" + flow.node + "」，這一步不需要你處理。");
-                                continue;
-                            }
-                            waitHumanExplained(task, flow, "「" + flow.node + "」要開始前，需要「" + dependency + "」的有效結果，但系統手上沒有。"
-                                    + "\n原因是「" + dependency + "」的報告先前被系統規則否決了，而那份報告本身是合格的"
-                                    + "（重新檢查已通過該階段的閘門）。"
-                                    + (head == null ? "" : "\n目前工作區乾淨，commit=" + head)
-                                    + "\n\n如果你確認這份結果可以用，按下方按鈕把它恢復成有效結果；不會重跑、不會重設任何次數。");
-                            return;
-                        }
-                        // 前置步驟沒有有效結果，就回去把它做完 —— 那是它的責任，不是真人的。
-                        // 舊版直接丟例外，而此時也沒有「繼續」可按：#1016 與承接它的 #1017 都卡在這裡，
-                        // 分流把流程送到驗收，實作的報告卻因回報矛盾沒被採用。
-                        // 重做仍受節點重跑、整輪換手上限約束，不會無限來回。
-                        if (needed != null && needed.kind() == Kind.AGENT) { redo = dependency; break; }
-                        throw new IllegalStateException("節點 " + flow.node + " 缺少有效前置契約 " + dependency + "：" + invalid);
-                    }
-                    if (redo != null) {
-                        Node dependency = flow.snapshot.definition().nodes().get(redo);
-                        String invalid = FlowGates.blockingReason(dependency, flow.receipts.get(redo), flow);
-                        if (invalid == null && dependency.gate() == Gate.SERVICE)
-                            invalid = SandboxE2e.deploymentReason(flow, redo, flow.receipts.get(redo),
-                                    props.homePath(), task.id(), workspaces.headSha(task.id()));
-                        JsonNode previous = flow.blockedFindings.get(redo);
-                        if (ServiceDelivery.postDevelopment(node) && dependency.gate() == Gate.VERIFICATION && previous != null) {
-                            String issueReason = IssueTracker.reportReason(dependency, previous, flow);
-                            if (issueReason != null && issueReason.startsWith("問題尚未解決或待必要決策：")) {
-                                invalid = issueReason;
-                                var inputs = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode()
-                                        .add(flow.node).add(redo).add(workspaces.headSha(task.id())).add(flow.baselineRevision)
-                                        .add(Objects.toString(flow.receipts.get(dependency.plan()), "")).add(issueReason);
-                                String key = "deploy-verification:" + Traceability.digest(inputs);
-                                if (flow.systemRetries.putIfAbsent(key, 1) != null) {
-                                    flow.lastBlockReason = ContractRecovery.DEPLOY_RETRY_STOP + "受阻原因：" + issueReason;
-                                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, flow.lastBlockReason);
-                                    waitHumanExplained(task, flow, flow.lastBlockReason);
-                                    return;
-                                }
-                            }
-                        }
-                        String reason = "「" + flow.node + "」要開始前需要「" + redo + "」的有效結果，但目前沒有："
-                                + Diagnostics.clip(invalid, 800)
-                                + "\n系統自動回到「" + redo + "」把它完成；請依上述原因修正回報或成果，不要重複同樣的回報。";
-                        flow.lastBlockReason = Diagnostics.clip(reason, 4500);
-                        flow.context = FlowContext.append(flow.context, "系統責任路由：" + reason);
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                                "節點 " + flow.node + " 缺少有效前置結果 " + redo + "，自動退回重做；未重設任何計數或核准");
-                        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                                "任務 #" + task.id() + "：「" + flow.node + "」需要的「" + redo + "」結果不成立，"
-                                        + "系統自動退回「" + redo + "」重做，這一步不需要你處理。\n原因：" + Diagnostics.clip(invalid, 400));
-                        flow.node = redo;
-                        store.saveFlow(task.id(), flow);
-                        continue;
-                    }
-                    // 前次結果仍然有效（同 commit、需求沒變或只刪減、沒有新問題）：原樣沿用，不呼叫 agent、不計換手。
-                    String reuseHead = flow.workspaceReady && workspaces.exists(task.id()) ? workspaces.headSha(task.id()) : null;
-                    JsonNode reused = ReceiptReuse.reusable(flow, flow.node, node, reuseHead,
-                            reuseHead != null && workspaces.clean(task.id()));
-                    if (reused != null && SandboxE2e.deploymentReason(flow, flow.node, reused,
-                            props.homePath(), task.id(), reuseHead) == null) {
-                        String reusedNode = flow.node;
-                        String next = ReceiptReuse.restore(flow, reusedNode, node, reused, reuseHead);
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "沿用節點 " + reusedNode
-                                + " 前次結果（commit=" + reuseHead + "，需求基準未變或只刪減、沒有新問題），未重跑；接著 " + next);
-                        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：「" + reusedNode
-                                + "」的前次結果仍然有效（同一個 commit，需求沒有新增或修改），直接沿用，不重跑。");
-                        HandoffContext.recordTransition(flow, next);
-                        flow.node = next;
-                        store.saveFlow(task.id(), flow);
-                        continue;
-                    }
-                    // 新 commit 只改了配置宣告不影響部署的檔案（例如驗收腳本）：沙箱上的服務沒變，沿用前次部署與部署代號。
-                    SandboxE2e.Carry carry = reuseHead == null || node.gate() != Gate.SERVICE ? null
-                            : SandboxE2e.carryDeployment(flow, flow.node, node, reuseHead, workspaces.clean(task.id()),
-                                    workspaces, props.homePath(), task.id());
-                    if (carry != null) {
-                        SandboxE2e.requireDeploymentPin(flow, node, workspaces, task.id());
-                        String carriedNode = flow.node;
-                        String next = ReceiptReuse.restore(flow, carriedNode, node, carry.report(), reuseHead);
-                        String files = String.join("、", carry.changed().stream().limit(10).toList())
-                                + (carry.changed().size() > 10 ? " 等 " + carry.changed().size() + " 個檔案" : "");
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "沿用節點 " + carriedNode
-                                + " 前次沙箱部署（部署於 commit=" + carry.deployedHead() + "，部署代號不變）：commit=" + reuseHead
-                                + " 只改了 serviceTarget.deployUnaffectedPaths 內的檔案：" + files + "；未重新部署；接著 " + next);
-                        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：新的 commit 只改了不影響部署的檔案（"
-                                + Diagnostics.clip(files, 400) + "），沙箱上的服務不變，沿用前次部署，直接進入「" + next + "」。這一步不需要你處理。");
-                        HandoffContext.recordTransition(flow, next);
-                        flow.node = next;
-                        store.saveFlow(task.id(), flow);
-                        continue;
-                    }
-                    boolean recoveryPermitted = VerificationRecovery.permitted(flow,flow.node);
-                    // 先算這次的輸入指紋：只有「輸入完全相同的重跑」才算原地打轉。
-                    String inputHead = node.workspace() && flow.workspaceReady && workspaces.exists(task.id())
-                            ? workspaces.headSha(task.id()) : null;
-                    String fingerprint = NodeInput.fingerprint(flow, node, inputHead);
-                    boolean repeatedInput = NodeInput.repeated(flow, fingerprint);
-                    boolean overLimit = FlowLimits.transitionsExhausted(flow)
-                            || (repeatedInput && flow.repeats.getOrDefault(flow.node, 0) >= node.maxVisits());
-                    usedAutomaticHandoff = null;
-                    if (overLimit && !recoveryPermitted) {
-                        AutomaticHandoff.restoreLegacyBlockedTarget(flow);
-                        usedAutomaticHandoff = AutomaticHandoff.claim(flow);
-                    }
-                    if (overLimit && !recoveryPermitted && usedAutomaticHandoff == null) {
-                        waitHuman(task, flow, "系統自己已經試到上限，不會再自動重跑了。"
-                                + "這是流程的防循環保護，不是 token 或用量不足。"
-                                + "\n本次沒有啟動任何 agent，也沒有增加任何次數。"
-                                + "\n\n目前的計數："
-                                + "\n・這個階段（" + flow.node + "）跑過 " + flow.visits.getOrDefault(flow.node, 0)
-                                + " 次，上限 " + node.maxVisits() + " 次"
-                                + "\n・整個任務換手 " + flow.transitions + " 次，上限 "
-                                + flow.snapshot.definition().maxTransitions() + " 次（受控交接可以越過，不代表次數被重設）"
-                                + "\n・系統自己處理過的問題 " + flow.automaticHandoffs + " 件，上限 "
-                                + AutomaticHandoff.effectiveLimit(flow) + " 件"
-                                + "\n・同一件問題轉手 " + flow.automaticHandoffHops + " 站，上限 "
-                                + AutomaticHandoff.HOP_LIMIT + " 站"
-                                + (flow.lastBlockReason == null ? "\n\n上一次卡住的原因請查閱前一份角色報告。"
-                                    : "\n\n上一次卡住的原因：\n" + Diagnostics.clip(flow.lastBlockReason, 700))
-                                + fullReportHint(task, ""), false); return;
-                    }
-                    flow.transitions++;
-                    flow.visits.merge(flow.node, 1, Integer::sum);
-                    NodeInput.record(flow, fingerprint);
-                    countedNode = flow.node; usedRecovery = false; usedRemediationHead = null;
-                    if (usedAutomaticHandoff != null) {
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                                "依受阻證據自動交接給節點 " + flow.node + "；累計 "
-                               + flow.automaticHandoffs + "／" + AutomaticHandoff.effectiveLimit(flow)
-                              + "；未重設歷史計數、未新增權限或核准");
-                    }
-                    if (VerificationRecovery.permitted(flow,flow.node)) {
-                        flow.recoveryGrants.remove(flow.node);
-                        usedRemediationHead = flow.remediationRecoveryGrants.remove(flow.node);
-                        usedRecovery = true;
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                                "使用一次真人受控恢復授權：" + flow.node + "，配置=" + flow.snapshot.revision()
-                                        + (usedRemediationHead == null ? "" : "；人工修復 commit=" + usedRemediationHead)
-                                        + "；累計次數=" + flow.visits.get(flow.node) + "，歷史計數與總上限未重設");
-                    }
-                    if (node.workspace()) {
-                        // 新節點要寫工作區：先讓閒置／已結束任務讓出可重建的空間（AI_TEAM_WORKSPACE_RECLAIM）。
-                        if (reclaimer != null) reclaimer.maintain(task.id());
-                        boolean provisioned = false;
-                        if (!flow.workspaceReady) {
-                            if (workspaces.exists(task.id())) throw new IllegalStateException("工作區已存在但快照未完成 provision，保留現場並停止");
-                            workspaces.provision(task, Path.of(flow.snapshot.repository()), flow.snapshot.definition().project().baseBranch());
-                            flow.workspaceReady = true; provisioned = true; flow.baseSync = null;
-                            flow.comparisonBase = workspaces.headSha(task.id());
-                            flow.workspacePath = workspaces.pathFor(task.id()).toAbsolutePath().normalize().toString();
-                            flow.origin = workspaces.origin(task.id()); flow.branch = workspaces.currentBranch(task.id());
-                        }
-                        if (!workspaces.exists(task.id())) throw new IllegalStateException("原工作區遺失，拒絕重新 clone");
-                        excludeOperationOutputs(task, flow);
-                        // 剛建好的工作區已是最新基準，不重做。
-                        if (!provisioned) syncBase(task, flow, node);
-                        flow.beforeHead = workspaces.headSha(task.id());
-                        flow.attemptHeads.put(flow.node, flow.beforeHead);
-                        // 保留候選收據；runDelegatedPart 會重新核對契約、未提交修改與 Git 物件內容。
-                    } else flow.beforeHead = null;
-                    flow.activeNode = flow.node;
-                    // 新的一次執行：上一次沒答完的諮詢不沿用（同一次執行的續跑不會走到這裡）。
-                    flow.pendingConsult = null;
-                    boolean confirming = confirmingDecision(flow, node);
-                    if (node.gate() == Gate.REQUIREMENTS && flow.baselineRevision != null && !confirming) {
-                        JsonNode previous = Traceability.baseline(flow);
-                        if (previous != null) flow.baselineHistory.add(previous.deepCopy());
-                        // 先存下來：需求只刪減或沒變時，設計、計畫、實作可原樣沿用（ReceiptReuse）。
-                        for (String id : List.copyOf(flow.receipts.keySet())) ReceiptReuse.retire(flow, id);
-                        flow.baselineRevision = null; flow.changeAuthorized = false;
-                        flow.receipts.clear(); flow.heads.clear();
-                    }
-                    // 只確認待決問題時需求不變：保留基準與下游收據，由回報後的路線決定誰重跑。
-                    if (!confirming) Traceability.invalidate(flow, flow.node);
-                    // 這個節點已決定重跑：它自己的前次結果不再能沿用。否則格式重送、拒答換 session、逾時恢復等
-                    // 以 activeNode=null 重新進入時，會被 ReceiptReuse 判成「輸入沒變」而原樣沿用剛被取代的舊結果
-                    // （#1072：分流退回計畫補反例操作，計畫格式重送時沿用了舊計畫，多跑一整輪且同因再失敗）。
-                    flow.priorReceipts.remove(flow.node);
-                    if (node.scope() == Scope.WORKSPACE) {
-                        for (var entry : flow.snapshot.definition().nodes().entrySet()) {
-                            if (entry.getValue().gate() == Gate.VERIFICATION || entry.getValue().gate() == Gate.REVIEW) {
-                                flow.receipts.remove(entry.getKey()); flow.heads.remove(entry.getKey());
-                            }
-                        }
-                    }
-                    task.continuation(null); store.saveFlow(task.id(), flow);
-                } else {
-                    task.continuation(store.checkpoint(task.id()).filter(c -> c.role().equals(flow.node)).orElse(null));
-                    countedNode = null;
-                }
-                if (node.workspace()) requireWorkspace(task, flow);
-                if (!flow.dialogue && node.gate() == Gate.SERVICE)
-                    SandboxE2e.requireDeploymentPin(flow, node, workspaces, task.id());
-                // 驗收要跑的釘選腳本已在 commit 中改版：先請負責人核准，不跑到一半才被執行時檢查擋下。
-                if (!flow.dialogue && node.gate() == Gate.VERIFICATION && node.workspace())
-                    ScriptPinChange.requireCommitted(flow, flow.node, workspaces, task.id());
-                String rehearsalNode = node.gate() == Gate.VERIFICATION ? flow.node
-                        : ServiceDelivery.postDevelopment(node) ? node.next() : null;
-                if (!flow.dialogue && rehearsalNode != null) {
-                    var operations = OperationContract.rehearsal(flow.snapshot.definition(), rehearsalNode);
-                    if (!operations.isEmpty()) {
-                        Node qa = AgentDispatch.effective(flow, rehearsalNode);
-                        executor.validateQaRehearsal(flow, qa, operations);
-                        Path receipt = verifier.rehearseQa(task, flow, rehearsalNode, qa, operations);
-                        if (receipt != null) audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
-                                "QA 配置試跑通過：" + receipt + "；正式驗收仍須取得本任務收據");
-                    }
-                }
-                state(task, Task.State.STAGE_RUNNING, "任務 #" + task.id() + " 節點 " + flow.node + "／角色 " + node.role() + " 處理中");
-                if ((node.gate() == Gate.VERIFICATION || node.gate() == Gate.REVIEW)
-                        && flow.snapshot.definition().version() >= 2) {
-                    if (!workspaces.clean(task.id())) {
-                        if (routeDirtyVerification(task, flow, node)) continue;
-                        throw new IllegalStateException("系統驗證前工作區有未提交修改，且無法安全判定具 Git 寫入能力的責任節點");
-                    }
-                    if (flow.independentEvidence == null) {
-                        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
-                                + " 正由系統在全新 clone 執行獨立驗證；收據會先交驗收角色核對。");
-                        try (var progress = new StageProgress(slack, store, task, "系統獨立驗證", props.progressIntervalSeconds(), true)) {
-                            // 自動續驗在 verify 內、同一個 clone 進行（AutonomousRecovery.claimVerificationContinuation）；這裡只回報用了幾輪。
-                            String verifiedHead = workspaces.headSha(task.id());
-                            int roundsBefore = AutonomousRecovery.verificationRounds(flow, verifiedHead);
-                            try { flow.independentEvidence = verifier.verify(task, flow); }
-                            finally {
-                                int rounds = AutonomousRecovery.verificationRounds(flow, verifiedHead) - roundsBefore;
-                                if (rounds > 0) {
-                                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "獨立驗證用完總時限，依 project.autonomy 在同一個 clone 自動續驗 "
-                                            + rounds + " 輪（上限 " + AutonomousRecovery.of(flow).verificationContinuations() + "）；已通過的指令不重跑");
-                                    slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
-                                            + " 系統獨立驗證用完時限後，依管理者授權在同一個環境自動續驗了 " + rounds + " 輪，已通過的指令沒有重跑。");
-                                }
-                            }
-                        } catch (IndependentVerifier.CheckFailed failed) {
-                            // 被中斷的驗證也會以非零結束，不能當成程式錯誤交回實作。
-                            if (interruptRequests.containsKey(task.id())) throw failed;
-                            if (routeFailedCheck(task, flow, node, failed)) continue;
-                            throw failed;
-                        }
-                        store.saveFlow(task.id(), flow);
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "獨立驗證收據：" + flow.independentEvidence);
-                        shareE2eScreenshots(task, flow);
-                        if (flow.independentEvidence.docOnly())
-                            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
-                                    + " 只改了文件（系統依 git diff 判定 " + flow.independentEvidence.docOnlyChanges().size()
-                                    + " 個檔案），依專案設定略過建置與測試；QA 驗收、程式審查與 PR 核准照常。");
-                        var decisions = flow.independentEvidence.decisions();
-                        if (decisions != null && decisions.stream().anyMatch(d -> d.action() != VerificationPlan.Action.RUN))
-                            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
-                                    + " 系統獨立驗證依變更檔案判定：" + VerificationPlan.summary(decisions)
-                                    + "（略過＝變更不在該指令範圍；重用＝相同輸入先前已通過）。QA 驗收、程式審查與 PR 核准照常。");
-                        // 驗證指令全數正常結束才會走到這裡，收據有效可保留；但不再啟動驗收角色。
-                        if (stopForInterrupt(task, flow)) return;
-                    }
-                    String invalid = verifier.blockingReason(flow, workspaces.headSha(task.id()));
-                    if (invalid != null) { flow.independentEvidence = null; throw new IllegalStateException(invalid + "；續跑時將重新執行系統驗證"); }
-                }
-                // 諮詢途中因額度或錯誤停下：先把這一輪答完，再接回提問者原本的 session。
-                if (flow.pendingConsult != null && flow.pendingConsult.node().equals(flow.node)
-                        && !runConsultations(task, flow)) return;
-                AgentRuntime.RuntimeResult result;
-                long started = System.nanoTime();
-                Node runner = actingNode(task, flow, node);
-                // 分段改派：受保護檔案先交給改派角色；改派段沒完成時以它的結果當本節點結果，交一般判定處理。
-                try { result = runner == node ? runDelegatedPart(task, flow, node) : null; }
-                catch (DispatchInput.Rejected rejected) {
-                    auditScope(task, flow, node);
-                    countedNode = null; // 此次拒絕已計入上限，後續錯誤不得還原另一節點的計數。
-                    if (routeRejectedInput(task, flow, node, rejected)) continue;
-                    return;
-                }
-                if (aborted(task)) return;
-                if (result == null && interruptRequests.containsKey(task.id()) && stopForInterrupt(task, flow)) return;
-                if (result == null) {
-                    if (node.gate() == Gate.SERVICE) restoreServiceArtifacts(task, flow);
-                    collectServiceSupport(task,flow,runner);
-                    if(aborted(task) || stopForInterrupt(task,flow))return;
-                    Path inbox = stageInbox(task, flow, runner);
-                    try (var progress = new StageProgress(slack, store, task,
-                            flow.snapshot.definition().roles().get(runner.role()).executionLabel() + "／" + flow.node, props.progressIntervalSeconds(), true)) {
-                        result = executor.execute(task, flow, runner);
-                    }
-                    catch (DispatchInput.Rejected rejected) {
-                        auditScope(task, flow, node);
-                        countedNode = null;
-                        if (routeRejectedInput(task, flow, node, rejected)) continue;
-                        return;
-                    }
-                    catch (Exception e) { auditScope(task, flow, node); auditFallback(task, flow, node, runner); throw e; }
-                    finally { releaseInbox(task, flow, inbox); }
-                    auditFallback(task, flow, node, runner);
-                }
-                if (aborted(task)) return;
-                // 被要求中斷時，runtime 可能以結束碼 0 交回半成品（#1019：Codex 被停下時交出開頭一句「我會先核對…」，
-                // 被當成正式測試計畫而顯示「沒有情境」）。無法分辨是剛好做完還是被截斷，一律不採用；
-                // 寫入範圍稽核照常執行，越界不因中斷而被掩蓋。
-                if (interruptRequests.containsKey(task.id())) {
-                    auditScope(task, flow, node);
-                    if (stopForInterrupt(task, flow)) return;
-                }
-                // 這一步真的跑起來了：系統層重試次數歸零，之後若再遇到環境問題還有完整的自動重試。
-                flow.systemRetries.remove(flow.node);
-                flow.systemRetries.remove(flow.node + REFUSAL_RETRY);
-                auditScope(task, flow, node);
-                if (result.isError()) throw new IllegalStateException("runtime 回報 isError；診斷：" + result.diagnosticsLog());
-                JsonNode report = result.structuredOutput();
-                store.saveStage(task.id(), new StageOutcome(flow.node, result.sessionId(), report, result.costEstimate(), (System.nanoTime() - started) / 1_000_000_000));
-                audit.record(task.id(), node.role(), AuditLog.ACTION_RUNTIME, "節點=" + flow.node + "；配置=" + flow.snapshot.revision()
-                        + (executor.lastInputManifest(task.id()) == null ? "" : "；輸入紀錄=" + executor.lastInputManifest(task.id())), result.costEstimate(), result.sessionId());
-                for (var operation : executor.lastSystemOperations(task.id()))
-                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RUNTIME, operation.auditLine(flow.node));
-                auditToolActivity(task, flow, node, result);
-                OperationDisposition operation = reconcileOperations(task, flow, node, report, false);
-                if (operation == OperationDisposition.STOP) return;
-                if (operation == OperationDisposition.RESUME) continue;
-                String consultBlock = null;
-                String centralViolation = CentralDispatch.controlViolation(flow, node, report);
-                if (centralViolation == null && Consultation.requested(flow, report)) {
-                    String problem;
-                    try {
-                        List<Consultation.Question> questions = Consultation.parse(flow, node, report);
-                        Consultation.begin(flow, node, questions, report);
-                        store.saveFlow(task.id(), flow);
-                        audit.record(task.id(), node.role(), AuditLog.ACTION_STATE, "節點 " + flow.node + " 暫停諮詢："
-                                + questions.stream().map(q -> q.role() + "：" + Diagnostics.clip(q.question(), 200)).toList());
-                        StringBuilder asked = new StringBuilder("任務 #" + task.id() + "｜" + flow.snapshot.definition().roles().get(node.role()).name()
-                                + "（" + flow.node + "）暫停，先向其他角色諮詢：");
-                        for (var q : questions) asked.append("\n・問 ").append(flow.snapshot.definition().roles().get(q.role()).name())
-                                .append("：").append(Diagnostics.clip(q.question(), 500));
-                        slack.postConfigured(flow.snapshot.definition().roles().get(node.role()), task.slackChannel(), task.slackThreadTs(), asked.toString());
-                        // 提問者這次確實送達模型；回答途中出錯不得被當成「未送達」而還原次數或整段重跑。
-                        countedNode = null;
-                        if (!runConsultations(task, flow)) return;
-                        // activeNode 與 checkpoint 保留：下一圈走續跑分支，以原 session 接回提問者，不計次。
-                        continue;
-                    } catch (Consultation.Format e) { problem = e.getMessage(); }
-                    String key = flow.node + Consultation.FORMAT_RETRY;
-                    if (!flow.systemRetries.containsKey(key)) {
-                        flow.systemRetries.put(key, 1);
-                        flow.context = FlowContext.append(flow.context, Consultation.correction(flow, node, problem));
-                        store.saveFlow(task.id(), flow);
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                                "諮詢請求格式不合格，請節點 " + flow.node + " 以原 session 修正一次，不計次：" + problem);
-                        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                                "上一份回報的諮詢（consult）格式不對，系統已請它自動修正重送（不計次）。");
-                        continue;
-                    }
-                    consultBlock = "諮詢請求不合格：" + problem;
-                } else flow.systemRetries.remove(flow.node + Consultation.FORMAT_RETRY);
-                // 諮詢請求本身不是成果：不登錄問題清單，直接走受阻路線。
-                String issueBlock = consultBlock == null && centralViolation == null ? IssueTracker.ingest(flow, node, report, task.id()) : null;
-                if (issueBlock == null && consultBlock == null) {
-                    flow.systemRetries.remove(flow.node + IssueTracker.FORMAT_RETRY);
-                    flow.systemRetries.remove(flow.node + IssueTracker.OWNER_REPLY_RETRY);
-                }
-                // 只被節點閘門否決（之後的系統核對都還沒跑）時另外記下：之後重新檢查通過可自動恢復（ContractRecovery.GATE_ONLY）。
-                String gateReason = operation == OperationDisposition.FAILED || consultBlock != null || issueBlock != null
-                        ? null : FlowGates.currentNodeReason(node, report, flow);
-                String block = operation == OperationDisposition.FAILED ? flow.lastBlockReason
-                        : centralViolation != null ? centralViolation : consultBlock != null ? consultBlock : issueBlock != null ? issueBlock : gateReason;
-                // 下面幾種檢查自己會記 REJECTED；受阻出口只補記其餘的，否則同一次退回記兩筆，停止說明會誤判「同一原因出現 2 次」。
-                boolean blockAudited = false;
-                // 逐項審查（ReviewCoverage）：漏列驗收項目或逐項判定不一致時，同節點補齊重送；只在沒有其他系統原因時套用。
-                String coverage = block == null || block.equals(gateReason) ? ReviewCoverage.reason(flow, node, report) : null;
-                if (coverage != null) block = coverage;
-                else if (node.gate() == Gate.REVIEW) {
-                    flow.systemRetries.remove(flow.node + ReviewCoverage.RETRY); // 這輪逐項判定完整：之後的輪次仍可補齊一次
-                    // 審查唯讀，回報時的 HEAD 就是它審查的版本。
-                    ReviewCoverage.stampHead(flow, report, flow.workspaceReady && workspaces.exists(task.id()) ? workspaces.headSha(task.id()) : null);
-                    var reopened = ReviewCoverage.reopened(flow, flow.node, report);
-                    if (!reopened.isEmpty()) audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                            "審查重新開啟上一輪已核實的驗收項目：" + Diagnostics.clip(reopened.entrySet().stream()
-                                    .map(e -> e.getKey() + "（" + e.getValue() + "）").reduce((a, b) -> a + "；" + b).orElse(""), 1500));
-                }
-                JsonNode previousFinding = flow.blockedFindings.get(flow.node);
-                if (block == null && consultBlock == null && issueBlock == null && FlowGates.dispatchesBlockedWork(node, report, flow))
-                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "分流節點 " + flow.node
-                            + " 附受阻報告（" + report.path("execution_status").asText() + "）但已指定 route=" + report.path("route").asText() + "，依其分流派工（受阻的是被分流的工作）");
-                if (block == null && node.gate() == Gate.SERVICE)
-                    block = SandboxE2e.deploymentReason(flow, flow.node, report, props.homePath(),
-                            task.id(), workspaces.headSha(task.id()));
-                if (block==null && node.gate()==Gate.SERVICE) {
-                    // 已登錄入口：交回當下實測登錄的 probe_url（#1071）；未登錄時以接沙箱時登錄的主機實測交付網址（#1003）。
-                    String targetName=flow.snapshot.definition().project().serviceTarget().name();
-                    String host=ServiceSupport.configured(props.homePath(),targetName)?null:ServiceSupport.userHost(props.homePath(),targetName);
-                    if (host!=null || ServiceSupport.configured(props.homePath(),targetName)) {
-                        var delivery=host==null?ServiceSupport.registeredDelivery(props.homePath(),targetName,report,ServiceSupport::httpStatus)
-                                :ServiceSupport.derivedDelivery(host,report,ServiceSupport::httpStatus);
-                        block=delivery.block();
-                        blockAudited = block != null;
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, block==null?AuditLog.ACTION_RECOVERY:AuditLog.ACTION_REJECTED,
-                                "系統實測交付網址（Agent VM，未從使用者電腦驗證）："+(block==null?delivery.evidence():block));
-                        // 收據也交給後續節點：#1012 審查在自己的沙箱連不出去，沒看到這份 206 實測就登記「交付網址未驗證」。
-                        if (block==null) flow.context=FlowContext.append(flow.context,ServiceSupport.deliveryReceipt(delivery.evidence()));
-                    }
-                }
-                // 自陳成功不夠：與 CLI 紀錄裡配置操作的實際結束碼對照，矛盾時不送去跑注定失敗的獨立驗證（#1001）。
-                if (block == null && node.gate() == Gate.IMPLEMENTATION) {
-                    String contradiction = CommandEvidence.contradiction(
-                            OperationContract.forNode(flow.snapshot.definition(), flow.node), executor.lastCommandRuns(task.id()), report);
-                    if (contradiction != null) {
-                        block = contradiction; blockAudited = true;
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, "節點 " + flow.node + "：" + contradiction);
-                        flow.context = FlowContext.append(flow.context, "系統核對指令紀錄：" + contradiction);
-                    }
-                }
-                AgentDispatch.Assignment assignment = null;
-                String handoffCorrection = null;
-                if (block == null && SandboxE2e.isQa(flow.snapshot.definition(), flow.node)) {
-                    block = SandboxE2e.attest(flow, report, props.homePath(), task.id(), workspaces.headSha(task.id()));
-                    if (block == null) shareSandboxMedia(task, report);
-                }
-                String deferredDeployment = block == null && report.path("route").asText("").isBlank()
-                        ? IssueTracker.deferredDeploy(flow, node, report) : null;
-                if (block == null && deferredDeployment == null) {
-                    String route = report.path("route").asText("");
-                    String destination = route.isBlank() ? node.next() : node.routes() == null ? null : node.routes().get(route);
-                    if (destination != null) {
-                        try {
-                            assignment = AgentDispatch.choose(flow, node, destination, report);
-                            if (assignment != null) {
-                                String selector = CentralDispatch.coordinator(flow, node) ? "work_order" : "handoff";
-                                String written = report.path(selector).path("role").asText("");
-                                if (!written.equals(assignment.role()))
-                                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                                            "節點 " + flow.node + " 的 " + selector + ".role 填「" + Diagnostics.clip(written, 200)
-                                                    + "」，系統對應為唯一合格角色 " + assignment.role());
-                                executor.validateAssignment(flow, assignment);
-                            }
-                        } catch (AgentDispatch.HandoffFormat e) {
-                            block = "自主派工未通過：" + e.getMessage();
-                            handoffCorrection = AgentDispatch.correction(flow, destination, e.getMessage());
-                        } catch (IllegalArgumentException e) {
-                            block = "自主派工未通過：" + e.getMessage();
-                            if (CentralDispatch.coordinator(flow, node)) {
-                                handoffCorrection = "總控工作單格式不合格：" + e.getMessage() + "。依集中協調指示補齊 work_order，不改原始需求、權限或驗收標準。";
-                            }
-                        }
-                    }
-                }
-                if (block == null) {
-                    flow.systemRetries.remove(flow.node + AgentDispatch.FORMAT_RETRY);
-                    flow.systemRetries.remove(flow.node + SandboxE2e.MISSING_RUN_RETRY); // 下一次部署換代可再補跑一次
-                    flow.systemRetries.remove(flow.node + ReviewCoverage.RETRY);
-                }
-                // 工作圖觀察者（Phase C2b，opt-in＋有界 budget）：決定性檢查都過後，對動態工作項喚唯讀 AI 判是否偏離目標；
-                // 判定 DRIFTING 時 block 轉非空，交既有 blocked 路由（工作項的 blocked＝triage），觀察者本身不擴權、不停人。
-                if (block == null && flow.workGraphInstantiated && WorkObserver.canObserve(flow))
-                    block = observeDrift(task, flow, report);
-                if (block == null) commitAssignedImplementation(task, flow, node);
-                // PR 衝突同步：合併結果由系統核對，不採信實作角色的自陳（#1056）。
-                if (block == null && PullRequestSync.resolving(flow, flow.node)) {
-                    var round = flow.pullRequestSync;
-                    String problem = workspaces.mergeProblem(task.id(), round.parentHead(), round.baseSha(), round.conflicts());
-                    if (problem != null) {
-                        block = "PR 衝突同步的合併核對未通過：" + problem; blockAudited = true;
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, "節點 " + flow.node + "：" + block);
-                        flow.context = FlowContext.append(flow.context, "系統核對合併結果：" + problem
-                                + "\n請照【系統：已開 PR 與基準衝突】的要求修正；不要 rebase 或重新合併。");
-                    }
-                }
-                // 動手前同步有衝突：同樣由系統核對合併結果（BaseSync）；沙箱不能寫 .git 時代為提交合併 commit。
-                if (block == null && BaseSync.resolving(flow, flow.node)) {
-                    var sync = flow.baseSync;
-                    String problem = workspaces.finishMerge(task.id(), sync.conflicts(),
-                            "合併 " + sync.baseBranch() + " 並解決衝突（任務 #" + task.id() + " 動手前同步，" + node.role() + "）");
-                    if (problem == null) problem = workspaces.syncProblem(task.id(), sync.parentHead(), sync.baseSha(), sync.conflicts());
-                    if (problem != null) {
-                        block = "動手前同步最新基準的合併核對未通過：" + problem; blockAudited = true;
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, "節點 " + flow.node + "：" + block);
-                        flow.context = FlowContext.append(flow.context, "系統核對合併結果：" + problem
-                                + "\n請照【系統：動手前同步最新基準，有衝突】的要求修正；不要 rebase 或重新合併。");
-                    } else {
-                        flow.baseSync = null;
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "節點 " + flow.node + " 已解完動手前同步的衝突："
-                                + sync.conflicts() + "；HEAD=" + workspaces.headSha(task.id()));
-                    }
-                }
-                if (block == null && !flow.dialogue && ConfiguredExecutor.implementationCommits(runner,
-                        flow.snapshot.definition().roles().get(runner.role()))) {
-                    String key = flow.node + ":implementation-commit";
-                    if (workspaces.clean(task.id())) flow.systemRetries.remove(key);
-                    else {
-                        block = "實作工作區尚有未提交修改，重新驗證需要乾淨的 commit。";
-                        if (flow.systemRetries.putIfAbsent(key, 1) == null) {
-                            flow.context = FlowContext.append(flow.context, "系統交接檢查：" + block
-                                    + "請核對並提交前一輪已完成、屬於本任務的修改，保留檢查證據並重送實作回報。");
-                            store.saveFlow(task.id(), flow);
-                            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                                    "實作尚未提交，交回原角色 " + runner.role() + " 補交 commit 一次，不計節點次數");
-                            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                                    "實作變更已完成核對流程，系統請原實作角色提交後再交給驗收。");
-                            continue;
-                        }
-                    }
-                }
-                if (node.gate() == Gate.SERVICE && ServiceDelivery.postDevelopment(node)) {
-                    // 開發後部署：HEAD 必須維持在已驗證、已審查的版本，部署檔只保存不提交，結束後移出工作區。
-                    List<String> dirty = workspaces.uncommittedPaths(task.id());
-                    if (block == null) saveServiceArtifacts(task, flow, node, dirty);
-                    if (!dirty.isEmpty()) workspaces.revertPaths(task.id(), dirty);
-                } else if (block == null && node.gate() == Gate.SERVICE) {
-                    // auditScope 已核對限寫路徑；不讓 runtime 自行提交或把未提交成果當成完成。
-                    List<String> dirty = workspaces.uncommittedPaths(task.id());
-                    if (!dirty.isEmpty()) {
-                        workspaces.commitPaths(task.id(), dirty, "任務 #" + task.id() + " 服務建置設定");
-                        rememberServiceCommit(flow, dirty);
-                    }
-                    saveServiceArtifacts(task, flow, node, workspaces.changedPathsSinceBase(task.id()));
-                }
-                // 只有產出是「主張」的唯讀節點才需要這條規則；產物型節點的 commit 與測試結果
-                // 由下游獨立驗證再查一次。#1014 的 implementation 就是因為一個 for 迴圈被誤判。
-                if (block == null && node.scope() == Scope.READ_ONLY) {
-                    Role acting = flow.snapshot.definition().roles().get(node.role());
-                    block = ToolTrust.blockingReason(acting, result.permissionDenials());
-                    if (block != null) audit.record(task.id(), node.role(), AuditLog.ACTION_DENIED,
-                            "節點 " + flow.node + " 回報未受阻但本輪有工具遭拒，系統改判受阻；不採信其查核結論。");
-                    String caveat = ToolTrust.caveat(acting, result.permissionDenials());
-                    if (block == null && caveat != null)
-                        audit.record(task.id(), node.role(), AuditLog.ACTION_DENIED, caveat);
-                }
-                // 負責人已命令開 PR、為此補跑的審查只剩可放行的提醒等級：依同一指令放行，不再停下來要人再送一次。
-                if (block != null && flow.ownerPublishBy != null && node.gate() == Gate.REVIEW && ReviewGate.waivable(report) != null) {
-                    flow.blockedFindings.put(flow.node, report);
-                    OwnerPublish.applyWaiver(flow, flow.node, workspaces.headSha(task.id()), flow.ownerPublishBy);
-                    report = flow.receipts.get(flow.node);
-                    audit.record(task.id(), flow.ownerPublishBy, AuditLog.ACTION_RECOVERY, "依負責人開 PR 指令放行審查「" + flow.node
-                            + "」等級寫成提醒的項目：" + Diagnostics.clip(String.join("；", OwnerPublish.waivedItems(flow)), 1500));
-                    block = null;
-                }
-                slack.postConfigured(flow.snapshot.definition().roles().get(node.role()), task.slackChannel(), task.slackThreadTs(),
-                        "任務 #" + task.id() + "｜" + flow.snapshot.definition().roles().get(node.role()).name()
-                      + "（" + flow.node + "）\n" + describe(report, flow, node)
-                      + fullReportHint(task, flow.node));
-                attach(task, flow, node, flow.snapshot.definition().roles().get(node.role()), report);
-                String next;
-                boolean resend = false;
-                // 經系統路線回到需求節點只為依負責人的回覆結案待決問題：沿用原需求基準，新報告只用來更新問題清單。
-                JsonNode keptBaseline = node.gate() == Gate.REQUIREMENTS
-                        && flow.systemRetries.remove(flow.node + IssueTracker.DECISION_CONFIRM) != null
-                        && flow.baselineRevision != null ? flow.receipts.get(flow.node) : null;
-                if (block == null) {
-                    issueRequest(task, flow, node, report);
-                    SandboxE2e.stampDeployment(flow, report);
-                    flow.receipts.put(flow.node, keptBaseline != null ? keptBaseline : report);
-                    if (keptBaseline != null) audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
-                            "需求節點依負責人回覆確認待決問題；沿用原需求基準=" + flow.baselineRevision + "，本次回報的需求內容不採用");
-                    flow.blockedFindings.remove(flow.node);
-                    flow.systemRetries.remove(flow.node + ContractRecovery.GATE_ONLY);
-                    if (node.gate() == Gate.TEST_PLAN && flow.browserE2eOffer == null && flow.browserE2eSetup == null
-                            && BrowserE2e.offerReason(report) != null && BrowserE2e.policy(flow) != null) {
-                        flow.browserE2eOffer = new FlowRun.BrowserE2eOffer(BrowserE2e.offerReason(report), null);
-                        offerBrowserE2e(task, flow);
-                    }
-                    if (keptBaseline == null && node.gate() == Gate.REQUIREMENTS && Traceability.requirementsReason(report) == null) {
-                        flow.baselineRevision = Traceability.digest(report);
-                        flow.issueScopeChangeAuthorized = false;
-                        audit.record(task.id(), node.role(), AuditLog.ACTION_STATE, "建立需求基準=" + flow.baselineRevision + "；負責人=" + flow.acceptanceOwner);
-                    }
-                    if (node.workspace()) flow.heads.put(flow.node, workspaces.headSha(task.id()));
-                    IssueTracker.rememberEvidence(flow, node, report, flow.heads.get(flow.node));
-                    String route = report.path("route").asText("");
-                    String confirmRequirements = route.isBlank() ? null : IssueTracker.systemRequirementsRoute(flow, node, route);
-                    if (confirmRequirements != null) {
-                        // 只是交需求階段確認負責人的回覆，不是改走開發：不移出部署檔。負責人已回覆，
-                        // 不再要求「核准需求變更」；需求節點這一趟沿用原基準（見上方 keptBaseline），所以不會改需求。
-                        next = confirmRequirements;
-                        flow.systemRetries.put(next + IssueTracker.DECISION_CONFIRM, 1);
-                        flow.context = FlowContext.append(flow.context, "系統：這次回到需求節點只為依負責人在本任務的回覆，"
-                                + "確認並結案待決問題；需求內容沿用現有基準，本次回報的需求不會被採用。請依回覆把待決問題的 scope "
-                                + "改成 REPAIR（目標內已處理或要處理）或 EXCLUDED（負責人決定不做），route 交回原本的下游。");
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "節點 " + flow.node
-                                + "：負責人已回覆待決問題，系統交需求節點 " + next + " 確認後再派工（沿用原需求基準）");
-                    } else if (!route.isBlank()) {
-                        if (node.routes() == null || !node.routes().containsKey(route)) throw new IllegalStateException("報告選擇未配置的 route，拒絕派工：" + route);
-                        next = node.routes().get(route);
-                        leaveStandaloneService(task, flow, node, next);
-                    } else next = node.next();
-                    // 驗收已過，只剩可交部署確認的問題：直接交開發後部署，部署完再回審查。
-                    if (deferredDeployment != null) {
-                        next = deferredDeployment;
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
-                                "節點 " + flow.node + " 通過；問題待部署確認，交開發後部署 " + next + "，部署後回審查");
-                    }
-                } else {
-                    // 裁定後的前進額度只給一路通過的情況；任何受阻都照常停下。
-                    OwnerIssueDecision.clearForward(flow);
-                    flow.lastBlockReason = Diagnostics.clip("節點 " + flow.node + "：" + block
-                            + "\n" + SlackReport.render(report), 4500);
-                    flow.blockedFindings.put(flow.node, report);
-                    if (gateReason != null && gateReason.equals(block)) flow.systemRetries.put(flow.node + ContractRecovery.GATE_ONLY, 1);
-                    else flow.systemRetries.remove(flow.node + ContractRecovery.GATE_ONLY);
-                    flow.context = FlowContext.append(flow.context, "節點 " + flow.node + " 受阻：\n" + block + "\n報告：" + report);
-                    // 受阻原因要進稽核：#1071 部署報告兩次被同一規則退回，稽核只有狀態轉換，停止說明看不出「同一原因已退回兩次」。
-                    if (!blockAudited)
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, "節點 " + flow.node + "：" + Diagnostics.clip(block, 500));
-                    // 待決問題要等負責人回覆：重寫草稿過不了這道檢查。只說明一次該怎麼提問，仍不改就直接交真人，
-                    // 不讓需求節點原樣重送到上限（#1035 兩輪各重送三次）。
-                    boolean needsOwner = IssueTracker.needsOwnerReply(issueBlock);
-                    String ownerKey = flow.node + IssueTracker.OWNER_REPLY_RETRY;
-                    boolean repairDraft = node.gate() == Gate.REQUIREMENTS && flow.baselineRevision == null
-                            && (!needsOwner || !flow.systemRetries.containsKey(ownerKey))
-                            && FailureReport.blockingReason("generic", report) == null
-                            && report.path("open_questions").isArray() && report.path("open_questions").isEmpty()
-                            && (( !Set.of("question", "human").contains(report.path("route").asText())
-                                  && Traceability.requirementsReason(report) != null)
-                                || (IssueTracker.enabled(flow) && (issueBlock != null || IssueTracker.reportReason(node, report, flow) != null)));
-                    // 只是問題清單記帳格式寫錯：附上系統原文請同一個 agent 重送一次，不計次、不交給人（#1040／#1042）。
-                    String correction = repairDraft ? null : IssueTracker.formatCorrection(flow, node, issueBlock);
-                    String formatKey = flow.node + IssueTracker.FORMAT_RETRY;
-                    String formatLabel = "問題清單";
-                    // handoff 角色或欄位寫錯（#1044）同樣只是輸出格式：附上可填的角色 ID 請同節點重送一次。
-                    if (correction == null && !repairDraft && handoffCorrection != null) {
-                        correction = handoffCorrection; formatKey = flow.node + AgentDispatch.FORMAT_RETRY; formatLabel = "交接（handoff）";
-                    }
-                    if (correction == null && node.gate() == Gate.TEST_PLAN && issueBlock == null && consultBlock == null
-                            && FailureReport.blockingReason("generic", report) == null
-                            && block.startsWith("驗收項目 ") && block.endsWith(" 已延後，不能同時寫情境")) {
-                        correction = "測試計畫內部矛盾：" + block
-                                + "。請由原節點核對可用操作，將該項保留於可執行情境或延後清單其中一處，"
-                                + "保留所有原驗收要求、門檻與其他內容；不得自行刪除驗收項目或變更需求。修正後重送完整計畫。";
-                        formatKey = flow.node + "#plan-format"; formatLabel = "測試計畫";
-                    }
-                    // 部署換代後 QA 沒跑 sandbox-e2e（#1073：被擋下後還繞一趟分流才回來補跑）：系統規則就能判定，直接請同節點補跑一次。
-                    boolean missingCoverage = correction == null && coverage != null && coverage.equals(block);
-                    if (missingCoverage) {
-                        correction = ReviewCoverage.correction(block);
-                        formatKey = flow.node + ReviewCoverage.RETRY; formatLabel = "逐項審查（acceptance_checks）";
-                    }
-                    boolean missingE2e = correction == null && SandboxE2e.MISSING_RUN.equals(block);
-                    if (missingE2e) {
-                        correction = "沙箱 QA 補跑：" + block + "。請在本節點以已配置的 sandbox-e2e 操作對目前的部署執行已核准計畫，"
-                                + "依這次的執行器收據重送完整報告；先前部署的 E2E 作業不能沿用。";
-                        formatKey = flow.node + SandboxE2e.MISSING_RUN_RETRY; formatLabel = "沙箱 E2E";
-                    }
-                    boolean formatRetry = correction != null && !flow.systemRetries.containsKey(formatKey);
-                    if (formatRetry) {
-                        flow.systemRetries.put(formatKey, 1);
-                        // 補齊逐項判定只是重寫同一輪報告：保留上一輪審查的受阻發現，再次審查仍能帶入上一輪的逐項判定。
-                        if (missingCoverage && previousFinding != null) flow.blockedFindings.put(flow.node, previousFinding);
-                        if (countedNode != null) {
-                            flow.visits.merge(countedNode, -1, Integer::sum);
-                            flow.transitions = Math.max(0, flow.transitions - 1);
-                            flow.repeats.merge(countedNode, -1, Integer::sum);
-                            if (usedRecovery) {
-                                flow.recoveryGrants.put(countedNode, flow.snapshot.revision());
-                                if (usedRemediationHead == null) flow.recoveryRevisions.remove(flow.snapshot.revision());
-                                else {
-                                    flow.remediationRecoveryGrants.put(countedNode, usedRemediationHead);
-                                    flow.remediationRecoveryKeys.remove(VerificationRecovery.remediationKey(flow,countedNode,usedRemediationHead));
-                                }
-                            }
-                            AutomaticHandoff.restore(flow, usedAutomaticHandoff);
-                        }
-                        flow.context = FlowContext.append(flow.context, correction);
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, (missingE2e
-                                ? "節點 " + flow.node + " 未對目前部署執行 sandbox-e2e，請同節點補跑重送一次（不經分流）"
-                                : missingCoverage ? "節點 " + flow.node + " 的逐項審查不完整，請同節點補齊重送一次（不經分流）"
-                                : formatLabel + "格式不合格，請節點 " + flow.node + " 自動修正重送一次") + "；已還原本輪計數：" + block);
-                        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), missingE2e
-                                ? "任務 #" + task.id() + "：「" + flow.node + "」還沒對這次部署執行沙箱 E2E，系統已請它補跑後重送（不計次）。這一步不需要你處理。"
-                                : missingCoverage ? "任務 #" + task.id() + "：「" + flow.node + "」的審查沒有逐項交代全部驗收項目，系統已請它補齊後重送（不計次）。這一步不需要你處理。"
-                                : "上一份回報的" + formatLabel + "格式不對，系統已請它自動修正重送（不計次）。");
-                    }
-                    resend = repairDraft || formatRetry;
-                    next = resend ? flow.node : node.blocked();
-                    if (repairDraft && needsOwner) {
-                        flow.systemRetries.put(ownerKey, 1);
-                        flow.context = FlowContext.append(flow.context, IssueTracker.ownerReplyCorrection(issueBlock));
-                    } else if (repairDraft) flow.context = FlowContext.append(flow.context,
-                            "需求草稿的結構不合格，尚未建立基準；請自行修正上方指出的 ID／欄位／對應錯誤，保留原使用者要求，不要請使用者核准你的編寫錯誤。");
-                    if (!"human".equals(next) && !formatRetry) {
-                        String head = flow.workspacePath == null ? "" : workspaces.headSha(task.id());
-                        AutomaticHandoff.begin(flow, flow.node, report, head);
-                    }
-                }
-                // 看板只收最終報告：重送的草稿與諮詢暫停不算。寫錯的項目只告知，不擋流程。
-                if (!resend && consultBlock == null) {
-                    String boardNote = TeamBoard.ingest(flow, node, report);
-                    if (boardNote != null) flow.context = FlowContext.append(flow.context, "系統看板說明：" + boardNote);
-                }
-                flow.pendingConsult = null;
-                flow.activeNode = null; task.continuation(null);
-                countedNode = null;
-                if (next.equals("human")) {
-                    AutomaticHandoff.clear(flow);
-                    String asked = askOnIssue(task, flow, node, report);
-                    if (asked != null) { waitHuman(task, flow, asked); return; }
-                    if (SlackReport.hasDecision(report)) {
-                        // 完整說明已由角色本人在上一則訊息貼出；這裡只放問題與按鈕，避免同一段話貼兩次。
-                        String role = flow.snapshot.definition().roles().get(node.role()).name();
-                        waitHuman(task, flow, "*" + role + " 需要你決定*\n"
-                                + Diagnostics.clip(report.path("human_decision").path("question").asText(), 600)
-                                + "\n（為什麼停下來、每個選項會怎樣，請看上方 " + role + " 的說明）");
-                        return;
-                    }
-                    waitHumanExplained(task, flow, block == null
-                            ? describe(report, flow, node) + fullReportHint(task, flow.node)
-                            : "阻礙：" + Diagnostics.clip(block, 500) + "\n"
-                              + describe(report, flow, node) + fullReportHint(task, flow.node));
-                    return;
-                }
-                Node target = flow.snapshot.definition().nodes().get(next);
-                if (target != null && target.gate() == Gate.REQUIREMENTS && flow.baselineRevision != null
-                        && !flow.systemRetries.containsKey(next + IssueTracker.DECISION_CONFIRM)) {
-                    AutomaticHandoff.clear(flow);
-                    flow.changeTarget = next;
-                    waitHuman(task, flow, "PM 提議重新確認需求，尚未授權變更。只有原需求負責人可補充「核准需求變更 具體變更內容」。\n" + describe(report, flow, node)); return;
-                }
-                if (block == null && assignment != null) {
-                    AgentDispatch.save(flow, assignment);
-                    if (CentralDispatch.coordinator(flow, node))
-                        CentralDispatch.save(flow, CentralDispatch.parse(flow, node, next, report), flow.workspaceReady ? workspaces.headSha(task.id()) : null);
-                    audit.record(task.id(), node.role(), AuditLog.ACTION_STATE, "自主派工：" + assignment);
-                    slack.postConfigured(flow.snapshot.definition().roles().get(node.role()), task.slackChannel(), task.slackThreadTs(),
-                            "指派 " + flow.snapshot.definition().roles().get(assignment.role()).name() + " 負責「" + next + "」\n原因："
-                            + assignment.reason() + "\n交接工作：" + assignment.instruction());
-                    target = AgentDispatch.effective(flow, next);
-                }
-                if (block != null && CentralDispatch.worker(flow, node)) flow.pendingDispatch = flow.node;
-                handoff(task, flow, node, target, block != null);
-                HandoffContext.recordTransition(flow, next);
-                flow.node = next; store.saveFlow(task.id(), flow);
-                if (flow.workGraphInstantiated) postWorkGraphProgress(task, flow);
-            }
-        } catch (Exception e) {
-            if (aborted(task)) return;
-            // 程序是被要求停掉的，失敗訊息只是結果，不走系統重試或錯誤回報。activeNode 保留，
-            // 停止訊息會提供「繼續執行」，續跑沿用原 session 且不再計次。
-            // 越界寫入等安全問題不能被「使用者要求中斷」掩蓋，照原本的錯誤處理停下並記錄。
-            if (!(e instanceof SecurityException) && stopForInterrupt(task, flow)) return;
-            ScriptPinChange.Changed pinChanged = ScriptPinChange.Changed.find(e);
-            if (pinChanged != null) {
-                // 還沒啟動 agent：還原本輪計數與一次性授權，等負責人核准新版腳本，不算一次失敗。
-                if (countedNode != null) {
-                    flow.visits.merge(countedNode, -1, Integer::sum);
-                    flow.transitions = Math.max(0, flow.transitions - 1);
-                    flow.repeats.merge(countedNode, -1, Integer::sum);
-                    if (usedRecovery) {
-                        flow.recoveryGrants.put(countedNode, flow.snapshot.revision());
-                        if (usedRemediationHead == null) flow.recoveryRevisions.remove(flow.snapshot.revision());
-                        else {
-                            flow.remediationRecoveryGrants.put(countedNode, usedRemediationHead);
-                            flow.remediationRecoveryKeys.remove(VerificationRecovery.remediationKey(flow,countedNode,usedRemediationHead));
-                        }
-                    }
-                    AutomaticHandoff.restore(flow, usedAutomaticHandoff);
-                }
-                flow.activeNode = null; task.continuation(null);
-                try {
-                    if (reviewScriptPin(task, flow, pinChanged.pending())) return;
-                } catch (Exception interrupted) {
-                    if (aborted(task)) return;
-                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "驗收腳本預審中斷，照原本請負責人核准：" + Diagnostics.describe(interrupted));
-                }
-                waitForScriptPin(task, flow, pinChanged.pending());
-                return;
-            }
-            RuntimeTimedOut timedOut = RuntimeTimedOut.find(e);
-            if (timedOut != null && timedOut.phase() != RuntimeTimedOut.Phase.PREFLIGHT
-                    && timedOut.cleanup().status() == com.zipe.aiteam.sandbox.SandboxUnitCleanup.Status.CONFIRMED) {
-                Node interrupted = AgentDispatch.effective(flow, flow.node);
-                if (interrupted != null) {
-                    try {
-                        OperationDisposition operation = reconcileOperations(task, flow, interrupted, null, true);
-                        if (operation == OperationDisposition.STOP) return;
-                        if (operation == OperationDisposition.RESUME) { run(task); return; }
-                    } catch (Exception reconciliationFailure) {
-                        e.addSuppressed(reconciliationFailure);
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                                "長作業對帳受阻，保留現場：" + Diagnostics.describe(reconciliationFailure));
-                    }
-                }
-                if (autonomousTimeoutRecovery(task, flow, timedOut)) return;
-            }
-            QuotaExceeded quota = QuotaExceeded.find(e);
-            com.zipe.aiteam.runtime.RuntimeUsageError usage = com.zipe.aiteam.runtime.RuntimeUsageError.find(e);
-            com.zipe.aiteam.runtime.ProviderRefusal refusal = com.zipe.aiteam.runtime.ProviderRefusal.find(e);
-            // 「繼續執行」接回原 session 時不計次（countedNode 為 null），拒答仍屬於執行中的節點。
-            String refusalNode = refusal == null ? null : countedNode != null ? countedNode
-                    : flow.node != null && flow.node.equals(flow.activeNode) ? flow.node : null;
-            if (quota != null && store.checkpoint(task.id()).isPresent()) {
-                store.saveFlow(task.id(), flow);
-                store.saveCheckpoint(store.checkpoint(task.id()).orElseThrow().withReason(quota.getMessage()));
-                state(task, Task.State.WAITING_QUOTA, "任務 #" + task.id() + " 等待額度，原節點與配置已保存");
-                String message = "任務 #" + task.id() + " 已因額度停止。\n"
-                        + com.zipe.aiteam.task.QuotaMessage.resetLine(quota.getMessage(), java.time.Instant.now())
-                        + "系統將安排自動續跑並另行回報嘗試時間，也可手動按繼續。沿用原角色、runtime 與配置。"
-                        + "\n（技術細節已記錄在稽核紀錄。）";
-                // 額度用完時不呼叫說明 agent：同一個帳號的額度也用完了，只會白等逾時。
-                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "額度停止：" + Diagnostics.describe(e));
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), message, SlackBlocks.quotaBlocks(task.id(), message));
-            } else if (usage != null && countedNode != null) {
-                // 參數沒被 CLI 接受，模型完全沒被呼叫：把本輪的計數與一次性授權還原，
-                // 否則我們自己的 bug 會吃掉真人核准，逼使用者重跑整套核准流程。
-                flow.visits.merge(countedNode, -1, Integer::sum);
-                flow.transitions = Math.max(0, flow.transitions - 1);
-                if (usedRecovery) {
-                    flow.recoveryGrants.put(countedNode, flow.snapshot.revision());
-                    if (usedRemediationHead == null) flow.recoveryRevisions.remove(flow.snapshot.revision());
-                    else {
-                        flow.remediationRecoveryGrants.put(countedNode, usedRemediationHead);
-                        flow.remediationRecoveryKeys.remove(VerificationRecovery.remediationKey(flow,countedNode,usedRemediationHead));
-                    }
-                }
-                AutomaticHandoff.restore(flow, usedAutomaticHandoff);
-                flow.activeNode = null; task.continuation(null);
-                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR,
-                        "CLI 用法錯誤，未呼叫模型；已還原節點 " + countedNode + " 的次數"
-                      + (usedRecovery ? "與一次受控恢復授權" : "") + "。" + Diagnostics.describe(e));
-                waitHumanForError(task, flow, "本次沒有真的執行 agent：系統送出的執行參數被工具拒絕，這是系統本身的缺陷，不是你或 agent 的問題。"
-                      + "\n這一步（" + countedNode + "）的重跑次數"
-                      + (usedRecovery ? "與一次性受控恢復授權" : "")
-                      + (usedAutomaticHandoff != null ? "及自動處理額度" : "")
-                      + "已還原，用量與你的核准都不受影響。"
-                      + "\n管理者修正並部署後直接續跑即可，不需重新核准。", e);
-            } else if (refusal != null && refusalNode != null) {
-                // 供應商的安全機制拒答，模型沒有交出工作：有計次就還原本輪計數與一次性授權；「繼續執行」接回原 session 時本來就不計次。
-                // 先開新對話重試，再被拒就換同節點另一個 runtime 的合格候選角色，都失敗才停給人（#1072）。
-                String current = AgentDispatch.effective(flow, refusalNode).role();
-                String nextRole = flow.dialogue ? null : refusalRecoveryRole(flow, refusalNode, current, refusal.runtime());
-                if (countedNode != null) { flow.visits.merge(countedNode, -1, Integer::sum);
-                flow.transitions = Math.max(0, flow.transitions - 1);
-                flow.repeats.merge(countedNode, -1, Integer::sum);
-                if (usedRecovery) {
-                    flow.recoveryGrants.put(countedNode, flow.snapshot.revision());
-                    if (usedRemediationHead == null) flow.recoveryRevisions.remove(flow.snapshot.revision());
-                    else {
-                        flow.remediationRecoveryGrants.put(countedNode, usedRemediationHead);
-                        flow.remediationRecoveryKeys.remove(VerificationRecovery.remediationKey(flow,countedNode,usedRemediationHead));
-                    }
-                }
-                AutomaticHandoff.restore(flow, usedAutomaticHandoff); }
-                flow.activeNode = null; task.continuation(null);
-                if (nextRole == null) {
-                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR,
-                            "模型拒答，自動重試與換角色都已用完或沒有可換的角色，停給人。" + Diagnostics.describe(e));
-                    waitHumanForError(task, flow, "「" + stepName(flow) + "」的 AI 模型被供應商的安全機制拒答，模型沒有做任何修改。"
-                            + "系統已自動開新對話重試，也試過換其他可用的角色，仍無法完成（或這一步沒有其他可換的角色）。"
-                            + "這一步的重跑次數已還原，這次不算一次失敗。"
-                            + "\n\n*需要誰處理*\n你：通常是需求或附件的某些字句觸發了安全機制。請在這串回覆中換個說法補充需求，"
-                            + "或請管理者把這一步改由其他模型的角色負責，再按「繼續執行」。", e);
-                } else {
-                    boolean switched = !nextRole.equals(current);
-                    int attempt = flow.systemRetries.merge(refusalNode + REFUSAL_RETRY, 1, Integer::sum);
-                    var roles = flow.snapshot.definition().roles();
-                    if (countedNode == null) {
-                        // 接回原 session 的這輪沒計次，但改開新對話會被當成新的一輪計次：先抵銷，讓重試同樣不計次。
-                        flow.visits.merge(refusalNode, -1, Integer::sum);
-                        flow.transitions = Math.max(0, flow.transitions - 1);
-                        flow.repeats.merge(refusalNode, -1, Integer::sum);
-                    }
-                    if (switched) {
-                        AgentDispatch.Assignment previous = flow.assignments.get(refusalNode);
-                        AgentDispatch.save(flow, new AgentDispatch.Assignment(refusalNode, refusalNode, nextRole,
-                                "原負責角色 " + current + " 開新對話後仍被模型供應商拒答，系統改派同一階段另一個 runtime 的候選角色",
-                                previous != null ? previous.instruction() : "接手同一階段的工作，完成原本的階段契約。"));
-                    }
-                    flow.context = FlowContext.append(flow.context, "系統自動重試：上一輪被模型供應商的安全機制拒答，沒有交出結果；"
-                            + (switched ? "這一輪改由 " + nextRole + " 接手同一階段。" : "這一輪改開新對話重做同一階段。")
-                            + "先確認工作區現況，已完成的部分不要重做。");
-                    store.saveFlow(task.id(), flow);
-                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                            "模型拒答自動恢復（第 " + attempt + "／" + REFUSAL_RECOVERIES + " 次）：節點 " + refusalNode
-                                    + (switched ? "，改派 " + current + " → " + nextRole : "，同角色開新 session")
-                                    + "；已還原本輪計數與一次性授權。" + Diagnostics.describe(e));
-                    slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：「" + stepName(flow)
-                            + "」的 AI 模型被供應商的安全機制拒答，沒有做任何修改。"
-                            + (switched ? "系統已改由 " + roles.get(nextRole).name() + "（" + roles.get(nextRole).runtime() + "）接手"
-                                        : "系統已開新對話重試")
-                            + "，這一步不需要你處理。");
-                    run(task);
-                }
-            } else if (com.zipe.aiteam.runtime.ProviderAccessDenied.find(e) != null) {
-                // 帳號／登入被供應商拒絕，模型沒有做任何工作：還原本輪計數與一次性授權，
-                // 否則帳號恢復前每按一次繼續都會吃掉重跑次數（#1042）。不自動重試：帳號何時恢復系統無從得知。
-                if (countedNode != null) {
-                    flow.visits.merge(countedNode, -1, Integer::sum);
-                    flow.transitions = Math.max(0, flow.transitions - 1);
-                    flow.repeats.merge(countedNode, -1, Integer::sum);
-                    if (usedRecovery) {
-                        flow.recoveryGrants.put(countedNode, flow.snapshot.revision());
-                        if (usedRemediationHead == null) flow.recoveryRevisions.remove(flow.snapshot.revision());
-                        else {
-                            flow.remediationRecoveryGrants.put(countedNode, usedRemediationHead);
-                            flow.remediationRecoveryKeys.remove(VerificationRecovery.remediationKey(flow,countedNode,usedRemediationHead));
-                        }
-                    }
-                    AutomaticHandoff.restore(flow, usedAutomaticHandoff);
-                    flow.activeNode = null; task.continuation(null);
-                }
-                waitHumanForError(task, flow, countedNode == null ? ""
-                        : "這一步（" + countedNode + "）的重跑次數"
-                          + (usedRecovery ? "與一次性受控恢復授權" : "")
-                          + (usedAutomaticHandoff != null ? "及自動處理額度" : "")
-                          + "已還原，這次不算一次失敗。", e);
-            } else if (countedNode != null && SystemFailure.transientFailure(e)
-                    && flow.systemRetries.getOrDefault(countedNode, 0) < SystemFailure.RETRY_LIMIT) {
-                // 系統自己沒跑起來，不是工作有問題：還原本輪計數與一次性授權後自動再試一次，
-                // 不必等人按。連續失敗到上限才交給人。
-                flow.visits.merge(countedNode, -1, Integer::sum);
-                flow.transitions = Math.max(0, flow.transitions - 1);
-                flow.repeats.merge(countedNode, -1, Integer::sum);
-                if (usedRecovery) {
-                    flow.recoveryGrants.put(countedNode, flow.snapshot.revision());
-                    if (usedRemediationHead == null) flow.recoveryRevisions.remove(flow.snapshot.revision());
-                    else {
-                        flow.remediationRecoveryGrants.put(countedNode, usedRemediationHead);
-                        flow.remediationRecoveryKeys.remove(VerificationRecovery.remediationKey(flow,countedNode,usedRemediationHead));
-                    }
-                }
-                AutomaticHandoff.restore(flow, usedAutomaticHandoff);
-                flow.activeNode = null; task.continuation(null);
-                int attempt = flow.systemRetries.merge(countedNode, 1, Integer::sum);
-                store.saveFlow(task.id(), flow);
-                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR,
-                        "系統層失敗，第 " + attempt + "／" + SystemFailure.RETRY_LIMIT + " 次自動重試；"
-                                + "已還原本輪計數與一次性授權。" + Diagnostics.describe(e));
-                run(task);
-            } else {
-                // 技術細節由 explainer 寫進稽核紀錄（ERROR），這裡不重複記錄。
-                waitHumanForError(task, flow, SystemFailure.transientFailure(e)
-                        ? "系統連續 " + SystemFailure.RETRY_LIMIT + " 次都沒能把這一步跑起來，這是系統或環境問題，不是工作內容有問題。"
-                        : "", e);
+                instantiateWorkGraph(task, flow, plannerNode, workPlan);
+                return StepAction.RECHECK;
             }
         }
+        if (flow.node.equals("end")) {
+            finish(task, flow);
+            return StepAction.STOP;
+        }
+        Node node = AgentDispatch.effective(flow, flow.node);
+        if (node == null) throw new IllegalStateException("快照缺少節點，禁止猜測恢復路徑");
+        StepAction entry = enterNode(task, flow, node);
+        if (entry != StepAction.PROCEED) return entry;
+
+        StepAction preparation = prepareNode(task, flow, node, attempt);
+        if (preparation != StepAction.PROCEED) return preparation;
+
+        StepResult<NodeExecution> execution = executeNode(task, flow, node, attempt);
+        if (execution.action() != StepAction.PROCEED) return execution.action();
+
+        StepResult<ReportDecision> decision = validateNodeReport(task, flow, node, execution.value(), attempt);
+        if (decision.action() != StepAction.PROCEED) return decision.action();
+
+        return completeNode(task, flow, node, decision.value(), attempt);
     }
+
+    private StepAction enterNode(Task task, FlowRun flow, Node node) throws Exception {
+        if (CentralDispatch.worker(flow, node) && !Objects.equals(flow.node, flow.activeNode)) {
+            String dispatchHead = flow.workspaceReady ? workspaces.headSha(task.id()) : null;
+            if (CentralDispatch.planned(flow, dispatchHead)) store.saveFlow(task.id(), flow);
+            if (!CentralDispatch.valid(flow, node, dispatchHead)) {
+                flow.pendingDispatch = flow.node;
+                flow.node = CentralDispatch.dispatcher(flow);
+                store.saveFlow(task.id(), flow);
+                return StepAction.RECHECK;
+            }
+        }
+        if (AgentDispatch.enabled(node) && !flow.assignments.containsKey(flow.node))
+            throw new IllegalStateException("此階段尚未由上游 agent 指派負責角色，拒絕使用預設角色：" + flow.node);
+        if (node.gate() == Gate.SERVICE && ServiceDelivery.readiness(flow) != null) {
+            waitHumanExplained(task, flow, ServiceDelivery.readiness(flow));
+            return StepAction.STOP;
+        }
+        if (node.gate() == Gate.VERIFICATION) {
+            autoApprovePlan(task, flow, node.plan());
+            String approvalBlock = PlanApproval.blockingReason(flow, node.plan());
+            if (approvalBlock != null) {
+                waitHuman(task, flow, approvalBlock);
+                presentPlan(task, flow, node.plan());
+                return StepAction.STOP;
+            }
+        }
+        if (node.kind() == Kind.END) {
+            finish(task, flow);
+            return StepAction.STOP;
+        }
+        if (node.kind() != Kind.APPROVAL) return StepAction.PROCEED;
+        enterPublicationGate(task, flow);
+        return StepAction.STOP;
+    }
+
+    private void enterPublicationGate(Task task, FlowRun flow) throws Exception {
+        AutomaticHandoff.clear(flow);
+        String head = workspaces.headSha(task.id());
+        String block = publicationReason(flow, head);
+        if (block != null || !workspaces.clean(task.id())) {
+            waitHumanExplained(task, flow, block == null ? "工作區尚有未提交修改" : block);
+            return;
+        }
+        flow.approvalHead = head;
+        if (flow.ownerPublishBy != null) {
+            // 負責人先前以「開 PR」命令發布、為此補跑了審查：指令本身就是發布核准。
+            String by = flow.ownerPublishBy;
+            flow.ownerPublishBy = null;
+            store.saveFlow(task.id(), flow);
+            audit.record(task.id(), by, AuditLog.ACTION_BUTTON, "負責人指令即核准配置流程的 PR（審查補跑後）；commit=" + head);
+            state(task, Task.State.PUBLISH_RUNNING, "任務 #" + task.id() + " 依負責人指令發布中");
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
+                    + " 審查已通過，依你先前的開 PR 指令推分支、開 PR；完成後會貼出 PR 連結。");
+            publishApproved(task, flow);
+            return;
+        }
+        var syncRound = flow.pullRequestSync;
+        if (syncRound != null && syncRound.autoPush()) {
+            // PR 衝突同步：原 PR 已由真人核准開出，需求與計畫沒變；證據在新 commit 上全部通過，依開始時的配置授權直接推回同一個 PR。
+            store.saveFlow(task.id(), flow);
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "依 project.autonomy.pullRequestSyncAutoPush 自動推回 PR（同步第 "
+                    + syncRound.round() + " 輪，證據全部通過）；commit=" + head);
+            state(task, Task.State.PUBLISH_RUNNING, "任務 #" + task.id() + " 自動推回 PR 中");
+            publishApproved(task, flow);
+            return;
+        }
+        flow.systemRetries.remove(PR_FEEDBACK_PENDING);
+        store.saveFlow(task.id(), flow);
+        state(task, Task.State.AWAIT_PR_APPROVAL, "任務 #" + task.id() + " 等待人工核准 PR");
+        String message = "任務 #" + task.id() + " 已完成配置中的檢查，"
+                + (flow.prUrl != null ? "請核准才會把解完衝突的 commit 推回既有 PR " + flow.prUrl : "請核准才會推分支與開 PR")
+                + "（不代表產品已交付）。\ncommit=" + head
+                + "\n需求基準=" + flow.baselineRevision + "\n需求／驗收負責人=<@" + flow.acceptanceOwner + ">"
+                + IssueTracker.summary(flow) + DeferredAcceptance.summary(flow) + TeamBoard.summary(flow) + reviewSuggestions(flow, 8);
+        postConfiguredApproval(task, flow, message);
+    }
+
+    private StepAction prepareNode(Task task, FlowRun flow, Node node, NodeAttempt attempt) throws Exception {
+        if (flow.activeNode == null) {
+            StepAction dependencies = checkNodeDependencies(task, flow, node);
+            if (dependencies != StepAction.PROCEED) return dependencies;
+            if (reuseNodeReceipt(task, flow, node)) return StepAction.RECHECK;
+            if (!beginNodeAttempt(task, flow, node, attempt)) return StepAction.STOP;
+        } else {
+            task.continuation(store.checkpoint(task.id()).filter(c -> c.role().equals(flow.node)).orElse(null));
+            attempt.countedNode = null;
+        }
+        return verifyBeforeExecution(task, flow, node);
+    }
+
+    private StepAction checkNodeDependencies(Task task, FlowRun flow, Node node) throws Exception {
+        if (node.gate() == Gate.REQUIREMENTS && flow.baselineRevision != null && !flow.changeAuthorized
+                && !confirmingDecision(flow, node)) {
+            flow.changeTarget = flow.node;
+            waitHuman(task, flow, "重新建立需求基準需要原需求負責人明確核准。請補充「核准需求變更 具體變更內容」。");
+            return StepAction.STOP;
+        }
+        String redo = null;
+        if (node.requires() != null) for (String dependency : node.requires()) {
+            String invalid = FlowGates.blockingReason(flow.snapshot.definition().nodes().get(dependency), flow.receipts.get(dependency), flow);
+            Node needed = flow.snapshot.definition().nodes().get(dependency);
+            String deployment = invalid == null && needed != null && needed.gate() == Gate.SERVICE
+                    ? SandboxE2e.deploymentReason(flow, dependency, flow.receipts.get(dependency),
+                            props.homePath(), task.id(), workspaces.headSha(task.id())) : null;
+            if (deployment == null && (invalid == null || FlowGates.bypassed(flow, dependency))) continue;
+            // 能恢復就停下來讓人決定（附按鈕），不要丟成一般錯誤 —— 否則每次續跑都在同一處失敗。
+            boolean workspaceNode = needed != null && needed.workspace() && workspaces.exists(task.id());
+            String head = workspaceNode ? workspaces.headSha(task.id()) : null;
+            boolean clean = !workspaceNode || workspaces.clean(task.id());
+            if (deployment == null && ContractRecovery.blockingReason(flow, dependency, head, clean) == null) {
+                if (ContractRecovery.resumeDeploy(flow, dependency, head)) {
+                    if (verifier.blockingReason(flow, head) == null) {
+                        restoreDeferredDeploymentVerification(task, flow, dependency, needed, head);
+                        continue;
+                    }
+                    redo = dependency;
+                    break;
+                }
+                // 只被節點閘門否決、現在同一份報告已通過同一道閘門、commit 也沒變：系統沒有比人少的資訊，
+                // 自動恢復（#1072 部署報告因待決問題被否決，分流處理完後仍停給人按「恢復」）。
+                if (ContractRecovery.automatic(flow, dependency, needed, head)) {
+                    ContractRecovery.restore(flow, dependency, head);
+                    store.saveFlow(task.id(), flow);
+                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                            "自動恢復前置契約 " + dependency + "：先前只被節點閘門否決，原始報告現已重新通過閘門"
+                                    + (head == null ? "" : "，commit=" + head + " 與當時相同") + "；未重跑、未重設任何計數或核准");
+                    slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：「" + dependency
+                            + "」先前被否決的原因已經排除，原報告重新檢查通過，系統直接沿用並接著執行「" + flow.node + "」，這一步不需要你處理。");
+                    continue;
+                }
+                waitHumanExplained(task, flow, "「" + flow.node + "」要開始前，需要「" + dependency + "」的有效結果，但系統手上沒有。"
+                        + "\n原因是「" + dependency + "」的報告先前被系統規則否決了，而那份報告本身是合格的"
+                        + "（重新檢查已通過該階段的閘門）。"
+                        + (head == null ? "" : "\n目前工作區乾淨，commit=" + head)
+                        + "\n\n如果你確認這份結果可以用，按下方按鈕把它恢復成有效結果；不會重跑、不會重設任何次數。");
+                return StepAction.STOP;
+            }
+            // 前置步驟沒有有效結果，就回去把它做完 —— 那是它的責任，不是真人的。
+            // 舊版直接丟例外，而此時也沒有「繼續」可按：#1016 與承接它的 #1017 都卡在這裡，
+            // 分流把流程送到驗收，實作的報告卻因回報矛盾沒被採用。
+            // 重做仍受節點重跑、整輪換手上限約束，不會無限來回。
+            if (needed != null && needed.kind() == Kind.AGENT) { redo = dependency; break; }
+            throw new IllegalStateException("節點 " + flow.node + " 缺少有效前置契約 " + dependency + "：" + invalid);
+        }
+        if (redo != null) {
+            Node dependency = flow.snapshot.definition().nodes().get(redo);
+            String invalid = FlowGates.blockingReason(dependency, flow.receipts.get(redo), flow);
+            if (invalid == null && dependency.gate() == Gate.SERVICE)
+                invalid = SandboxE2e.deploymentReason(flow, redo, flow.receipts.get(redo),
+                        props.homePath(), task.id(), workspaces.headSha(task.id()));
+            JsonNode previous = flow.blockedFindings.get(redo);
+            if (ServiceDelivery.postDevelopment(node) && dependency.gate() == Gate.VERIFICATION && previous != null) {
+                String issueReason = IssueTracker.reportReason(dependency, previous, flow);
+                if (issueReason != null && issueReason.startsWith("問題尚未解決或待必要決策：")) {
+                    invalid = issueReason;
+                    var inputs = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode()
+                            .add(flow.node).add(redo).add(workspaces.headSha(task.id())).add(flow.baselineRevision)
+                            .add(Objects.toString(flow.receipts.get(dependency.plan()), "")).add(issueReason);
+                    String key = "deploy-verification:" + Traceability.digest(inputs);
+                    if (flow.systemRetries.putIfAbsent(key, 1) != null) {
+                        flow.lastBlockReason = ContractRecovery.DEPLOY_RETRY_STOP + "受阻原因：" + issueReason;
+                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, flow.lastBlockReason);
+                        waitHumanExplained(task, flow, flow.lastBlockReason);
+                        return StepAction.STOP;
+                    }
+                }
+            }
+            String reason = "「" + flow.node + "」要開始前需要「" + redo + "」的有效結果，但目前沒有："
+                    + Diagnostics.clip(invalid, 800)
+                    + "\n系統自動回到「" + redo + "」把它完成；請依上述原因修正回報或成果，不要重複同樣的回報。";
+            flow.lastBlockReason = Diagnostics.clip(reason, 4500);
+            flow.context = FlowContext.append(flow.context, "系統責任路由：" + reason);
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                    "節點 " + flow.node + " 缺少有效前置結果 " + redo + "，自動退回重做；未重設任何計數或核准");
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                    "任務 #" + task.id() + "：「" + flow.node + "」需要的「" + redo + "」結果不成立，"
+                            + "系統自動退回「" + redo + "」重做，這一步不需要你處理。\n原因：" + Diagnostics.clip(invalid, 400));
+            flow.node = redo;
+            store.saveFlow(task.id(), flow);
+            return StepAction.RECHECK;
+        }
+        return StepAction.PROCEED;
+    }
+
+    private boolean reuseNodeReceipt(Task task, FlowRun flow, Node node) throws Exception {
+        // 前次結果仍然有效（同 commit、需求沒變或只刪減、沒有新問題）：原樣沿用，不呼叫 agent、不計換手。
+        String reuseHead = flow.workspaceReady && workspaces.exists(task.id()) ? workspaces.headSha(task.id()) : null;
+        JsonNode reused = ReceiptReuse.reusable(flow, flow.node, node, reuseHead,
+                reuseHead != null && workspaces.clean(task.id()));
+        if (reused != null && SandboxE2e.deploymentReason(flow, flow.node, reused,
+                props.homePath(), task.id(), reuseHead) == null) {
+            String reusedNode = flow.node;
+            String next = ReceiptReuse.restore(flow, reusedNode, node, reused, reuseHead);
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "沿用節點 " + reusedNode
+                    + " 前次結果（commit=" + reuseHead + "，需求基準未變或只刪減、沒有新問題），未重跑；接著 " + next);
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：「" + reusedNode
+                    + "」的前次結果仍然有效（同一個 commit，需求沒有新增或修改），直接沿用，不重跑。");
+            HandoffContext.recordTransition(flow, next);
+            flow.node = next;
+            store.saveFlow(task.id(), flow);
+            return true;
+        }
+        // 新 commit 只改了配置宣告不影響部署的檔案（例如驗收腳本）：沙箱上的服務沒變，沿用前次部署與部署代號。
+        SandboxE2e.Carry carry = reuseHead == null || node.gate() != Gate.SERVICE ? null
+                : SandboxE2e.carryDeployment(flow, flow.node, node, reuseHead, workspaces.clean(task.id()),
+                        workspaces, props.homePath(), task.id());
+        if (carry != null) {
+            SandboxE2e.requireDeploymentPin(flow, node, workspaces, task.id());
+            String carriedNode = flow.node;
+            String next = ReceiptReuse.restore(flow, carriedNode, node, carry.report(), reuseHead);
+            String files = String.join("、", carry.changed().stream().limit(10).toList())
+                    + (carry.changed().size() > 10 ? " 等 " + carry.changed().size() + " 個檔案" : "");
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "沿用節點 " + carriedNode
+                    + " 前次沙箱部署（部署於 commit=" + carry.deployedHead() + "，部署代號不變）：commit=" + reuseHead
+                    + " 只改了 serviceTarget.deployUnaffectedPaths 內的檔案：" + files + "；未重新部署；接著 " + next);
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：新的 commit 只改了不影響部署的檔案（"
+                    + Diagnostics.clip(files, 400) + "），沙箱上的服務不變，沿用前次部署，直接進入「" + next + "」。這一步不需要你處理。");
+            HandoffContext.recordTransition(flow, next);
+            flow.node = next;
+            store.saveFlow(task.id(), flow);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean beginNodeAttempt(Task task, FlowRun flow, Node node, NodeAttempt attempt) throws Exception {
+        boolean recoveryPermitted = VerificationRecovery.permitted(flow,flow.node);
+        // 先算這次的輸入指紋：只有「輸入完全相同的重跑」才算原地打轉。
+        String inputHead = node.workspace() && flow.workspaceReady && workspaces.exists(task.id())
+                ? workspaces.headSha(task.id()) : null;
+        String fingerprint = NodeInput.fingerprint(flow, node, inputHead);
+        boolean repeatedInput = NodeInput.repeated(flow, fingerprint);
+        boolean overLimit = FlowLimits.transitionsExhausted(flow)
+                || (repeatedInput && flow.repeats.getOrDefault(flow.node, 0) >= node.maxVisits());
+        attempt.usedAutomaticHandoff = overLimit && !recoveryPermitted ? AutomaticHandoff.claimForLimitedNode(flow) : null;
+        if (overLimit && !recoveryPermitted && attempt.usedAutomaticHandoff == null) {
+            waitHuman(task, flow, "系統自己已經試到上限，不會再自動重跑了。"
+                    + "這是流程的防循環保護，不是 token 或用量不足。"
+                    + "\n本次沒有啟動任何 agent，也沒有增加任何次數。"
+                    + "\n\n目前的計數："
+                    + "\n・這個階段（" + flow.node + "）跑過 " + flow.visits.getOrDefault(flow.node, 0)
+                    + " 次，上限 " + node.maxVisits() + " 次"
+                    + "\n・整個任務換手 " + flow.transitions + " 次，上限 "
+                    + flow.snapshot.definition().maxTransitions() + " 次（受控交接可以越過，不代表次數被重設）"
+                    + "\n・系統自己處理過的問題 " + flow.automaticHandoffs + " 件，上限 "
+                    + AutomaticHandoff.effectiveLimit(flow) + " 件"
+                    + "\n・同一件問題轉手 " + flow.automaticHandoffHops + " 站，上限 "
+                    + AutomaticHandoff.HOP_LIMIT + " 站"
+                    + (flow.lastBlockReason == null ? "\n\n上一次卡住的原因請查閱前一份角色報告。"
+                        : "\n\n上一次卡住的原因：\n" + Diagnostics.clip(flow.lastBlockReason, 700))
+                    + fullReportHint(task, ""), false);
+            return false;
+        }
+        flow.transitions++;
+        flow.visits.merge(flow.node, 1, Integer::sum);
+        NodeInput.record(flow, fingerprint);
+        attempt.countedNode = flow.node;
+        attempt.usedRecovery = false;
+        attempt.usedRemediationHead = null;
+        if (attempt.usedAutomaticHandoff != null) {
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                    "依受阻證據自動交接給節點 " + flow.node + "；累計 "
+                   + flow.automaticHandoffs + "／" + AutomaticHandoff.effectiveLimit(flow)
+                  + "；未重設歷史計數、未新增權限或核准");
+        }
+        if (VerificationRecovery.permitted(flow,flow.node)) {
+            flow.recoveryGrants.remove(flow.node);
+            attempt.usedRemediationHead = flow.remediationRecoveryGrants.remove(flow.node);
+            attempt.usedRecovery = true;
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                    "使用一次真人受控恢復授權：" + flow.node + "，配置=" + flow.snapshot.revision()
+                            + (attempt.usedRemediationHead == null ? "" : "；人工修復 commit=" + attempt.usedRemediationHead)
+                            + "；累計次數=" + flow.visits.get(flow.node) + "，歷史計數與總上限未重設");
+        }
+        if (node.workspace()) {
+            // 新節點要寫工作區：先讓閒置／已結束任務讓出可重建的空間（AI_TEAM_WORKSPACE_RECLAIM）。
+            if (reclaimer != null) reclaimer.maintain(task.id());
+            boolean provisioned = false;
+            if (!flow.workspaceReady) {
+                if (workspaces.exists(task.id())) throw new IllegalStateException("工作區已存在但快照未完成 provision，保留現場並停止");
+                workspaces.provision(task, Path.of(flow.snapshot.repository()), flow.snapshot.definition().project().baseBranch());
+                flow.workspaceReady = true; provisioned = true; flow.baseSync = null;
+                flow.comparisonBase = workspaces.headSha(task.id());
+                flow.workspacePath = workspaces.pathFor(task.id()).toAbsolutePath().normalize().toString();
+                flow.origin = workspaces.origin(task.id()); flow.branch = workspaces.currentBranch(task.id());
+            }
+            if (!workspaces.exists(task.id())) throw new IllegalStateException("原工作區遺失，拒絕重新 clone");
+            excludeOperationOutputs(task, flow);
+            // 剛建好的工作區已是最新基準，不重做。
+            if (!provisioned) syncBase(task, flow, node);
+            flow.beforeHead = workspaces.headSha(task.id());
+            flow.attemptHeads.put(flow.node, flow.beforeHead);
+            // 保留候選收據；runDelegatedPart 會重新核對契約、未提交修改與 Git 物件內容。
+        } else flow.beforeHead = null;
+        flow.activeNode = flow.node;
+        // 新的一次執行：上一次沒答完的諮詢不沿用（同一次執行的續跑不會走到這裡）。
+        flow.pendingConsult = null;
+        boolean confirming = confirmingDecision(flow, node);
+        if (node.gate() == Gate.REQUIREMENTS && flow.baselineRevision != null && !confirming) {
+            JsonNode previous = Traceability.baseline(flow);
+            if (previous != null) flow.baselineHistory.add(previous.deepCopy());
+            // 先存下來：需求只刪減或沒變時，設計、計畫、實作可原樣沿用（ReceiptReuse）。
+            for (String id : List.copyOf(flow.receipts.keySet())) ReceiptReuse.retire(flow, id);
+            flow.baselineRevision = null; flow.changeAuthorized = false;
+            flow.receipts.clear(); flow.heads.clear();
+        }
+        // 只確認待決問題時需求不變：保留基準與下游收據，由回報後的路線決定誰重跑。
+        if (!confirming) Traceability.invalidate(flow, flow.node);
+        // 這個節點已決定重跑：它自己的前次結果不再能沿用。否則格式重送、拒答換 session、逾時恢復等
+        // 以 activeNode=null 重新進入時，會被 ReceiptReuse 判成「輸入沒變」而原樣沿用剛被取代的舊結果
+        // （#1072：分流退回計畫補反例操作，計畫格式重送時沿用了舊計畫，多跑一整輪且同因再失敗）。
+        flow.priorReceipts.remove(flow.node);
+        if (node.scope() == Scope.WORKSPACE) {
+            for (var entry : flow.snapshot.definition().nodes().entrySet()) {
+                if (entry.getValue().gate() == Gate.VERIFICATION || entry.getValue().gate() == Gate.REVIEW) {
+                    flow.receipts.remove(entry.getKey()); flow.heads.remove(entry.getKey());
+                }
+            }
+        }
+        task.continuation(null); store.saveFlow(task.id(), flow);
+        return true;
+    }
+
+    private StepAction verifyBeforeExecution(Task task, FlowRun flow, Node node) throws Exception {
+        if (node.workspace()) requireWorkspace(task, flow);
+        if (!flow.dialogue && node.gate() == Gate.SERVICE)
+            SandboxE2e.requireDeploymentPin(flow, node, workspaces, task.id());
+        // 驗收要跑的釘選腳本已在 commit 中改版：先請負責人核准，不跑到一半才被執行時檢查擋下。
+        if (!flow.dialogue && node.gate() == Gate.VERIFICATION && node.workspace())
+            ScriptPinChange.requireCommitted(flow, flow.node, workspaces, task.id());
+        String rehearsalNode = node.gate() == Gate.VERIFICATION ? flow.node
+                : ServiceDelivery.postDevelopment(node) ? node.next() : null;
+        if (!flow.dialogue && rehearsalNode != null) {
+            var operations = OperationContract.rehearsal(flow.snapshot.definition(), rehearsalNode);
+            if (!operations.isEmpty()) {
+                Node qa = AgentDispatch.effective(flow, rehearsalNode);
+                executor.validateQaRehearsal(flow, qa, operations);
+                Path receipt = verifier.rehearseQa(task, flow, rehearsalNode, qa, operations);
+                if (receipt != null) audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
+                        "QA 配置試跑通過：" + receipt + "；正式驗收仍須取得本任務收據");
+            }
+        }
+        state(task, Task.State.STAGE_RUNNING, "任務 #" + task.id() + " 節點 " + flow.node + "／角色 " + node.role() + " 處理中");
+        if ((node.gate() == Gate.VERIFICATION || node.gate() == Gate.REVIEW)
+                && IndependentVerifier.required(flow)) {
+            if (!workspaces.clean(task.id())) {
+                if (routeDirtyVerification(task, flow, node)) return StepAction.RECHECK;
+                throw new IllegalStateException("系統驗證前工作區有未提交修改，且無法安全判定具 Git 寫入能力的責任節點");
+            }
+            if (flow.independentEvidence == null) {
+                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
+                        + " 正由系統在全新 clone 執行獨立驗證；收據會先交驗收角色核對。");
+                try (var progress = new StageProgress(slack, store, task, "系統獨立驗證", props.progressIntervalSeconds(), true)) {
+                    // 自動續驗在 verify 內、同一個 clone 進行（AutonomousRecovery.claimVerificationContinuation）；這裡只回報用了幾輪。
+                    String verifiedHead = workspaces.headSha(task.id());
+                    int roundsBefore = AutonomousRecovery.verificationRounds(flow, verifiedHead);
+                    try { flow.independentEvidence = verifier.verify(task, flow); }
+                    finally {
+                        int rounds = AutonomousRecovery.verificationRounds(flow, verifiedHead) - roundsBefore;
+                        if (rounds > 0) {
+                            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "獨立驗證用完總時限，依 project.autonomy 在同一個 clone 自動續驗 "
+                                    + rounds + " 輪（上限 " + AutonomousRecovery.of(flow).verificationContinuations() + "）；已通過的指令不重跑");
+                            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
+                                    + " 系統獨立驗證用完時限後，依管理者授權在同一個環境自動續驗了 " + rounds + " 輪，已通過的指令沒有重跑。");
+                        }
+                    }
+                } catch (IndependentVerifier.CheckFailed failed) {
+                    // 被中斷的驗證也會以非零結束，不能當成程式錯誤交回實作。
+                    if (interruptRequests.containsKey(task.id())) throw failed;
+                    if (routeFailedCheck(task, flow, node, failed)) return StepAction.RECHECK;
+                    throw failed;
+                }
+                store.saveFlow(task.id(), flow);
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "獨立驗證收據：" + flow.independentEvidence);
+                shareE2eScreenshots(task, flow);
+                if (flow.independentEvidence.docOnly())
+                    slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
+                            + " 只改了文件（系統依 git diff 判定 " + flow.independentEvidence.docOnlyChanges().size()
+                            + " 個檔案），依專案設定略過建置與測試；QA 驗收、程式審查與 PR 核准照常。");
+                var decisions = flow.independentEvidence.decisions();
+                if (decisions != null && decisions.stream().anyMatch(d -> d.action() != VerificationPlan.Action.RUN))
+                    slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
+                            + " 系統獨立驗證依變更檔案判定：" + VerificationPlan.summary(decisions)
+                            + "（略過＝變更不在該指令範圍；重用＝相同輸入先前已通過）。QA 驗收、程式審查與 PR 核准照常。");
+                // 驗證指令全數正常結束才會走到這裡，收據有效可保留；但不再啟動驗收角色。
+                if (stopForInterrupt(task, flow)) return StepAction.STOP;
+            }
+            String invalid = verifier.blockingReason(flow, workspaces.headSha(task.id()));
+            if (invalid != null) { flow.independentEvidence = null; throw new IllegalStateException(invalid + "；續跑時將重新執行系統驗證"); }
+        }
+        return StepAction.PROCEED;
+    }
+
+    private StepResult<NodeExecution> executeNode(Task task, FlowRun flow, Node node, NodeAttempt attempt) throws Exception {
+        // 諮詢途中因額度或錯誤停下：先把這一輪答完，再接回提問者原本的 session。
+        if (flow.pendingConsult != null && flow.pendingConsult.node().equals(flow.node)
+                && !runConsultations(task, flow)) return StepResult.stop();
+        AgentRuntime.RuntimeResult result;
+        long started = System.nanoTime();
+        Node runner = actingNode(task, flow, node);
+        // 分段改派：受保護檔案先交給改派角色；改派段沒完成時以它的結果當本節點結果，交一般判定處理。
+        try { result = runner == node ? runDelegatedPart(task, flow, node) : null; }
+        catch (DispatchInput.Rejected rejected) {
+            auditScope(task, flow, node);
+            attempt.countedNode = null; // 此次拒絕已計入上限，後續錯誤不得還原另一節點的計數。
+            if (routeRejectedInput(task, flow, node, rejected)) return StepResult.recheck();
+            return StepResult.stop();
+        }
+        if (aborted(task)) return StepResult.stop();
+        if (result == null && interruptRequests.containsKey(task.id()) && stopForInterrupt(task, flow)) return StepResult.stop();
+        if (result == null) {
+            if (node.gate() == Gate.SERVICE) restoreServiceArtifacts(task, flow);
+            collectServiceSupport(task,flow,runner);
+            if(aborted(task) || stopForInterrupt(task,flow))return StepResult.stop();
+            Path inbox = stageInbox(task, flow, runner);
+            try (var progress = new StageProgress(slack, store, task,
+                    flow.snapshot.definition().roles().get(runner.role()).executionLabel() + "／" + flow.node, props.progressIntervalSeconds(), true)) {
+                result = executor.execute(task, flow, runner);
+            }
+            catch (DispatchInput.Rejected rejected) {
+                auditScope(task, flow, node);
+                attempt.countedNode = null;
+                if (routeRejectedInput(task, flow, node, rejected)) return StepResult.recheck();
+                return StepResult.stop();
+            }
+            catch (Exception e) { auditScope(task, flow, node); auditFallback(task, flow, node, runner); throw e; }
+            finally { releaseInbox(task, flow, inbox); }
+            auditFallback(task, flow, node, runner);
+        }
+        if (aborted(task)) return StepResult.stop();
+        // 被要求中斷時，runtime 可能以結束碼 0 交回半成品（#1019：Codex 被停下時交出開頭一句「我會先核對…」，
+        // 被當成正式測試計畫而顯示「沒有情境」）。無法分辨是剛好做完還是被截斷，一律不採用；
+        // 寫入範圍稽核照常執行，越界不因中斷而被掩蓋。
+        if (interruptRequests.containsKey(task.id())) {
+            auditScope(task, flow, node);
+            if (stopForInterrupt(task, flow)) return StepResult.stop();
+        }
+        // 這一步真的跑起來了：系統層重試次數歸零，之後若再遇到環境問題還有完整的自動重試。
+        flow.systemRetries.remove(flow.node);
+        flow.systemRetries.remove(flow.node + REFUSAL_RETRY);
+        auditScope(task, flow, node);
+        if (result.isError()) throw new IllegalStateException("runtime 回報 isError；診斷：" + result.diagnosticsLog());
+        JsonNode report = result.structuredOutput();
+        store.saveStage(task.id(), new StageOutcome(flow.node, result.sessionId(), report, result.costEstimate(), (System.nanoTime() - started) / 1_000_000_000));
+        audit.record(task.id(), node.role(), AuditLog.ACTION_RUNTIME, "節點=" + flow.node + "；配置=" + flow.snapshot.revision()
+                + (executor.lastInputManifest(task.id()) == null ? "" : "；輸入紀錄=" + executor.lastInputManifest(task.id())), result.costEstimate(), result.sessionId());
+        for (var operation : executor.lastSystemOperations(task.id()))
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RUNTIME, operation.auditLine(flow.node));
+        auditToolActivity(task, flow, node, result);
+        return StepResult.ready(new NodeExecution(runner, result, report));
+    }
+
+    private StepResult<ReportDecision> validateNodeReport(Task task, FlowRun flow, Node node,
+                                                          NodeExecution execution, NodeAttempt attempt) throws Exception {
+        Node runner = execution.runner();
+        AgentRuntime.RuntimeResult result = execution.result();
+        JsonNode report = execution.report();
+        OperationDisposition operation = reconcileOperations(task, flow, node, report, false);
+        if (operation == OperationDisposition.STOP) return StepResult.stop();
+        if (operation == OperationDisposition.RESUME) return StepResult.recheck();
+        String centralViolation = CentralDispatch.controlViolation(flow, node, report);
+        StepResult<String> consultation = handleReportConsultation(task, flow, node, report, centralViolation, attempt);
+        if (consultation.action() == StepAction.STOP) return StepResult.stop();
+        if (consultation.action() == StepAction.RECHECK) return StepResult.recheck();
+        String consultBlock = consultation.value();
+        // 諮詢請求本身不是成果：不登錄問題清單，直接走受阻路線。
+        String issueBlock = consultBlock == null && centralViolation == null ? IssueTracker.ingest(flow, node, report, task.id()) : null;
+        if (issueBlock == null && consultBlock == null) {
+            flow.systemRetries.remove(flow.node + IssueTracker.FORMAT_RETRY);
+            flow.systemRetries.remove(flow.node + IssueTracker.OWNER_REPLY_RETRY);
+        }
+        // 只被節點閘門否決（之後的系統核對都還沒跑）時另外記下：之後重新檢查通過可自動恢復（ContractRecovery.GATE_ONLY）。
+        String gateReason = operation == OperationDisposition.FAILED || consultBlock != null || issueBlock != null
+                ? null : FlowGates.currentNodeReason(node, report, flow);
+        String block = operation == OperationDisposition.FAILED ? flow.lastBlockReason
+                : centralViolation != null ? centralViolation : consultBlock != null ? consultBlock : issueBlock != null ? issueBlock : gateReason;
+        // 下面幾種檢查自己會記 REJECTED；受阻出口只補記其餘的，否則同一次退回記兩筆，停止說明會誤判「同一原因出現 2 次」。
+        boolean blockAudited = false;
+        // 逐項審查（ReviewCoverage）：漏列驗收項目或逐項判定不一致時，同節點補齊重送；只在沒有其他系統原因時套用。
+        String coverage = block == null || block.equals(gateReason) ? ReviewCoverage.reason(flow, node, report) : null;
+        if (coverage != null) block = coverage;
+        else if (node.gate() == Gate.REVIEW) {
+            flow.systemRetries.remove(flow.node + ReviewCoverage.RETRY); // 這輪逐項判定完整：之後的輪次仍可補齊一次
+            // 審查唯讀，回報時的 HEAD 就是它審查的版本。
+            ReviewCoverage.stampHead(flow, report, flow.workspaceReady && workspaces.exists(task.id()) ? workspaces.headSha(task.id()) : null);
+            var reopened = ReviewCoverage.reopened(flow, flow.node, report);
+            if (!reopened.isEmpty()) audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                    "審查重新開啟上一輪已核實的驗收項目：" + Diagnostics.clip(reopened.entrySet().stream()
+                            .map(e -> e.getKey() + "（" + e.getValue() + "）").reduce((a, b) -> a + "；" + b).orElse(""), 1500));
+        }
+        JsonNode previousFinding = flow.blockedFindings.get(flow.node);
+        if (block == null && consultBlock == null && issueBlock == null && FlowGates.dispatchesBlockedWork(node, report, flow))
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "分流節點 " + flow.node
+                    + " 附受阻報告（" + report.path("execution_status").asText() + "）但已指定 route=" + report.path("route").asText() + "，依其分流派工（受阻的是被分流的工作）");
+        if (block == null && node.gate() == Gate.SERVICE)
+            block = SandboxE2e.deploymentReason(flow, flow.node, report, props.homePath(),
+                    task.id(), workspaces.headSha(task.id()));
+        if (block==null && node.gate()==Gate.SERVICE) {
+            // 已登錄入口：交回當下實測登錄的 probe_url（#1071）；未登錄時以接沙箱時登錄的主機實測交付網址（#1003）。
+            String targetName=flow.snapshot.definition().project().serviceTarget().name();
+            String host=ServiceSupport.configured(props.homePath(),targetName)?null:ServiceSupport.userHost(props.homePath(),targetName);
+            if (host!=null || ServiceSupport.configured(props.homePath(),targetName)) {
+                var delivery=host==null?ServiceSupport.registeredDelivery(props.homePath(),targetName,report,ServiceSupport::httpStatus)
+                        :ServiceSupport.derivedDelivery(host,report,ServiceSupport::httpStatus);
+                block=delivery.block();
+                blockAudited = block != null;
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, block==null?AuditLog.ACTION_RECOVERY:AuditLog.ACTION_REJECTED,
+                        "系統實測交付網址（Agent VM，未從使用者電腦驗證）："+(block==null?delivery.evidence():block));
+                // 收據也交給後續節點：#1012 審查在自己的沙箱連不出去，沒看到這份 206 實測就登記「交付網址未驗證」。
+                if (block==null) flow.context=FlowContext.append(flow.context,ServiceSupport.deliveryReceipt(delivery.evidence()));
+            }
+        }
+        // 自陳成功不夠：與 CLI 紀錄裡配置操作的實際結束碼對照，矛盾時不送去跑注定失敗的獨立驗證（#1001）。
+        if (block == null && node.gate() == Gate.IMPLEMENTATION) {
+            String contradiction = CommandEvidence.contradiction(
+                    OperationContract.forNode(flow.snapshot.definition(), flow.node), executor.lastCommandRuns(task.id()), report);
+            if (contradiction != null) {
+                block = contradiction; blockAudited = true;
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, "節點 " + flow.node + "：" + contradiction);
+                flow.context = FlowContext.append(flow.context, "系統核對指令紀錄：" + contradiction);
+            }
+        }
+        AgentDispatch.Assignment assignment = null;
+        String handoffCorrection = null;
+        if (block == null && SandboxE2e.isQa(flow.snapshot.definition(), flow.node)) {
+            block = SandboxE2e.attest(flow, report, props.homePath(), task.id(), workspaces.headSha(task.id()));
+            if (block == null) shareSandboxMedia(task, report);
+        }
+        String deferredDeployment = block == null && report.path("route").asText("").isBlank()
+                ? IssueTracker.deferredDeploy(flow, node, report) : null;
+        if (block == null && deferredDeployment == null) {
+            String route = report.path("route").asText("");
+            String destination = route.isBlank() ? node.next() : node.routes() == null ? null : node.routes().get(route);
+            if (destination != null) {
+                try {
+                    assignment = AgentDispatch.choose(flow, node, destination, report);
+                    if (assignment != null) {
+                        String selector = CentralDispatch.coordinator(flow, node) ? "work_order" : "handoff";
+                        String written = report.path(selector).path("role").asText("");
+                        if (!written.equals(assignment.role()))
+                            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                                    "節點 " + flow.node + " 的 " + selector + ".role 填「" + Diagnostics.clip(written, 200)
+                                            + "」，系統對應為唯一合格角色 " + assignment.role());
+                        executor.validateAssignment(flow, assignment);
+                    }
+                } catch (AgentDispatch.HandoffFormat e) {
+                    block = "自主派工未通過：" + e.getMessage();
+                    handoffCorrection = AgentDispatch.correction(flow, destination, e.getMessage());
+                } catch (IllegalArgumentException e) {
+                    block = "自主派工未通過：" + e.getMessage();
+                    if (CentralDispatch.coordinator(flow, node)) {
+                        handoffCorrection = "總控工作單格式不合格：" + e.getMessage() + "。依集中協調指示補齊 work_order，不改原始需求、權限或驗收標準。";
+                    }
+                }
+            }
+        }
+        if (block == null) {
+            flow.systemRetries.remove(flow.node + AgentDispatch.FORMAT_RETRY);
+            flow.systemRetries.remove(flow.node + SandboxE2e.MISSING_RUN_RETRY); // 下一次部署換代可再補跑一次
+            flow.systemRetries.remove(flow.node + ReviewCoverage.RETRY);
+        }
+        // 工作圖觀察者（Phase C2b，opt-in＋有界 budget）：決定性檢查都過後，對動態工作項喚唯讀 AI 判是否偏離目標；
+        // 判定 DRIFTING 時 block 轉非空，交既有 blocked 路由（工作項的 blocked＝triage），觀察者本身不擴權、不停人。
+        if (block == null && flow.workGraphInstantiated && WorkObserver.canObserve(flow))
+            block = observeDrift(task, flow, report);
+        if (block == null) commitAssignedImplementation(task, flow, node);
+        // PR 衝突同步：合併結果由系統核對，不採信實作角色的自陳（#1056）。
+        if (block == null && PullRequestSync.resolving(flow, flow.node)) {
+            var round = flow.pullRequestSync;
+            String problem = workspaces.mergeProblem(task.id(), round.parentHead(), round.baseSha(), round.conflicts());
+            if (problem != null) {
+                block = "PR 衝突同步的合併核對未通過：" + problem; blockAudited = true;
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, "節點 " + flow.node + "：" + block);
+                flow.context = FlowContext.append(flow.context, "系統核對合併結果：" + problem
+                        + "\n請照【系統：已開 PR 與基準衝突】的要求修正；不要 rebase 或重新合併。");
+            }
+        }
+        // 動手前同步有衝突：同樣由系統核對合併結果（BaseSync）；沙箱不能寫 .git 時代為提交合併 commit。
+        if (block == null && BaseSync.resolving(flow, flow.node)) {
+            var sync = flow.baseSync;
+            String problem = workspaces.finishMerge(task.id(), sync.conflicts(),
+                    "合併 " + sync.baseBranch() + " 並解決衝突（任務 #" + task.id() + " 動手前同步，" + node.role() + "）");
+            if (problem == null) problem = workspaces.syncProblem(task.id(), sync.parentHead(), sync.baseSha(), sync.conflicts());
+            if (problem != null) {
+                block = "動手前同步最新基準的合併核對未通過：" + problem; blockAudited = true;
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, "節點 " + flow.node + "：" + block);
+                flow.context = FlowContext.append(flow.context, "系統核對合併結果：" + problem
+                        + "\n請照【系統：動手前同步最新基準，有衝突】的要求修正；不要 rebase 或重新合併。");
+            } else {
+                flow.baseSync = null;
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "節點 " + flow.node + " 已解完動手前同步的衝突："
+                        + sync.conflicts() + "；HEAD=" + workspaces.headSha(task.id()));
+            }
+        }
+        if (block == null && !flow.dialogue && ConfiguredExecutor.implementationCommits(runner,
+                flow.snapshot.definition().roles().get(runner.role()))) {
+            String key = flow.node + ":implementation-commit";
+            if (workspaces.clean(task.id())) flow.systemRetries.remove(key);
+            else {
+                block = "實作工作區尚有未提交修改，重新驗證需要乾淨的 commit。";
+                if (flow.systemRetries.putIfAbsent(key, 1) == null) {
+                    flow.context = FlowContext.append(flow.context, "系統交接檢查：" + block
+                            + "請核對並提交前一輪已完成、屬於本任務的修改，保留檢查證據並重送實作回報。");
+                    store.saveFlow(task.id(), flow);
+                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                            "實作尚未提交，交回原角色 " + runner.role() + " 補交 commit 一次，不計節點次數");
+                    slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                            "實作變更已完成核對流程，系統請原實作角色提交後再交給驗收。");
+                    return StepResult.recheck();
+                }
+            }
+        }
+        if (node.gate() == Gate.SERVICE) settleServiceArtifacts(task, flow, node, block == null);
+        // 只有產出是「主張」的唯讀節點才需要這條規則；產物型節點的 commit 與測試結果
+        // 由下游獨立驗證再查一次。#1014 的 implementation 就是因為一個 for 迴圈被誤判。
+        if (block == null && node.scope() == Scope.READ_ONLY) {
+            Role acting = flow.snapshot.definition().roles().get(node.role());
+            block = ToolTrust.blockingReason(acting, result.permissionDenials());
+            if (block != null) audit.record(task.id(), node.role(), AuditLog.ACTION_DENIED,
+                    "節點 " + flow.node + " 回報未受阻但本輪有工具遭拒，系統改判受阻；不採信其查核結論。");
+            String caveat = ToolTrust.caveat(acting, result.permissionDenials());
+            if (block == null && caveat != null)
+                audit.record(task.id(), node.role(), AuditLog.ACTION_DENIED, caveat);
+        }
+        // 負責人已命令開 PR、為此補跑的審查只剩可放行的提醒等級：依同一指令放行，不再停下來要人再送一次。
+        if (block != null && flow.ownerPublishBy != null && node.gate() == Gate.REVIEW && ReviewGate.waivable(report) != null) {
+            flow.blockedFindings.put(flow.node, report);
+            OwnerPublish.applyWaiver(flow, flow.node, workspaces.headSha(task.id()), flow.ownerPublishBy);
+            report = flow.receipts.get(flow.node);
+            audit.record(task.id(), flow.ownerPublishBy, AuditLog.ACTION_RECOVERY, "依負責人開 PR 指令放行審查「" + flow.node
+                    + "」等級寫成提醒的項目：" + Diagnostics.clip(String.join("；", OwnerPublish.waivedItems(flow)), 1500));
+            block = null;
+        }
+        return StepResult.ready(new ReportDecision(report, block, consultBlock, issueBlock, gateReason,
+                blockAudited, coverage, previousFinding, assignment, handoffCorrection, deferredDeployment));
+    }
+
+    private StepResult<String> handleReportConsultation(Task task, FlowRun flow, Node node, JsonNode report,
+                                                        String centralViolation, NodeAttempt attempt) throws Exception {
+        if (centralViolation == null && Consultation.requested(flow, report)) {
+            String problem;
+            try {
+                List<Consultation.Question> questions = Consultation.parse(flow, node, report);
+                Consultation.begin(flow, node, questions, report);
+                store.saveFlow(task.id(), flow);
+                audit.record(task.id(), node.role(), AuditLog.ACTION_STATE, "節點 " + flow.node + " 暫停諮詢："
+                        + questions.stream().map(q -> q.role() + "：" + Diagnostics.clip(q.question(), 200)).toList());
+                StringBuilder asked = new StringBuilder("任務 #" + task.id() + "｜" + flow.snapshot.definition().roles().get(node.role()).name()
+                        + "（" + flow.node + "）暫停，先向其他角色諮詢：");
+                for (var q : questions) asked.append("\n・問 ").append(flow.snapshot.definition().roles().get(q.role()).name())
+                        .append("：").append(Diagnostics.clip(q.question(), 500));
+                slack.postConfigured(flow.snapshot.definition().roles().get(node.role()), task.slackChannel(), task.slackThreadTs(), asked.toString());
+                // 提問者這次確實送達模型；回答途中出錯不得被當成「未送達」而還原次數或整段重跑。
+                attempt.countedNode = null;
+                if (!runConsultations(task, flow)) return StepResult.stop();
+                // activeNode 與 checkpoint 保留：下一圈走續跑分支，以原 session 接回提問者，不計次。
+                return StepResult.recheck();
+            } catch (Consultation.Format e) { problem = e.getMessage(); }
+            String key = flow.node + Consultation.FORMAT_RETRY;
+            if (!flow.systemRetries.containsKey(key)) {
+                flow.systemRetries.put(key, 1);
+                flow.context = FlowContext.append(flow.context, Consultation.correction(flow, node, problem));
+                store.saveFlow(task.id(), flow);
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                        "諮詢請求格式不合格，請節點 " + flow.node + " 以原 session 修正一次，不計次：" + problem);
+                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                        "上一份回報的諮詢（consult）格式不對，系統已請它自動修正重送（不計次）。");
+                return StepResult.recheck();
+            }
+            return StepResult.ready("諮詢請求不合格：" + problem);
+        }
+        flow.systemRetries.remove(flow.node + Consultation.FORMAT_RETRY);
+        return StepResult.ready(null);
+    }
+
+    private void settleServiceArtifacts(Task task, FlowRun flow, Node node, boolean accepted) throws Exception {
+        if (ServiceDelivery.postDevelopment(node)) {
+            // 開發後部署：HEAD 必須維持在已驗證、已審查的版本，部署檔只保存不提交，結束後移出工作區。
+            List<String> dirty = workspaces.uncommittedPaths(task.id());
+            if (accepted) saveServiceArtifacts(task, flow, node, dirty);
+            if (!dirty.isEmpty()) workspaces.revertPaths(task.id(), dirty);
+        } else if (accepted) {
+            // auditScope 已核對限寫路徑；不讓 runtime 自行提交或把未提交成果當成完成。
+            List<String> dirty = workspaces.uncommittedPaths(task.id());
+            if (!dirty.isEmpty()) {
+                workspaces.commitPaths(task.id(), dirty, "任務 #" + task.id() + " 服務建置設定");
+                rememberServiceCommit(flow, dirty);
+            }
+            saveServiceArtifacts(task, flow, node, workspaces.changedPathsSinceBase(task.id()));
+        }
+    }
+
+    private StepAction completeNode(Task task, FlowRun flow, Node node, ReportDecision decision,
+                                    NodeAttempt attempt) throws Exception {
+        JsonNode report = decision.report();
+        String block = decision.block();
+        AgentDispatch.Assignment assignment = decision.assignment();
+        slack.postConfigured(flow.snapshot.definition().roles().get(node.role()), task.slackChannel(), task.slackThreadTs(),
+                "任務 #" + task.id() + "｜" + flow.snapshot.definition().roles().get(node.role()).name()
+              + "（" + flow.node + "）\n" + describe(report, flow, node)
+              + fullReportHint(task, flow.node));
+        attach(task, flow, node, flow.snapshot.definition().roles().get(node.role()), report);
+        // 經系統路線回到需求節點只為依負責人的回覆結案待決問題：沿用原需求基準，新報告只用來更新問題清單。
+        JsonNode keptBaseline = node.gate() == Gate.REQUIREMENTS
+                && flow.systemRetries.remove(flow.node + IssueTracker.DECISION_CONFIRM) != null
+                && flow.baselineRevision != null ? flow.receipts.get(flow.node) : null;
+        BlockedRoute blocked = block == null ? null : routeBlockedReport(task, flow, node, decision, attempt);
+        String next = blocked == null ? acceptNodeReport(task, flow, node, report, keptBaseline, decision.deferredDeployment())
+                : blocked.next();
+        boolean resend = blocked != null && blocked.resend();
+        // 看板只收最終報告：重送的草稿與諮詢暫停不算。寫錯的項目只告知，不擋流程。
+        if (!resend && decision.consultBlock() == null) {
+            String boardNote = TeamBoard.ingest(flow, node, report);
+            if (boardNote != null) flow.context = FlowContext.append(flow.context, "系統看板說明：" + boardNote);
+        }
+        flow.pendingConsult = null;
+        flow.activeNode = null; task.continuation(null);
+        attempt.countedNode = null;
+        if (next.equals("human")) {
+            AutomaticHandoff.clear(flow);
+            String asked = askOnIssue(task, flow, node, report);
+            if (asked != null) { waitHuman(task, flow, asked); return StepAction.STOP; }
+            if (SlackReport.hasDecision(report)) {
+                // 完整說明已由角色本人在上一則訊息貼出；這裡只放問題與按鈕，避免同一段話貼兩次。
+                String role = flow.snapshot.definition().roles().get(node.role()).name();
+                waitHuman(task, flow, "*" + role + " 需要你決定*\n"
+                        + Diagnostics.clip(report.path("human_decision").path("question").asText(), 600)
+                        + "\n（為什麼停下來、每個選項會怎樣，請看上方 " + role + " 的說明）");
+                return StepAction.STOP;
+            }
+            waitHumanExplained(task, flow, block == null
+                    ? describe(report, flow, node) + fullReportHint(task, flow.node)
+                    : "阻礙：" + Diagnostics.clip(block, 500) + "\n"
+                      + describe(report, flow, node) + fullReportHint(task, flow.node));
+            return StepAction.STOP;
+        }
+        Node target = flow.snapshot.definition().nodes().get(next);
+        if (target != null && target.gate() == Gate.REQUIREMENTS && flow.baselineRevision != null
+                && !flow.systemRetries.containsKey(next + IssueTracker.DECISION_CONFIRM)) {
+            AutomaticHandoff.clear(flow);
+            flow.changeTarget = next;
+            waitHuman(task, flow, "PM 提議重新確認需求，尚未授權變更。只有原需求負責人可補充「核准需求變更 具體變更內容」。\n" + describe(report, flow, node)); return StepAction.STOP;
+        }
+        if (block == null && assignment != null) {
+            AgentDispatch.save(flow, assignment);
+            if (CentralDispatch.coordinator(flow, node))
+                CentralDispatch.save(flow, CentralDispatch.parse(flow, node, next, report), flow.workspaceReady ? workspaces.headSha(task.id()) : null);
+            audit.record(task.id(), node.role(), AuditLog.ACTION_STATE, "自主派工：" + assignment);
+            slack.postConfigured(flow.snapshot.definition().roles().get(node.role()), task.slackChannel(), task.slackThreadTs(),
+                    "指派 " + flow.snapshot.definition().roles().get(assignment.role()).name() + " 負責「" + next + "」\n原因："
+                    + assignment.reason() + "\n交接工作：" + assignment.instruction());
+            target = AgentDispatch.effective(flow, next);
+        }
+        if (block != null && CentralDispatch.worker(flow, node)) flow.pendingDispatch = flow.node;
+        handoff(task, flow, node, target, block != null);
+        HandoffContext.recordTransition(flow, next);
+        flow.node = next; store.saveFlow(task.id(), flow);
+        if (flow.workGraphInstantiated) postWorkGraphProgress(task, flow);
+        return StepAction.RECHECK;
+    }
+
+    private String acceptNodeReport(Task task, FlowRun flow, Node node, JsonNode report,
+                                    JsonNode keptBaseline, String deferredDeployment) throws Exception {
+        String next;
+        issueRequest(task, flow, node, report);
+        SandboxE2e.stampDeployment(flow, report);
+        flow.receipts.put(flow.node, keptBaseline != null ? keptBaseline : report);
+        if (keptBaseline != null) audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
+                "需求節點依負責人回覆確認待決問題；沿用原需求基準=" + flow.baselineRevision + "，本次回報的需求內容不採用");
+        flow.blockedFindings.remove(flow.node);
+        flow.systemRetries.remove(flow.node + ContractRecovery.GATE_ONLY);
+        if (node.gate() == Gate.TEST_PLAN && flow.browserE2eOffer == null && flow.browserE2eSetup == null
+                && BrowserE2e.offerReason(report) != null && BrowserE2e.policy(flow) != null) {
+            flow.browserE2eOffer = new FlowRun.BrowserE2eOffer(BrowserE2e.offerReason(report), null);
+            offerBrowserE2e(task, flow);
+        }
+        if (keptBaseline == null && node.gate() == Gate.REQUIREMENTS && Traceability.requirementsReason(report) == null) {
+            flow.baselineRevision = Traceability.digest(report);
+            flow.issueScopeChangeAuthorized = false;
+            audit.record(task.id(), node.role(), AuditLog.ACTION_STATE, "建立需求基準=" + flow.baselineRevision + "；負責人=" + flow.acceptanceOwner);
+        }
+        if (node.workspace()) flow.heads.put(flow.node, workspaces.headSha(task.id()));
+        IssueTracker.rememberEvidence(flow, node, report, flow.heads.get(flow.node));
+        String route = report.path("route").asText("");
+        String confirmRequirements = route.isBlank() ? null : IssueTracker.systemRequirementsRoute(flow, node, route);
+        if (confirmRequirements != null) {
+            // 只是交需求階段確認負責人的回覆，不是改走開發：不移出部署檔。負責人已回覆，
+            // 不再要求「核准需求變更」；需求節點這一趟沿用原基準（見上方 keptBaseline），所以不會改需求。
+            next = confirmRequirements;
+            flow.systemRetries.put(next + IssueTracker.DECISION_CONFIRM, 1);
+            flow.context = FlowContext.append(flow.context, "系統：這次回到需求節點只為依負責人在本任務的回覆，"
+                    + "確認並結案待決問題；需求內容沿用現有基準，本次回報的需求不會被採用。請依回覆把待決問題的 scope "
+                    + "改成 REPAIR（目標內已處理或要處理）或 EXCLUDED（負責人決定不做），route 交回原本的下游。");
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "節點 " + flow.node
+                    + "：負責人已回覆待決問題，系統交需求節點 " + next + " 確認後再派工（沿用原需求基準）");
+        } else if (!route.isBlank()) {
+            if (node.routes() == null || !node.routes().containsKey(route)) throw new IllegalStateException("報告選擇未配置的 route，拒絕派工：" + route);
+            next = node.routes().get(route);
+            leaveStandaloneService(task, flow, node, next);
+        } else next = node.next();
+        // 驗收已過，只剩可交部署確認的問題：直接交開發後部署，部署完再回審查。
+        if (deferredDeployment != null) {
+            next = deferredDeployment;
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
+                    "節點 " + flow.node + " 通過；問題待部署確認，交開發後部署 " + next + "，部署後回審查");
+        }
+        return next;
+    }
+
+    private BlockedRoute routeBlockedReport(Task task, FlowRun flow, Node node, ReportDecision decision,
+                                            NodeAttempt attempt) throws WorkspaceManager.WorkspaceException {
+        JsonNode report = decision.report();
+        String block = decision.block();
+        String gateReason = decision.gateReason();
+        String issueBlock = decision.issueBlock();
+        String consultBlock = decision.consultBlock();
+        String coverage = decision.coverage();
+        String handoffCorrection = decision.handoffCorrection();
+        JsonNode previousFinding = decision.previousFinding();
+        // 裁定後的前進額度只給一路通過的情況；任何受阻都照常停下。
+        OwnerIssueDecision.clearForward(flow);
+        flow.lastBlockReason = Diagnostics.clip("節點 " + flow.node + "：" + block
+                + "\n" + SlackReport.render(report), 4500);
+        flow.blockedFindings.put(flow.node, report);
+        if (gateReason != null && gateReason.equals(block)) flow.systemRetries.put(flow.node + ContractRecovery.GATE_ONLY, 1);
+        else flow.systemRetries.remove(flow.node + ContractRecovery.GATE_ONLY);
+        flow.context = FlowContext.append(flow.context, "節點 " + flow.node + " 受阻：\n" + block + "\n報告：" + report);
+        // 受阻原因要進稽核：#1071 部署報告兩次被同一規則退回，稽核只有狀態轉換，停止說明看不出「同一原因已退回兩次」。
+        if (!decision.blockAudited())
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, "節點 " + flow.node + "：" + Diagnostics.clip(block, 500));
+        // 待決問題要等負責人回覆：重寫草稿過不了這道檢查。只說明一次該怎麼提問，仍不改就直接交真人，
+        // 不讓需求節點原樣重送到上限（#1035 兩輪各重送三次）。
+        boolean needsOwner = IssueTracker.needsOwnerReply(issueBlock);
+        String ownerKey = flow.node + IssueTracker.OWNER_REPLY_RETRY;
+        boolean repairDraft = node.gate() == Gate.REQUIREMENTS && flow.baselineRevision == null
+                && (!needsOwner || !flow.systemRetries.containsKey(ownerKey))
+                && FailureReport.blockingReason("generic", report) == null
+                && report.path("open_questions").isArray() && report.path("open_questions").isEmpty()
+                && (( !Set.of("question", "human").contains(report.path("route").asText())
+                      && Traceability.requirementsReason(report) != null)
+                    || (IssueTracker.enabled(flow) && (issueBlock != null || IssueTracker.reportReason(node, report, flow) != null)));
+        // 只是問題清單記帳格式寫錯：附上系統原文請同一個 agent 重送一次，不計次、不交給人（#1040／#1042）。
+        String correction = repairDraft ? null : IssueTracker.formatCorrection(flow, node, issueBlock);
+        String formatKey = flow.node + IssueTracker.FORMAT_RETRY;
+        String formatLabel = "問題清單";
+        // handoff 角色或欄位寫錯（#1044）同樣只是輸出格式：附上可填的角色 ID 請同節點重送一次。
+        if (correction == null && !repairDraft && handoffCorrection != null) {
+            correction = handoffCorrection; formatKey = flow.node + AgentDispatch.FORMAT_RETRY; formatLabel = "交接（handoff）";
+        }
+        if (correction == null && node.gate() == Gate.TEST_PLAN && issueBlock == null && consultBlock == null
+                && FailureReport.blockingReason("generic", report) == null
+                && block.startsWith("驗收項目 ") && block.endsWith(" 已延後，不能同時寫情境")) {
+            correction = "測試計畫內部矛盾：" + block
+                    + "。請由原節點核對可用操作，將該項保留於可執行情境或延後清單其中一處，"
+                    + "保留所有原驗收要求、門檻與其他內容；不得自行刪除驗收項目或變更需求。修正後重送完整計畫。";
+            formatKey = flow.node + "#plan-format"; formatLabel = "測試計畫";
+        }
+        // 部署換代後 QA 沒跑 sandbox-e2e（#1073：被擋下後還繞一趟分流才回來補跑）：系統規則就能判定，直接請同節點補跑一次。
+        boolean missingCoverage = correction == null && coverage != null && coverage.equals(block);
+        if (missingCoverage) {
+            correction = ReviewCoverage.correction(block);
+            formatKey = flow.node + ReviewCoverage.RETRY; formatLabel = "逐項審查（acceptance_checks）";
+        }
+        boolean missingE2e = correction == null && SandboxE2e.MISSING_RUN.equals(block);
+        if (missingE2e) {
+            correction = "沙箱 QA 補跑：" + block + "。請在本節點以已配置的 sandbox-e2e 操作對目前的部署執行已核准計畫，"
+                    + "依這次的執行器收據重送完整報告；先前部署的 E2E 作業不能沿用。";
+            formatKey = flow.node + SandboxE2e.MISSING_RUN_RETRY; formatLabel = "沙箱 E2E";
+        }
+        boolean formatRetry = correction != null && !flow.systemRetries.containsKey(formatKey);
+        if (formatRetry) {
+            flow.systemRetries.put(formatKey, 1);
+            // 補齊逐項判定只是重寫同一輪報告：保留上一輪審查的受阻發現，再次審查仍能帶入上一輪的逐項判定。
+            if (missingCoverage && previousFinding != null) flow.blockedFindings.put(flow.node, previousFinding);
+            attempt.restore(flow, true);
+            flow.context = FlowContext.append(flow.context, correction);
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, (missingE2e
+                    ? "節點 " + flow.node + " 未對目前部署執行 sandbox-e2e，請同節點補跑重送一次（不經分流）"
+                    : missingCoverage ? "節點 " + flow.node + " 的逐項審查不完整，請同節點補齊重送一次（不經分流）"
+                    : formatLabel + "格式不合格，請節點 " + flow.node + " 自動修正重送一次") + "；已還原本輪計數：" + block);
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), missingE2e
+                    ? "任務 #" + task.id() + "：「" + flow.node + "」還沒對這次部署執行沙箱 E2E，系統已請它補跑後重送（不計次）。這一步不需要你處理。"
+                    : missingCoverage ? "任務 #" + task.id() + "：「" + flow.node + "」的審查沒有逐項交代全部驗收項目，系統已請它補齊後重送（不計次）。這一步不需要你處理。"
+                    : "上一份回報的" + formatLabel + "格式不對，系統已請它自動修正重送（不計次）。");
+        }
+        boolean resend = repairDraft || formatRetry;
+        String next = resend ? flow.node : node.blocked();
+        if (repairDraft && needsOwner) {
+            flow.systemRetries.put(ownerKey, 1);
+            flow.context = FlowContext.append(flow.context, IssueTracker.ownerReplyCorrection(issueBlock));
+        } else if (repairDraft) flow.context = FlowContext.append(flow.context,
+                "需求草稿的結構不合格，尚未建立基準；請自行修正上方指出的 ID／欄位／對應錯誤，保留原使用者要求，不要請使用者核准你的編寫錯誤。");
+        if (!"human".equals(next) && !formatRetry) {
+            String head = flow.workspacePath == null ? "" : workspaces.headSha(task.id());
+            AutomaticHandoff.begin(flow, flow.node, report, head);
+        }
+        return new BlockedRoute(next, resend);
+    }
+
+    private void handleFlowFailure(Task task, FlowRun flow, NodeAttempt attempt, Exception e) {
+        if (aborted(task)) return;
+        // 程序是被要求停掉的，失敗訊息只是結果，不走系統重試或錯誤回報。activeNode 保留，
+        // 停止訊息會提供「繼續執行」，續跑沿用原 session 且不再計次。
+        // 越界寫入等安全問題不能被「使用者要求中斷」掩蓋，照原本的錯誤處理停下並記錄。
+        if (!(e instanceof SecurityException) && stopForInterrupt(task, flow)) return;
+        ScriptPinChange.Changed pinChanged = ScriptPinChange.Changed.find(e);
+        if (pinChanged != null) {
+            // 還沒啟動 agent：還原本輪計數與一次性授權，等負責人核准新版腳本，不算一次失敗。
+            attempt.restore(flow, true);
+            flow.activeNode = null; task.continuation(null);
+            try {
+                if (reviewScriptPin(task, flow, pinChanged.pending())) return;
+            } catch (Exception interrupted) {
+                if (aborted(task)) return;
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "驗收腳本預審中斷，照原本請負責人核准：" + Diagnostics.describe(interrupted));
+            }
+            waitForScriptPin(task, flow, pinChanged.pending());
+            return;
+        }
+        RuntimeTimedOut timedOut = RuntimeTimedOut.find(e);
+        if (timedOut != null && timedOut.phase() != RuntimeTimedOut.Phase.PREFLIGHT
+                && timedOut.cleanup().status() == com.zipe.aiteam.sandbox.SandboxUnitCleanup.Status.CONFIRMED) {
+            Node interrupted = AgentDispatch.effective(flow, flow.node);
+            if (interrupted != null) {
+                try {
+                    OperationDisposition operation = reconcileOperations(task, flow, interrupted, null, true);
+                    if (operation == OperationDisposition.STOP) return;
+                    if (operation == OperationDisposition.RESUME) { run(task); return; }
+                } catch (Exception reconciliationFailure) {
+                    e.addSuppressed(reconciliationFailure);
+                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                            "長作業對帳受阻，保留現場：" + Diagnostics.describe(reconciliationFailure));
+                }
+            }
+            if (autonomousTimeoutRecovery(task, flow, timedOut)) return;
+        }
+        QuotaExceeded quota = QuotaExceeded.find(e);
+        com.zipe.aiteam.runtime.RuntimeUsageError usage = com.zipe.aiteam.runtime.RuntimeUsageError.find(e);
+        com.zipe.aiteam.runtime.ProviderRefusal refusal = com.zipe.aiteam.runtime.ProviderRefusal.find(e);
+        // 「繼續執行」接回原 session 時不計次（attempt.countedNode 為 null），拒答仍屬於執行中的節點。
+        String refusalNode = refusal == null ? null : attempt.countedNode != null ? attempt.countedNode
+                : flow.node != null && flow.node.equals(flow.activeNode) ? flow.node : null;
+        if (quota != null && store.checkpoint(task.id()).isPresent()) {
+            store.saveFlow(task.id(), flow);
+            store.saveCheckpoint(store.checkpoint(task.id()).orElseThrow().withReason(quota.getMessage()));
+            state(task, Task.State.WAITING_QUOTA, "任務 #" + task.id() + " 等待額度，原節點與配置已保存");
+            String message = "任務 #" + task.id() + " 已因額度停止。\n"
+                    + com.zipe.aiteam.task.QuotaMessage.resetLine(quota.getMessage(), java.time.Instant.now())
+                    + "系統將安排自動續跑並另行回報嘗試時間，也可手動按繼續。沿用原角色、runtime 與配置。"
+                    + "\n（技術細節已記錄在稽核紀錄。）";
+            // 額度用完時不呼叫說明 agent：同一個帳號的額度也用完了，只會白等逾時。
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "額度停止：" + Diagnostics.describe(e));
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), message, SlackBlocks.quotaBlocks(task.id(), message));
+        } else if (usage != null && attempt.countedNode != null) {
+            // 參數沒被 CLI 接受，模型完全沒被呼叫：把本輪的計數與一次性授權還原，
+            // 否則我們自己的 bug 會吃掉真人核准，逼使用者重跑整套核准流程。
+            attempt.restore(flow, false);
+            flow.activeNode = null; task.continuation(null);
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR,
+                    "CLI 用法錯誤，未呼叫模型；已還原節點 " + attempt.countedNode + " 的次數"
+                  + (attempt.usedRecovery ? "與一次受控恢復授權" : "") + "。" + Diagnostics.describe(e));
+            waitHumanForError(task, flow, "本次沒有真的執行 agent：系統送出的執行參數被工具拒絕，這是系統本身的缺陷，不是你或 agent 的問題。"
+                  + "\n這一步（" + attempt.countedNode + "）的重跑次數"
+                  + (attempt.usedRecovery ? "與一次性受控恢復授權" : "")
+                  + (attempt.usedAutomaticHandoff != null ? "及自動處理額度" : "")
+                  + "已還原，用量與你的核准都不受影響。"
+                  + "\n管理者修正並部署後直接續跑即可，不需重新核准。", e);
+        } else if (refusal != null && refusalNode != null) {
+            // 供應商的安全機制拒答，模型沒有交出工作：有計次就還原本輪計數與一次性授權；「繼續執行」接回原 session 時本來就不計次。
+            // 先開新對話重試，再被拒就換同節點另一個 runtime 的合格候選角色，都失敗才停給人（#1072）。
+            String current = AgentDispatch.effective(flow, refusalNode).role();
+            String nextRole = flow.dialogue ? null : refusalRecoveryRole(flow, refusalNode, current, refusal.runtime());
+            attempt.restore(flow, true);
+            flow.activeNode = null; task.continuation(null);
+            if (nextRole == null) {
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR,
+                        "模型拒答，自動重試與換角色都已用完或沒有可換的角色，停給人。" + Diagnostics.describe(e));
+                waitHumanForError(task, flow, "「" + stepName(flow) + "」的 AI 模型被供應商的安全機制拒答，模型沒有做任何修改。"
+                        + "系統已自動開新對話重試，也試過換其他可用的角色，仍無法完成（或這一步沒有其他可換的角色）。"
+                        + "這一步的重跑次數已還原，這次不算一次失敗。"
+                        + "\n\n*需要誰處理*\n你：通常是需求或附件的某些字句觸發了安全機制。請在這串回覆中換個說法補充需求，"
+                        + "或請管理者把這一步改由其他模型的角色負責，再按「繼續執行」。", e);
+            } else {
+                boolean switched = !nextRole.equals(current);
+                int retry = flow.systemRetries.merge(refusalNode + REFUSAL_RETRY, 1, Integer::sum);
+                var roles = flow.snapshot.definition().roles();
+                if (attempt.countedNode == null) {
+                    // 接回原 session 的這輪沒計次，但改開新對話會被當成新的一輪計次：先抵銷，讓重試同樣不計次。
+                    flow.visits.merge(refusalNode, -1, Integer::sum);
+                    flow.transitions = Math.max(0, flow.transitions - 1);
+                    flow.repeats.merge(refusalNode, -1, Integer::sum);
+                }
+                if (switched) {
+                    AgentDispatch.Assignment previous = flow.assignments.get(refusalNode);
+                    AgentDispatch.save(flow, new AgentDispatch.Assignment(refusalNode, refusalNode, nextRole,
+                            "原負責角色 " + current + " 開新對話後仍被模型供應商拒答，系統改派同一階段另一個 runtime 的候選角色",
+                            previous != null ? previous.instruction() : "接手同一階段的工作，完成原本的階段契約。"));
+                }
+                flow.context = FlowContext.append(flow.context, "系統自動重試：上一輪被模型供應商的安全機制拒答，沒有交出結果；"
+                        + (switched ? "這一輪改由 " + nextRole + " 接手同一階段。" : "這一輪改開新對話重做同一階段。")
+                        + "先確認工作區現況，已完成的部分不要重做。");
+                store.saveFlow(task.id(), flow);
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                        "模型拒答自動恢復（第 " + retry + "／" + REFUSAL_RECOVERIES + " 次）：節點 " + refusalNode
+                                + (switched ? "，改派 " + current + " → " + nextRole : "，同角色開新 session")
+                                + "；已還原本輪計數與一次性授權。" + Diagnostics.describe(e));
+                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：「" + stepName(flow)
+                        + "」的 AI 模型被供應商的安全機制拒答，沒有做任何修改。"
+                        + (switched ? "系統已改由 " + roles.get(nextRole).name() + "（" + roles.get(nextRole).runtime() + "）接手"
+                                    : "系統已開新對話重試")
+                        + "，這一步不需要你處理。");
+                run(task);
+            }
+        } else if (com.zipe.aiteam.runtime.ProviderAccessDenied.find(e) != null) {
+            // 帳號／登入被供應商拒絕，模型沒有做任何工作：還原本輪計數與一次性授權，
+            // 否則帳號恢復前每按一次繼續都會吃掉重跑次數（#1042）。不自動重試：帳號何時恢復系統無從得知。
+            if (attempt.countedNode != null) {
+                attempt.restore(flow, true);
+                flow.activeNode = null; task.continuation(null);
+            }
+            waitHumanForError(task, flow, attempt.countedNode == null ? ""
+                    : "這一步（" + attempt.countedNode + "）的重跑次數"
+                      + (attempt.usedRecovery ? "與一次性受控恢復授權" : "")
+                      + (attempt.usedAutomaticHandoff != null ? "及自動處理額度" : "")
+                      + "已還原，這次不算一次失敗。", e);
+        } else if (attempt.countedNode != null && SystemFailure.transientFailure(e)
+                && flow.systemRetries.getOrDefault(attempt.countedNode, 0) < SystemFailure.RETRY_LIMIT) {
+            // 系統自己沒跑起來，不是工作有問題：還原本輪計數與一次性授權後自動再試一次，
+            // 不必等人按。連續失敗到上限才交給人。
+            attempt.restore(flow, true);
+            flow.activeNode = null; task.continuation(null);
+            int retry = flow.systemRetries.merge(attempt.countedNode, 1, Integer::sum);
+            store.saveFlow(task.id(), flow);
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR,
+                    "系統層失敗，第 " + retry + "／" + SystemFailure.RETRY_LIMIT + " 次自動重試；"
+                            + "已還原本輪計數與一次性授權。" + Diagnostics.describe(e));
+            run(task);
+        } else {
+            // 技術細節由 explainer 寫進稽核紀錄（ERROR），這裡不重複記錄。
+            waitHumanForError(task, flow, SystemFailure.transientFailure(e)
+                    ? "系統連續 " + SystemFailure.RETRY_LIMIT + " 次都沒能把這一步跑起來，這是系統或環境問題，不是工作內容有問題。"
+                    : "", e);
+        }
+    }
+
     /**
      * 模型逾時、也沒有長作業可接續時，依 project.autonomy 自動接續原 session（與按「繼續執行」相同：
      * activeNode 保留、不計次），時限改用 autonomy.maxTimeoutSeconds。#1053 實作寫完檔案後只是時間不夠，
@@ -3588,13 +3693,17 @@ public class FlowEngine {
             publishApproved(task, flow);
         });
     }
+    private String publicationReason(FlowRun flow, String head) {
+        String reason = FlowGates.publicationReason(flow, head);
+        return reason == null && IndependentVerifier.required(flow) ? verifier.blockingReason(flow, head) : reason;
+    }
+
     /** 已在 PUBLISH_RUNNING：重新檢查證據與工作區後推分支、開 PR。核准按鈕與負責人「開 PR」共用。 */
     private void publishApproved(Task task, FlowRun flow) {
         try {
             requireWorkspace(task, flow);
             String head = workspaces.headSha(task.id());
-            String reason = FlowGates.publicationReason(flow, head);
-            if (reason == null && flow.snapshot.definition().version() >= 2) reason = verifier.blockingReason(flow, head);
+            String reason = publicationReason(flow, head);
             if (reason != null || !head.equals(flow.approvalHead) || !workspaces.clean(task.id())) throw new IllegalStateException("發布前證據／工作區已變更：" + reason);
             if (!Objects.equals(flow.origin, workspaces.origin(task.id())) || !Objects.equals(flow.branch, workspaces.currentBranch(task.id()))
                     || !flow.snapshot.definition().project().baseBranch().equals(workspaces.baseBranch(task.id()))) throw new SecurityException("Git 發布目標與配置快照不一致");
@@ -3838,7 +3947,7 @@ public class FlowEngine {
                 state(task, Task.State.PUBLISH_RUNNING, "任務 #" + task.id() + " 依負責人指令發布中");
                 if (recheck.needsWaiver()) OwnerPublish.applyWaiver(current, recheck.reviewNode(), head, user);
                 current.node = recheck.approvalNode();
-                if (current.snapshot.definition().version() >= 2 && verifier.blockingReason(current, head) != null) {
+                if (IndependentVerifier.required(current) && verifier.blockingReason(current, head) != null) {
                     // 分流等節點啟動時會清掉收據；發布前一律在目前 commit 重新取得。
                     current.independentEvidence = null;
                     slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
@@ -3847,8 +3956,7 @@ public class FlowEngine {
                         current.independentEvidence = verifier.verify(task, current);
                     }
                 }
-                String reason = FlowGates.publicationReason(current, head);
-                if (reason == null && current.snapshot.definition().version() >= 2) reason = verifier.blockingReason(current, head);
+                String reason = publicationReason(current, head);
                 if (reason != null) throw new IllegalStateException("發布前檢查未通過：" + reason);
                 AutomaticHandoff.clear(current);
                 current.approvalHead = head;

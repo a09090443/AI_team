@@ -26,7 +26,7 @@ Orchestrator 的持久化結構。DDL 唯一來源是
 | [`direct_request`](#direct_request) | 一次對角色的直接提問 | 永久保留 |
 | [`flow_run`](#flow_run) | 一個任務的 v2 流程快照 | 每次狀態變更整份覆寫 |
 | [`task_remediation`](#task_remediation) | 一個任務的 PM 派工狀態 | 收斂後整列刪除 |
-| [`stage_attempt`](#stage_attempt) | 一次階段執行（含被覆蓋的） | 永久保留，目前只寫不讀 |
+| [`stage_attempt`](#stage_attempt) | 一次已保存的階段產出（含被覆蓋的） | 永久保留，可查同服務目標的歷史報告 |
 | [`stage_result`](#stage_result) | 一個角色的最新產出 | 重做時覆蓋 |
 
 關聯都以 `task.id` 為中心：
@@ -37,7 +37,7 @@ task (1) ──┬── (0..1) task_checkpoint     中斷現場
            ├── (0..1) task_remediation    PM 派工狀態
            ├── (0..1) direct_request      （子請求自己那一列）
            ├── (0..n) stage_result        每角色一列
-           ├── (0..n) stage_attempt       每次執行一列
+           ├── (0..n) stage_attempt       每次保存產出一列
            └── (0..n) audit_log           每個事件一列
 ```
 
@@ -399,7 +399,7 @@ QA 受阻後的 PM 派工狀態，對應 `com.zipe.aiteam.task.Remediation`。
 
 兩張表都由 `TaskStore.saveStage()` 在同一次呼叫裡寫入，差別是保留策略：
 
-- `stage_attempt`：**每一次**執行都留一列，含被後續重做覆蓋掉的那幾次。
+- `stage_attempt`：**每次保存階段產出**都新增一列，含被後續重做覆蓋的產出。執行在交出結果前就中斷時，依稽核、派工紀錄與 checkpoint 查核。
 - `stage_result`：只留**最新**一次，`(task_id, role)` 唯一。
 
 用獨立資料表而非在 `task` 加欄位，這樣新增角色不需要改 schema。
@@ -415,8 +415,8 @@ QA 受阻後的 PM 派工狀態，對應 `com.zipe.aiteam.task.Remediation`。
 | `result` | TEXT | `structured_output` 的 JSON 原文 |
 | `completed_at` | TEXT NOT NULL | 完成時間 |
 
-**目前只寫不讀**：Java 端沒有任何查詢路徑，用途是事後用 sqlite3 追查
-「這個角色到底跑過幾次、每次交出什麼」。沒有索引，也沒有清理機制。
+保留歷次產出供事後查核。`TaskStore.serviceHistory` 也會查詢同頻道、同服務目標的 `SERVICE` 節點歷史報告，
+排除本任務並最多取最近 12 筆。這些歷史報告提供服務脈絡，當前流程是否可往下走仍由 `flow_run` 裡的有效證據判定。
 
 ### stage_result
 
@@ -435,9 +435,10 @@ QA 受阻後的 PM 派工狀態，對應 `com.zipe.aiteam.task.Remediation`。
 | `elapsed_sec` | INTEGER | 該階段耗時（秒） |
 | `completed_at` | TEXT NOT NULL | 完成時間 |
 
-這裡是**完整報告的唯一去處**。Slack 的階段回報預設只貼判定／摘要／阻礙／建議後續，
-完整內容留在這張表，要看得用「補充 #&lt;ID&gt; 檢視完整報告 [節點]」取回（只讀不改狀態），
-或設 `AI_TEAM_REPORT_DETAIL=full` 回到舊行為。見 [INSTALL.md](INSTALL.md)。
+這張表保存每個節點最新的完整回報，包含尚未被流程採納的結果。`stage_attempt` 保留歷次回報；
+`flow_run` 的 `receipts` 和 `blockedFindings` 則用於目前的流程判定與交接。
+Slack 的階段回報預設只貼判定／摘要／阻礙／建議後續，可用「補充 #&lt;ID&gt; 檢視完整報告 [節點]」讀取最新回報，
+或設 `AI_TEAM_REPORT_DETAIL=full` 顯示完整內容。見 [INSTALL.md](INSTALL.md)。
 
 ---
 

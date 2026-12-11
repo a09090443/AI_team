@@ -80,6 +80,12 @@ final class AutomaticHandoff {
                 && LIMIT + extraBudgetAfterExtension(flow) > flow.automaticHandoffs;
     }
 
+    /** 進入超過一般上限的節點前，相容舊快照所保存的受阻證據。 */
+    static Claim claimForLimitedNode(FlowRun flow) {
+        restoreLegacyBlockedTarget(flow);
+        return claim(flow);
+    }
+
     static Claim claim(FlowRun flow) {
         if (flow.automaticHandoff == null || flow.automaticHandoffHops >= HOP_LIMIT) return null;
         String key = "incident:" + flow.automaticHandoff;

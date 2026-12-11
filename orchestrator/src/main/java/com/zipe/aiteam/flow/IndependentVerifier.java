@@ -383,6 +383,11 @@ public class IndependentVerifier {
         return new JsonAdditionsComparison.Evidence(base, head, plan, checks, log.toString(), hash(log));
     }
 
+    /** 舊 v1 快照不套用 v2 的系統獨立驗證契約。 */
+    static boolean required(FlowRun flow) {
+        return flow.snapshot.definition().version() >= 2;
+    }
+
     public String blockingReason(FlowRun flow, String head) {
         Receipt receipt = flow.independentEvidence;
         var spec = receipt == null ? null : effectiveSpec(flow, receipt.taskId(), head);

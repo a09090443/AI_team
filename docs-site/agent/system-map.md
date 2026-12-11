@@ -76,6 +76,9 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 每個服務實例只載入一份團隊配置。每個任務建立時保存完整配置快照（`flow_run`），
 之後修改配置**不影響**既有任務；要讓舊任務套用新規則，需走受控配置遷移或「改用新任務繼續」。
 
+`FlowEngine.runFlow` 依序處理節點進入、前置檢查、執行、回報驗證與轉移，每個階段可以要求重新檢查節點或停止。
+失敗時依原規則恢復本輪計次與一次性授權。動態工作圖仍以重生後的循序配置執行，見[流程引擎的責任邊界](/docs/configurable-team#流程引擎的責任邊界)。
+
 配置了 `service` 節點與 `serviceTarget` 的團隊另提供 `intake → service → end`：由 Infrastructure 建置既有服務並檢查啟動結果，
 失敗經 `service_triage` 派回修正。服務路線不進 QA 計畫、開發獨立驗證或 PR 發布；目標主機未配置則等待補齊。
 開發流程另有 `review 受阻 → triage → deploy → review → approval`（2026-10-31）：deploy 同為 SERVICE，但不提交、保留獨立驗證收據。
