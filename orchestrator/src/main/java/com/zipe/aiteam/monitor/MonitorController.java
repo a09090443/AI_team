@@ -1,0 +1,217 @@
+package com.zipe.aiteam.monitor;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zipe.aiteam.config.AiTeamProperties;
+import com.zipe.aiteam.flow.FlowRun;
+import com.zipe.aiteam.flow.TeamCatalog;
+import com.zipe.aiteam.store.AuditLog;
+import com.zipe.aiteam.store.TaskStore;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.net.URI;
+import java.nio.file.NoSuchFileException;
+import java.util.*;
+
+/**
+ * 唯讀監控 API。只有 GET；不寫資料庫、不改快照、不呼叫 runtime，也不提供任何核准或操作。
+ * 欄位定義與資料來源見 docs-site/docs/monitor-dashboard.md。
+ */
+@RestController
+@ConditionalOnWebApplication
+public class MonitorController {
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private final MonitorQueries queries;
+    private final TaskStore store;
+    private final AiTeamProperties props;
+    private final MonitorStream stream;
+    @Autowired(required = false)
+    private TeamCatalog catalog;
+
+    public MonitorController(MonitorQueries queries, TaskStore store, AiTeamProperties props, MonitorStream stream) {
+        this.queries = queries;
+        this.store = store;
+        this.props = props;
+        this.stream = stream;
+    }
+
+    @GetMapping({"/monitor", "/monitor/"})
+    public ResponseEntity<Void> page() {
+        return ResponseEntity.status(HttpStatus.FOUND).location(URI.create("/monitor/index.html")).build();
+    }
+
+    @GetMapping("/monitor/api/tasks")
+    public List<MonitorQueries.TaskRow> tasks(@RequestParam(required = false) String state,
+                                             @RequestParam(required = false) Long before,
+                                             @RequestParam(defaultValue = "50") int limit) {
+        if (state != null && (state.isBlank() || !state.matches("[A-Z_]{1,40}"))) state = null;
+        return queries.tasks(state, before, limit);
+    }
+
+    @GetMapping("/monitor/api/tasks/{id}")
+    public Map<String, Object> summary(@PathVariable String id) {
+        MonitorQueries.TaskDetail task = task(id);
+        JsonNode tree = tree(id);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("task", redactTask(task));
+        if (tree != null) {
+            JsonNode definition = tree.path("snapshot").path("definition");
+            Map<String, Object> flow = new LinkedHashMap<>();
+            flow.put("revision", text(tree.path("snapshot").path("revision")));
+            flow.put("project", text(definition.path("project").path("name")));
+            flow.put("team", text(definition.path("id")));
+            flow.put("node", text(tree.path("node")));
+            flow.put("activeNode", text(tree.path("activeNode")));
+            flow.put("transitions", tree.path("transitions").asInt());
+            flow.put("maxTransitions", definition.path("maxTransitions").asInt());
+            flow.put("lastBlockReason", redact(text(tree.path("lastBlockReason"))));
+            flow.put("pendingDispatch", text(tree.path("pendingDispatch")));
+            flow.put("dialogue", tree.path("dialogue").asBoolean());
+            flow.put("continuationOf", text(tree.path("continuationOf")));
+            flow.put("successor", text(tree.path("successor")));
+            flow.put("prUrl", text(tree.path("prUrl")));
+            flow.put("dynamicPlan", tree.path("workGraphInstantiated").asBoolean() || tree.hasNonNull("workPlan"));
+            result.put("flow", flow);
+        }
+        return result;
+    }
+
+    @GetMapping("/monitor/api/tasks/{id}/timeline")
+    public List<MonitorQueries.AuditRow> timeline(@PathVariable String id, @RequestParam(defaultValue = "0") long after,
+                                                  @RequestParam(defaultValue = "500") int limit) {
+        task(id);
+        List<MonitorQueries.AuditRow> rows = new ArrayList<>();
+        for (MonitorQueries.AuditRow row : queries.audit(id, after, limit))
+            rows.add(new MonitorQueries.AuditRow(row.id(), row.at(), row.actor(), row.action(), redact(row.detail()), row.costUsd(), row.sessionId()));
+        return rows;
+    }
+
+    @GetMapping("/monitor/api/tasks/{id}/graph")
+    public WorkGraphView.Result graph(@PathVariable String id, @RequestParam(required = false) Integer history) {
+        task(id);
+        FlowRun flow = store.flow(id).orElseThrow(() -> new NoSuchElementException("此任務沒有 v2 流程快照（legacy 任務）"));
+        JsonNode tree = tree(id);
+        return history == null ? WorkGraphView.current(flow, tree) : WorkGraphView.history(flow, tree, history);
+    }
+
+    @GetMapping("/monitor/api/tasks/{id}/brief")
+    public Map<String, Object> brief(@PathVariable String id) {
+        MonitorQueries.TaskDetail task = task(id);
+        JsonNode tree = tree(id);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("request", redact(task.request()));
+        result.put("requester", task.requester());
+        result.put("createdAt", task.createdAt());
+        if (tree != null) {
+            for (String key : List.of("workPlan", "workOrders", "assignments", "assignmentHistory", "baselineRevision",
+                    "supplements", "issueContext", "pendingDispatch"))
+                result.put(key, redactTree(tree.get(key)));
+        }
+        return result;
+    }
+
+    @GetMapping("/monitor/api/tasks/{id}/prompts")
+    public Map<String, Object> prompts(@PathVariable String id) throws Exception {
+        task(id);
+        Map<String, Object> result = new LinkedHashMap<>();
+        Optional<FlowRun> flow = store.flow(id);
+        Map<String, String> current = catalog != null && catalog.enabled() ? catalog.snapshot().assets() : Map.of();
+        result.put("frozen", flow.map(f -> PromptFiles.frozen(f.snapshot, current, secrets())).orElse(null));
+        result.put("calls", PromptFiles.calls(props.homePath(), id));
+        return result;
+    }
+
+    @GetMapping("/monitor/api/tasks/{id}/prompts/{revision}/{call}/{file}")
+    public PromptFiles.Content promptFile(@PathVariable String id, @PathVariable String revision,
+                                          @PathVariable String call, @PathVariable String file) throws Exception {
+        task(id);
+        return PromptFiles.read(props.homePath(), id, revision, call, file, secrets());
+    }
+
+    @GetMapping("/monitor/api/tasks/{id}/memory")
+    public MemoryLayers.Result memory(@PathVariable String id) {
+        task(id);
+        Optional<FlowRun> flow = store.flow(id);
+        JsonNode tree = tree(id);
+        if (tree instanceof com.fasterxml.jackson.databind.node.ObjectNode object) {
+            // 配置與歷史快照不屬於任務記憶，先去掉再遮蔽，避免整份配置重複序列化。
+            object.remove("snapshot");
+            object.remove("migrationHistory");
+        }
+        tree = redactTree(tree);
+        return MemoryLayers.compute(tree, flow.map(f -> f.snapshot.definition()).orElse(null),
+                queries.attempts(id), store.checkpoint(id).orElse(null));
+    }
+
+    @GetMapping("/monitor/api/tasks/{id}/roundtrips")
+    public RoundTripMetrics.Result roundTrips(@PathVariable String id) {
+        task(id);
+        JsonNode tree = tree(id);
+        Integer limit = null;
+        if (tree != null) {
+            JsonNode value = tree.path("snapshot").path("definition").path("collaboration").path("consultPerTask");
+            if (value.isInt()) limit = value.asInt();
+        }
+        return RoundTripMetrics.compute(queries.auditOf(id, List.of(AuditLog.ACTION_RUNTIME, AuditLog.ACTION_DISPATCH)), tree, limit);
+    }
+
+    @GetMapping(value = "/monitor/api/stream", produces = "text/event-stream")
+    public SseEmitter events() { return stream.open(); }
+
+    @ExceptionHandler({IllegalArgumentException.class, org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})
+    public ResponseEntity<Map<String, String>> badRequest(Exception e) {
+        return ResponseEntity.badRequest().body(Map.of("error", Objects.toString(e.getMessage(), "參數錯誤")));
+    }
+
+    @ExceptionHandler({NoSuchElementException.class, NoSuchFileException.class})
+    public ResponseEntity<Map<String, String>> notFound(Exception e) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", Objects.toString(e.getMessage(), "找不到")));
+    }
+
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<Map<String, String>> broken(IllegalStateException e) {
+        // 例如流程快照無法解析：如實回報，不猜測內容。
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("error", Objects.toString(e.getMessage(), "讀取失敗")));
+    }
+
+    private MonitorQueries.TaskDetail task(String id) {
+        if (id == null || !id.matches("[0-9]{1,12}")) throw new IllegalArgumentException("任務編號必須是數字");
+        return queries.task(id).orElseThrow(() -> new NoSuchElementException("找不到任務 " + id));
+    }
+
+    private JsonNode tree(String id) {
+        String raw = queries.flowJson(id);
+        if (raw == null) return null;
+        try { return JSON.readTree(raw); }
+        catch (Exception e) { throw new IllegalStateException("流程快照無法解析", e); }
+    }
+
+    private MonitorQueries.TaskDetail redactTask(MonitorQueries.TaskDetail t) {
+        return new MonitorQueries.TaskDetail(t.id(), t.state(), t.channel(), t.requester(), redact(t.request()), t.redoCount(),
+                redact(t.failureReason()), t.createdAt(), t.updatedAt());
+    }
+
+    private JsonNode redactTree(JsonNode node) {
+        if (node == null || node.isNull()) return node;
+        try { return JSON.readTree(redact(JSON.writeValueAsString(node))); }
+        catch (Exception e) { throw new IllegalStateException("遮蔽後無法解析", e); }
+    }
+
+    private String redact(String text) { return Redaction.apply(text, secrets()); }
+
+    private List<String> secrets() {
+        List<String> values = new ArrayList<>();
+        values.add(props.githubToken());
+        values.add(props.slackBotToken());
+        values.add(props.slackAppToken());
+        return values;
+    }
+
+    private static String text(JsonNode node) { return node == null || node.isNull() || node.isMissingNode() ? null : node.asText(); }
+}

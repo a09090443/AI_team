@@ -34,6 +34,9 @@ public class TaskStore {
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper = new ObjectMapper();
+    /** 監控頁開啟時推「流程快照已更新」；單元測試直接 new 時為 null。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher events;
 
     public TaskStore(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
@@ -109,6 +112,10 @@ public class TaskStore {
         try {
             jdbc.update("INSERT INTO flow_run(task_id,data) VALUES (?,?) ON CONFLICT(task_id) DO UPDATE SET data=excluded.data", id, mapper.writeValueAsString(flow));
         } catch (java.io.IOException e) { throw new IllegalStateException("無法保存流程快照", e); }
+        if (events != null) {
+            try { events.publishEvent(new com.zipe.aiteam.monitor.MonitorEvents.FlowSaved(id)); }
+            catch (Exception e) { log.warn("監控事件推送失敗：{}", e.toString()); }
+        }
     }
     public Optional<com.zipe.aiteam.flow.FlowRun> flow(String id) {
         return jdbc.query("SELECT data FROM flow_run WHERE task_id=?", (rs, n) -> {

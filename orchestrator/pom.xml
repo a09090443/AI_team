@@ -28,11 +28,16 @@
     </properties>
 
     <dependencies>
-        <!-- 刻意不用 spring-boot-starter-web：Socket Mode 走 WebSocket 對外連線，
-             不需要對外開 HTTP port。 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+
+        <!-- 只供選用的唯讀監控頁（AI_TEAM_MONITOR_ENABLED=true 才啟動 Web，且只綁 127.0.0.1）。
+             預設 web-application-type=none：Socket Mode 走對外 WebSocket，不開 HTTP port。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
 
         <dependency>

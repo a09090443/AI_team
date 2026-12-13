@@ -82,7 +82,8 @@ public class AiTeamApplication implements CommandLineRunner {
                 return;
             } catch (Exception e) { throw new IllegalArgumentException("配置驗證失敗：" + e.getMessage(), e); }
         }
-        SpringApplication.run(AiTeamApplication.class, args);
+        // 監控頁預設關閉；開啟時以命令列參數（優先於 application.yml）切成 servlet 並寫死只綁 127.0.0.1。
+        SpringApplication.run(AiTeamApplication.class, com.zipe.aiteam.monitor.MonitorSettings.apply(args, System::getenv));
     }
 
     @Override

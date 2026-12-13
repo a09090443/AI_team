@@ -35,9 +35,15 @@ public class AuditLog {
     /** 負責人以 agent 提出的結案選項結束任務；狀態仍是 ABORTED，但啟動清理時保留工作區。 */
     public static final String ACTION_OWNER_CLOSE = "OWNER_CLOSE";
 
+    /** 總控核發一張工作單（含已核准工作圖的首次派發）；workOrders 只留最新，次數以這筆稽核計算。 */
+    public static final String ACTION_DISPATCH    = "DISPATCH";
+
     public static final String ACTOR_SYSTEM = "system";
 
     private final JdbcTemplate jdbc;
+    /** 監控頁開啟時用來推即時事件；單元測試直接 new 時為 null，略過。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher events;
 
     public AuditLog(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
@@ -56,6 +62,7 @@ public class AuditLog {
                     """,
                     taskId, Instant.now().toString(), actor, action,
                     truncate(detail), costUsd, sessionId);
+            publish(new com.zipe.aiteam.monitor.MonitorEvents.AuditAppended(taskId, action));
         } catch (Exception e) {
             // 稽核寫入失敗不應該讓任務失敗，但要讓人看得到
             log.error("稽核紀錄寫入失敗 task={} action={}", taskId, action, e);
@@ -112,6 +119,12 @@ public class AuditLog {
     /** 狀態轉換是最常查的事件，給它一個專用入口確保格式一致。 */
     public void stateChange(Task task, Task.State from, Task.State to, String actor) {
         record(task.id(), actor, ACTION_STATE, from + " → " + to);
+    }
+
+    private void publish(Object event) {
+        if (events == null) return;
+        try { events.publishEvent(event); }
+        catch (Exception e) { log.warn("監控事件推送失敗：{}", e.toString()); }
     }
 
     private static String truncate(String s) {

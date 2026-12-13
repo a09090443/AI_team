@@ -12,6 +12,12 @@ final class CentralDispatch {
                  List<String> deliverables, List<String> completionCriteria, String reason, String rework,
                  String baseline, String configuration, String head, String inputs) {}
 
+    /** DISPATCH 稽核的固定格式；監控頁以「節點=」「角色=」解析。 */
+    static String auditLine(Order o) {
+        return "節點=" + o.node() + "；角色=" + o.role() + "；原因=" + Objects.toString(o.reason(), "")
+                + "；返工=" + Objects.toString(o.rework(), "") + "；目標=" + Objects.toString(o.objective(), "");
+    }
+
     static boolean enabled(FlowRun f) { return f.snapshot.definition().coordination() != null && !f.dialogue; }
     static String dispatcher(FlowRun f) { return f.snapshot.definition().coordination().dispatcher(); }
     static String role(TeamDefinition d) { return d.nodes().get(d.coordination().dispatcher()).role(); }

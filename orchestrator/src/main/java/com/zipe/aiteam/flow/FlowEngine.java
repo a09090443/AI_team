@@ -273,6 +273,13 @@ public class FlowEngine {
         slack.update(Identity.SYSTEM, task.slackChannel(), task.statusMessageTs(),
                 TaskGoal.line(task, store.flow(task.id()).orElse(null)) + "\n" + text, null);
     }
+    /** 每次核發工作單留一筆 DISPATCH；workOrders 只保留最新一張，派工次數靠這筆稽核統計（監控頁「來回次數」）。 */
+    private void auditDispatch(Task task, FlowRun flow, String node) {
+        CentralDispatch.Order order = flow.workOrders.get(node);
+        if (order == null) return;
+        audit.record(task.id(), order.issuer(), AuditLog.ACTION_DISPATCH, CentralDispatch.auditLine(order));
+    }
+
     private void waitHuman(Task task, FlowRun flow, String reason) {
         waitHuman(task, flow, reason, true);
     }
@@ -683,7 +690,10 @@ public class FlowEngine {
     private StepAction enterNode(Task task, FlowRun flow, Node node) throws Exception {
         if (CentralDispatch.worker(flow, node) && !Objects.equals(flow.node, flow.activeNode)) {
             String dispatchHead = flow.workspaceReady ? workspaces.headSha(task.id()) : null;
-            if (CentralDispatch.planned(flow, dispatchHead)) store.saveFlow(task.id(), flow);
+            if (CentralDispatch.planned(flow, dispatchHead)) {
+                store.saveFlow(task.id(), flow);
+                auditDispatch(task, flow, flow.node);
+            }
             if (!CentralDispatch.valid(flow, node, dispatchHead)) {
                 flow.pendingDispatch = flow.node;
                 flow.node = CentralDispatch.dispatcher(flow);
@@ -1427,8 +1437,11 @@ public class FlowEngine {
         }
         if (block == null && assignment != null) {
             AgentDispatch.save(flow, assignment);
-            if (CentralDispatch.coordinator(flow, node))
-                CentralDispatch.save(flow, CentralDispatch.parse(flow, node, next, report), flow.workspaceReady ? workspaces.headSha(task.id()) : null);
+            if (CentralDispatch.coordinator(flow, node)) {
+                CentralDispatch.Order order = CentralDispatch.parse(flow, node, next, report);
+                CentralDispatch.save(flow, order, flow.workspaceReady ? workspaces.headSha(task.id()) : null);
+                if (order != null) auditDispatch(task, flow, order.node());
+            }
             audit.record(task.id(), node.role(), AuditLog.ACTION_STATE, "自主派工：" + assignment);
             slack.postConfigured(flow.snapshot.definition().roles().get(node.role()), task.slackChannel(), task.slackThreadTs(),
                     "指派 " + flow.snapshot.definition().roles().get(assignment.role()).name() + " 負責「" + next + "」\n原因："

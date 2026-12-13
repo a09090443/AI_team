@@ -38,6 +38,9 @@ class FlowEngineTest {
         assertThat(f.workOrders.keySet()).contains("plan", "implementation", "frontend", "verification", "review");
         assertThat(f.assignmentHistory).allSatisfy(a -> assertThat(f.snapshot.definition().nodes().get(a.source()).role()).isEqualTo("coordinator"));
         assertThat(f.pendingDispatch).isNull();
+        // 每張工作單留一筆 DISPATCH，監控頁以此計算總控派工次數（workOrders 只保留最新一張）。
+        for (String node : List.of("plan", "implementation", "frontend", "verification", "review"))
+            verify(audit, atLeastOnce()).record(eq(task.id()), any(), eq(AuditLog.ACTION_DISPATCH), startsWith("節點=" + node + "；角色="));
         verifyNoInteractions(publisher);
     }
 
@@ -81,6 +84,9 @@ class FlowEngineTest {
         assertThat(done.observerRole).isEqualTo("observer");
         verify(executor, times(2)).observe(any(), any(), any(), any(), any());
         assertThat(calls).doesNotContain("triage:coordinator");
+        // 已核准工作圖的首次派發不呼叫模型，但仍各留一筆 DISPATCH。
+        for (String node : List.of("wp", "wi", "wv", "wr"))
+            verify(audit).record(eq(task.id()), any(), eq(AuditLog.ACTION_DISPATCH), startsWith("節點=" + node + "；角色="));
     }
     @Test void dispatchInputFailureUsesTheConfiguredTriageWithoutInventingAModelReport() throws Exception {
         mode = "inputRejectedOnce";
