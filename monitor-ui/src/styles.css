@@ -102,6 +102,10 @@ td.request { max-width: 560px; overflow: hidden; text-overflow: ellipsis; white-
 .block-reason pre { background: var(--warn-bg); padding: 8px; border-radius: 6px; margin-top: 6px; }
 
 .tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+.agent-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); gap: 8px; margin: 10px 0; }
+.agent-grid article { background: var(--bg); padding: 10px; border-radius: 6px; overflow-wrap: anywhere; }
+.agent-grid .badge { float: right; margin-left: 6px; }
+.agent-grid .mono { margin-top: 6px; }
 .stats.overview { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
 .overview .stat:first-child { border-top: 3px solid var(--accent); }
 .trace { overflow-wrap: anywhere; }

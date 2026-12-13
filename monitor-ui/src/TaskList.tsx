@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { formatTime, useApi, useStream } from './api';
 import type { TaskRow } from './types';
 import { Stat, StateBadge } from './ui';
@@ -17,6 +17,50 @@ const FILTERS = [
 ];
 
 const PAGE = 100;
+
+type Engine = { runtime: string; model: string | null };
+type Roster = {
+  project: string | null;
+  roles: (Engine & { id: string; name: string })[];
+  active: (Engine & { taskId: string; role: string; stage: string; startedAt: string })[];
+};
+
+function Agents({ refresh }: { refresh: number }) {
+  const [tick, setTick] = useState(0);
+  const { data, error } = useApi<Roster>('/agents', tick + refresh);
+  useEffect(() => {
+    const update = () => { if (!document.hidden) setTick(n => n + 1); };
+    const timer = window.setInterval(update, 5000);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, []);
+  if (error) return <p className="error">Agent 狀態讀取失敗：{error}</p>;
+  if (!data) return <p className="muted">載入 Agent 狀態中…</p>;
+  const running = new Set(data.active.map(a => a.role));
+  return <section className="card">
+    <div className="toolbar">
+      <strong>{data.project ?? '未啟用配置式團隊'} · Agent</strong>
+      <span className={running.size ? 'badge running' : 'badge muted'}>執行中 {running.size}</span>
+      <span className="small muted">共配置 {data.roles.length} 個角色 · 每 5 秒更新</span>
+    </div>
+    {data.active.length > 0 && <div className="table-scroll"><table>
+      <thead><tr><th>執行中角色</th><th>任務與階段</th><th>CLI</th><th>本次指定模型</th><th>開始時間（台北）</th></tr></thead>
+      <tbody>{data.active.map((a,i) => <tr key={i}>
+        <td>{a.role}</td><td><a href={`#/task/${a.taskId}`}>#{a.taskId}</a> · {a.stage}</td>
+        <td>{a.runtime}</td><td>{a.model?.trim() || 'CLI 預設'}</td><td>{formatTime(a.startedAt)}</td>
+      </tr>)}</tbody>
+    </table></div>}
+    <div className="agent-grid">{data.roles.map(r => <article key={r.id}>
+      <span className={running.has(r.id) ? 'badge running' : 'badge muted'}>{running.has(r.id) ? '執行中' : '閒置'}</span>
+      <strong>{r.name}</strong> <small className="muted">{r.id}</small>
+      <div className="mono small">CLI {r.runtime} · 模型 {r.model?.trim() || 'CLI 預設'}</div>
+    </article>)}</div>
+    <div className="small muted">角色卡顯示現行配置。執行中以配置式團隊的 runtime 呼叫為準，舊任務可能使用不同模型。</div>
+  </section>;
+}
 
 export function TaskList() {
   const [state, setState] = useState('');
@@ -52,6 +96,7 @@ export function TaskList() {
         <Stat label="失敗" value={count('FAILED')} tone="bad" />
         <Stat label="已完成" value={count('COMPLETED')} />
       </div>}
+      <Agents refresh={refresh} />
       <div className="toolbar">
         <h2>任務列表</h2>
         <div className="filters">

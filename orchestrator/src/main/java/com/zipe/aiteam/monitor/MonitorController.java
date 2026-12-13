@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zipe.aiteam.config.AiTeamProperties;
 import com.zipe.aiteam.flow.FlowRun;
+import com.zipe.aiteam.flow.ConfiguredExecutor;
 import com.zipe.aiteam.flow.TeamCatalog;
 import com.zipe.aiteam.flow.Traceability;
 import com.zipe.aiteam.store.AuditLog;
@@ -34,6 +35,23 @@ public class MonitorController {
     private final MonitorStream stream;
     @Autowired(required = false)
     private TeamCatalog catalog;
+    @Autowired(required = false)
+    private ConfiguredExecutor executor;
+
+    public record Agent(String id, String name, String runtime, String model) {}
+    public record Agents(String project, List<Agent> roles, List<ConfiguredExecutor.ActiveCall> active) {}
+
+    @GetMapping("/monitor/api/agents")
+    public Agents agents() {
+        var active = executor == null ? List.<ConfiguredExecutor.ActiveCall>of() : executor.activeCalls();
+        if (catalog == null || !catalog.enabled()) return new Agents(null, List.of(), active);
+        var definition = catalog.snapshot().definition();
+        var roles = definition.roles().entrySet().stream().map(e -> {
+            var r = e.getValue();
+            return new Agent(e.getKey(), r.name(), r.runtime(), r.model());
+        }).toList();
+        return new Agents(definition.project().name(), roles, active);
+    }
 
     public MonitorController(MonitorQueries queries, TaskStore store, AiTeamProperties props, MonitorStream stream) {
         this.queries = queries;

@@ -76,6 +76,10 @@ class MonitorControllerTest {
         when(props.githubToken()).thenReturn("");
         stream = new MonitorStream();
         var controller = new MonitorController(new MonitorQueries(jdbc), store, props, stream);
+        var catalog = mock(TeamCatalog.class);
+        when(catalog.enabled()).thenReturn(true);
+        when(catalog.snapshot()).thenReturn(snapshot);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "catalog", catalog);
         mvc = MockMvcBuilders.standaloneSetup(controller).addFilters(new LoopbackOnlyFilter()).build();
     }
 
@@ -150,6 +154,15 @@ class MonitorControllerTest {
         store.saveFlow("1001", flow);
         mvc.perform(get(url)).andExpect(jsonPath("$.plans.plan").doesNotExist());
         mvc.perform(get("/monitor/api/tasks/1002/acceptance")).andExpect(content().json("{}"));
+    }
+
+    @Test void agentsExposeOnlyRosterAndLiveCallsNotStoredActiveNodes() throws Exception {
+        mvc.perform(get("/monitor/api/agents")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.project").isNotEmpty())
+                .andExpect(jsonPath("$.roles[*].runtime").value(hasItem("claude-code")))
+                .andExpect(jsonPath("$.roles[*].model").value(hasItem("opus")))
+                .andExpect(jsonPath("$.roles[0].botTokenEnv").doesNotExist())
+                .andExpect(jsonPath("$.active").isEmpty());
     }
 
     @Test void timelineSupportsCursor() throws Exception {
