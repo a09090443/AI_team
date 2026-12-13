@@ -64,7 +64,7 @@ export interface StreamEvent {
 type Listener = (event: StreamEvent) => void;
 const listeners = new Set<Listener>();
 let source: EventSource | null = null;
-/** null＝尚未連上過；false＝曾連上後中斷，瀏覽器自動重連中。 */
+/** null＝首次連線中；false＝連線失敗或中斷。 */
 let connected: boolean | null = null;
 const statusListeners = new Set<(connected: boolean | null) => void>();
 
@@ -77,7 +77,7 @@ function ensureSource() {
   if (source) return;
   source = new EventSource(BASE + '/stream');
   source.onopen = () => setConnected(true);
-  source.onerror = () => connected !== null && setConnected(false); // EventSource 會自動重連
+  source.onerror = () => setConnected(false);
   for (const type of ['audit', 'flow'] as const) {
     source.addEventListener(type, (message) => {
       try {
@@ -105,7 +105,15 @@ export function useStream(filter: (event: StreamEvent) => boolean, onEvent: () =
       timer = window.setTimeout(() => callbackRef.current(), 400);
     };
     listeners.add(listener);
+    const onStatus = (online: boolean | null) => {
+      if (online) {
+        window.clearTimeout(timer);
+        callbackRef.current();
+      }
+    };
+    statusListeners.add(onStatus);
     return () => {
+      statusListeners.delete(onStatus);
       listeners.delete(listener);
       window.clearTimeout(timer);
     };

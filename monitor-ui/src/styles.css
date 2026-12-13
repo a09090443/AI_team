@@ -87,6 +87,8 @@ main { padding: 16px 20px 40px; max-width: 1500px; margin: 0 auto; }
 table { border-collapse: collapse; width: 100%; background: var(--panel); }
 th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-size: 12px; color: var(--muted); font-weight: 600; }
+.table-scroll { overflow-x: auto; }
+.search { width: min(100%, 21rem); font: inherit; padding: 7px 10px; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; }
 table.tasks tbody tr { cursor: pointer; }
 table.tasks tbody tr:hover { background: var(--pending-bg); }
 td.request { max-width: 560px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

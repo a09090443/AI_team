@@ -17,52 +17,72 @@ const ACTION_LABEL: Record<string, string> = {
 
 const MAX_ROWS = 5000;
 
-/** 以 audit id 為游標：首次讀到底，之後每次事件只追加新的。 */
+/** 每頁成功後才推進游標，單輪最多讀 MAX_ROWS 筆。 */
 export function Timeline({ taskId, refresh }: { taskId: string; refresh: number }) {
   const [rows, setRows] = useState<AuditRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const cursor = useRef(0);
-  const task = useRef(taskId);
+  const [search, setSearch] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [more, setMore] = useState(false);
 
   useEffect(() => {
-    if (task.current !== taskId) {
-      task.current = taskId;
-      cursor.current = 0;
-      setRows([]);
-    }
+    setLoading(true);
     let cancelled = false;
     (async () => {
       try {
-        const added: AuditRow[] = [];
-        for (;;) {
+        for (let count = 0; count < MAX_ROWS; count += 500) {
           const page = await getJson<AuditRow[]>(`/tasks/${taskId}/timeline?after=${cursor.current}&limit=500`);
           if (cancelled) return;
-          added.push(...page);
-          if (page.length) cursor.current = page[page.length - 1].id;
-          if (page.length < 500 || added.length >= MAX_ROWS) break;
+          if (page.length) {
+            setRows(old => [...old, ...page].slice(-MAX_ROWS - 1));
+            cursor.current = page[page.length - 1].id;
+          }
+          setMore(page.length === 500);
+          if (page.length < 500) break;
         }
-        if (added.length) setRows((old) => [...old, ...added].slice(-MAX_ROWS));
         setError(null);
       } catch (e) {
         if (!cancelled) setError((e as Error).message);
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [taskId, refresh]);
+  }, [taskId, refresh, retry]);
 
-  const actions = [...new Set(rows.map((r) => r.action))];
-  const visible = rows.filter((r) => !hidden.has(r.action));
+  const windowRows = rows.slice(-MAX_ROWS);
+  const counts = new Map<string, number>();
+  const term = search.trim().toLowerCase();
+  const visible = windowRows.filter(r => {
+    counts.set(r.action, (counts.get(r.action) ?? 0) + 1);
+    return !hidden.has(r.action) && (!term || [r.actor, r.detail, r.action, ACTION_LABEL[r.action], `#${r.id}`]
+      .some(value => value?.toLowerCase().includes(term)));
+  });
 
   return (
     <div>
       {error && <p className="error">讀取失敗：{error}</p>}
+      <div className="toolbar">
+        <input type="search" className="search" aria-label="搜尋事件" placeholder="搜尋角色、事件、編號或內容"
+          value={search} onChange={e => setSearch(e.target.value)} />
+        <span role="status" className="muted">{visible.length} / {windowRows.length} 筆{loading && ' · 載入中…'}</span>
+        <button className="chip" disabled={!search && !hidden.size}
+          onClick={() => { setSearch(''); setHidden(new Set()); }}>清除篩選</button>
+        <button className="chip" disabled={loading} onClick={() => setRetry(n => n + 1)}>
+          {error ? '重試' : more ? '繼續讀取較新事件' : '重新整理'}
+        </button>
+      </div>
+      {rows.length > MAX_ROWS && <p className="muted">僅顯示已讀取事件中的最後 {MAX_ROWS} 筆。</p>}
       <div className="filters">
-        {actions.map((a) => (
+        {[...counts].map(([a, count]) => (
           <button
             key={a}
+            aria-pressed={!hidden.has(a)}
             className={hidden.has(a) ? 'chip' : 'chip active'}
             onClick={() =>
               setHidden((old) => {
@@ -73,11 +93,11 @@ export function Timeline({ taskId, refresh }: { taskId: string; refresh: number 
               })
             }
           >
-            {ACTION_LABEL[a] ?? a}（{rows.filter((r) => r.action === a).length}）
+            {ACTION_LABEL[a] ?? a}（{count}）
           </button>
         ))}
       </div>
-      {visible.length === 0 && <p className="muted">尚無稽核事件。</p>}
+      {!loading && !error && !visible.length && <p className="muted">{rows.length ? '沒有符合篩選條件的事件。' : '尚無稽核事件。'}</p>}
       <ol className="timeline">
         {[...visible].reverse().map((r) => (
           <li key={r.id} className={`event ${r.action.toLowerCase()}`}>

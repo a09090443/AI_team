@@ -16,30 +16,51 @@ const FILTERS = [
   { value: 'ABORTED', label: '已中止' },
 ];
 
+const PAGE = 100;
+
 export function TaskList() {
   const [state, setState] = useState('');
+  const [history, setHistory] = useState<string[]>([]);
+  const [search, setSearch] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const query = new URLSearchParams({ limit: '100' });
+  const query = new URLSearchParams({ limit: String(PAGE + 1) });
+  if (history.length) query.set('before', history[history.length - 1]);
   if (state) query.set('state', state);
   const { data, error, loading } = useApi<TaskRow[]>(`/tasks?${query}`, refresh);
   useStream((e) => e.type === 'audit' || e.type === 'flow', () => setRefresh((n) => n + 1));
 
+  const page = data?.slice(0, PAGE) ?? [];
+  const term = search.trim().toLowerCase();
+  const visible = page.filter(t => !term || [`#${t.id}`, t.request, t.activeNode, t.node]
+    .some(value => value?.toLowerCase().includes(term)));
   return (
     <section>
       <div className="toolbar">
         <h1>任務</h1>
         <div className="filters">
           {FILTERS.map((f) => (
-            <button key={f.value} className={state === f.value ? 'chip active' : 'chip'} onClick={() => setState(f.value)}>
+            <button key={f.value} aria-pressed={state === f.value} className={state === f.value ? 'chip active' : 'chip'}
+              onClick={() => { setState(f.value); setHistory([]); }}>
               {f.label}
             </button>
           ))}
         </div>
       </div>
+      <div className="toolbar">
+        <input className="search" type="search" aria-label="搜尋本頁任務" placeholder="搜尋本頁編號、需求摘要或節點"
+          value={search} onChange={e => setSearch(e.target.value)} />
+        <span className="muted" role="status">第 {history.length + 1} 頁 · {visible.length} / {page.length} 筆</span>
+        <button className="chip" disabled={!history.length} onClick={() => setHistory(history.slice(0, -1))}>上一頁</button>
+        <button className="chip" disabled={!data || data.length <= PAGE}
+          onClick={() => setHistory([...history, page[PAGE - 1].id])}>下一頁</button>
+        <button className="chip" disabled={loading} onClick={() => setRefresh(n => n + 1)}>重新整理</button>
+      </div>
       {error && <p className="error">讀取失敗：{error}</p>}
       {loading && !data && <p className="muted">載入中…</p>}
-      {data && data.length === 0 && <p className="muted">沒有符合的任務。</p>}
-      {data && data.length > 0 && (
+      {data && !visible.length && <p className="muted">本頁沒有符合的任務。{term &&
+        <button className="chip" onClick={() => setSearch('')}>清除搜尋</button>}</p>}
+      {visible.length > 0 && (
+        <div className="table-scroll">
         <table className="tasks">
           <thead>
             <tr>
@@ -52,9 +73,9 @@ export function TaskList() {
             </tr>
           </thead>
           <tbody>
-            {data.map((t) => (
+            {visible.map((t) => (
               <tr key={t.id} onClick={() => (window.location.hash = `#/task/${t.id}`)}>
-                <td className="mono">#{t.id}</td>
+                <td className="mono"><a href={`#/task/${t.id}`} onClick={e => e.stopPropagation()}>#{t.id}</a></td>
                 <td><StateBadge state={t.state} /></td>
                 <td className="mono">
                   {t.activeNode ? <span className="running">▶ {t.activeNode}</span> : t.node ?? <span className="muted">legacy</span>}
@@ -70,6 +91,7 @@ export function TaskList() {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </section>
   );

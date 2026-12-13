@@ -30,7 +30,7 @@ export function App() {
           {live ? '● 即時更新中' : live === null ? '○ 連線中…' : '○ 即時連線中斷，重新連線中'}
         </span>
       </header>
-      <main>{route.taskId ? <TaskDetail taskId={route.taskId} tab={route.tab} /> : <TaskList />}</main>
+      <main>{route.taskId ? <TaskDetail key={route.taskId} taskId={route.taskId} tab={route.tab} /> : <TaskList />}</main>
     </div>
   );
 }
