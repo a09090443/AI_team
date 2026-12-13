@@ -291,8 +291,7 @@ public final class IssueTracker {
     }
     public static String reportReason(Node node, JsonNode report, FlowRun flow) {
         if (!enabled(flow)) return null;
-        if (report == null || !report.path("issue_updates").isArray() || !report.path("issue_checks").isArray()
-                || !text(report, "issue_revision")) return "問題完整性：回報缺少問題追蹤欄位";
+        if (!hasIssueFields(report)) return "問題完整性：回報缺少問題追蹤欄位";
         if (node.gate() == Gate.REQUIREMENTS) {
             if (!Set.of("WORK", "READ_ONLY").contains(report.path("work_intent").asText()) || !text(report, "intent_evidence"))
                 return "問題完整性：缺少工作意圖及使用者原意依據";
@@ -320,7 +319,7 @@ public final class IssueTracker {
             }
         }
         if (node.gate() == Gate.VERIFICATION)
-            return checksReason(report, flow, deployAfter(flow, nodeId(flow, node)), node);
+            return verificationChecks(node, report, flow).reason();
         // 開發後部署回報服務在跑時，等交付實測才能確認的問題可留 OPEN：系統實測在這份回報之後才跑，收據交給之後的審查。
         // #1012 部署回 RUNNING、照實把等 Agent VM 實測的問題填 OPEN，就被擋下，實測永遠跑不到。審查仍要求全部 PASS。
         if (ServiceDelivery.postDevelopment(node) && "RUNNING".equals(report.path("service_status").asText()))
@@ -503,35 +502,53 @@ public final class IssueTracker {
     public static String checksReason(JsonNode report, FlowRun flow) { return checksReason(report, flow, null); }
     /** deploy 非 null 時，服務或審查節點登記的待修問題可留 OPEN，由該部署節點確認；部署回報服務在跑時同樣可留，交審查確認，審查仍要求全部 PASS。 */
     static String checksReason(JsonNode report, FlowRun flow, String deploy) {
-        return checksReason(report, flow, deploy, null);
+        return checkIssues(report, flow, deploy, null).reason();
     }
 
-    private static String checksReason(JsonNode report, FlowRun flow, String deploy, Node verification) {
-        if (!checkedRevisionStillValid(flow, report.path("issue_revision").asText())) return "問題清單已變更，須重新逐項驗證";
+    private record CheckResult(String reason, boolean unresolved) {}
+
+    private static boolean hasIssueFields(JsonNode report) {
+        return report != null && report.path("issue_updates").isArray()
+                && report.path("issue_checks").isArray() && text(report, "issue_revision");
+    }
+
+    private static CheckResult verificationChecks(Node node, JsonNode report, FlowRun flow) {
+        return checkIssues(report, flow, deployAfter(flow, nodeId(flow, node)), node);
+    }
+
+    /** 只對尚待解決的問題套用重驗防迴圈，格式或版本錯誤仍走原契約。 */
+    static String unresolvedVerification(Node node, JsonNode report, FlowRun flow) {
+        if (!enabled(flow) || !hasIssueFields(report)) return null;
+        var checks = verificationChecks(node, report, flow);
+        return checks.unresolved() ? checks.reason() : null;
+    }
+
+    private static CheckResult checkIssues(JsonNode report, FlowRun flow, String deploy, Node verification) {
+        if (!checkedRevisionStillValid(flow, report.path("issue_revision").asText())) return new CheckResult("問題清單已變更，須重新逐項驗證", false);
         Set<String> checked = new HashSet<>();
         for (JsonNode check : report.path("issue_checks")) {
             String id = check.path("id").asText();
             JsonNode item = flow.issueInventory.get(id);
-            if (item == null || !checked.add(id) || !text(check, "evidence")) return "問題查核 ID／證據無效：" + id;
+            if (item == null || !checked.add(id) || !text(check, "evidence")) return new CheckResult("問題查核 ID／證據無效：" + id, false);
             // 已移出範圍或只是觀察的項目不要求通過；查核當時它可能還是待決（#1055 負責人事後裁定排除）。
             if (!actionable(item)) continue;
             if (deploy != null && "OPEN".equals(check.path("status").asText())
                     && (deferrable(flow, item) || !plannedDeploymentItems(flow, verification, item).isEmpty()
                         || (verification == null && SandboxE2e.verifiesAfterDeploy(flow, deploy, item)))) continue;
             if (!"PASS".equals(check.path("status").asText()) || "DECISION".equals(item.path("scope").asText()))
-                return "問題尚未解決或待必要決策：" + id;
+                return new CheckResult("問題尚未解決或待必要決策：" + id, true);
         }
         Set<String> expected = new HashSet<>(); flow.issueInventory.forEach((id, i) -> { if (actionable(i)) expected.add(id); });
-        if (!checked.containsAll(expected)) return "尚有問題未逐項驗證：" + difference(expected, checked);
+        if (!checked.containsAll(expected)) return new CheckResult("尚有問題未逐項驗證：" + difference(expected, checked), false);
         JsonNode baseline = Traceability.baseline(flow);
         if (baseline != null && !"service".equals(baseline.path("route").asText())) {
             Set<String> reqs = new HashSet<>(); baseline.path("requirements").forEach(r -> reqs.add(r.path("id").asText()));
             for (JsonNode item : flow.issueInventory.values()) if ("REPAIR".equals(item.path("scope").asText())) {
-                if (item.path("requirement_ids").isEmpty()) return "問題缺少需求覆蓋：" + item.path("id").asText();
-                for (JsonNode ref : item.path("requirement_ids")) if (!reqs.contains(ref.asText())) return "問題需求已失效：" + ref.asText();
+                if (item.path("requirement_ids").isEmpty()) return new CheckResult("問題缺少需求覆蓋：" + item.path("id").asText(), false);
+                for (JsonNode ref : item.path("requirement_ids")) if (!reqs.contains(ref.asText())) return new CheckResult("問題需求已失效：" + ref.asText(), false);
             }
         }
-        return null;
+        return new CheckResult(null, false);
     }
     public static void rememberEvidence(FlowRun flow, Node node, JsonNode report, String head) {
         if (!enabled(flow) || !Set.of(Gate.VERIFICATION, Gate.REVIEW, Gate.SERVICE).contains(node.gate())) return;

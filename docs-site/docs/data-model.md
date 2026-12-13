@@ -160,6 +160,9 @@ Slack `event_id` 去重表。
 | `REJECTED` | 權限或閘門拒絕 |
 | `RECOVERY` | 恢復授權相關 |
 | `TOOL_DENIED` | Agent 想用但被權限設定擋下的工具呼叫。不記錄的話會被誤判成 agent 能力不足 |
+| `BRANCH_LEGACY`、`BRANCH_AGENT`、`BRANCH_UNAVAILABLE` | 驗證失敗路由採用舊實作、agent 分流或找不到處理者。detail 為規則版本、儲存庫路徑摘要與事件 UUID。 |
+| `BRANCH_DECIDED`、`BRANCH_VERIFIED` | 同事件通過選路或新的指令重驗。依 task_id、detail 與事件順序比對。 |
+| `BRANCH_REVIEW` | [相容分支淘汰](configurable-team.md#相容分支淘汰)候選的統計快照，尚未代表核准刪除。 |
 | `DISPATCH` | 總控核發一張工作單（已核准佇列派發或協調者重新派工）。`actor`＝核發者，`detail`＝`節點=…；角色=…；原因=…；返工=…；目標=…`。`workOrders` 只留每節點最新一張，派工次數以此計（[唯讀監控頁](monitor-dashboard.md)）。2026-12-13 起；舊任務沒有 |
 | `OWNER_CLOSE` | 驗收負責人按了 agent 提出的結案選項（`action=close`）。任務狀態同樣是 `ABORTED`，啟動清理靠這筆紀錄保留工作區（2026-10-06 起；舊版 JAR 不認得，會照一般中止刪除） |
 
@@ -198,6 +201,8 @@ data    TEXT NOT NULL
 派工輸入核對沿用 `snapshot.assets` 的字串 Map，新載入的 v2 快照保存 `contracts/dispatch-input-v1=dispatch-input-v1`，不新增資料表或序列化型別欄位。
 無此標記的既有快照維持相容模式，不自動補標記或改寫 revision；新標記納入新快照 revision。
 每次最終請求、提示來源與核對結果另外存於 `AI_TEAM_HOME/flow-assets/<task>/<revision>/<node>-call-<unique>/input.json` 及同目錄的提示／schema 檔。
+系統獨立驗證失敗的 `blockedFindings` 可含 `argv`、`_branch_trace` 及 `_branch_dispatcher`，供比對重驗指令、事件與負責節點。舊紀錄缺欄位不追補證據。
+
 系統派工拒絕的未解證據沿用 `blockedFindings`，`source=dispatch-input`，不寫成 agent 的 `stage_result`。
 
 | JSON 欄位 | 說明 |

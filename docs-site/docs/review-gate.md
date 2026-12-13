@@ -77,7 +77,7 @@ ReviewGate 的硬性條件不變。規則是配置資產，只套用到新任務
 
 舊快照的任務套不到上面的新規則，流程內沒有路徑能開 PR。新增驗收負責人在 Slack 命令開 PR：
 `開 PR #<id>`（或 `補充 #<id> 開 PR`）、停止訊息的「開 PR」按鈕、agent 選項 `action=publish` 都送同一串指令 `開 PR`，
-由 `FlowEngine.ownerPublish` 處理，判斷集中在 `OwnerPublish.evaluate`。
+由 `FlowPublication.ownerPublish` 處理，判斷集中在 `OwnerPublish.evaluate`。
 
 - 只限驗收負責人；任務是配置式流程，狀態 `AWAIT_PR_APPROVAL`（等同按核准）、`AWAIT_HUMAN`，或負責人結案的 `ABORTED`
   （audit 有 `OWNER_CLOSE`、工作區有保留）。結案任務檢查沒過時維持結案，不會變成等人的任務；一般「中止任務」的 `ABORTED` 不接受。

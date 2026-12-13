@@ -20,7 +20,7 @@ description: repo 每個目錄與檔案的用途，以及「我要找某樣東�
 | 目前進行中的工作、進度、決策 | 本機 `.ai/context.md`、`.ai/progress.md`、`.ai/decisions.md`（舊紀錄在 `.ai/archive/`；不進版控，不列在下方目錄樹） |
 | Slack 指令怎麼被解析 | `orchestrator/src/main/java/com/zipe/aiteam/slack/SlackListener.java` |
 | 按鈕版面與 action_id | `slack/SlackBlocks.java`、`slack/HumanGate.java`、`slack/HumanInput.java`、`slack/PlanReview.java`、`slack/SpinoffButtons.java` |
-| 配置式流程怎麼走、停止與承接 | `flow/FlowEngine.java`、`flow/FlowLimits.java` |
+| 配置式流程怎麼走、停止與承接 | `flow/FlowEngine.java`、`flow/WorkScheduler.java`、`flow/FlowCommands.java`、`flow/FlowSuccessors.java` |
 | 團隊 JSON 的欄位定義與驗證 | `flow/TeamDefinition.java`、`flow/TeamCatalog.java` |
 | 各節點如何組 prompt 並呼叫 runtime | `flow/ConfiguredExecutor.java` |
 | 驗收契約（需求、計畫、驗收、審查）的檢查 | `flow/FlowGates.java`、`flow/Traceability.java` |
@@ -46,6 +46,7 @@ agent_team/
 ├── .gitignore
 ├── .github/
 │   └── workflows/
+│       ├── flow-guard.yml            # 跨檔分支預算、字串比對與流程回歸
 │       └── docs-pages.yml            # 驗證文件後以 GitHub Actions 發布 Pages
 ├── .agents/                          # AI 工具共用設定的單一來源（見 AI 工具設定頁）
 │   ├── sync-agent-config.mjs         # 由單一來源產生各工具設定；--check 只檢查一致性
@@ -178,12 +179,23 @@ agent_team/
 │   │   ├── flow/                     # 配置式（v2）流程引擎與工作契約
 │   │   │   ├── AutonomousResolution.java # 工作圖驗收預檢與真人升級前的證據核對
 │   │   │   ├── ReportRecovery.java   # 隔離既有回報補件契約、重送鍵與優先順序
-│   │   │   ├── FlowEngine.java       # 流程引擎：節點轉移、受阻路由、停止、承接新任務
+│   │   │   ├── BranchRetirement.java # 相容分支觀測、候選與自主重構任務
+│   │   │   ├── FlowEngine.java       # 流程入口、節點執行、交接與計次
+│   │   │   ├── FlowNotices.java         # Slack 狀態、停止說明與計畫卡片
+│   │   │   ├── FlowCommands.java        # 核准指令、負責人操作與續跑排隊
+│   │   │   ├── FlowPublication.java     # PR 核准、發布、衝突同步與 GitHub issue 回覆
+│   │   │   ├── FlowWorkspace.java       # 工作區稽核、委派實作、合併與提交
+│   │   │   ├── FlowSuccessors.java      # 承接新任務、結案與衍生需求
+│   │   │   ├── FlowReports.java         # 驗證角色回報、保存契約與受阻後的轉移
+│   │   │   ├── FlowVerification.java    # 驗收腳本、執行前驗證及失敗證據交接
+│   │   │   ├── FlowRecovery.java        # 中斷、執行錯誤與受控恢復
+│   │   │   ├── FlowDialogue.java        # 角色對話、收件檔案與 issue 請求
+│   │   │   ├── FlowServiceArtifacts.java  # 部署輔助檔的保存、還原與範圍檢查
 │   │   │   ├── FlowRun.java          # 每任務的流程快照（存於 flow_run 表）
 │   │   │   ├── AgentDispatch.java    # Agent 選擇角色、派工契約驗證與歷史保存
 │   │   │   ├── WorkGraph.java        # 任務導向工作圖：把 nodes 投影成帶依賴工作項，readyItems／拓樸排序／環偵測
 │   │   │   ├── WorkItem.java         # 工作圖的一個工作項（配置節點的投影：角色、依賴、目標、驗收連結）
-│   │   │   ├── WorkScheduler.java    # 工作圖排程判斷：循序順序、依賴尊重檢查、下一個待執行項（純函式）
+│   │   │   ├── WorkScheduler.java    # 工作圖依賴、報告路由與驗證失敗的受阻出口
 │   │   │   ├── DynamicPlan.java      # 動態拆解（project.dynamicPlan）：planner 計畫驗證、範本實例化成合法定義、重生快照
 │   │   │   ├── GraphApproval.java    # 工作圖真人核准收據（仿 PlanApproval，綁計畫 digest／基準／配置／負責人）
 │   │   │   ├── WorkObserver.java     # 工作圖觀察者：每項狀態／進度摘要（決定性）＋語意偏離判定與 budget（opt-in 唯讀 AI）
@@ -344,6 +356,8 @@ agent_team/
 │   │   ├── SpringWiringTest.java
 │   │   ├── agent/
 │   │   ├── flow/
+│   │   │   ├── FlowBranchBudgetTest.java # javac 統計流程分支與新增字串特判
+│   │   │   ├── FlowEngineTest.java   # 流程、重驗、相容分支評估及派工回歸
 │   │   │   ├── RulesProposalTest.java   # rules 提案路徑、原文雜湊、符號／硬連結與 Linux 套用測試
 │   │   │   ├── AttachmentsTest.java  # 附件路徑逃逸、機密檔、上限與舊快照不變
 │   │   │   ├── ProjectSkillsTest.java # skill 索引上限與目錄、提案 schema／形式檢查、配置驗證

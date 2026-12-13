@@ -105,7 +105,7 @@ stdout／stderr 保留，既有 sessionStarted callback 與 checkpoint 介面維
 
 狀態：程式測試通過；根目錄檔案改派與 `.mvn`／`gradle/wrapper` 改派尚未經真實任務驗收。
 
-**分段改派（2026-10-04 起，取代整節點改派）**：同一輪實作分兩段依序執行（`FlowEngine.runDelegatedPart`）：
+**分段改派（2026-10-04 起，取代整節點改派）**：同一輪實作分兩段依序執行（`FlowWorkspace.runDelegatedPart`）：
 
 啟用集中協調時，系統從原工作單衍生本次呼叫的角色、起始 commit 與精確檔案清單，沿用原單的需求、配置及前置版本檢查。改派角色只負責清單內的檔案，沙箱逐檔開放寫入，並收回產品建置操作、快取及本機測試網路。逐檔稽核與系統提交完成後，原角色以接手時的 commit 執行其餘工作。已完成段落在續跑時依契約指紋、Git 檔案內容及未提交變更判斷是否可沿用。
 
@@ -125,7 +125,7 @@ stdout／stderr 保留，既有 sessionStarted callback 與 checkpoint 介面維
    範圍外的不提交，留給主實作段。之前上一輪留下未提交的修改（例如實作失敗後分流改派）
    會被當成改派段改的而判越權，任務停在 AWAIT_HUMAN。
    改派段回報未完成（`status` 不是 SUCCESS／PARTIAL、有 `boundary_conflict` 或 `execution_status` 受阻）時，以它的報告當本節點結果，照一般受阻流程處理，不執行第二段。
-   2026-10-22 起 `status=PARTIAL` 也算完成，前提是受保護檔案本輪有提交、或本任務先前已提交（`FlowEngine.delegatedFilesChanged`）：
+   2026-10-22 起 `status=PARTIAL` 也算完成，前提是受保護檔案本輪有提交、或本任務先前已提交（`FlowWorkspace.delegatedFilesChanged`）：
    改派段照指示不建置，如實填 PARTIAL／`verify_passed=false` 不代表沒做完。舊判定只認 SUCCESS，改派段已改好規則仍被當成整個實作的結果，
    主實作段從未執行、流程在分流與實作間空轉。`partNotice` 同時明講 status 只代表這一段、verify_passed 依 `git diff --check` 等檢查判定。
 2. 主實作段：原角色收到「受保護檔案已在 commit X 完成、不要修改」的說明（`primaryNotice`），完成其餘變更與建置測試；節點報告以這一段為準。

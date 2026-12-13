@@ -1,0 +1,38 @@
+name: Flow regression and branch budget
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  flow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Check flow against the previous revision
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          flow=orchestrator/src/main/java/com/zipe/aiteam/flow
+          base="$RUNNER_TEMP/flow-base"
+          mkdir -p "$base"
+          args=()
+          if [[ "$BASE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            git archive "$BASE_SHA" "$flow" | tar -x -C "$base"
+            args+=("-Dflow.base=$base/$flow")
+          fi
+          cd orchestrator
+          mvn -B "${args[@]}" '-Dtest=com.zipe.aiteam.flow.*Test,Monitor*Test,SpringWiringTest' test

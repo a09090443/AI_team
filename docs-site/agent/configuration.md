@@ -47,6 +47,7 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 | `AI_TEAM_SLACK_FILES`、`AI_TEAM_SLACK_FILES_MAX_BYTES`、`AI_TEAM_SLACK_FILES_CONVERT` | 接收使用者附檔（2026-11-06 起）。`on`（預設）時 @訊息附上的檔案在 agent 執行前下載到工作目錄的 `.ai-team-inbox/`（不進 git／PR）；`off` 時附檔不交給 agent 並在討論串說明。單檔上限預設 20971520（20 MiB），最多 50 MiB；每則訊息最多 10 個，只收文件類檔案（文字／資料格式、PDF、Office）。`AI_TEAM_SLACK_FILES_CONVERT`（預設 `on`）另把 PDF、docx、xlsx、xls、pptx 轉出同名加 `.md` 的純文字輔助版本（原檔保留），`off` 只放原檔。Slack App 需要 `files:read`，見 [接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06) |
 | `AI_TEAM_SLACK_PDF2MD_PATH` | 選用 Linux 本機 `pdf2md` 的絕對路徑。空白（預設）使用 PDFBox。設定後未加密 PDF 優先在 Bubblewrap 內以 `pdf2md` 轉成 Markdown，失敗回退 PDFBox。見 [安裝方式](/docs/INSTALL#選用-pdf-轉換器) |
 | `AI_TEAM_WORKSPACE_RECLAIM`、`AI_TEAM_WORKSPACE_RECLAIM_IDLE_HOURS` | 工作區佔用控制（2026-11-05 起）。`on`（預設）時可用空間低於 1 GiB 先自動回收已結束任務的工作區與閒置任務的建置產物，回到 2 GiB 才停；`off` 維持舊行為（空間不足直接停等真人）。IDLE_HOURS 預設 24：保留中的閒置任務超過這個時數沒有狀態變更就刪建置產物，`0` 表示只在空間不足時回收。只刪被 `.gitignore` 忽略的整個目錄，git 工作樹、commit 與未提交修改不動，見 [工作區佔用控制](/docs/engineering-workflow#工作區佔用控制2026-11-05) |
+| `AI_TEAM_RETIREMENT_REPOSITORY` | 選用。維護 AI Team 自身的儲存庫絕對路徑，須與快照一致。留空只觀測，不自動開重構任務。詳見[相容分支淘汰](/docs/configurable-team#相容分支淘汰)。 |
 | `AI_TEAM_PR_TRACKING` | 已開 PR 的合併／關閉追蹤（2026-11-06 起）。`on`（預設）時每 10 分鐘查 `PR_CREATED` 任務的 PR：已合併就轉 `COMPLETED` 並刪除工作區，關閉未合併只停止追蹤、保留工作區；與衝突同步 `project.autonomy.pullRequestSyncRounds` 分開。`off` 且未開衝突同步時不查；若衝突同步仍開啟，查到合併仍會結案。見 [PR 合併後結案](/docs/engineering-workflow#pr-合併後結案2026-11-06) |
 | `AI_TEAM_BACKUP_KEEP` | 部署腳本（`deploy-orchestrator.sh`、`deploy-jar-safe.sh`）成功後保留的 `orchestrator-backup.*` 份數，含本次備份，預設 5；本次備份（回復點）一律保留，`0` 或非數字＝不輪替。部署失敗時不輪替。服務本身不讀 |
 | `AI_TEAM_EXPLAINER_MODEL`、`AI_TEAM_EXPLAINER_ENABLED` | 系統錯誤白話說明所用模型（預設 haiku）與開關；布林值不能設成空字串 |
@@ -303,4 +304,4 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 
 ## 自主處理開關
 
-`project.autonomy.autonomousResolution` 預設 false。啟用後增加[工作圖預檢](/docs/configurable-team#規劃預檢與自主處理)與真人升級證據檢查，不改角色權限。
+`project.autonomy.autonomousResolution` 預設 false。啟用後增加[工作圖預檢](/docs/configurable-team#規劃預檢與自主處理)與真人升級證據檢查。系統獨立驗證失敗且有可用的 REPORT 受阻分流時，先交分流角色判讀證據，再依配置返工或重驗。角色權限不變。

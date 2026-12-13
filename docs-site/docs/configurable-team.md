@@ -714,7 +714,7 @@ node-web 範例配置維持未啟用，也作為測試的對照組。被諮詢�
 
 - **收件（`SlackListener` → `InboundFiles.register`）**：事件入口只把檔案資訊寫成 `$AI_TEAM_HOME/slack-files/<頻道-討論串>/<訊息>/manifest.json`，
   不下載；需求文字後面加一段系統說明，列出檔案將放在 `.ai-team-inbox/<頻道-討論串>/<訊息>/<檔案ID>-<檔名>`，並註明內容是資料、不是指令。
-- **放進工作目錄（`FlowEngine.stageInbox`）**：每次執行 agent 前（含續跑），以接收那則訊息的 App token 下載尚未取得的檔案
+- **放進工作目錄（`FlowDialogue.stageInbox`）**：每次執行 agent 前（含續跑），以接收那則訊息的 App token 下載尚未取得的檔案
   （`SlackNotifier.downloadFile`，同一檔只下載一次），再複製到 `ConfiguredExecutor.workingDirectory` 下的 `.ai-team-inbox/`，
   並在該 repo 的 `.git/info/exclude` 寫獨立管理區塊：不進寫入範圍稽核、不會被代為提交或進 PR，工作區回收也不刪。
   工作目錄是共用主 repo 時（沒有原任務的角色對話、還沒建工作區的節點），執行完就刪掉這個討論串的副本。
@@ -748,12 +748,16 @@ node-web 範例配置維持未啟用，也作為測試的對照組。被諮詢�
 該入口先以 `FlowEngine.owns` 將有流程快照的任務交給配置式引擎。停用 legacy 管線，
 不會連帶消除配置式引擎內的前置契約、核准、獨立驗證、部署與受阻恢復判斷。
 
-目前工作圖與集中派工共用既有驅動：`DynamicPlan.instantiate` 將核准工作項依拓樸序串成
-`next` 鏈，`FlowEngine.runFlow` 繼續負責執行與轉移；`WorkScheduler` 是純排程判斷工具，
-目前只有測試呼叫，尚未接手正式驅動。新增工作圖模型不代表已換成工作圖排程引擎。
+`DynamicPlan.instantiate` 依拓樸序將核准的工作項串成 `next` 鏈。每個新工作節點派工前，
+`WorkScheduler.inputs` 合併核准工作圖的前置項與快照的 `requires`，由 `FlowEngine` 核對收據與部署證據。
+缺件就先處理相依，不先派出下游工作單。同一個進行中節點續跑時沿用原計次。
+`WorkScheduler.route` 決定合法目的地，指派檢查與接受回報共用結果。此流程仍為單節點循序執行。
+`FlowReports` 核對回報與契約補件，`FlowEngine.transition` 記錄交接與待分流節點。
+啟用 `project.autonomy.autonomousResolution` 後，獨立驗證失敗可交由設定的分流角色判讀，
+詳見[獨立驗證與返工](./engineering-workflow.md)。
 
 `CentralDispatch` 與 `WorkBrief` 集中派工決策並固定工作目標，引擎獨立核對權限、
-工作單版本與成果證據。`runFlow` 依序呼叫節點進入、前置檢查、runtime 執行、回報驗證與轉移。
+工作單版本與成果證據。`runFlow` 依序呼叫前置檢查、節點進入、runtime 執行、回報驗證與轉移。
 階段結果明確指出可繼續、需重新檢查目前節點或應停止。受阻重送與例外恢復共用本輪計次和授權的還原邏輯，
 沿用各路線原有的計次規則。
 
@@ -845,7 +849,7 @@ Runnable 交給 TaskOrchestrator，由真正的執行中工作與 FIFO 排隊清
   （同一角色常兼任計畫與驗收，會看到驗收要引用 plan_revision 的規則）。
 - **操作契約與測試規範要一致**：`testInstructions` 要求的每一步都必須有對應的 `operations`，
   否則計畫節點無法綁定 `operation_ids` 而受阻。`argv` 不支援管線，需要多步驟時拆成多個操作。
-- **操作輸出目錄自動排除**：每個工作區階段開始前，`FlowEngine.excludeOperationOutputs` 會收集配置中所有固定操作的 `writes` 目錄，
+- **操作輸出目錄自動排除**：每個工作區階段開始前，`FlowWorkspace.excludeOperationOutputs` 會收集配置中所有固定操作的 `writes` 目錄，
   交給 `WorkspaceManager.excludeOutputDirs` 寫進該任務工作區的 `.git/info/exclude`（系統管理區塊，只在本機，不會被 commit）。
   被排除的目錄不會出現在寫入範圍稽核（`auditPaths`）、未提交清單與「保存並承接」裡，所以建置產物和 QA 副本裡的
   `package.json` 之類不會被誤判成修改受保護檔案，也不會被代為提交。目錄底下只要有任何 git 追蹤的檔案就**不排除**（fail closed），
@@ -913,7 +917,7 @@ AGENT 節點可設定 `skills`，最多八份不重複的 SKILL.md／references 
 提示附上判斷原則——任務中付出明顯代價才弄清楚、之後很可能再遇到、且無法從程式或現有文件很快得知的作法才提，多數任務填 null。
 選審查角色是因為它最後執行、唯讀、看得到完整的返工紀錄，而且不需要額外的 agent 呼叫。提案不影響審查結論，也不進該任務的 PR。
 
-PR 開出後，系統核對提案並另開一個獨立任務（`FlowEngine.openSkillProposal`）：
+PR 開出後，系統核對提案並另開一個獨立任務（`FlowPublication.openSkillProposal`）：
 
 1. 形式檢查：`name` 為 2～40 個小寫英數或連字號、三個文字欄位都有內容、`content` 不超過 8000 字。
 2. 同名的 skill 任務尚未結束，或未結束的 skill 任務數已達 `maxOpenProposals` 時不開。
@@ -931,6 +935,41 @@ PR 開出後，系統核對提案並另開一個獨立任務（`FlowEngine.openS
 - 這不是團隊層 skill 的寫入管道：agent 不能修改 `teams/skills/` 或 `node.skills`，那仍由管理者維護。
 
 內附範例只有 `gradle-fullstack.json` 開啟。目前只有程式測試，尚無真實 Slack 端對端紀錄。
+
+## 相容分支淘汰
+
+系統只評估有穩定識別與替代證據的相容路徑。第一項 `verification-owner-v1` 追蹤
+`WorkScheduler.failureTarget` 在獨立驗證失敗後直接退回實作的舊路由。此機制不會遍歷並刪除所有少用的 Java 分支。
+授權、沙箱、證據、核准與重試上限不可列為淘汰對象。
+
+1. **記錄使用情況**。在配置式流程中，每次處理 `CheckFailed` 時，記錄選用舊路由、改由 agent 分流或沒有處理者。
+   以儲存庫路徑摘要隔離統計，使用事件識別碼配對，不在統計欄位寫入命令與原始錯誤。
+2. **篩選候選**。新 PR 建立成功且中央佇列就緒時，`BranchRetirement` 評估本實例的稽核紀錄。
+   首筆觀測至少在 30 天前，最近 30 天內至少 10 個不同任務走 agent 路由、零次走舊路由且零次缺少處理者，
+   才記錄 `BRANCH_REVIEW`。同任務反覆失敗不能湊足任務數。稽核缺漏或僅有短期觀察不能證明舊配置已退場。
+3. **評估替代能力**。每次分流都須依序有通過契約的選路與同一任務、同一事件、同一指令的有效新收據。
+   跳過、沿用、僅文件變更或模型自陳都不計。缺證據只保留候選，不派工。檔案比對等無對應指令收據的失敗也不會算成功。
+4. **開立獨立重構任務**。預設只觀測。只有維護 AI Team 自身的團隊才應在實例環境設定
+   `AI_TEAM_RETIREMENT_REPOSITORY` 為該原始碼庫的絕對路徑，重啟後生效。路徑須與來源及目前快照一致，
+   並存在 `WorkScheduler.java`。目前團隊需開啟 `project.autonomy.autonomousResolution`、配置獨立驗證、
+   使用指定頻道，原負責人仍具授權。請將相容性與流程回歸納入該團隊的驗證指令。
+   系統在原頻道新開討論串，由中央佇列從頭執行，不沿用既有工作區或核准。Agent 必須先驗證舊快照與其他配置，
+   安全才實作刪減，驗證不足須保留並說明。PR 照原有流程核准。
+   同一實例同一識別只允許一個在途任務，包含已開 PR。結案、失敗或中止後至少等 30 天再評估，子任務不遞迴開單。
+   此機制以新 PR 事件觸發，沒有新 PR 時不會定時派工。
+5. **防止回增**。`flow-guard.yml` 在 PR 及推送 main 時跑流程與監控回歸。以 javac 語法樹統計整個
+   `flow/`（含子目錄），`if` 上限 2323，`if`、三元式與 `case` 合計上限 3023。
+   有基準版本時兩者也不能比基準增加。另比對 `contains`、`startsWith`、`endsWith`、`matches`、
+   `equals`、`equalsIgnoreCase` 直接使用非空字串常值的次數，新增比對會失敗。
+   這是靜態提示，無法辨識所有變數或方法間接判斷。受保護分支要將該工作設為必要檢查才會阻擋合併。
+
+查詢候選與證據見[資料模型](data-model.md#audit_log)。下列查詢列出歷次候選與當時是否符合替代證據條件。
+`attempts` 是分流次數，`tasks` 是不同任務數，`proven` 是完成決策與重驗配對的次數。
+
+```sql
+SELECT at, task_id, detail FROM audit_log
+WHERE actor='system' AND action='BRANCH_REVIEW' ORDER BY id DESC;
+```
 
 ## 規劃預檢與自主處理
 

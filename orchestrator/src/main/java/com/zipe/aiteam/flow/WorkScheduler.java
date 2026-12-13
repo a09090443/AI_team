@@ -2,23 +2,52 @@ package com.zipe.aiteam.flow;
 
 import java.util.*;
 
-/**
- * 工作圖的排程判斷：在不改變既有驅動（{@code FlowEngine.runFlow}）的前提下，先把「下一步該跑哪個工作項」
- * 的決策抽成可被測試驗證的純函式。這是讓排程器日後能安全接手驅動（Phase A2 的 drive-switch、B 的 planner、
- * D 的真並行）的前提——必須先證明它對既有配置的判斷與現行流程一致。
- *
- * <p>本類別<b>不讀寫 {@link FlowRun}、不呼叫 runtime、不改變任何行為</b>；只對 {@link WorkGraph} 與
- * 一組「已完成的工作項」做計算。</p>
- *
- * <p>兩種就緒的分工，不要混淆：</p>
- * <ul>
- *   <li><b>循序（本類別）</b>：沿 {@code next} 的前向流程「下一個單一工作項」，對應現行單節點驅動的推進，用來證明一致。</li>
- *   <li><b>平行（{@link WorkGraph#readyItems}）</b>：整張圖裡依賴已滿足的所有工作項，可能多於一個；
- *       真並行執行由之後的 opt-in 開關開啟時才會用到。</li>
- * </ul>
- */
+import com.fasterxml.jackson.databind.JsonNode;
+import static com.zipe.aiteam.flow.TeamDefinition.*;
+
+/** 排程只決定順序、必要輸入與合法目的地。收據的有效性仍由各閘門驗證。 */
 public final class WorkScheduler {
     private WorkScheduler() {}
+
+    record Inputs(List<String> required, boolean planned) {}
+
+    static Inputs inputs(FlowRun flow, Node node) {
+        WorkGraph graph = flow.workGraphInstantiated && flow.workPlan != null
+                ? DynamicPlan.toWorkGraph(flow.workPlan) : null;
+        boolean planned = graph != null && graph.item(flow.node) != null;
+        Set<String> required = new LinkedHashSet<>();
+        if (planned) required.addAll(graph.prerequisites(flow.node));
+        if (node.requires() != null) required.addAll(node.requires());
+        return new Inputs(List.copyOf(required), planned);
+    }
+
+    record Route(String destination, boolean selected, boolean confirmRequirements, String deployment) {}
+
+    static Route route(FlowRun flow, Node node, JsonNode report) {
+        String choice = report.path("route").asText("");
+        if (choice.isBlank()) {
+            String deploy = IssueTracker.deferredDeploy(flow, node, report);
+            return new Route(deploy == null ? node.next() : deploy, false, false, deploy);
+        }
+        String confirmation = IssueTracker.systemRequirementsRoute(flow, node, choice);
+        if (confirmation != null) return new Route(confirmation, false, true, null);
+        if (node.routes() == null || !node.routes().containsKey(choice))
+            throw new IllegalStateException("報告選擇未配置的 route，拒絕派工：" + choice);
+        return new Route(node.routes().get(choice), true, false, null);
+    }
+
+    /** 自主分流限快照已配置的受阻出口。舊快照仍由具寫入能力的實作節點處理。 */
+    record FailureRoute(String target, String observation) {}
+
+    static FailureRoute failureTarget(FlowRun flow, Node node) {
+        var definition = flow.snapshot.definition();
+        Node handler = node.blocked() == null ? null : definition.nodes().get(node.blocked());
+        if (AutonomousResolution.enabled(definition) && handler != null && handler.kind() == Kind.AGENT
+                && handler.gate() == Gate.REPORT && handler.routes() != null && !handler.routes().isEmpty()
+                && !node.blocked().equals(flow.node)) return new FailureRoute(node.blocked(), BranchRetirement.AGENT);
+        String target = FlowEngine.implementationOwner(flow, node);
+        return new FailureRoute(target, target == null ? BranchRetirement.UNAVAILABLE : BranchRetirement.LEGACY);
+    }
 
     /** 保留目標：不是工作項，而是流程終點。 */
     private static final Set<String> RESERVED = Set.of("end", "human");

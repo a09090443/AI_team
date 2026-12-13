@@ -1974,7 +1974,7 @@ class FlowEngineTest {
                 ((ObjectNode) report).withArray("findings").addObject().put("severity", "HIGH").put("detail", "使用者要求的部署還沒執行");
             if (flow.node.equals("triage")) ((ObjectNode)report).put("route", mode.equals("deployAfterReview") ? "service"
                     : mode.startsWith("inputRejected") ? "implementation"
-                    : mode.equals("repair") ? "verification"
+                    : mode.equals("retryCheck") || mode.equals("repair") ? "verification"
                     : mode.equals("dirtyVerification") ? "verification"
                     : mode.equals("automaticRepair") ? "implementation" : mode.equals("change") ? "requirements"
                     : mode.startsWith("replan") ? "plan" : "human");
@@ -3476,6 +3476,117 @@ class FlowEngineTest {
         store.saveFlow(task.id(), flow);
     }
 
+    private JdbcTemplate retirementDb() {
+        var ds = new org.sqlite.SQLiteDataSource();
+        ds.setUrl("jdbc:sqlite:" + tmp.resolve("db"));
+        return new JdbcTemplate(ds);
+    }
+
+    private void observation(JdbcTemplate db, String id, Instant when, String action, String trace) {
+        db.update("INSERT INTO audit_log (task_id,at,actor,action,detail) VALUES (?,?,'system',?,?)",
+                id, when.toString(), action, trace);
+    }
+
+    private void history(JdbcTemplate db, String repo, Instant now) {
+        String scope = BranchRetirement.scope(repo);
+        observation(db, "old", now.minus(31, ChronoUnit.DAYS), BranchRetirement.LEGACY, scope + "prior");
+        for (int i = 0; i < 10; i++) {
+            Instant at = now.minus(i + 1, ChronoUnit.DAYS);
+            for (String action : List.of(BranchRetirement.AGENT, BranchRetirement.DECIDED, BranchRetirement.VERIFIED))
+                observation(db, "sample" + i, at, action, scope + i);
+        }
+    }
+
+    @Test void retirementRequiresMatureDistinctOrderedEvidenceAndNoLegacyHits() {
+        var db = retirementDb();
+        Instant now = Instant.now();
+        var policy = new BranchRetirement(db, "");
+        String repo = "example";
+        String scope = BranchRetirement.scope(repo);
+        assertThat(policy.evaluate(repo, now).candidate()).isFalse();
+        history(db, repo, now);
+        assertThat(policy.evaluate("other", now).ready()).isFalse();
+        assertThat(policy.evaluate(repo, now).ready()).isTrue();
+        db.update("UPDATE audit_log SET task_id='sample1' WHERE task_id='sample0'");
+        assertThat(policy.evaluate(repo, now).candidate()).isFalse();
+        db.update("UPDATE audit_log SET task_id='sample0' WHERE detail=?", scope + 0);
+        db.update("UPDATE audit_log SET at=? WHERE task_id='old'", now.minus(15, ChronoUnit.DAYS).toString());
+        assertThat(policy.evaluate(repo, now).mature()).isFalse();
+        db.update("UPDATE audit_log SET at=? WHERE task_id='old'", now.minus(31, ChronoUnit.DAYS).toString());
+        String trace = scope + "new";
+        observation(db, "new", now, BranchRetirement.AGENT, trace);
+        observation(db, "new", now, BranchRetirement.VERIFIED, trace);
+        observation(db, "new", now, BranchRetirement.DECIDED, trace);
+        observation(db, "wrong", now, BranchRetirement.VERIFIED, trace);
+        assertThat(policy.evaluate(repo, now).candidate()).isTrue();
+        assertThat(policy.evaluate(repo, now).ready()).isFalse();
+        observation(db, "new", now, BranchRetirement.VERIFIED, trace);
+        assertThat(policy.evaluate(repo, now).ready()).isTrue();
+        observation(db, "other", now, BranchRetirement.UNAVAILABLE, scope + "missing");
+        assertThat(policy.evaluate(repo, now).candidate()).isFalse();
+        observation(db, "other", now, BranchRetirement.LEGACY, scope + "fallback");
+        assertThat(policy.evaluate(repo, now).legacy()).isOne();
+        assertThat(policy.evaluate(repo, now).ready()).isFalse();
+    }
+
+    @Test void retirementDoesNotCountReusedSkippedOrUnrelatedCommands() {
+        var flow = new FlowRun(catalog.snapshot());
+        flow.node = "verification";
+        var finding = mapper.createObjectNode();
+        finding.putArray("argv").add("check");
+        BranchRetirement.mark(finding, "trace", "triage");
+        flow.blockedFindings.put(flow.node, finding);
+        var cmd = new IndependentVerifier.CommandResult(List.of("check"), 0, "log", "digest");
+        for (var action : List.of(VerificationPlan.Action.SKIP, VerificationPlan.Action.REUSE)) {
+            var decision = new VerificationPlan.Decision(0, cmd.argv(), action, "previous", List.of(), "hash", "log", "digest", "old");
+            flow.independentEvidence = new IndependentVerifier.Receipt("h", "b", "c", "start", "end",
+                    List.of(cmd), null, null, List.of(decision), List.of(), task.id());
+            BranchRetirement.verified(audit, task, flow);
+        }
+        flow.independentEvidence = new IndependentVerifier.Receipt("h", "b", "c", "start", "end",
+                List.of(new IndependentVerifier.CommandResult(List.of("other"), 0, "log", "digest")));
+        BranchRetirement.verified(audit, task, flow);
+        verify(audit, never()).record(anyString(), anyString(), eq(BranchRetirement.VERIFIED), anyString());
+    }
+
+    @Test void retirementSchedulesOneIsolatedMaintenanceTaskAfterPublication() throws Exception {
+        awaitingPrWithSkillProposal(null);
+        var snapshot = catalog.snapshot();
+        var definition = (ObjectNode) mapper.valueToTree(snapshot.definition());
+        ((ObjectNode) definition.path("project")).putObject("autonomy").put("autonomousResolution", true);
+        var next = new TeamDefinition.Snapshot("maintenance", mapper.treeToValue(definition, TeamDefinition.class),
+                snapshot.repository(), snapshot.assets());
+        when(catalog.snapshot()).thenReturn(next);
+        when(props.channelId()).thenReturn("c");
+        var db = retirementDb();
+        history(db, next.repository(), Instant.now());
+        Path marker = Path.of(next.repository()).resolve("orchestrator/src/main/java/com/zipe/aiteam/flow/WorkScheduler.java");
+        Files.createDirectories(marker.getParent());
+        Files.createFile(marker);
+        var parent = store.flow("42").orElseThrow();
+        BranchRetirement.Submit unexpected = (s, o, r) -> fail("不得派工");
+        new BranchRetirement(db, "").published(task, parent, catalog, props, audit, unexpected);
+        new BranchRetirement(db, "other").published(task, parent, catalog, props, audit, unexpected);
+        engine.retirement = new BranchRetirement(db, next.repository());
+        List<Runnable> opened = new ArrayList<>(), jobs = new ArrayList<>();
+        engine.taskQueue(opened::add);
+        engine.approve(task, "u", jobs::add);
+        jobs.getFirst().run();
+        assertThat(task.state()).isEqualTo(Task.State.PR_CREATED);
+        assertThat(opened).hasSize(1);
+        String id = db.queryForObject("SELECT id FROM task WHERE instr(request_text,?)=1",
+                String.class, BranchRetirement.MARK);
+        var child = store.flow(id).orElseThrow();
+        assertThat(child.snapshot.revision()).isEqualTo("maintenance");
+        assertThat(child.acceptanceOwner).isEqualTo("u");
+        assertThat(child.receipts).isEmpty();
+        assertThat(child.planApprovals).isEmpty();
+        assertThat(child.prUrl).isNull();
+        assertThat(store.find(id).orElseThrow().requestText()).contains("重播", "禁止", "Maven");
+        new BranchRetirement(db, next.repository()).published(task, parent, catalog, props, audit, unexpected);
+        verify(audit, times(4)).record(eq("42"), eq("system"), eq(BranchRetirement.REVIEW), anyString());
+    }
+
     @Test void reviewSkillProposalOpensASeparateTaskAfterThePullRequest() throws Exception {
         awaitingPrWithSkillProposal("db-migration");
         List<Runnable> jobs = new ArrayList<>(), opened = new ArrayList<>();
@@ -3981,6 +4092,36 @@ class FlowEngineTest {
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
         assertThat(calls).doesNotContain("review:security_auditor"); verifyNoInteractions(publisher);
     }
+    @Test void autonomousFailureLetsCoordinatorChooseReverificationWithEvidence() throws Exception {
+        var flow = store.flow(task.id()).orElseThrow();
+        ObjectNode definition = mapper.valueToTree(flow.snapshot.definition());
+        ((ObjectNode) definition.path("project")).putObject("autonomy").put("autonomousResolution", true);
+        flow.snapshot = new TeamDefinition.Snapshot("resolution", mapper.treeToValue(definition, TeamDefinition.class),
+                flow.snapshot.repository(), flow.snapshot.assets());
+        store.saveFlow(task.id(), flow);
+        mode = "retryCheck";
+        doThrow(new IndependentVerifier.CheckFailed(List.of("custom-check"), 1, "/runs/failure", "temporary outage"))
+                .doAnswer(c -> {
+                    FlowRun current = c.getArgument(1);
+                    assertThat(current.blockedFindings.get("verification").path("argv").get(0).asText()).isEqualTo("custom-check");
+                    return new IndependentVerifier.Receipt(workspaceHead, current.baselineRevision,
+                            current.snapshot.revision(), "start", "end", List.of(
+                                    new IndependentVerifier.CommandResult(List.of("custom-check"), 0, "check.log", "digest")));
+                }).when(verifier).verify(any(), any());
+
+        engine.run(task);
+
+        var trace = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(audit).record(eq("42"), eq("system"), eq(BranchRetirement.AGENT), trace.capture());
+        verify(audit).record("42", "system", BranchRetirement.DECIDED, trace.getValue());
+        verify(audit).record("42", "system", BranchRetirement.VERIFIED, trace.getValue());
+        assertThat(calls).containsSubsequence("implementation:builder", "triage:coordinator", "verification:tester");
+        assertThat(java.util.Collections.frequency(calls, "implementation:builder")).isOne();
+        verify(verifier, times(2)).verify(any(), any());
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        verifyNoInteractions(publisher);
+    }
+
     @Test void failedCodeCheckGoesBackToTheImplementerInsteadOfStopping() throws Exception {
         var failure = new IndependentVerifier.CheckFailed(List.of("npm", "test"), 1, "/runs/check-0.log",
                 "[ERROR]   MailTimeoutTest.boundsElapsed:142");
@@ -3991,7 +4132,8 @@ class FlowEngineTest {
 
         engine.run(task);
 
-        // 程式沒過是實作的責任：系統自己交回去修，修好後重驗，全程不需要人轉達。
+        verify(audit).record(eq("42"), eq("system"), eq(BranchRetirement.LEGACY), anyString());
+        // 舊配置仍由實作角色處理：系統自己交回去修，修好後重驗，全程不需要人轉達。
         assertThat(calls.stream().filter("implementation:builder"::equals)).hasSize(2);
         assertThat(calls).endsWith("verification:tester", "review:security_auditor");
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
@@ -4100,7 +4242,7 @@ class FlowEngineTest {
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
         FlowRun saved = store.flow(task.id()).orElseThrow();
         assertThat(saved.comparisonBase).isNotBlank();
-        assertThat(saved.context).contains("README.md 被誤改", "系統比對指定舊檔");
+        assertThat(saved.context).contains("README.md 被誤改", FileComparison.OPERATION, "/runs/files.json");
         assertThat(saved.baselineHistory).isEmpty();
         verifyNoInteractions(publisher);
     }

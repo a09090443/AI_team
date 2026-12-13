@@ -55,7 +55,7 @@ schema 多一個必填欄位 `github_issue_request`（`GitHubIssueFlow.offers`�
 | `number` | `handle` 時的 issue 編號，其餘為 0 |
 | `note` | 使用者對該 issue 的補充，沒有就空字串 |
 
-- agent 仍沒有 GitHub 存取能力，只表達意圖；階段通過檢查後，`FlowEngine.issueRequest` 以**任務提出者**身分交給
+- agent 仍沒有 GitHub 存取能力，只表達意圖；階段通過檢查後，`FlowDialogue.issueRequest` 以**任務提出者**身分交給
   `IssueCommands` 執行（白名單、repo、重複接單與已關閉檢查與打字指令相同），並記 audit。
 - `list` 把清單（附按鈕）貼在原討論串；`handle` 在頻道開新討論串建任務，原串回報任務編號。
 - 編號不明確時 agent 應填 `list` 讓使用者從清單選，而不是猜編號。
@@ -87,7 +87,7 @@ schema 多一個必填欄位 `github_issue_request`（`GitHubIssueFlow.offers`�
 ## PR 與關單
 
 - PR 說明第一行加 `Refs <owner>/<repo>#<編號>`。刻意不用 `Closes`：基準分支不是預設分支時 GitHub 不會自動關單，行為不一致。
-- 系統查到 PR **已合併**（`FlowEngine.pullRequestFinished`）時，在 issue 留言附 PR 連結並以 `completed` 關閉；
+- 系統查到 PR **已合併**（`FlowPublication.pullRequestFinished`）時，在 issue 留言附 PR 連結並以 `completed` 關閉；
   失敗不影響任務結案，Slack 會提示手動關閉。PR 關閉未合併時不動 issue。
 - 「改用新任務繼續」承接時 issue 連結跟著帶到新任務，已用的提問輪數沿用、不重設。
 

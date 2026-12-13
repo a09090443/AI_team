@@ -16,6 +16,8 @@
 
 ## 分流做什麼
 
+開啟 `project.autonomy.autonomousResolution` 時，若獨立驗證回報 `CheckFailed`，且 `blocked` 指向另一個有路由的 REPORT agent，該角色會收到操作、結束碼、commit、摘要與紀錄位置。它可以依證據選擇已配置的修正或重驗路線。若查出專案規則或文件落差，應提出修正要求。驗證通過前不能進入發布流程。
+
 QA 受阻後會實際執行 `pm_triage`，沿用 PM 的 runtime、模型與 Slack 身分，
 讀取原始需求、架構、測試計畫、實作、QA 報告及阻礙證據；不只是 tag PM。
 

@@ -41,18 +41,18 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 設定了 `attachments` 的團隊，agent 可在報告宣告要給使用者下載的檔案；`Attachments` 驗證路徑、機密檔與大小後，
 
 設定了 `project.projectSkills` 的團隊，`ConfiguredExecutor` 派工時以 `ProjectSkills.index` 列出專案 repo 內 skill 的名稱與說明；
-開啟提案時審查報告多一欄 `skill_proposal`，PR 開出後 `FlowEngine.openSkillProposal` 另開獨立任務，照正常流程與 PR 真人核准處理。
+開啟提案時審查報告多一欄 `skill_proposal`，PR 開出後 `FlowPublication.openSkillProposal` 另開獨立任務，照正常流程與 PR 真人核准處理。
 詳見[專案 skill 索引與提案](/docs/configurable-team#專案-skill-索引與提案)。
 
 `ConfiguredExecutor` 在 runtime 呼叫前以 `DispatchInput` 核對最終輸入並按次保存提示／schema／來源／結果；新 v2 快照以資產契約標記強制，舊快照只觀察。缺失查閱檔可重建一次，其餘走原受阻路由，防循環與權限不變。詳見[最終輸入核對](/docs/configurable-team#派工前的最終輸入核對)。
 
 設定了 `project.browserE2e` 的團隊，`TeamCatalog.load` 以 `BrowserE2e.expand` 展開固定操作；`IndependentVerifier.effectiveSpec`
-只有沒有授權部署目標時，才在 HEAD 已有 Playwright 設定時追加本機 E2E 指令；測試計畫未就緒時可填 `browser_e2e_offer`，`FlowEngine.offerBrowserE2e` 貼詢問按鈕，
+只有沒有授權部署目標時，才在 HEAD 已有 Playwright 設定時追加本機 E2E 指令；測試計畫未就緒時可填 `browser_e2e_offer`，`FlowReports.offerBrowserE2e` 貼詢問按鈕，
 負責人按下由 `enableBrowserE2e` 經 `openSystemTask` 另開安裝任務。詳見[瀏覽器 E2E 驗收](/docs/browser-e2e)。
 有授權 `serviceTarget` 時由 `SandboxE2e` 優先要求部署後真實 E2E 與同次部署收據，缺 Runner 不降成本機；開啟 `autonomy.reviewCoverage` 時由 `ReviewCoverage` 要求審查逐項交代所有驗收項目並帶入上一輪判定；釘選驗收腳本改版時 `ScriptPinChange` 停給負責人核准，開啟 `autonomy.scriptPinReview` 時先由 `ScriptPinReview` 請訂計畫的角色唯讀預審，有缺口交回實作（`#pin-review`）；新提交只改 `serviceTarget.deployUnaffectedPaths` 時由 `SandboxE2e.carryDeployment` 沿用前次部署，QA 沒對目前部署跑 E2E 時系統請它補跑一次（`#sandbox-e2e-missing`）；獨立驗證只保留非本機 E2E 指令。
 `FlowEngine` 在這條路線啟動部署前核對已提交 Runner 與工作區檔案；已提交內容改版時由 `ScriptPinChange` 停下請負責人核准，核准後 `PinnedConfigUpdater` 同步改寫 overlay 與線上 teams，`TeamCatalog.reload` 讓新任務使用新版（見[釘選腳本改版的核准](/docs/browser-e2e#釘選腳本改版的核准)）。QA 選用的本機固定操作由 `IndependentVerifier` 在隔離副本試跑，成功證據可按配置重用。詳見 [QA 配置試跑](/docs/baseline-verification#接入部署後-qa-時的試跑)。
 由 `SlackNotifier.uploadConfigured` 以角色身分上傳到討論串，失敗不影響流程。詳見[附件上傳到討論串](/docs/configurable-team#附件上傳到討論串2026-11-03)。
-反方向：使用者 @訊息的附檔由 `SlackListener` 經 `InboundFiles` 登錄（不連網），`FlowEngine.stageInbox` 在執行 agent 前以 `SlackNotifier.downloadFile` 下載並放進工作目錄的 `.ai-team-inbox/`（git exclude），PDF／Office 另由 `DocumentMarkdown` 轉出 `.md` 輔助版本。Linux 可讓 PDF 優先在隔離環境使用本機 `pdf2md`，失敗回退 PDFBox。詳見[接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06)。
+反方向：使用者 @訊息的附檔由 `SlackListener` 經 `InboundFiles` 登錄（不連網），`FlowDialogue.stageInbox` 在執行 agent 前以 `SlackNotifier.downloadFile` 下載並放進工作目錄的 `.ai-team-inbox/`（git exclude），PDF／Office 另由 `DocumentMarkdown` 轉出 `.md` 輔助版本。Linux 可讓 PDF 優先在隔離環境使用本機 `pdf2md`，失敗回退 PDFBox。詳見[接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06)。
 
 設定了 `project.dynamicPlan` 的團隊採任務導向動態拆解：planner 節點產出工作計畫（`DynamicPlan` 驗證），`FlowEngine` 在 planner 完成後停下請真人核准工作圖（`GraphApproval`），核准後以管理者範本把工作項實例化成全新 v2 定義（`DynamicPlan.instantiate`／`regenerate`，通過完整 `TeamCatalog.validate`）並重生該任務快照，之後原樣驅動；權限只來自範本，重生後 `dynamicPlan` 清空。動態工作項在建立工作單前由 `WorkGraph.prerequisites` 列出核准計畫內所有上游，再由 `FlowEngine.checkNodeDependencies` 核對契約；同一輪續跑不重複派工。工作圖模型與排程判斷在 `WorkGraph`／`WorkItem`／`WorkScheduler`；觀察者（`WorkObserver`）在驅動期回報工作圖進度（第 6 點），並在 `observeDriftBudget`&gt;0 時以唯讀 AI（有界 budget）判斷工作項是否偏離目標，偏離則循既有 `blocked` 路由交 triage，不自行擴權。記憶採兩層：共同記憶（`flow_run` 快照裡的看板、問題清單、交接、報告收據、工作計畫與觀察者狀態）持久且跨 CLI／角色／session，是唯一交接面；角色私有記憶（各 CLI 的對話 session）僅限單次會話、非交接面。未設定＝停用、既有配置不變。已在隔離 Slack 實例驗證工作圖核准、實例化、範本固定操作綁定與專用語意觀察者呼叫。詳見[任務導向動態拆解](/docs/configurable-team#任務導向動態拆解2026-12-10)與其中的[記憶分層](/docs/configurable-team#記憶分層)。
 
@@ -78,13 +78,16 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 每個服務實例只載入一份團隊配置。每個任務建立時保存完整配置快照（`flow_run`），
 之後修改配置**不影響**既有任務；要讓舊任務套用新規則，需走受控配置遷移或「改用新任務繼續」。
 
-`FlowEngine.runFlow` 依序處理節點進入、前置檢查、執行、回報驗證與轉移，每個階段可以要求重新檢查節點或停止。
+`FlowVerification` 與 `FlowReports` 留下相容路由、決策與重驗稽核。新 PR 建立後 `FlowPublication` 呼叫 `BranchRetirement` 評估並依配置派出獨立任務。
+`WorkScheduler` 合併圖與節點依賴，並解析通過回報的目的地。
+`FlowVerification` 交付驗證失敗證據，`FlowReports` 處理回報與補件，`FlowEngine.transition` 統一記錄交接。
+`FlowEngine.runFlow` 依序處理前置檢查、節點進入、執行、回報驗證與轉移，每個階段可以要求重新檢查節點或停止。
 失敗時依原規則恢復本輪計次與一次性授權。動態工作圖以重生後的循序配置執行。`DynamicPlan` 把引用實作、服務與驗收範本的固定操作綁到對應工作項，`OperationContract` 依該節點驗證操作，`SandboxE2e` 驗證部署、QA、審查與發布前置。見[流程引擎的責任邊界](/docs/configurable-team#流程引擎的責任邊界)。
 
 配置了 `service` 節點與 `serviceTarget` 的團隊另提供 `intake → service → end`：由 Infrastructure 建置既有服務並檢查啟動結果，
 失敗經 `service_triage` 派回修正。服務路線不進 QA 計畫、開發獨立驗證或 PR 發布；目標主機未配置則等待補齊。
 開發流程另有 `review 受阻 → triage → deploy → review → approval`（2026-10-31）：deploy 同為 SERVICE，但不提交、保留獨立驗證收據。
-service_triage 可改派 `plan` 進開發流程（2026-10-31），FlowEngine.leaveStandaloneService 先移出系統提交的部署檔；
+service_triage 可改派 `plan` 進開發流程（2026-10-31），FlowServiceArtifacts.leaveStandaloneService 先移出系統提交的部署檔；
 intake 看得到工作區尚未交付的 commit（ConfiguredExecutor.pendingCommits），避免承接任務走不開 PR 的只部署路線。
 詳見 [服務建置](/docs/service-delivery)。
 
@@ -285,4 +288,4 @@ FlowEngine先執行固定ServiceSupport worker並用StageProgress回報，再呼
 
 ## 受阻處理邊界
 
-`ConfiguredExecutor` 組裝選用的自主處理契約，`DynamicPlan` 驗證展開後的工作圖。`FlowEngine` 在正式諮詢後、登錄問題前呼叫 `AutonomousResolution` 核對升級證據。既有格式補件由 `ReportRecovery` 判定，技術方案由 Agent 在配置路線內選擇。
+`ConfiguredExecutor` 組裝選用的自主處理契約，`DynamicPlan` 驗證展開後的工作圖。`FlowReports` 在正式諮詢後、登錄問題前呼叫 `AutonomousResolution` 核對升級證據。既有格式補件由 `ReportRecovery` 判定，技術方案由 Agent 在配置路線內選擇。

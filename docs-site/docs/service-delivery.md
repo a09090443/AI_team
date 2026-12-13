@@ -182,7 +182,7 @@ triage 的派工說明會提示：開發與驗證已完成、只剩部署時選 
   `verification → deploy → review → approval`；見 [服務問題交部署確認](engineering-workflow.md)。
   分流先登記的待修問題也能留待部署確認。分流必須有通往該部署節點的配置路線，問題須對應有效計畫已核准的延後驗收項目。本機驗收通過後交部署，部署查核仍須取得 PASS。
 
-改派開發時，系統會把只部署階段留下的部署檔移出工作區，部署檔不進 PR（`FlowEngine.leaveStandaloneService`）：
+改派開發時，系統會把只部署階段留下的部署檔移出工作區，部署檔不進 PR（`FlowServiceArtifacts.leaveStandaloneService`）：
 
 1. 工作區的未提交修改以 `WorkspaceManager.revertPaths` 捨棄；
 2. 系統為只部署路線提交的路徑（「還原前次部署檔」「服務建置設定」，記在 `FlowRun.serviceCommittedPaths`）
@@ -194,7 +194,7 @@ triage 的派工說明會提示：開發與驗證已完成、只剩部署時選 
 
 **承接任務**：原任務停在部署階段（SERVICE 節點或 service_triage）時，按「保存未提交的修改並承接」保存的檔案中，
 落在任一 SERVICE 節點 `writablePaths` 的部分也記入 `serviceCommittedPaths`。建立承接任務時，原任務這份清單上的路徑
-會在新工作區改回基準版本並提交「承接時移出前任務部署檔」（`FlowEngine.dropInheritedDeploymentFiles`），
+會在新工作區改回基準版本並提交「承接時移出前任務部署檔」（`FlowSuccessors.dropInheritedDeploymentFiles`），
 交接紀錄列出移出的檔案與取回方式（原任務 commit）。停在開發節點時保存的修改視為一般成果，不移出；移出失敗不擋承接，交審查確認。
 起因：開發流程原本沒有能進 SERVICE 的路線，「做一個 API 並部署」只能在審查後停下等真人改開部署任務。
 
