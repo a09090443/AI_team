@@ -54,6 +54,15 @@ class TraceabilityTest {
         assertThat(Traceability.planReason(plan, flow)).isNull();
         assertThat(Traceability.executionReason(flow.snapshot.definition().nodes().get("verification"), result, flow)).isNull();
     }
+    @Test void planCanReferenceOnlyTheProjectsAuthorizedVerificationCommands() {
+        var operations = ((ObjectNode) plan.path("scenarios").get(0)).putArray("operation_ids");
+        operations.add("project-verification:2").add("project-verification:3");
+        assertThat(Traceability.planReason(plan, flow)).isNull();
+        assertThat(ConfiguredExecutor.projectVerificationNotice(flow, flow.snapshot.definition().nodes().get("plan")))
+                .contains("project-verification:2 = [npm, test]", "project-verification:3 = [npm, run, build]");
+        operations.add("project-verification:4");
+        assertThat(Traceability.planReason(plan, flow)).contains("未授權", "project-verification:4");
+    }
     @Test void openProductQuestionCannotBecomeBaseline() {
         baseline.withArray("open_questions").add("逾時後是否允許重複寄信？");
         assertThat(Traceability.requirementsReason(baseline)).contains("真人");

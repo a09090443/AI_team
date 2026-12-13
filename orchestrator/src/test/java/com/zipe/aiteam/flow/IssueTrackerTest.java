@@ -394,6 +394,11 @@ class IssueTrackerTest {
         ObjectNode r=report();r.withArray("issue_updates").add(issue("I1","DECISION"));
         assertThat(IssueTracker.ingest(flow,node(Gate.REQUIREMENTS),r,"42")).isNull();
         FlowRun child=new FlowRun(flow.snapshot);IssueTracker.inherit(flow,child);
+        child.continuationOf = "42";
+        assertThat(IssueTracker.continuationReviewNotice(child, node(Gate.REQUIREMENTS), "43"))
+                .contains("I1", "project-verification:1", "保留 DECISION");
+        assertThat(IssueTracker.ownerReplyCorrection(child, "43", IssueTracker.DECISION_NEEDS_REQUIREMENTS + "I1"))
+                .contains("重新查核", "維持 DECISION");
         assertThat(flow.issueInventory.get("I1").path("decision_supplements").asInt()).isEqualTo(2);
         assertThat(child.issueInventory.get("I1").path("decision_supplements").asInt()).isZero();
         ObjectNode repair=json.createObjectNode().put("issue_revision",IssueTracker.revision(child));

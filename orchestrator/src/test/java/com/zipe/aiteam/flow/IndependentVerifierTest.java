@@ -495,6 +495,33 @@ class IndependentVerifierTest {
     void tree(List<String> entries) throws Exception { when(workspace.treeEntries("42", head)).thenReturn(entries); }
     long commandCalls() { return calls.stream().filter(c -> !c.contains("clone") && !c.contains("checkout")).count(); }
 
+    @Test void projectEntryInPlanRunsDespiteScopeAndReusesOnlyIntactEvidence() throws Exception {
+        enableScopes();
+        when(workspace.changedPathsSinceBase("42")).thenReturn(List.of("README.md"));
+        verifyNow();
+        var docReceipt = flow.independentEvidence;
+        assertThat(docReceipt.docOnly()).isTrue();
+        when(workspace.changedPathsSinceBase("42")).thenReturn(List.of("site/sidebars.ts"));
+        verifyNow();
+        flow.receipts.put("plan", new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+                {"scenarios":[{"operation_ids":["project-verification:1","project-verification:2"]}]}
+                """));
+        assertThat(verifier.blockingReason(flow, head)).contains("略過的指令重算後需要執行");
+        flow.independentEvidence = docReceipt;
+        assertThat(verifier.blockingReason(flow, head)).contains("純文件收據");
+        verifyNow();
+        assertThat(flow.independentEvidence.decisions()).extracting(VerificationPlan.Decision::action)
+                .containsExactly(VerificationPlan.Action.RUN, VerificationPlan.Action.RUN, VerificationPlan.Action.SKIP);
+        assertThat(calls.subList(2, calls.size())).containsExactly(List.of("npm", "ci"), List.of("npm", "test"));
+        assertThat(verifier.blockingReason(flow, head)).isNull();
+        calls.clear();
+        verifyNow();
+        assertThat(calls).isEmpty();
+        assertThat(flow.independentEvidence.decisions().get(1).action()).isEqualTo(VerificationPlan.Action.REUSE);
+        Files.writeString(Path.of(flow.independentEvidence.decisions().get(1).log()), "modified");
+        assertThat(verifier.blockingReason(flow, head)).contains("雜湊不符");
+    }
+
     @Test void documentationSiteAndTemplateChangesSkipEveryCommandWithoutCloning() throws Exception {
         enableScopes();
         when(workspace.changedPathsSinceBase("42")).thenReturn(List.of(".env.example", "site/sidebars.ts", "site/package.json", "README.md"));

@@ -211,7 +211,16 @@ public record TeamDefinition(int version, String id, Project project, Map<String
     public record Autonomy(int modelTimeoutRecoveries, int maxTimeoutSeconds, int verificationContinuations,
                            boolean requirementChangeOptions, boolean channelCommandRouting, boolean deferUnverifiable,
                            int pullRequestSyncRounds, boolean pullRequestSyncAutoPush, boolean reviewCoverage,
-                           boolean scriptPinReview) {
+                           boolean scriptPinReview,
+                           @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean autonomousResolution) {
+        public Autonomy(int modelTimeoutRecoveries, int maxTimeoutSeconds, int verificationContinuations,
+                        boolean requirementChangeOptions, boolean channelCommandRouting, boolean deferUnverifiable,
+                        int pullRequestSyncRounds, boolean pullRequestSyncAutoPush, boolean reviewCoverage,
+                        boolean scriptPinReview) {
+            this(modelTimeoutRecoveries, maxTimeoutSeconds, verificationContinuations, requirementChangeOptions,
+                    channelCommandRouting, deferUnverifiable, pullRequestSyncRounds, pullRequestSyncAutoPush,
+                    reviewCoverage, scriptPinReview, false);
+        }
         public Autonomy(int modelTimeoutRecoveries, int maxTimeoutSeconds, int verificationContinuations,
                         boolean requirementChangeOptions, boolean channelCommandRouting, boolean deferUnverifiable,
                         int pullRequestSyncRounds, boolean pullRequestSyncAutoPush, boolean reviewCoverage) {

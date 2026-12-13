@@ -172,7 +172,7 @@ VM 供授權查核。格式檢查保證欄位存在，不保證 agent 自陳內�
 - 原因：錯誤原文本身就是寫給管理者的操作說明（缺哪個變數、填在哪、需要什麼權限）。交給說明 agent 改寫後只剩
   「缺少認證憑證」，看不出是 GitHub token；轉成 `AWAIT_HUMAN` 後也沒有任何按鈕能回到核准 PR。
 - 再按核准時仍重新檢查 commit、工作區、證據與 Git 目標；這些不符時才停給人（走上面的白話說明）。
-- 已停在 approval 節點的 `AWAIT_HUMAN` 任務（例如證據不符，或本修正前就失敗的任務）會提供「重新進入核准 PR」，
+- 已進入發布核准階段且因證據或工作區檢查受阻的 `AWAIT_HUMAN` 任務會提供「重新進入核准 PR」，
   見 [operations 按鈕語意](/agent/operations#按鈕語意)。
 舊版管線（`StageRunner`、remediation）目前未啟用，未接上此機制。
 設定：`AI_TEAM_EXPLAINER_MODEL`（預設 haiku）、`AI_TEAM_EXPLAINER_ENABLED`（預設 true）。

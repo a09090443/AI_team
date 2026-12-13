@@ -137,7 +137,7 @@ class TeamCatalogTest {
         for (String team : List.of("gradle-fullstack", "maven-library", "node-web")) {
             var snapshot = TeamCatalog.load(Path.of("teams/" + team + ".json"), key -> tmp.toString());
             assertThat(snapshot.definition().sharedInstructions()).as(team).isEqualTo("prompts/shared.md");
-            assertThat(snapshot.assets().get("prompts/shared.md")).as(team).contains("任務效率", "工作分類");
+            assertThat(snapshot.assets().get("prompts/shared.md")).as(team).contains("任務效率", "工作分類", "專案規則修正要求", "規則未執行");
             // PM 角色也負責分流：需求專用的規則掛在需求節點，分流不必每次重讀。
             assertThat(snapshot.definition().roles().get("coordinator").prompt()).as(team).isEqualTo("prompts/coordinator.md");
             assertThat(snapshot.definition().nodes().get("intake").instructions()).as(team).isEqualTo("prompts/intake.md");

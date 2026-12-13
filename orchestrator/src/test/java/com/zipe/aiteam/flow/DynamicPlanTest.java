@@ -30,6 +30,63 @@ class DynamicPlanTest {
             ]}""");
     }
 
+    @Test void preflightChecksTheInstantiatedOperationAndEveryAcceptance() throws Exception {
+        var loaded = TeamCatalog.load(Path.of("teams/node-web-dynamic.json"), key -> tmp.resolve("repo").toString());
+        var raw = mapper.valueToTree(loaded.definition());
+        var project = (com.fasterxml.jackson.databind.node.ObjectNode) raw.path("project");
+        project.putObject("autonomy").put("autonomousResolution", true);
+        var d = mapper.treeToValue(raw, TeamDefinition.class);
+        var plan = mapper.readTree("""
+            {"final_goal":"交付","items":[
+              {"id":"wp","role":"tester","template":"plan-tmpl","objective":"計畫","depends_on":[],"acceptance_ids":["AC1"]},
+              {"id":"wi","role":"builder","template":"impl-tmpl","objective":"實作","depends_on":["wp"],"acceptance_ids":["AC1"]},
+              {"id":"wv","role":"tester","template":"verify-tmpl","objective":"驗收","depends_on":["wp","wi"],"acceptance_ids":["AC1"]},
+              {"id":"wr","role":"security_auditor","template":"review-tmpl","objective":"審查","depends_on":["wv"],"acceptance_ids":["AC1"]}
+            ],"preflight":[{"acceptance_id":"AC1","item":"wv","operation":"npm-test","method":"read CI","fallback":"consult"}]}
+            """);
+        var graph = DynamicPlan.instantiate(d, d.project().dynamicPlan().templates(), plan, "intake", "triage", "approval");
+        AutonomousResolution.validatePlan(graph, plan);
+        var check = (com.fasterxml.jackson.databind.node.ObjectNode) plan.path("preflight").get(0);
+        check.put("operation","unregistered");
+        assertThatThrownBy(() -> AutonomousResolution.validatePlan(graph, plan)).hasMessageContaining("無此授權操作");
+        check.put("operation","");
+        assertThatThrownBy(() -> AutonomousResolution.validatePlan(graph, plan)).hasMessageContaining("限寫");
+        check.put("item","wi");
+        assertThatThrownBy(() -> AutonomousResolution.validatePlan(graph, plan)).hasMessageContaining("審查");
+        check.put("item","wr");
+        assertThatThrownBy(() -> AutonomousResolution.validatePlan(graph, plan)).hasMessageContaining("不符");
+        check.put("acceptance_id","AC2");
+        assertThatThrownBy(() -> AutonomousResolution.validatePlan(graph, plan)).hasMessageContaining("不符");
+        ((com.fasterxml.jackson.databind.node.ArrayNode) plan.path("preflight")).removeAll();
+        assertThatThrownBy(() -> AutonomousResolution.validatePlan(graph, plan)).hasMessageContaining("AC1");
+    }
+
+    @Test void escalationChecksRealEvidenceAndKeepsLegacySchemas() throws Exception {
+        for (String name : List.of("node-web", "maven-library")) {
+            var snapshot = TeamCatalog.load(Path.of("teams/" + name + ".json"), key -> tmp.resolve("repo").toString());
+            FlowRun flow = new FlowRun();
+            flow.snapshot = snapshot;
+            flow.node = "triage";
+            var node = snapshot.definition().nodes().get(flow.node);
+            var report = mapper.readTree("""
+                {"route":"human","resolution":[{"problem":"p","attempt":"a","alternative":"b","collaboration":"c",
+                "evidence":"abc","owner_reason":"d","recommendation":"e"}]}
+                """);
+            String original = snapshot.assets().get(node.schema());
+            assertThat(AutonomousResolution.schema(original, flow, node)).isEqualTo(original);
+            assertThat(AutonomousResolution.assess(flow,node,report,null,List.of())).isEqualTo(AutonomousResolution.Decision.CONTINUE);
+            var raw = mapper.valueToTree(snapshot.definition());
+            ((com.fasterxml.jackson.databind.node.ObjectNode) raw.path("project")).putObject("autonomy").put("autonomousResolution",true);
+            flow.snapshot = new TeamDefinition.Snapshot("test",mapper.treeToValue(raw,TeamDefinition.class),snapshot.repository(),snapshot.assets());
+            assertThat(AutonomousResolution.schema(original, flow, node)).contains("resolution");
+            var receipt = new SystemOperationRunner.Receipt("abc","check",List.of(),".",1,"","","","");
+            assertThat(AutonomousResolution.assess(flow,node,report,null,List.of(receipt))).isEqualTo(AutonomousResolution.Decision.EVIDENCED);
+            assertThat(AutonomousResolution.assess(flow,node,report,null,List.of())).isEqualTo(AutonomousResolution.Decision.RECONSIDER);
+            var restored = mapper.readValue(mapper.writeValueAsBytes(flow),FlowRun.class);
+            assertThat(AutonomousResolution.assess(restored,node,report,null,List.of())).isEqualTo(AutonomousResolution.Decision.EXHAUSTED);
+        }
+    }
+
     private JsonNode plan(String json) throws Exception { return mapper.readTree(json); }
 
     @Test void acceptsAWellFormedPlanAndProjectsToAMultiRootGraph() throws Exception {

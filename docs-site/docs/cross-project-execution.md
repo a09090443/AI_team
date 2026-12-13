@@ -47,6 +47,7 @@ Java＋文件網站與 Node 範例均已加入契約。新專案仍需管理者�
 腳本內容更新必須重新審閱並更新配置雜湊；不自動信任新版本。仍由同一外層沙箱執行，不擴大權限。
 這不改變 project.verification.commands 禁止 shell 的獨立驗證政策。
 `project.verification.commands` 也支援 `${teams}` 展開為團隊配置目錄，可指向管理者隨 teams 部署的固定驗證程式；不是模型產生的指令。
+規劃與測試計畫先核對目標專案的既有建置或測試入口。情境可在 `operation_ids` 引用系統列出的 `project-verification:1` 等 ID，號碼對應本任務已固定的 `project.verification.commands` 順序。系統從 repo 根目錄依配置執行指令並產生收據，驗收依收據及輸出核對條件。這些 ID 只用於測試計畫引用，角色無法藉此取得執行權限。沙箱 E2E 配置已排除的本機 E2E 指令也不提供此引用。
 QA 的本機固定操作可用 `qaRehearsalOrder` 指定試跑順序。試跑沿用該節點的寫入政策，正式驗收仍須跑本任務的測試計畫。見 [QA 配置試跑](baseline-verification.md#接入部署後-qa-時的試跑)。
 
 ### Gradle／Maven 範例 JAR 驗證

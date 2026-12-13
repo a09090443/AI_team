@@ -53,6 +53,27 @@ public final class WorkObserver {
         return result;
     }
 
+    /** 只計核准計畫的工作項。分流、核准與未走的路線不計入分母。 */
+    static String planProgress(FlowRun flow) {
+        if (flow.workPlan == null) return progressLine(statuses(WorkGraph.fromDefinition(flow.snapshot.definition()), flow));
+        WorkGraph graph = DynamicPlan.toWorkGraph(flow.workPlan);
+        Set<String> done = new LinkedHashSet<>();
+        List<String> labels = new ArrayList<>();
+        for (String id : graph.topologicalOrder()) {
+            List<String> waiting = graph.item(id).dependsOn().stream().filter(dep -> !done.contains(dep)).toList();
+            String label;
+            if (id.equals(flow.activeNode)) label = "執行中";
+            else if (!waiting.isEmpty()) label = "等待 " + String.join("、", waiting);
+            else if (flow.blockedFindings != null && flow.blockedFindings.containsKey(id)) label = "受阻";
+            else if (flow.receipts.get(id) != null) {
+                done.add(id);
+                label = "完成";
+            } else label = "待執行";
+            labels.add(id + "（" + label + "）");
+        }
+        return "進度 " + done.size() + "／" + graph.items().size() + "：" + String.join("、", labels);
+    }
+
     /** 已完成的工作項數。 */
     public static long doneCount(Map<String, Status> statuses) {
         return statuses.values().stream().filter(s -> s == Status.DONE).count();

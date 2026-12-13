@@ -399,6 +399,7 @@ public final class DynamicPlan {
         var policy = base.project().dynamicPlan();
         TeamDefinition def = instantiate(base, policy.templates(), plan, intakeId, policy.triage(), policy.approval());
         TeamCatalog.validate(def);
+        AutonomousResolution.validatePlan(def, plan);
         SandboxE2e.validateReceiptRoute(def);
         return def;
     }
@@ -419,12 +420,21 @@ public final class DynamicPlan {
      * {@code template}／{@code role} 引用。非 planner 節點回空字串。由 {@code ConfiguredExecutor} 注入。
      */
     public static String plannerNotice(FlowRun flow, TeamDefinition.Node node) {
-        var policy = flow.snapshot.definition().project().dynamicPlan();
+        var definition = flow.snapshot.definition();
+        var policy = definition.project().dynamicPlan();
         if (policy == null || !flow.node.equals(policy.planner())) return "";
         StringBuilder out = new StringBuilder("\n【動態拆解：可用的節點範本與角色（工作項的 template 與 role 只能從這裡選）】\n");
         policy.templates().forEach((id, t) -> out.append("範本 ").append(id).append("：gate=").append(t.gate())
                 .append("、權限=").append(t.scope()).append("、預設角色=").append(t.role())
                 .append(t.scope() == Scope.READ_ONLY ? "（唯讀）" : "（可寫）").append('\n'));
+        policy.templates().forEach((id, template) -> {
+            if (template.gate() != Gate.VERIFICATION) return;
+            var operations = OperationContract.forNode(definition, OperationContract.TEMPLATE_PREFIX + id);
+            out.append("驗收範本 ").append(id).append(" 可綁定的固定操作：\n");
+            operations.forEach((name, op) -> out.append("・").append(name).append(" 工作目錄=")
+                    .append(op.directory()).append(" argv=").append(op.argv()).append('\n'));
+            if (operations.isEmpty()) out.append("（此範本沒有另外配置固定操作）\n");
+        });
         if (SandboxE2e.operation(flow.snapshot.definition()) != null)
             out.append("沙箱 E2E 驗收須採用 ")
                     .append(SandboxE2e.operation(flow.snapshot.definition()).nodes().getFirst())

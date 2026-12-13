@@ -1415,6 +1415,11 @@ public class TaskOrchestrator {
         if (flowEngine == null || !flowEngine.owns(id)) throw new IllegalArgumentException("指定任務不是配置流程");
         flowEngine.resumeApprovedPlan(task, this::enqueue);
     }
+    public void resumeConfirmedReviewTask(String id) {
+        Task task = store.find(id).orElseThrow(() -> new IllegalArgumentException("指定任務不存在"));
+        if (flowEngine == null || !flowEngine.owns(id)) throw new IllegalArgumentException("指定任務不是配置流程");
+        flowEngine.resumeConfirmedReview(task, this::enqueue);
+    }
     public boolean channelCommandRouting() { return flowEngine != null && flowEngine.channelCommandRouting(); }
     /** 使用者附檔只在配置式流程放進工作目錄（FlowEngine.stageInbox）；舊版管線不支援。 */
     public boolean acceptsSlackFiles() { return flowEngine != null && flowEngine.enabled() && props.slackFiles(); }

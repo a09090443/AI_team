@@ -33,6 +33,19 @@ class ProtectedPathFallbackTest {
                 .contains(".claude/rules/api-endpoints.md", "backend/src/A.kt");
     }
 
+    @Test void exactFileMountPreparationKeepsChangesAndDropsUntouchedPlaceholders() throws Exception {
+        Path untouched = tmp.resolve(".claude/rules/untouched.md");
+        Path edited = tmp.resolve(".claude/skills/new/SKILL.md");
+        try (var targets = ProtectedPathFallback.prepareFiles(tmp,
+                List.of(".claude/rules/untouched.md", ".claude/skills/new/SKILL.md"))) {
+            assertThat(untouched).isRegularFile();
+            assertThat(edited).isRegularFile();
+            Files.writeString(edited, "驗收說明");
+        }
+        assertThat(untouched).doesNotExist();
+        assertThat(edited).hasContent("驗收說明");
+    }
+
     @Test void programRulesIsOptInAndOnlyForClaudeCodePrimary() throws Exception {
         assertThat(mapper.valueToTree(fallback).has("programRules")).isFalse();
         var tree = fullstack();

@@ -121,10 +121,12 @@ final class DispatchInput {
                 request.prompt(), List.copyOf(request.allowedTools()), request.jsonSchema(), request.resumeSessionId(),
                 request.maxTurns(), request.timeout(), request.sandboxPolicy(), request.model(), request.reasoningEffort());
         var manifest = JSON.createObjectNode();
-        var preflight = request.role().equals(flow.node) ? flow.executionContexts.get(flow.node) : null;
+        var preflight = request.role().equals(flow.node) && (flow.dispatchSegment == null || !flow.dispatchSegment.delegated())
+                ? flow.executionContexts.get(flow.node) : null;
         manifest.put("version", VERSION).put("mode", enforced(flow) ? "ENFORCED" : "COMPATIBILITY")
                 .put("task", task.id()).put("node", flow.node).put("role", roleId)
-                .put("configuration", flow.snapshot.revision()).put("head", flow.beforeHead != null ? flow.beforeHead : preflight == null ? null : preflight.head())
+                .put("configuration", flow.snapshot.revision()).put("head", CentralDispatch.executionHead(flow) != null
+                        ? CentralDispatch.executionHead(flow) : preflight == null ? null : preflight.head())
                 .put("baseline", flow.baselineRevision).put("gate", node.gate().name()).put("scope", node.scope().name())
                 .put("runtime", flow.snapshot.definition().roles().get(roleId).runtime())
                 .put("system_sha256", hash(system)).put("prompt_sha256", hash(request.prompt()))
@@ -209,14 +211,14 @@ final class DispatchInput {
         String brief = WorkBrief.notice(flow, node);
         if (!brief.isEmpty() && !request.prompt().contains(brief))
             problems.add(new Problem("WORK_BRIEF", flow.node, "本輪目標、驗收與交付工作單缺漏或不符"));
-        if (CentralDispatch.worker(flow, node) && (!flow.workOrders.containsKey(flow.node)
-                || !Objects.equals(flow.workOrders.get(flow.node).role(), node.role())
-                || !Objects.equals(flow.workOrders.get(flow.node).configuration(), flow.snapshot.revision())
-                || !Objects.equals(flow.workOrders.get(flow.node).baseline(), flow.baselineRevision)))
-            problems.add(new Problem("WORK_ORDER", flow.node, "缺少此版本與角色的總控工作單"));
-        if (CentralDispatch.worker(flow, node) && flow.workOrders.containsKey(flow.node)) {
-            var order = flow.workOrders.get(flow.node);
-            if ((order.head() != null && flow.beforeHead != null && !order.head().equals(flow.beforeHead))
+        if (CentralDispatch.worker(flow, node)) {
+            var order = CentralDispatch.executionOrder(flow, node);
+            String head = CentralDispatch.executionHead(flow);
+            if (order == null || !Objects.equals(order.role(), node.role())
+                    || !Objects.equals(order.configuration(), flow.snapshot.revision())
+                    || !Objects.equals(order.baseline(), flow.baselineRevision))
+                problems.add(new Problem("WORK_ORDER", flow.node, "缺少此版本與角色的總控工作單"));
+            else if ((order.head() != null && head != null && !order.head().equals(head))
                     || !Objects.equals(order.inputs(), CentralDispatch.inputs(flow, flow.node, order.head())))
                 problems.add(new Problem("WORK_ORDER_VERSION", flow.node, "工作單的起始版本或前置輸入已變，須由總控重新整理"));
         }

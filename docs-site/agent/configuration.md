@@ -39,6 +39,7 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 | `AI_TEAM_MAX_CONCURRENCY` | 實例內 legacy 階段的並行槽上限；中央工作迴圈仍依序執行，單獨調高不會讓 v2 任務平行；訂閱帳號建議 1 |
 | `AI_TEAM_MONITOR_ENABLED`、`AI_TEAM_MONITOR_PORT` | 選用的唯讀監控頁。`true` 才開 HTTP（只綁 127.0.0.1，預設埠 8787，範圍 1024–65535，格式錯誤時啟動失敗）；未設定時不開任何埠。同機多實例要用不同埠。見[唯讀監控頁](/docs/monitor-dashboard) |
 | `AI_TEAM_RESUME_OPERATION_TASK` | 2026-10-20 已部署。只在一次啟動指定一個數字 task ID，將符合條件的舊 AWAIT_HUMAN 排回原長作業；須同 activeNode、乾淨工作區與有效同 HEAD journal。不是批次掃描或核准開關，用後移除，勿常駐 env.sh／team.env |
+| `AI_TEAM_RESUME_CONFIRMED_REVIEW_TASK` | 可在一次啟動指定一個數字任務編號。只接回已收到負責人確認、舊版停在需求問答路由且原 QA 可核實的任務。系統以原配置、原計畫及同一提交的驗證紀錄排入審查。此變數僅供該次啟動使用 |
 | `AI_TEAM_TASK_TIMEOUT_SECONDS`、`AI_TEAM_GIT_TIMEOUT_SECONDS` | 全域逾時覆寫（0＝用各階段設定）與 git 逾時 |
 | `AI_TEAM_PROGRESS_INTERVAL_SECONDS` | 進度卡更新秒數，預設 300、最小 30；**不能設成空字串** |
 | `AI_TEAM_REPORT_DETAIL` | `brief`（預設）只顯示階段與停止重點，維護細節依任務編號查稽核；`full` 隨訊息附詳細說明。兩種模式都可用 `補充 #<id> 檢視完整報告 [節點]` 查詢階段報告 |
@@ -232,6 +233,8 @@ E2E 預設依授權環境選擇：已有 `serviceTarget` 時使用 `sandbox-e2e`
 `Gate.SERVICE` 限 LIMITED 工作區，成功直接 end，不套用開發 QA／PR 閘門；完整欄位與證據限制見 [服務建置](/docs/service-delivery)。
 `project.operations.*.nodes` 可用 `template:<範本 ID>` 指向有工作區的可寫實作、限寫服務或限寫驗收範本。核准工作圖後，操作會綁定採用該範本的工作項。`sandbox-e2e` 的驗收範本須恰好產生一個工作項。見[跨專案契約](/docs/cross-project-execution)。
 
+測試計畫可引用系統為 `project.verification.commands` 列出的 `project-verification:<配置序號>`，從 1 起算。沿用獨立驗證的指令、沙箱與收據，同一入口只須宣告一次。
+
 沙箱 E2E 團隊可在骨架分流設定 `routes.plan` 指回 planner，搭配專用 `observerRole` 與正數 `observeDriftBudget` 啟用核准前收據分工的語意審閱。重生後 `plan` 路線改指測試計畫。部署操作只綁部署節點，`inspect-deployment-receipts` 由系統提供給測試計畫與 QA。見[沙箱 E2E](/docs/browser-e2e#使用已部署的沙箱驗收)。
 
 `project.operations.*.scriptSha256` 支援固定的 bash 相對腳本與 `sandbox-e2e` Runner，內容必須吻合且執行時唯讀。任務改到這些腳本時，由負責人在討論串核准新版，系統同步更新任務與服務配置。見 [跨專案契約](/docs/cross-project-execution)與[沙箱 E2E](/docs/browser-e2e#使用已部署的沙箱驗收)。
@@ -297,3 +300,7 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 ### 持久診斷期限（已部署）
 
 沒有新增環境變數或team.json欄位。Linux support worker的job.json記錄600秒deadline，Java等待上限610秒；remote每次操作另有180秒查詢界線，期限不因worker重啟延長。重啟恢復限定有效診斷服務角色對話，或原activeNode且乾淨同HEAD的SERVICE階段；不會改env.sh或既有快照。中央槽維持循序執行。
+
+## 自主處理開關
+
+`project.autonomy.autonomousResolution` 預設 false。啟用後增加[工作圖預檢](/docs/configurable-team#規劃預檢與自主處理)與真人升級證據檢查，不改角色權限。

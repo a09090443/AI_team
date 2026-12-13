@@ -597,3 +597,5 @@ Slack 相關問題見 [建立 Slack App](slack-agent-apps.md#疑難排解)。
 升級前確認無執行中或排隊任務，備份JAR、teams（含本次合併結果teams.deployed）與SQLite，核對全部任務工作區；切換後檢查Spring、沙箱、角色Socket Mode及資料一致性，失敗由腳本回復程式與資產。task/flow_run/task_checkpoint/direct_request/stage_result/quota_retry六表以唯讀交易逐列JSON編碼後雜湊，避免SQLite CLI輸出大型JSON時長時間占用CPU；快照只保存雜湊，不輸出任務或憑證內容。
 
 由Windows傳送shell腳本時，先把CRLF正規化為LF並執行bash -n。此流程只升級協調器，不重建目標產品、不續跑任務、不核准新計畫或PR。
+
+遠端部署程序回傳成功後，請另開連線執行 `service.sh status` 確認同一實例仍在執行。若用短期 systemd unit 執行部署，`service.sh start` 啟動的 JVM 仍可能留在該 unit 的 cgroup，並在部署 unit 結束時被系統停止。遇到這種情況，以獨立運作的服務程序執行既有 `start.sh`，再從另一條連線核對 PID、沙箱自檢與 Slack 連線。

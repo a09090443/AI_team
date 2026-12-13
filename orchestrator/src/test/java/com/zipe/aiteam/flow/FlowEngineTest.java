@@ -297,6 +297,11 @@ class FlowEngineTest {
         var pending = store.flow(task.id()).orElseThrow();
         assertThat(pending.workGraphInstantiated).isFalse();
         assertThat(pending.snapshot.definition().project().dynamicPlan()).isNotNull();
+        assertThat(pending.node).isEqualTo("approval");
+        assertThat(HumanOptions.options(task, pending, false, false, null, null))
+                .extracting(HumanOptions.Option::label).doesNotContain("重新進入核准 PR", "繼續執行");
+        verify(slack).post(any(), any(), any(), contains("工作圖待核准"), any());
+        verify(slack, never()).post(any(), any(), any(), contains("請核准才會推分支與開 PR"), any());
         String skeletonRevision = pending.snapshot.revision();
 
         // 真人核准工作圖 → 重生快照 → 依拓樸序驅動工作項。
@@ -313,8 +318,17 @@ class FlowEngineTest {
         assertThat(done.snapshot.definition().nodes().keySet()).contains("wp", "wi", "wv", "wr");
         assertThat(calls).containsSubsequence("planner:coordinator", "wp:tester", "wi:builder", "wv:tester", "wr:security_auditor");
         assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        verify(slack).post(any(), any(), any(), contains("請核准才會推分支與開 PR"), any());
         // 觀察者（WorkObserver）在工作項轉移時貼出工作圖進度（第 6 點）。
-        verify(slack, atLeastOnce()).post(any(), any(), any(), contains("工作圖 進度"));
+        verify(slack, atLeastOnce()).post(any(), any(), any(), contains("工作圖 進度 4／4"));
+        // 返工直接指向審查時，即使驗收仍有舊收據，也必須先補齊間接依賴的實作。
+        done.node = "wr";
+        done.receipts.remove("wi");
+        done.receipts.remove("wr");
+        store.saveFlow(task.id(), done);
+        calls.clear();
+        engine.run(task);
+        assertThat(calls).as("前置實作應先恢復").startsWith("wi:builder");
     }
 
     @Test void dynamicPlanObserverRoutesDriftingWorkItemToTriage() throws Exception {
@@ -1879,6 +1893,11 @@ class FlowEngineTest {
                 ((ObjectNode)report).put("route", "human"); ((ObjectNode)report).putArray("requirements");
                 ((ObjectNode)report).putArray("open_questions").add("重現步驟是什麼？");
             }
+            if (mode.equals("resolveAtIntake") && flow.node.equals("intake")
+                    && calls.stream().filter(s -> s.startsWith("intake:")).count() == 1) {
+                ((ObjectNode) report).put("route", "human");
+                ((ObjectNode) report).putArray("open_questions").add("如何驗收？");
+            }
             if (mode.equals("draftRepair") && flow.node.equals("intake")
                     && calls.stream().filter(s -> s.startsWith("intake:")).count() == 1)
                 ((ObjectNode)report.path("requirements").get(0)).putArray("acceptance_items");
@@ -2936,6 +2955,36 @@ class FlowEngineTest {
         assertThat(calls).contains("design:architect");
         verify(slack, atLeastOnce()).post(any(), any(), any(), contains("系統自動退回"));
     }
+    private void enableAutonomousResolution() throws Exception {
+        var flow = store.flow(task.id()).orElseThrow();
+        ObjectNode def = mapper.valueToTree(flow.snapshot.definition());
+        ((ObjectNode) def.path("project")).withObject("autonomy").put("autonomousResolution", true);
+        flow.snapshot = new TeamDefinition.Snapshot("resolution", mapper.treeToValue(def, TeamDefinition.class),
+                flow.snapshot.repository(), flow.snapshot.assets());
+        store.saveFlow(task.id(), flow);
+    }
+
+    @Test void reconsiderationCanResolveAQuestionAndProceedWithoutBypassingPrApproval() throws Exception {
+        enableAutonomousResolution();
+        mode = "resolveAtIntake";
+        engine.run(task);
+        assertThat(calls.stream().filter(s -> s.startsWith("intake:")).count()).isEqualTo(2);
+        var flow = store.flow(task.id()).orElseThrow();
+        assertThat(flow.receipts.get("intake").path("route").asText()).isEqualTo("implementation");
+        assertThat(task.state()).as("calls=%s", calls).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        verifyNoInteractions(publisher);
+    }
+
+    @Test void unresolvedRequestGetsOneBoundedReconsiderationAndCannotPublish() throws Exception {
+        enableAutonomousResolution();
+        mode = "blocked";
+        engine.run(task);
+        assertThat(calls.stream().filter("triage:coordinator"::equals).count()).as("calls=%s", calls).isEqualTo(2);
+        assertThat(store.flow(task.id()).orElseThrow().systemRetries).containsEntry("triage#resolution", 1);
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        verifyNoInteractions(publisher);
+    }
+
     @Test void blockedVerificationReallyRoutesToConfiguredCoordinatorAndHuman() {
         mode = "blocked"; engine.run(task);
         assertThat(calls).contains("triage:coordinator").doesNotContain("review:security_auditor");

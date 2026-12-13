@@ -176,6 +176,8 @@ agent_team/
 │   │   ├── config/
 │   │   │   └── AiTeamProperties.java # 從環境變數讀取並驗證所有設定
 │   │   ├── flow/                     # 配置式（v2）流程引擎與工作契約
+│   │   │   ├── AutonomousResolution.java # 工作圖驗收預檢與真人升級前的證據核對
+│   │   │   ├── ReportRecovery.java   # 隔離既有回報補件契約、重送鍵與優先順序
 │   │   │   ├── FlowEngine.java       # 流程引擎：節點轉移、受阻路由、停止、承接新任務
 │   │   │   ├── FlowRun.java          # 每任務的流程快照（存於 flow_run 表）
 │   │   │   ├── AgentDispatch.java    # Agent 選擇角色、派工契約驗證與歷史保存

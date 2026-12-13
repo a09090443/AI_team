@@ -61,6 +61,33 @@ public final class IssueTracker {
         if (raw.length() > 128000) throw new IllegalStateException("問題清單超過 128000 字元；保留完整清單，禁止截斷後宣稱完成");
         return raw;
     }
+
+    static String continuationReviewNotice(FlowRun flow, Node node, String taskId) {
+        if (!enabled(flow) || flow.continuationOf == null || node.gate() != Gate.REQUIREMENTS) return "";
+        var inherited = flow.issueInventory.entrySet().stream()
+                .filter(e -> "DECISION".equals(e.getValue().path("scope").asText())
+                        && !taskId.equals(e.getValue().path("source_task").asText()))
+                .map(Map.Entry::getKey).sorted().toList();
+        if (inherited.isEmpty()) return "";
+        var definition = flow.snapshot.definition();
+        StringBuilder notice = new StringBuilder("\n承接待決問題：").append(inherited)
+                .append("。承接只授權建立新任務。先以本快照的驗收入口與專案證據重新分析舊缺口；保留原需求與問題 ID。")
+                .append("\n已配置的專案獨立驗證：").append(VerificationPlan.projectCommands(definition));
+        var operations = definition.project().operations();
+        if (operations != null) operations.forEach((id, op) -> {
+            boolean verification = op.nodes().stream().anyMatch(target -> {
+                var policy = definition.project().dynamicPlan();
+                Node receiver = target.startsWith(OperationContract.TEMPLATE_PREFIX) && policy != null
+                        ? policy.templates().get(target.substring(OperationContract.TEMPLATE_PREFIX.length()))
+                        : definition.nodes().get(target);
+                return receiver != null && receiver.gate() == Gate.VERIFICATION;
+            });
+            if (verification) notice.append("\n- ").append(id).append(" ").append(op.nodes())
+                    .append(" 工作目錄=").append(op.directory()).append(" argv=").append(op.argv());
+        });
+        return notice.append("\n先核對是否能用現有授權補證據或由其他角色處理。可繼續規劃時保留 DECISION，交下游分析，")
+                .append("不能把它當作已結案或變更驗收。只有實際仍缺權限或產品決定，才列出具體待確認事項。\n").toString();
+    }
     public static String schema(String source, Node node, FlowRun flow) {
         if (!enabled(flow)) return source;
         try {
@@ -114,8 +141,13 @@ public final class IssueTracker {
     }
 
     /** 給需求節點的說明：講清楚為什麼被退、什麼才算數、接下來該交出什麼，避免原樣重送到上限（#1035）。 */
-    static String ownerReplyCorrection(String reason) {
+    static String ownerReplyCorrection(FlowRun flow, String taskId, String reason) {
         String id = reason.substring(DECISION_NEEDS_REQUIREMENTS.length()).strip();
+        var item = flow.issueInventory.get(id);
+        if (flow.continuationOf != null && item != null && !taskId.equals(item.path("source_task").asText()))
+            return "承接沒有核准變更需求，也沒有結案問題 " + id + "。維持 DECISION；"
+                + "先用本輪提供的已授權入口與專案證據重新查核。若既有授權可繼續分析，走配置中的規劃路線，"
+                + "保留原驗收與待決狀態；確定需要新權限或產品取捨時，才用 route=human，說明已核對的入口、仍缺的能力與責任人。";
         return "這次退回不是格式問題：問題 " + id + " 仍待負責人決定，而本任務還沒有收到負責人針對它的新回覆；"
                 + "原任務或交接紀錄裡的決定不能代替本任務的回覆。請維持該問題為 DECISION、route=human，"
                 + "在 open_questions 用白話寫出要負責人決定的具體問題、可選的做法與各自的後果；"

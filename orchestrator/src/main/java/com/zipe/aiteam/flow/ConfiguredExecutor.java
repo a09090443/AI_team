@@ -99,6 +99,22 @@ public class ConfiguredExecutor {
                 throw new IllegalStateException("QA 試跑操作未授權給 " + qa.role() + "：" + entry.getKey());
     }
     public AgentRuntime.RuntimeResult execute(Task task, FlowRun flow, Node node) throws Exception {
+        if (!isDelegatedSegment(flow)) return executeRequest(task, flow, node);
+        Node primary = AgentDispatch.effective(flow, flow.node);
+        var segment = flow.dispatchSegment;
+        if (primary.protectedPathFallback() == null || !node.role().equals(primary.protectedPathFallback().role())
+                || !segment.role().equals(node.role()) || !ProtectedPathFallback.allowedFiles(flow, primary).containsAll(segment.files()))
+            throw new SecurityException("分段改派角色或檔案未獲授權");
+        try (var files = ProtectedPathFallback.prepareFiles(workingDirectory(task, flow, node), segment.files())) {
+            return executeRequest(task, flow, node);
+        }
+    }
+
+    private static boolean isDelegatedSegment(FlowRun flow) {
+        return flow.dispatchSegment != null && flow.dispatchSegment.delegated();
+    }
+
+    private AgentRuntime.RuntimeResult executeRequest(Task task, FlowRun flow, Node node) throws Exception {
         inputRecords.remove(task.id());
         sandbox.requireReadyForCodeChanges();
         Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
@@ -113,7 +129,8 @@ public class ConfiguredExecutor {
         SandboxPolicy selectedPolicy = policy(flow, node, runtime, cwd);
         // 新契約專案才啟用；舊快照不因更新程式被暗中加上新派工條件。
         OperationPreflight.Evidence evidence = null;
-        if (!flow.dialogue && flow.snapshot.definition().project().operations() != null) {
+        boolean delegated = isDelegatedSegment(flow);
+        if (!flow.dialogue && !delegated && flow.snapshot.definition().project().operations() != null) {
             evidence = preflight.check(task.id(), flow, node, cwd, selectedPolicy, runtime);
             flow.executionContexts.put(flow.node, evidence); store.saveFlow(task.id(), flow);
         }
@@ -170,6 +187,8 @@ public class ConfiguredExecutor {
         if (flow.dialogue) context.append(DialogueReferences.collect(role.references()));
         if (!flow.dialogue) context.append("\n本階段可使用／規畫的操作契約：").append(availableOperations(flow, node));
         if (!flow.dialogue) context.append(inspectionNotice(flow, node));
+        if (!flow.dialogue) context.append(projectVerificationNotice(flow, node));
+        if (!flow.dialogue) context.append(IssueTracker.continuationReviewNotice(flow, node, task.id()));
         if (!flow.dialogue) context.append(SandboxE2e.receiptNotice(flow, props.homePath(), task.id()));
         if (!flow.dialogue) context.append(ServiceDelivery.notice(flow, node, pendingCommits(task, flow, node)));
         if (!flow.dialogue) context.append(SandboxE2e.notice(flow, node));
@@ -207,7 +226,7 @@ public class ConfiguredExecutor {
             if (!defined.role().equals(node.role()))
                 context.append(flow.roleOverrides.containsKey(flow.node) ? ProtectedPathFallback.notice(fb) :
                         ProtectedPathFallback.partNotice(fb, primaryName) + "\n本次只准修改的明確檔案清單："
-                                + ProtectedPathFallback.plannedPaths(flow, defined)
+                                + (delegated ? flow.dispatchSegment.files() : ProtectedPathFallback.plannedPaths(flow, defined))
                                 + "。目錄白名單不代表可以修改清單以外的檔案；參考、禁止修改與 unchanged_paths 均不是修改授權。");
             else {
                 var part = flow.delegatedParts.get(flow.node);
@@ -218,9 +237,9 @@ public class ConfiguredExecutor {
         if (!flow.dialogue && node.gate() == Gate.IMPLEMENTATION && flow.snapshot.definition().project().verification() != null)
             context.append(DocOnlyChanges.implementationNotice(flow.snapshot.definition().project().verification().docOnlyPaths()));
         if (!flow.dialogue && node.gate() == Gate.VERIFICATION) context.append(changedFiles(task, flow));
-        boolean systemOperations = !flow.dialogue && node.runsSystemOperations();
-        if (!flow.dialogue) context.append(commandPatterns(role, runtime, OperationContract.forNode(flow.snapshot.definition(), flow.node),
-                node.localTestNetwork(), systemOperations ? props.homePath() : null));
+        boolean systemOperations = !flow.dialogue && !delegated && node.runsSystemOperations();
+        if (!flow.dialogue) context.append(commandPatterns(role, runtime, availableOperations(flow, node),
+                !delegated && node.localTestNetwork(), systemOperations ? props.homePath() : null));
         if (!flow.dialogue) context.append(protectedPathNotice(flow.snapshot.definition(), flow.node, node.role(), runtimes::require));
         // 同一角色常同時負責訂計畫與驗收，角色提示會提到驗收要引用 plan_revision；
         // 但 plan_revision 是系統在計畫完成後依計畫內容計算的，訂計畫時本來就不存在。
@@ -250,7 +269,7 @@ public class ConfiguredExecutor {
         if (!flow.dialogue && node.gate() == Gate.VERIFICATION && node.scope() == Scope.LIMITED)
             context.append("\n本節點若補了測試，不要自己 commit，在 summary 列出新增或修改的測試路徑即可：允許路徑內的修改由系統自動提交，"
                 + "並在提交後的版本重新驗收；「無法 commit」「工作樹不乾淨」不是判定 FAIL 或受阻的理由。");
-        if (!flow.dialogue && implementationCommits(node, role))
+        if (!flow.dialogue && !delegated && implementationCommits(node, role))
             context.append("\n本節點交給驗收前，須在本任務工作區核對並 commit 本次授權範圍內的程式、測試與文件。")
                     .append("在 summary 列出實際 commit，確認工作區乾淨後再回報成功。");
         context.append("\n系統保存的真人測試計畫核准收據（以版本綁定；不同於測試結果）：").append(flow.planApprovals)
@@ -294,6 +313,8 @@ public class ConfiguredExecutor {
             context.append(ScriptPinReview.context(flow, flow.node, flow.pinReview));
         }
         schema = CentralDispatch.schema(schema, flow, node);
+        schema = AutonomousResolution.schema(schema, flow, node);
+        context.append(AutonomousResolution.instructions(flow, node));
         if (!flow.dialogue && AgentDispatch.enabled(node) && node.scope() == Scope.WORKSPACE && "codex".equals(role.runtime()))
             context.append("\n本次由系統核對變更後代為 commit；完成修改與品質檢查即可，不要因無法 commit 回報受阻。")
                     .append("禁止修改 .git、角色權限與工具行為設定；summary 列出實際變更與檢查證據。");
@@ -345,7 +366,7 @@ public class ConfiguredExecutor {
         inputRecords.put(task.id(), prepared.manifest());
         var request = prepared.request();
         Checkpoint cp = new Checkpoint(task.id(), flow.node, role.runtime(), Objects.toString(role.model(), ""),
-                resumeSession, completePrompt, flow.beforeHead, null);
+                resumeSession, completePrompt, CentralDispatch.executionHead(flow), null);
         store.saveCheckpoint(cp);
         java.time.Instant started = java.time.Instant.now();
         commandRuns.remove(task.id());
@@ -797,10 +818,19 @@ public class ConfiguredExecutor {
                 + "不得據此推論建置未通過或無人核准）";
     }
 
-    /**
-     * 內建內容檢視的說明放在程式產生的上下文，部署後進行中的舊任務也看得到；提示詞只是補強。
-     * 只在 v2 的測試計畫與驗收節點出現：其他節點用不到，寫進去只會讓人以為多了一個指令。
-     */
+    static String projectVerificationNotice(FlowRun flow, Node node) {
+        var definition = flow.snapshot.definition();
+        if (node.gate() != Gate.TEST_PLAN && node.gate() != Gate.VERIFICATION
+                && !(DynamicPlan.enabled(definition) && Objects.equals(flow.node, definition.project().dynamicPlan().planner()))) return "";
+        var entries = VerificationPlan.projectCommands(definition);
+        if (entries.isEmpty()) return "";
+        StringBuilder notice = new StringBuilder("\n已授權的專案獨立驗證入口（在隔離副本的 repo 根目錄執行）：");
+        entries.forEach((id, argv) -> notice.append("\n- ").append(id).append(" = ").append(argv));
+        return notice.append("\n先核對專案文件、CI 或建置設定的既有入口與實際覆蓋範圍。測試計畫可在 operation_ids 引用符合情境的 ID。"
+                + "系統執行或重用通過收據，QA 依收據及實際輸出判定，不另跑同一指令；未涵蓋的條件須另有可核實證據。").toString();
+    }
+
+    /** 內建內容檢視只在 v2 的測試計畫與驗收提示內列出。 */
     static String inspectionNotice(FlowRun flow, Node node) {
         if (!OperationContract.inspectAvailable(flow.snapshot.definition())
                 || (node.gate() != Gate.TEST_PLAN && node.gate() != Gate.VERIFICATION)) return "";
@@ -844,6 +874,7 @@ public class ConfiguredExecutor {
 
     /** 測試計畫只能引用其對應驗收節點的管理者操作契約。 */
     static Map<String, Operation> availableOperations(FlowRun flow, Node node) {
+        if (isDelegatedSegment(flow)) return Map.of();
         TeamDefinition definition = flow.snapshot.definition();
         Map<String, Operation> available = new LinkedHashMap<>(OperationContract.forNode(definition, flow.node));
         if (node.gate() == Gate.TEST_PLAN) definition.nodes().forEach((id, target) -> {
@@ -950,6 +981,12 @@ public class ConfiguredExecutor {
     }
     SandboxPolicy policy(FlowRun flow, Node node, AgentRuntime runtime, Path cwd) throws Exception {
         var state = new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()));
+        if (isDelegatedSegment(flow)) {
+            Path root = cwd.toRealPath();
+            List<Path> writable = new ArrayList<>(state.writable());
+            for (String path : flow.dispatchSegment.files()) writable.add(root.resolve(path));
+            return new SandboxPolicy(List.copyOf(writable), state.readOnlyPins(), 4096, 400, 512, false);
+        }
         if (flow.dialogue || node.scope() == Scope.READ_ONLY) return SandboxPolicy.readOnly(state);
         List<Path> writable = new ArrayList<>(state.writable());
         if (node.scope() == Scope.WORKSPACE) writable.add(cwd);

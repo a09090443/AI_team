@@ -54,7 +54,7 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 由 `SlackNotifier.uploadConfigured` 以角色身分上傳到討論串，失敗不影響流程。詳見[附件上傳到討論串](/docs/configurable-team#附件上傳到討論串2026-11-03)。
 反方向：使用者 @訊息的附檔由 `SlackListener` 經 `InboundFiles` 登錄（不連網），`FlowEngine.stageInbox` 在執行 agent 前以 `SlackNotifier.downloadFile` 下載並放進工作目錄的 `.ai-team-inbox/`（git exclude），PDF／Office 另由 `DocumentMarkdown` 轉出 `.md` 輔助版本。Linux 可讓 PDF 優先在隔離環境使用本機 `pdf2md`，失敗回退 PDFBox。詳見[接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06)。
 
-設定了 `project.dynamicPlan` 的團隊採任務導向動態拆解：planner 節點產出工作計畫（`DynamicPlan` 驗證），`FlowEngine` 在 planner 完成後停下請真人核准工作圖（`GraphApproval`），核准後以管理者範本把工作項實例化成全新 v2 定義（`DynamicPlan.instantiate`／`regenerate`，通過完整 `TeamCatalog.validate`）並重生該任務快照，之後原樣驅動；權限只來自範本，重生後 `dynamicPlan` 清空。工作圖模型與排程判斷在 `WorkGraph`／`WorkItem`／`WorkScheduler`；觀察者（`WorkObserver`）在驅動期回報工作圖進度（第 6 點），並在 `observeDriftBudget`&gt;0 時以唯讀 AI（有界 budget）判斷工作項是否偏離目標，偏離則循既有 `blocked` 路由交 triage，不自行擴權。記憶採兩層：共同記憶（`flow_run` 快照裡的看板、問題清單、交接、報告收據、工作計畫與觀察者狀態）持久且跨 CLI／角色／session，是唯一交接面；角色私有記憶（各 CLI 的對話 session）僅限單次會話、非交接面。未設定＝停用、既有配置不變。已在隔離 Slack 實例驗證工作圖核准、實例化、範本固定操作綁定與專用語意觀察者呼叫。詳見[任務導向動態拆解](/docs/configurable-team#任務導向動態拆解2026-12-10)與其中的[記憶分層](/docs/configurable-team#記憶分層)。
+設定了 `project.dynamicPlan` 的團隊採任務導向動態拆解：planner 節點產出工作計畫（`DynamicPlan` 驗證），`FlowEngine` 在 planner 完成後停下請真人核准工作圖（`GraphApproval`），核准後以管理者範本把工作項實例化成全新 v2 定義（`DynamicPlan.instantiate`／`regenerate`，通過完整 `TeamCatalog.validate`）並重生該任務快照，之後原樣驅動；權限只來自範本，重生後 `dynamicPlan` 清空。動態工作項在建立工作單前由 `WorkGraph.prerequisites` 列出核准計畫內所有上游，再由 `FlowEngine.checkNodeDependencies` 核對契約；同一輪續跑不重複派工。工作圖模型與排程判斷在 `WorkGraph`／`WorkItem`／`WorkScheduler`；觀察者（`WorkObserver`）在驅動期回報工作圖進度（第 6 點），並在 `observeDriftBudget`&gt;0 時以唯讀 AI（有界 budget）判斷工作項是否偏離目標，偏離則循既有 `blocked` 路由交 triage，不自行擴權。記憶採兩層：共同記憶（`flow_run` 快照裡的看板、問題清單、交接、報告收據、工作計畫與觀察者狀態）持久且跨 CLI／角色／session，是唯一交接面；角色私有記憶（各 CLI 的對話 session）僅限單次會話、非交接面。未設定＝停用、既有配置不變。已在隔離 Slack 實例驗證工作圖核准、實例化、範本固定操作綁定與專用語意觀察者呼叫。詳見[任務導向動態拆解](/docs/configurable-team#任務導向動態拆解2026-12-10)與其中的[記憶分層](/docs/configurable-team#記憶分層)。
 
 ## 兩種執行模式
 
@@ -146,7 +146,7 @@ flowchart TD
 
 典型配置中，design、plan、implementation、verification、review 節點受阻（`blocked`）時交給 **triage**（PM 分流）；
 intake 與 triage 受阻則交真人。實際依任務保存的配置快照，舊快照的 design 可能直接交真人。
-設定 `sharedInstructions` 的團隊，所有角色共用同一份任務理解、工作分類、任務效率與協作規則（內附配置都指向 `prompts/shared.md`）。分流只能回傳配置中既有的 route：
+設定 `sharedInstructions` 的團隊，所有角色共用同一份任務理解、工作分類、任務效率與協作規則（內附配置都指向 `prompts/shared.md`）。正式工作角色以既有報告提出有證據的專案規則修正要求，分流依原授權決定合併派工或保留建議。分流只能回傳配置中既有的 route：
 `implementation`、`verification`、`plan`、`design`、`requirements`（回到 intake 改需求）或 `human`。
 agent 不能自行指定角色或跳到任意節點。
 
@@ -245,6 +245,7 @@ agent 不能自行指定角色或跳到任意節點。
 
 工作分類由共用提示指導，純文字採合併內容查核、文件站採隔離副本建置、SQL／設定採行為驗證；不是新的節點或跳關。
 plan.protected_path_changes 由實作前置計畫提供，ProtectedPathFallback 取清單與允許目錄交集，FlowEngine 在代提交前逐檔核對。文字提及不再觸發改派。
+`CentralDispatch` 為改派及接手衍生各自的角色與起始 commit，保留原派工。改派沙箱只對核准的單一檔案開放寫入，`DispatchInput` 依本次分段工作單檢查。
 實作節點可選 `protectedPathFallback.programRules`：`ConfiguredExecutor.proposeRules` 以原角色的新唯讀 session 產生已授權 rules 提案，`RulesProposal` 核對原文與安全路徑後套用，沿用稽核與收據；提案不符時退回原改派。詳見[多 runtime](/docs/multi-runtime#rules-由程式套用2026-11-06)。
 現有 requires、計畫核准、QA／Review 與 PR 閘門保持；舊快照不自動載入新提示／schema／操作，詳見[配置流程](/docs/configurable-team)。
 
@@ -268,6 +269,8 @@ OperationJobs 驗證 task／node／HEAD 與結果綁定；ConfiguredExecutor 注
 
 重啟恢復由 TaskOrchestrator.recoverOnStartup → FlowEngine.recover 經中央佇列排原 task；只涵蓋原執行中／RESUME_QUEUED、node=activeNode 且有有效同 HEAD journal 的配置任務。舊 AWAIT_HUMAN 另需管理者先核實收據，再以一次 AI_TEAM_RESUME_OPERATION_TASK 指定。真人中斷產生精確 job 取消要求，模型 timeout／SSH 斷線本身不取消。
 
+原範圍內補驗的負責人確認由 `FlowEngine` 銜接 `ContractRecovery` 與 `IndependentVerifier`。系統核對已確認的問題版本、原 QA 報告及獨立驗證紀錄，直接排既有審查節點。舊版停在需求問答路由時，可用一次性的 `AI_TEAM_RESUME_CONFIRMED_REVIEW_TASK` 重新核對並排原任務。
+
 已驗證的同 HEAD prepare/start 可重用，health 綁當次 start release。未知結果不新建相同 start，已成功的版本不得重建。流程細節見[直連部署](/docs/direct-ssh-deployment)。Linux cgroup 與 SSH 背景 health 已實測；重啟、取消與所有故障組合的真實端對端尚未全面演練。
 
 
@@ -279,3 +282,7 @@ ConfiguredExecutor在結案來源已清理時建立dialogue-evidence，保持非
 ### 模型前持久診斷（已部署）
 
 FlowEngine先執行固定ServiceSupport worker並用StageProgress回報，再呼叫ConfiguredExecutor。worker以Linux flock保護每task診斷，原子保存job/current與原repair ID；模型改寫只讀結果。FlowEngine.recover僅對有效、身分相符的執行中服務對話，或乾淨同HEAD/activeNode的SERVICE階段排回原任務，不更換快照或父任務。ConfiguredExecutor依任務狀態產生對話system與目前能力摘要；未新增角色權限或並行。
+
+## 受阻處理邊界
+
+`ConfiguredExecutor` 組裝選用的自主處理契約，`DynamicPlan` 驗證展開後的工作圖。`FlowEngine` 在正式諮詢後、登錄問題前呼叫 `AutonomousResolution` 核對升級證據。既有格式補件由 `ReportRecovery` 判定，技術方案由 Agent 在配置路線內選擇。

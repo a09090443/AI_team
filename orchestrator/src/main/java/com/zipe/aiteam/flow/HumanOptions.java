@@ -634,9 +634,10 @@ public final class HumanOptions {
         if (flow.snapshot == null || flow.dialogue || flow.changeTarget != null || flow.pendingPlanRevision != null)
             return false;
         Node node = flow.snapshot.definition().nodes().get(flow.node);
-        // 停在發布核准（例如開 PR 失敗或證據檢查擋下）：續跑只會重新檢查證據並貼出核准按鈕，不呼叫 agent、不推送。
-        // 以前這裡一律回 false，#1015 補好 GitHub token 後找不到任何能回到核准 PR 的按鈕。
-        if (node != null && node.kind() == Kind.APPROVAL) return true;
+        // 動態骨架也有 APPROVAL 節點，工作圖重生後才進入實際發布流程。
+        // 發布核准受阻時，續跑會重新檢查證據，通過後才重新顯示發布核准卡。
+        if (node != null && node.kind() == Kind.APPROVAL)
+            return flow.workGraphInstantiated || !DynamicPlan.enabled(flow.snapshot.definition());
         if (node == null || node.kind() != Kind.AGENT) return false;
         // 這個節點已經在本輪做出判斷（成功或受阻）時，原樣重跑只會得到同樣的結論 ——
         // 那正是 #1014 反覆「續跑」卻原地踏步的原因。只有還沒開始的節點才建議直接繼續。

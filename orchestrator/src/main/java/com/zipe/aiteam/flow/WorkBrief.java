@@ -29,13 +29,14 @@ final class WorkBrief {
 
     static String notice(FlowRun flow, Node node) {
         if (!enabled(flow)) return "";
-        var order = flow.workOrders.get(flow.node);
+        var order = CentralDispatch.executionOrder(flow, node);
         JsonNode item = item(flow, flow.node);
         if (order == null && item == null) return "";
         var brief = JSON.createObjectNode();
         brief.put("node", flow.node).put("role", node.role()).put("gate", node.gate().name())
-                .put("scope", node.scope().name()).put("baseline", flow.baselineRevision)
-                .put("configuration", flow.snapshot.revision()).put("starting_head", flow.beforeHead);
+                .put("scope", flow.dispatchSegment != null && flow.dispatchSegment.delegated() ? Scope.LIMITED.name() : node.scope().name())
+                .put("baseline", flow.baselineRevision)
+                .put("configuration", flow.snapshot.revision()).put("starting_head", CentralDispatch.executionHead(flow));
         var baseline = Traceability.baseline(flow);
         brief.put("final_goal", flow.workPlan != null ? flow.workPlan.path("final_goal").asText()
                 : baseline == null ? "以原始需求為準" : baseline.path("summary").asText());
@@ -45,7 +46,9 @@ final class WorkBrief {
         var criteria = brief.putArray("acceptance_criteria");
         if (baseline != null) for (JsonNode r : baseline.path("requirements"))
             for (JsonNode a : r.path("acceptance_items")) if (refs.contains(a.path("id").asText())) criteria.add(a);
-        brief.set("writable_paths", JSON.valueToTree(node.writablePaths() == null ? List.of() : node.writablePaths()));
+        var segment = flow.dispatchSegment;
+        brief.set("writable_paths", JSON.valueToTree(segment != null && segment.delegated() ? segment.files()
+                : node.writablePaths() == null ? List.of() : node.writablePaths()));
         brief.set("protected_paths", JSON.valueToTree(flow.snapshot.definition().project().protectedPaths()));
         var inputs = brief.putObject("input_reports");
         var required = new LinkedHashSet<>(node.requires() == null ? List.<String>of() : node.requires());

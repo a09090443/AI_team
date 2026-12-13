@@ -1,5 +1,6 @@
 package com.zipe.aiteam.flow;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
@@ -29,6 +30,52 @@ public final class VerificationPlan {
     public record HistoryEntry(List<String> argv, String fingerprint, String configuration, String head, String log, String sha256) {}
     static final int HISTORY_LIMIT = 20;
     static final int MATCHED_LIMIT = 20;
+
+    /** IDs are scoped to the snapshot and retain their configured positions when local E2E is excluded. */
+    static Map<String, List<String>> projectCommands(TeamDefinition definition) {
+        var configured = definition.project().verification();
+        if (definition.version() < 2 || configured == null || configured.commands() == null) return Map.of();
+        var effective = BrowserE2e.effective(definition, configured, false);
+        Map<String, List<String>> commands = new LinkedHashMap<>();
+        for (int i = 0; i < configured.commands().size(); i++) {
+            var argv = configured.commands().get(i);
+            if (effective.commands().contains(argv)) commands.put("project-verification:" + (i + 1), argv);
+        }
+        return commands;
+    }
+
+    static Set<List<String>> requiredProjectCommands(FlowRun flow) {
+        var definition = flow.snapshot.definition();
+        var commands = projectCommands(definition);
+        if (commands.isEmpty()) return Set.of();
+        Set<List<String>> required = new HashSet<>();
+        for (String planId : definition.nodes().values().stream().filter(n -> n.gate() == Gate.VERIFICATION)
+                .map(Node::plan).filter(Objects::nonNull).distinct().toList()) {
+            JsonNode plan = flow.receipts.get(planId);
+            if (plan == null) continue;
+            for (JsonNode scenario : plan.path("scenarios")) for (JsonNode operation : scenario.path("operation_ids")) {
+                var argv = commands.get(operation.asText());
+                if (argv != null) required.add(argv);
+            }
+        }
+        return required;
+    }
+
+    static Set<String> operationIds(TeamDefinition definition, Collection<String> plans) {
+        Set<String> ids = new TreeSet<>();
+        definition.nodes().forEach((id, node) -> {
+            if (node.gate() != Gate.VERIFICATION || node.plan() == null || !plans.contains(node.plan())) return;
+            ids.addAll(OperationContract.forNode(definition, id).keySet());
+            ids.addAll(projectCommands(definition).keySet());
+            if (SandboxE2e.isQa(definition, id)) ids.add(SandboxE2e.DEPLOYMENT_RECEIPTS);
+            if (OperationContract.inspectAvailable(definition)) {
+                ids.add(OperationContract.INSPECT_CONTENT);
+                ids.add(FileComparison.OPERATION);
+            }
+            if (JsonAdditionsComparison.enabled(definition)) ids.add(JsonAdditionsComparison.OPERATION);
+        });
+        return ids;
+    }
 
     /** fullRun 時 fullRunReason 說明原因；否則 matched.get(i) 非空的指令才需要跑。 */
     public record Selection(boolean fullRun, String fullRunReason, List<List<String>> matched) {

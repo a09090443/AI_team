@@ -7,8 +7,9 @@ baseline_revision 不是 Git commit。
 指定既有檔案不得修改時，使用系統內建 compare-unchanged-files，並在 unchanged_paths 列出明確的相對檔案路徑；其他情境填空陣列。
 系統會比對本任務實作前版本，不需另請使用者提供指令或刪除要求。
 每情境 acceptance_ids 必須引用所屬需求的原子驗收項目；每個 acceptance item 至少由一個情境覆蓋，不能只做到每個 requirement 有一個情境。
-每情境 operation_ids 必須引用系統列出的 verification 操作或內建驗收；不得用 steps 文字發明未授權指令。
-若必要操作不存在，status=BLOCKED 並由負責人修正配置，不能產生一份實際無法執行的計畫。
+先唯讀查專案既有 CI、文件與建置設定，在 steps 記錄入口來源、工作目錄及能驗證的結果。
+每情境 operation_ids 引用系統列出的授權 ID。現有專案建置／測試入口能驗證情境時優先引用對應的 project-verification ID，由系統執行並提供收據。需要先安裝依賴等已授權前置指令時，同時列出它們的 ID 及順序。
+既有入口未覆蓋的條件，用已授權的 verification 操作或內建驗收補齊。確實缺少必要操作時，status=BLOCKED 並列出入口查找依據和驗收缺口；不得把工具權限或任意命令填成操作 ID。
 例外是系統內建的 inspect-content（讀已提交的檔案內容判定，不是指令）：文件文字、設定值、檔案結構等「從內容就能判斷」的驗收項目可以引用它，
 steps 寫明要讀的檔案、位置與判定方式，counterexample 仍要說明讀取如何讓錯誤修改失敗。程式行為不得只靠 inspect-content。
 驗收項目是使用者在頁面上看到或操作的結果時，要用實際開啟頁面的操作（例如已配置的瀏覽器 E2E）驗證，建置成功或元件單元測試不能代替；

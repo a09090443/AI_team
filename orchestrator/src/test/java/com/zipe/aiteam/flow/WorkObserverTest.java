@@ -52,6 +52,28 @@ class WorkObserverTest {
         assertThat(WorkObserver.doneCount(st)).isEqualTo(4);
     }
 
+    @Test void progressUsesOnlyApprovedItemsAndNamesTheBlockedDependency() throws Exception {
+        var flow = new FlowRun();
+        flow.workPlan = new ObjectMapper().readTree("""
+            {"items":[{"id":"review","depends_on":["verify"]},{"id":"verify","depends_on":["implement","plan"]},
+                      {"id":"implement","depends_on":["plan"]},{"id":"plan","depends_on":[]}]}
+            """);
+        var result = JsonNodeFactory.instance.objectNode();
+        for (String id : List.of("plan","implement","intake","triage","review")) flow.receipts.put(id, result);
+        flow.blockedFindings.put("verify", result);
+        assertThat(WorkObserver.planProgress(flow)).isEqualTo(
+                "進度 2／4：plan（完成）、implement（完成）、verify（受阻）、review（等待 verify）");
+        flow.receipts.remove("implement");
+        assertThat(WorkObserver.planProgress(flow)).contains("進度 1／4", "verify（等待 implement）", "review（等待 verify）");
+        flow.activeNode = "implement";
+        assertThat(WorkObserver.planProgress(flow)).contains("implement（執行中）");
+    }
+
+    @Test void prerequisitesRespectBothBranchesAndSkipUnrelatedWork() {
+        assertThat(diamond().prerequisites("d")).containsExactly("a", "b", "c");
+        assertThat(diamond().prerequisites("b")).containsExactly("a");
+    }
+
     @Test void progressLineSummarises() {
         var st = WorkObserver.statuses(diamond(), Set.of("a"), Set.of(), "b");
         assertThat(WorkObserver.progressLine(st)).isEqualTo("進度 1／4：a ✓、b ▶、c ·、d …");

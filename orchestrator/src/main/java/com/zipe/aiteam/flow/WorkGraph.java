@@ -111,5 +111,14 @@ public record WorkGraph(String entry, Map<String, WorkItem> items) {
         return result;
     }
 
+    /** 只取目前工作項的祖先，含間接依賴。獨立分支不會互相阻擋。 */
+    public List<String> prerequisites(String id) {
+        List<String> order = topologicalOrder();
+        Set<String> needed = new HashSet<>(items.get(id).dependsOn());
+        for (String candidate : order.reversed())
+            if (needed.contains(candidate)) needed.addAll(items.get(candidate).dependsOn());
+        return order.stream().filter(needed::contains).toList();
+    }
+
     public WorkItem item(String id) { return items.get(id); }
 }

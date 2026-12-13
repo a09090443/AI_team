@@ -294,7 +294,7 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `blockedFindings` | Map&lt;節點,報告&gt; | 尚未解除的受阻發現，以來源節點為鍵。受阻時寫入，該節點自己通過時移除。**不受 `context` 長度上限影響**，必定注入下游節點提示（每筆注入時截至 8000 字元，快照內原文完整）；節點受阻證據與 issueInventory 問題清單分別保存。需求變更不清除，採 fail closed |
 | `heads` | Map&lt;節點,commit&gt; | 各節點結束時的 HEAD |
 | `issueInventory` | Map&lt;問題 ID,JSON&gt; | 新 v2 共用契約的完整問題清單，含 description／evidence／scope／reason／requirement_ids、系統 source_task／source_node；DECISION 額外保存 decision_supplements（登記為待決時該任務的 `supplements`），之後 `supplements` 必須大於它才能由需求階段改成其他範圍，防止未收到新回覆就自行決定。空更新不清除；承接時深拷貝，但 decision_supplements 改記新任務的 `supplements`（新任務從 0 起算，2026-11-10 起），因此承接後仍需一次新的真人回覆，不沿用原任務的決定 |
-| `issueEvidence` | Map&lt;問題 ID,JSON&gt; | 通過驗收／審查／服務階段的逐項 id／status／evidence／head／node；承接只作歷史證據，不能取代新任務驗收。2026-10-23 起另有 `owner-decision:<問題 ID>` 鍵：負責人裁定移出範圍的紀錄（`previous` 原項目、`user`、`at`） |
+| `issueEvidence` | Map&lt;問題 ID,JSON&gt; | 通過驗收／審查／服務階段的逐項 id／status／evidence／head／node；承接只作歷史證據，不能取代新任務驗收。另有 `owner-decision:<問題 ID>` 保存移出範圍的裁定（`previous`、`user`、`at`），以及 `owner-confirmed-issue-revision:<驗收節點>` 保存原範圍內確認前後的問題清單版本與回覆次數（`before`、`after`、`supplements`） |
 | `priorReceipts` | Map&lt;節點,JSON&gt; | 2026-10-23 新增。被清掉的前次收據（`report`、`head`、`baseline`、`configuration`、`actionable_issues`、`inputs` 前置結果摘要），流程重走時符合條件就原樣沿用（`ReceiptReuse`），沿用後移除；只是候選、不是有效收據。舊 JSON 沒有此欄位時為空；新版存過的任務舊 JAR 讀不了 |
 | `issueRevisionAliases` | Map&lt;新版本,舊版本&gt; | 2026-10-23 新增。問題清單變動只是既有項目更新說明時記錄的版本別名（2026-11-02 前只限待決項目，起含待修項目），舊驗收沿用；最多 50 筆。舊 JSON 沒有此欄位時為空；新版存過的任務一律寫出此欄位，回滾到舊 JAR 會讀不了 |
 | `issueContext` | String | 單項衍生任務的來源總數與局部範圍說明，承接保留 |
@@ -311,7 +311,7 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `observeDriftBudget` | int | 語意偏離觀察次數上限，重生快照時從 `dynamicPlan.observeDriftBudget` 複製（重生後 `dynamicPlan` 已清空，故存此）。0＝關閉 |
 | `observerRole` | String | 執行語意偏離觀察者的角色 ID（重生時取 planner 的角色）；空值不寫入 JSON |
 | `workPlan` | JsonNode | 已核准的工作計畫（planner 產出）：重生後供觀察者取各工作項 `objective` 與 `final_goal`；空值不寫入 JSON |
-| `workOrders` | Map&lt;節點,`CentralDispatch.Order`&gt; | 集中派工的最新工作單；含 issuer、node、role、objective、acceptanceIds、deliverables、completionCriteria、reason、rework、baseline、configuration、head、inputs。inputs 綁前置報告、補充、問題版本及受阻發現；沒有有效工作單時先回總控。空 map 不寫入，舊快照預設空 |
+| `workOrders` | Map&lt;節點,`CentralDispatch.Order`&gt; | 集中派工的最新工作單；含 issuer、node、role、objective、acceptanceIds、deliverables、completionCriteria、reason、rework、baseline、configuration、head、inputs。inputs 綁前置報告、補充、問題版本及受阻發現；沒有有效工作單時先回總控。受保護檔案分段的角色與起始 commit 於呼叫時由原單衍生，原單與稽核起點保留；已完成段落仍用 `delegatedParts` 記錄。空 map 不寫入，舊快照預設空 |
 | `pendingDispatch` | String | 交總控整理的專業工作節點，核發工作單後清除；null 不寫入，舊快照預設 null |
 | `approvalHead` | String | 核准當下的 HEAD |
 | `executionContexts` | Map&lt;節點,`OperationPreflight.Evidence`&gt; | 沙箱預檢證據：`workspace`、`head`、`configuration`、`checkedAt`、`log`、`sha256` |
@@ -562,3 +562,7 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 `TeamDefinition.Operation` 新增選填整數 `qaRehearsalOrder`（1–8），保存在 `flow_run.snapshot` 的 definition 內；值為 null 時不序列化。
 舊快照缺欄位解析為 null，不觸發 QA 配置試跑。試跑證據寫在 `<安裝目錄>/qa-rehearsal/<輸入摘要>/passed.json`，不進資料庫。
 撤銷負責人結案（`TaskStore.reopenOwnerClosed`）沿用 `task.state`／`updated_at` 欄位與 `audit_log` 的 `OWNER_CLOSE`，沒有新增欄位。
+
+## 自主處理紀錄
+
+快照的 `project.autonomy.autonomousResolution` 預設 false，false 不序列化。開啟時工作圖報告可含 `preflight`，可升級節點的回報含 `resolution`。沿用 `FlowRun.systemRetries` 的 `<節點>#resolution` 記錄一次補查，續跑不重設。無新增資料表。

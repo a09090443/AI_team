@@ -63,10 +63,23 @@ public final class DeferredAcceptance {
             for (String field : List.of("reason", "needs"))
                 if (item.path(field).asText().isBlank()) throw new IllegalArgumentException("延後驗收 " + id + " 缺少 " + field);
         }
+        String conflict = conflict(plan, ids);
+        if (conflict != null) throw new IllegalArgumentException(conflict);
+        return ids;
+    }
+
+    static String conflict(JsonNode plan, FlowRun flow) {
+        if (!enabled(flow) || !plan.path(FIELD).isArray()) return null;
+        Set<String> ids = new LinkedHashSet<>();
+        for (var entry : plan.path(FIELD)) ids.add(entry.path("acceptance_id").asText());
+        return conflict(plan, ids);
+    }
+
+    private static String conflict(JsonNode plan, Set<String> ids) {
         for (JsonNode scenario : plan.path("scenarios"))
             for (JsonNode ref : scenario.path("acceptance_ids"))
-                if (ids.contains(ref.asText())) throw new IllegalArgumentException("驗收項目 " + ref.asText() + " 已延後，不能同時寫情境");
-        return ids;
+                if (ids.contains(ref.asText())) return "驗收項目 " + ref.asText() + " 已延後，不能同時寫情境";
+        return null;
     }
 
     /** 給核准 PR 訊息與 PR 說明：目前有效計畫裡延後的項目，一項一行；沒有就回空清單。 */

@@ -33,6 +33,8 @@ public class FlowRun {
     public String origin;
     public String branch;
     public String beforeHead;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    CentralDispatch.Segment dispatchSegment;
     /**
      * 驗收比較的起點：本任務工作區建立／承接當下的 commit，不隨返工改寫，也不是需求版本雜湊。
      * 系統把新的基準合併進任務分支時（{@link BaseSync}、{@link PullRequestSync}）改成新基準 commit，基準帶進來的變更不算本任務的修改。

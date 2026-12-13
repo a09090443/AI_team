@@ -110,6 +110,12 @@ public class AiTeamApplication implements CommandLineRunner {
         if (purged > 0) log.info("已清除 {} 筆過期的去重紀錄", purged);
 
         orchestrator.recoverOnStartup();
+        String confirmedReviewTask = System.getenv("AI_TEAM_RESUME_CONFIRMED_REVIEW_TASK");
+        if (confirmedReviewTask != null && !confirmedReviewTask.isBlank()) {
+            if (!confirmedReviewTask.matches("[0-9]+"))
+                throw new IllegalArgumentException("AI_TEAM_RESUME_CONFIRMED_REVIEW_TASK 必須是單一任務編號");
+            orchestrator.resumeConfirmedReviewTask(confirmedReviewTask);
+        }
         // 部署者僅本次啟動明確指定；不掃描所有已核准任務，也不代建核准收據。
         String approvedTask = System.getenv("AI_TEAM_RESUME_APPROVED_TASK");
         if (approvedTask != null && !approvedTask.isBlank()) {

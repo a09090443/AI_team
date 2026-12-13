@@ -1,6 +1,11 @@
 package com.zipe.aiteam.flow;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
 import static com.zipe.aiteam.flow.TeamDefinition.*;
 
 /**
@@ -78,5 +83,96 @@ final class ContractRecovery {
         flow.systemRetries.remove(dependency + GATE_ONLY);
         flow.receipts.put(dependency, flow.blockedFindings.remove(dependency));
         if (node.workspace()) flow.heads.put(dependency, head);
+    }
+
+    record ConfirmedReview(String verification, String review, String checkedRevision) {}
+    private static final String CONFIRMED_ISSUE_REVISION = "owner-confirmed-issue-revision:";
+
+    static void rememberConfirmedIssues(FlowRun flow, Map<String, JsonNode> previous, String checked) {
+        for (var entry : flow.snapshot.definition().nodes().entrySet()) {
+            JsonNode report = flow.blockedFindings.get(entry.getKey());
+            if (entry.getValue().gate() == Gate.VERIFICATION && report != null
+                    && flow.systemRetries.containsKey(entry.getKey() + GATE_ONLY)
+                    && checked.equals(report.path("issue_revision").asText())
+                    && confirmedInScope(flow, previous, report)) {
+                flow.issueEvidence.put(CONFIRMED_ISSUE_REVISION + entry.getKey(),
+                        new ObjectMapper().createObjectNode().put("before", checked)
+                                .put("after", IssueTracker.revision(flow)).put("supplements", flow.supplements));
+            }
+        }
+    }
+
+    static ConfirmedReview confirmedReview(FlowRun flow, String head) {
+        Node current = flow.snapshot.definition().nodes().get(flow.node);
+        if (current == null || current.gate() != Gate.REQUIREMENTS || flow.dialogue || flow.successor != null
+                || flow.changeTarget != null || flow.changeAuthorized || flow.issueScopeChangeAuthorized
+                || flow.supplements < 1 || flow.baselineRevision == null || head == null
+                || FlowLimits.transitionsExhausted(flow)) return null;
+        JsonNode baseline = Traceability.baseline(flow);
+        if (baseline == null || !flow.baselineRevision.equals(Traceability.digest(baseline))) return null;
+        var nodes = flow.snapshot.definition().nodes();
+        ConfirmedReview result = null;
+        for (var entry : nodes.entrySet()) {
+            String id = entry.getKey();
+            Node qa = entry.getValue(), review = qa.next() == null ? null : nodes.get(qa.next());
+            if (qa.gate() != Gate.VERIFICATION || !qa.workspace() || review == null || review.gate() != Gate.REVIEW
+                    || review.requires() == null || !review.requires().contains(id) || flow.receipts.containsKey(id)
+                    || SandboxE2e.isQa(flow.snapshot.definition(), id) || !automatic(flow, id, qa, head)) continue;
+            JsonNode report = flow.blockedFindings.get(id);
+            if (report == null || (!rememberedConfirmation(flow, id, report)
+                    && !confirmedIssueRevision(flow, baseline, report))) continue;
+            if (result != null) return null;
+            result = new ConfirmedReview(id, qa.next(), report.path("issue_revision").asText());
+        }
+        return result;
+    }
+
+    private static boolean rememberedConfirmation(FlowRun flow, String verification, JsonNode report) {
+        JsonNode saved = flow.issueEvidence.get(CONFIRMED_ISSUE_REVISION + verification);
+        return saved != null && saved.path("before").equals(report.path("issue_revision"))
+                && IssueTracker.revision(flow).equals(saved.path("after").asText())
+                && flow.supplements == saved.path("supplements").asInt(-1);
+    }
+
+    /** Reconstruct only a previously saved inventory whose complete digest matches the QA report. */
+    private static boolean confirmedIssueRevision(FlowRun flow, JsonNode baseline, JsonNode report) {
+        String checked = report.path("issue_revision").asText();
+        if (!checked.equals(baseline.path("issue_revision").asText()) || checked.isBlank()) return false;
+        Map<String, JsonNode> previous = new LinkedHashMap<>();
+        for (JsonNode saved : baseline.path("issue_updates")) {
+            String id = saved.path("id").asText();
+            JsonNode item = flow.issueInventory.get(id);
+            if (!(saved instanceof ObjectNode original) || item == null) return false;
+            ObjectNode restored = original.deepCopy();
+            restored.set("source_task", item.path("source_task"));
+            restored.set("source_node", item.path("source_node"));
+            if ("DECISION".equals(saved.path("scope").asText()))
+                restored.put("decision_supplements", flow.supplements - 1);
+            previous.put(id, restored);
+        }
+        return checked.equals(Traceability.digest(new ObjectMapper().valueToTree(previous)))
+                && confirmedInScope(flow, previous, report);
+    }
+
+    private static boolean confirmedInScope(FlowRun flow, Map<String, JsonNode> previous, JsonNode report) {
+        if (!previous.keySet().equals(flow.issueInventory.keySet())) return false;
+        boolean confirmed = false;
+        for (var entry : previous.entrySet()) {
+            JsonNode old = entry.getValue(), item = flow.issueInventory.get(entry.getKey());
+            for (String field : java.util.List.of("description", "requirement_ids"))
+                if (!Objects.equals(old.get(field), item.get(field))) return false;
+            if ("DECISION".equals(old.path("scope").asText())) {
+                if (!"REPAIR".equals(item.path("scope").asText()) || !passedIssue(report, entry.getKey())
+                        || flow.supplements <= old.path("decision_supplements").asInt()) return false;
+                confirmed = true;
+            } else if (!old.path("scope").equals(item.path("scope"))) return false;
+        }
+        return confirmed;
+    }
+
+    private static boolean passedIssue(JsonNode report, String issue) {
+        for (JsonNode check : report.path("issue_checks"))
+            if (issue.equals(check.path("id").asText()) && "PASS".equals(check.path("status").asText())) return true;
+        return false;
     }
 }

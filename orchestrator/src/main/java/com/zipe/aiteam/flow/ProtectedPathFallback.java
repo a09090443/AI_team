@@ -2,6 +2,9 @@ package com.zipe.aiteam.flow;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zipe.aiteam.runtime.AgentRuntime;
+import java.io.IOException;
+import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import java.util.regex.Pattern;
 import static com.zipe.aiteam.flow.TeamDefinition.*;
@@ -82,9 +85,62 @@ public final class ProtectedPathFallback {
         if (fb == null || primary == null) return Optional.empty();
         List<String> protectedPaths = plannedPaths(flow, node).stream().filter(primary::isProtectedWrite).toList();
         List<String> delegated = new ArrayList<>(), outside = new ArrayList<>();
-        for (String p : protectedPaths)
-            (!denied(p) && PathRules.allows(fb.paths(), p.endsWith("/") ? p + "x" : p) ? delegated : outside).add(p);
+        Set<String> allowed = allowedFiles(flow, node);
+        for (String p : protectedPaths) (allowed.contains(p) ? delegated : outside).add(p);
         return delegated.isEmpty() ? Optional.empty() : Optional.of(new Need(List.copyOf(delegated), List.copyOf(outside)));
+    }
+
+    static Set<String> allowedFiles(FlowRun flow, Node node) {
+        Set<String> allowed = new LinkedHashSet<>();
+        for (String path : plannedPaths(flow, node)) {
+            if (!denied(path) && PathRules.allows(node.protectedPathFallback().paths(), path)
+                    && !PathRules.allows(flow.snapshot.definition().project().protectedPaths(), path)
+                    && (node.scope() != Scope.LIMITED || PathRules.allows(node.writablePaths(), path))) allowed.add(path);
+        }
+        return allowed;
+    }
+
+    /** Make explicitly authorized new files mountable without granting write access to their directories. */
+    static WriteTargets prepareFiles(Path workspace, List<String> paths) throws IOException {
+        Path root = workspace.toRealPath();
+        var targets = new WriteTargets();
+        try {
+            for (String relative : paths) {
+                Path file = root.resolve(relative).normalize();
+                if (!file.startsWith(root) || file.equals(root)) throw new IOException("分段改派檔案越界：" + relative);
+                Path existing = file.getParent();
+                while (!Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
+                if (!existing.toRealPath().equals(existing)) throw new IOException("分段改派路徑含符號連結：" + relative);
+                if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+                    Files.createDirectories(file.getParent());
+                    Files.createFile(file);
+                    targets.created.put(file, Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS));
+                }
+                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || !file.toRealPath().equals(file)
+                        || (Files.getFileStore(file).supportsFileAttributeView("unix")
+                            && !Objects.equals(1, Files.getAttribute(file, "unix:nlink", LinkOption.NOFOLLOW_LINKS))))
+                    throw new IOException("分段改派須指向無連結的一般檔案：" + relative);
+            }
+            return targets;
+        } catch (IOException | RuntimeException e) {
+            try { targets.close(); } catch (IOException cleanup) { e.addSuppressed(cleanup); }
+            throw e;
+        }
+    }
+
+    static final class WriteTargets implements AutoCloseable {
+        private final Map<Path, BasicFileAttributes> created = new LinkedHashMap<>();
+
+        @Override public void close() throws IOException {
+            for (var entry : created.entrySet()) {
+                Path file = entry.getKey();
+                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
+                var now = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                var before = entry.getValue();
+                if (now.size() == 0 && Objects.equals(before.fileKey(), now.fileKey())
+                        && before.lastModifiedTime().equals(now.lastModifiedTime())) Files.delete(file);
+            }
+        }
     }
 
     static Set<String> plannedPaths(FlowRun flow, Node node) {
@@ -175,6 +231,7 @@ public final class ProtectedPathFallback {
         return "\n你是分段改派的第一段：需求中有原實作角色 " + primaryName + " 無法寫入的檔案，你只負責修改其中落在 " + fb.paths()
                 + " 之下的部分。需求的其餘變更（包含 .agents/、程式碼、建置檔、其他文件）由 " + primaryName + " 在你之後完成，"
                 + "你不要修改，也不要執行建置或測試操作；修改到允許範圍以外的任何檔案都會讓本次作廢。不得修改 " + DENIED + " 之下的任何檔案。"
+                + "沙箱只開放清單中的檔案，請直接寫入檔案內容；不要在同目錄建立暫存檔再重新命名覆蓋。"
                 + "你的沙箱不能寫入 .git：不要 commit，系統核對後代為提交。summary 列出改了哪些檔案、各改了什麼；"
                 + "execution_status 只依這些受保護檔案是否改好判定，不因其餘工作尚未完成或沒有建置證據而回報 BLOCKED。"
                 // #1054：codex 照實填 PARTIAL／verify_passed=false，舊判定因此認定改派段未完成，主實作段一直沒跑。

@@ -127,6 +127,58 @@ class CentralDispatchTest {
         assertThatThrownBy(() -> CentralDispatch.parse(flow, source, "implementation", missing)).hasMessageContaining("rework");
     }
 
+    @ParameterizedTest @ValueSource(strings = {"teams/node-web.json", "teams/maven-library.json"})
+    void blockedPlanReworkRequiresAnAuthorizedVerificationEntry(String file) throws Exception {
+        flow = configured(file);
+        var definition = flow.snapshot.definition();
+        String target = definition.nodes().entrySet().stream().filter(e -> e.getValue().gate() == Gate.TEST_PLAN)
+                .findFirst().orElseThrow().getKey();
+        var source = definition.nodes().get("triage");
+        flow.blockedFindings.put(target, json.createObjectNode().put("status", "BLOCKED"));
+        var packet = report(target);
+        assertThatThrownBy(() -> CentralDispatch.parse(flow, source, target, packet)).hasMessageContaining("須列出");
+        var ids = ((ObjectNode) packet.path("work_order")).putArray("operation_ids");
+        ids.add("Bash(mvn *)");
+        assertThatThrownBy(() -> CentralDispatch.parse(flow, source, target, packet)).hasMessageContaining("未授權", "Bash(mvn *)");
+        ids.removeAll().add("project-verification:1");
+        assertThat(CentralDispatch.parse(flow, source, target, packet).rework()).contains("project-verification:1");
+    }
+
+    @Test void dynamicPlannerSeesActualTemplateOperationsBeforeApproval() throws Exception {
+        var snapshot = TeamCatalog.load(Path.of("teams/node-web-dynamic.json"), key -> tmp.resolve("repo").toString());
+        var dynamic = new FlowRun(snapshot);
+        dynamic.node = snapshot.definition().project().dynamicPlan().planner();
+        assertThat(DynamicPlan.plannerNotice(dynamic, snapshot.definition().nodes().get(dynamic.node)))
+                .contains("verify-tmpl", "npm-test 工作目錄=. argv=[npm, test]", "npm-build 工作目錄=. argv=[npm, run, build]");
+    }
+
+    @Test void protectedSegmentDerivesRestrictedOrderAndPrimaryStartsAtTheAuditedHead() throws Exception {
+        var definition = (ObjectNode) json.valueToTree(flow.snapshot.definition());
+        var nodes = (ObjectNode) definition.path("nodes");
+        ((ObjectNode) nodes.path("implementation")).putObject("protectedPathFallback").put("role", "delegate")
+                .putArray("paths").add(".claude/rules/**");
+        var roles = (ObjectNode) definition.path("roles");
+        roles.set("delegate", ((ObjectNode) roles.path("builder")).deepCopy().put("runtime", "codex"));
+        var changed = json.treeToValue(definition, TeamDefinition.class);
+        flow.snapshot = new Snapshot("split", changed, flow.snapshot.repository(), flow.snapshot.assets());
+        String file = ".claude/rules/task.md";
+        flow.receipts.put("plan", json.createObjectNode().set("protected_path_changes", json.createArrayNode().add(file)));
+        var primary = changed.nodes().get("implementation");
+        var delegate = primary.withRole("delegate");
+        CentralDispatch.save(flow, CentralDispatch.parse(flow, changed.nodes().get("triage"), "implementation", report("implementation")), "before");
+        flow.node = "implementation";
+        flow.beforeHead = "before";
+        flow.dispatchSegment = new CentralDispatch.Segment("delegate", "before", List.of(file));
+        assertThat(CentralDispatch.executionOrder(flow, delegate).role()).isEqualTo("delegate");
+        assertThat(CentralDispatch.executionOrder(flow, delegate).acceptanceIds()).isEmpty();
+        assertThat(WorkBrief.notice(flow, delegate)).contains(file, "LIMITED");
+        flow.dispatchSegment = new CentralDispatch.Segment("delegate", "before", List.of(".claude/rules/unplanned.md"));
+        assertThat(CentralDispatch.executionOrder(flow, delegate)).isNull();
+        flow.dispatchSegment = new CentralDispatch.Segment("builder", "audited-commit", List.of());
+        assertThat(CentralDispatch.executionOrder(flow, primary).head()).isEqualTo("audited-commit");
+        assertThat(flow.workOrders.get(flow.node).head()).isEqualTo("before");
+    }
+
     @Test void workerSchemaHasNoDispatchAuthorityAndOnlyCoordinatorOffersConsultations() throws Exception {
         var n = flow.snapshot.definition().nodes().get("implementation");
         String base = "{\"type\":\"object\",\"properties\":{\"route\":{\"type\":\"string\"},\"summary\":{\"type\":\"string\"}},\"required\":[\"route\",\"summary\"]}";

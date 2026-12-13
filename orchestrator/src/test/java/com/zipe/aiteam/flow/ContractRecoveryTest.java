@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.*;
+import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 
 /** #1014：implementation 已成功並提交，卻因 for 迴圈被 ToolTrust 否決，verification 永遠啟動不了。 */
@@ -102,5 +103,31 @@ class ContractRecoveryTest {
         flow.receipts.put("implementation", successfulImplementation());
         flow.blockedFindings.put("implementation", successfulImplementation());
         assertThat(ContractRecovery.blockingReason(flow, "implementation", HEAD, true)).contains("不需要恢復");
+    }
+
+    @Test void confirmedIssueUsesExistingQaOnlyForTheSameHeadAndInventory() {
+        var nodes = flow.snapshot.definition().nodes();
+        flow.node = nodes.entrySet().stream().filter(e -> e.getValue().gate() == TeamDefinition.Gate.REQUIREMENTS)
+                .findFirst().orElseThrow().getKey();
+        var baseline = mapper.createObjectNode().put("summary", "approved requirements");
+        flow.receipts.put(flow.node, baseline);
+        flow.baselineRevision = Traceability.digest(baseline);
+        flow.supplements = 1;
+        var old = mapper.createObjectNode().put("description", "build coverage").put("scope", "DECISION");
+        old.putArray("requirement_ids").add("REQ-build");
+        flow.issueInventory.put("ISSUE-build", old);
+        String checked = IssueTracker.revision(flow);
+        flow.issueInventory.put("ISSUE-build", old.deepCopy().put("scope", "REPAIR"));
+        var qa = mapper.createObjectNode().put("issue_revision", checked);
+        qa.putArray("issue_checks").addObject().put("id", "ISSUE-build").put("status", "PASS");
+        flow.blockedFindings.put("verification", qa);
+        flow.systemRetries.put("verification" + ContractRecovery.GATE_ONLY, 1);
+        flow.attemptHeads.put("verification", HEAD);
+        ContractRecovery.rememberConfirmedIssues(flow, Map.of("ISSUE-build", old), checked);
+
+        assertThat(ContractRecovery.confirmedReview(flow, HEAD)).isNotNull();
+        assertThat(ContractRecovery.confirmedReview(flow, "other")).isNull();
+        flow.issueInventory.put("ISSUE-build", old.deepCopy().put("scope", "REPAIR").put("description", "other work"));
+        assertThat(ContractRecovery.confirmedReview(flow, HEAD)).isNull();
     }
 }

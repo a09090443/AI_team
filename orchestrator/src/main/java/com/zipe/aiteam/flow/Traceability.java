@@ -69,7 +69,6 @@ public final class Traceability {
                 .filter(n -> n.gate() == Gate.TEST_PLAN)
                 .map(Node::schema).map(flow.snapshot.assets()::get).filter(Objects::nonNull)
                 .anyMatch(schema -> schema.contains("\"operation_ids\""));
-        Set<String> allowedOperations = new HashSet<>();
         Set<String> matchingPlans = new HashSet<>();
         Node active = flow.snapshot.definition().nodes().get(flow.node);
         if (active != null && active.gate() == Gate.TEST_PLAN) matchingPlans.add(flow.node);
@@ -77,15 +76,7 @@ public final class Traceability {
         flow.snapshot.definition().nodes().forEach((id, node) -> {
             if (node.gate() == Gate.TEST_PLAN && Objects.equals(flow.receipts.get(id), plan)) matchingPlans.add(id);
         });
-        flow.snapshot.definition().nodes().forEach((id, node) -> {
-            if (node.gate() == Gate.VERIFICATION && matchingPlans.contains(node.plan())) {
-                allowedOperations.addAll(OperationContract.forNode(flow.snapshot.definition(), id).keySet());
-                if (SandboxE2e.isQa(flow.snapshot.definition(), id)) allowedOperations.add(SandboxE2e.DEPLOYMENT_RECEIPTS);
-                if (OperationContract.inspectAvailable(flow.snapshot.definition())) allowedOperations.add(OperationContract.INSPECT_CONTENT);
-                if (OperationContract.inspectAvailable(flow.snapshot.definition())) allowedOperations.add(FileComparison.OPERATION);
-                if (JsonAdditionsComparison.enabled(flow.snapshot.definition())) allowedOperations.add(JsonAdditionsComparison.OPERATION);
-            }
-        });
+        Set<String> allowedOperations = VerificationPlan.operationIds(flow.snapshot.definition(), matchingPlans);
         for (JsonNode scenario : plan.path("scenarios")) {
             JsonNode refs = scenario.path("requirement_ids");
             if (!refs.isArray() || refs.isEmpty()) return "情境 " + scenario.path("id").asText() + " 未連結需求 ID";

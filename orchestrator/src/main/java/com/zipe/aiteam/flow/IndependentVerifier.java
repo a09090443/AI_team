@@ -150,16 +150,26 @@ public class IndependentVerifier {
         this.props = props; this.sandbox = sandbox; this.workspaces = workspaces;
     }
     public Receipt verify(Task task, FlowRun flow) throws Exception {
+        return verify(task, flow, false);
+    }
+
+    /** Rebuild file evidence and reuse intact command logs from this commit. Never launch commands here. */
+    Receipt reuseOnly(Task task, FlowRun flow) throws Exception {
+        return verify(task, flow, true);
+    }
+
+    private Receipt verify(Task task, FlowRun flow, boolean reuseOnly) throws Exception {
         sandbox.requireReadyForCodeChanges();
         if (!task.id().matches("[0-9]+")) throw new IllegalStateException("無效任務 ID");
         String head = workspaces.headSha(task.id());
         if (!head.matches("[0-9a-f]{40,64}") || !workspaces.clean(task.id())) throw new IllegalStateException("獨立驗證需要已提交且乾淨的最終版本");
         var spec = effectiveSpec(flow, task.id(), head);
         if (spec == null) throw new IllegalStateException("缺少管理者配置的驗證指令");
+        var requiredCommands = VerificationPlan.requiredProjectCommands(flow);
         FileEvidence fileEvidence = compareFiles(task, flow, head);
         var jsonEvidence = compareJsonAdditions(task, flow, head);
         // 純文件變更：由系統查得的變更檔案判定，不採信 agent 自陳；判定不了（查不到基準等）就照常全跑。
-        if (spec.docOnlyPaths() != null) {
+        if (requiredCommands.isEmpty() && spec.docOnlyPaths() != null) {
             List<String> changed;
             try { changed = workspaces.changedPathsSinceBase(task.id()); }
             catch (Exception e) { changed = List.of(); }
@@ -180,18 +190,19 @@ public class IndependentVerifier {
         int lastCommandToRun = -1;
         for (int i = 0; i < spec.commands().size(); i++) {
             List<String> argv = List.copyOf(spec.commands().get(i));
-            if (!selection.needs(i)) {
+            if (!selection.needs(i) && !requiredCommands.contains(argv)) {
                 decisions.add(new VerificationPlan.Decision(i, argv, VerificationPlan.Action.SKIP,
                         "變更檔案都不在這個指令的範圍內（純文件、QA 專屬或屬於其他指令）", List.of(), prints.get(i), null, null, null));
                 continue;
             }
             List<String> matched = selection.fullRun() ? List.of() : List.copyOf(selection.matched().get(i));
-            VerificationPlan.HistoryEntry previous = reusable(flow, argv, prints.get(i));
+            VerificationPlan.HistoryEntry previous = reusable(flow, argv, prints.get(i), reuseOnly ? head : null);
             if (previous != null) decisions.add(new VerificationPlan.Decision(i, argv, VerificationPlan.Action.REUSE,
                     "相同輸入指紋已於 commit " + previous.head() + " 通過", matched, prints.get(i), previous.log(), previous.sha256(), previous.head()));
             else {
                 decisions.add(new VerificationPlan.Decision(i, argv, VerificationPlan.Action.RUN,
-                        selection.fullRun() ? selection.fullRunReason() : "範圍內有變更", matched, prints.get(i), null, null, null));
+                        requiredCommands.contains(argv) ? "測試計畫引用此指令"
+                                : selection.fullRun() ? selection.fullRunReason() : "範圍內有變更", matched, prints.get(i), null, null, null));
                 lastCommandToRun = i;
             }
         }
@@ -202,6 +213,7 @@ public class IndependentVerifier {
             return new Receipt(head, flow.baselineRevision, flow.snapshot.revision(), started.toString(), Instant.now().toString(),
                     List.of(), null, fileEvidence, List.copyOf(decisions), changedFiles, task.id(), jsonEvidence);
         }
+        if (reuseOnly) return null;
         // 固定指令依序執行。舊收據只有結果，無法在新副本提供後續指令可能用到的套件或產物。
         for (int i = 0; i < lastCommandToRun; i++) {
             var previous = decisions.get(i);
@@ -320,11 +332,16 @@ public class IndependentVerifier {
     }
     /** 同一配置版本、同一指令、相同輸入指紋、紀錄檔仍在且雜湊相符的歷史結果；找不到回 null。 */
     VerificationPlan.HistoryEntry reusable(FlowRun flow, List<String> argv, String fingerprint) {
+        return reusable(flow, argv, fingerprint, null);
+    }
+
+    private VerificationPlan.HistoryEntry reusable(FlowRun flow, List<String> argv, String fingerprint, String requiredHead) {
         if (flow.verificationHistory == null) return null;
         for (int i = flow.verificationHistory.size() - 1; i >= 0; i--) {
             var entry = flow.verificationHistory.get(i);
             if (entry == null || !argv.equals(entry.argv()) || !fingerprint.equals(entry.fingerprint())
-                    || !flow.snapshot.revision().equals(entry.configuration())) continue;
+                    || !flow.snapshot.revision().equals(entry.configuration())
+                    || (requiredHead != null && !requiredHead.equals(entry.head()))) continue;
             if (logIntact(entry.log(), entry.sha256())) return entry;
         }
         return null;
@@ -398,11 +415,12 @@ public class IndependentVerifier {
         if (fileBlock != null) return fileBlock;
         String jsonBlock = jsonComparisonReason(flow, receipt, head);
         if (jsonBlock != null) return jsonBlock;
+        var requiredCommands = VerificationPlan.requiredProjectCommands(flow);
         if (receipt.docOnly())
-            return receipt.commands() != null && receipt.commands().isEmpty()
+            return requiredCommands.isEmpty() && receipt.commands() != null && receipt.commands().isEmpty()
                     && DocOnlyChanges.qualifies(spec.docOnlyPaths(), receipt.docOnlyChanges())
                     ? null : "純文件收據不符配置或含非文件變更";
-        if (receipt.decisions() != null) return decisionReason(receipt, spec, head);
+        if (receipt.decisions() != null) return decisionReason(receipt, spec, head, requiredCommands);
         if (receipt.commands() == null || receipt.commands().size() != spec.commands().size()) return "獨立驗證缺少必要指令結果";
         try {
             Path root = props.homePath().resolve("verification-runs").toRealPath();
@@ -419,7 +437,7 @@ public class IndependentVerifier {
      * 新收據的發布前核對：從工作區重新算變更清單與輸入指紋，不只相信收據。
      * 略過的指令重算後必須仍不需要跑；執行與重用的指令指紋要相同、紀錄檔要在且雜湊相符。
      */
-    String decisionReason(Receipt receipt, TeamDefinition.Verification spec, String head) {
+    String decisionReason(Receipt receipt, TeamDefinition.Verification spec, String head, Set<List<String>> requiredCommands) {
         var decisions = receipt.decisions();
         if (decisions.size() != spec.commands().size() || receipt.taskId() == null || !receipt.taskId().matches("[0-9]+"))
             return "獨立驗證缺少必要指令決定";
@@ -435,7 +453,8 @@ public class IndependentVerifier {
                     return "獨立驗證決定與配置指令不符";
                 if (!prints.get(i).equals(d.fingerprint())) return "獨立驗證的輸入指紋已失效：" + String.join(" ", d.argv());
                 if (d.action() == VerificationPlan.Action.SKIP) {
-                    if (selection.needs(i)) return "略過的指令重算後需要執行：" + String.join(" ", d.argv());
+                    if (selection.needs(i) || requiredCommands.contains(d.argv()))
+                        return "略過的指令重算後需要執行：" + String.join(" ", d.argv());
                 } else if (d.log() == null || d.sha256() == null || !logIntact(d.log(), d.sha256())) {
                     return "獨立驗證紀錄遺失或雜湊不符：" + String.join(" ", d.argv());
                 }
