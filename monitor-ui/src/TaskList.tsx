@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { formatTime, useApi, useStream } from './api';
 import type { TaskRow } from './types';
-import { StateBadge } from './ui';
+import { Stat, StateBadge } from './ui';
 
 const FILTERS = [
   { value: '', label: '全部' },
-  { value: 'STAGE_RUNNING', label: '執行中' },
+  { value: 'STAGE_RUNNING', label: '階段執行中' },
   { value: 'AWAIT_HUMAN', label: '等人處理' },
   { value: 'AWAIT_PR_APPROVAL', label: '等 PR 核准' },
   { value: 'WAITING_QUOTA', label: '等額度' },
@@ -22,26 +22,43 @@ export function TaskList() {
   const [state, setState] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [search, setSearch] = useState('');
+  const [blocked, setBlocked] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const query = new URLSearchParams({ limit: String(PAGE + 1) });
   if (history.length) query.set('before', history[history.length - 1]);
   if (state) query.set('state', state);
   const { data, error, loading } = useApi<TaskRow[]>(`/tasks?${query}`, refresh);
+  const overview = useApi<{state: string; count: number}[]>('/overview', refresh);
   useStream((e) => e.type === 'audit' || e.type === 'flow', () => setRefresh((n) => n + 1));
 
   const page = data?.slice(0, PAGE) ?? [];
   const term = search.trim().toLowerCase();
-  const visible = page.filter(t => !term || [`#${t.id}`, t.request, t.activeNode, t.node]
-    .some(value => value?.toLowerCase().includes(term)));
+  const visible = page.filter(t => (!blocked || t.blocked) && (!term || [`#${t.id}`, t.request, t.activeNode, t.node]
+    .some(value => value?.toLowerCase().includes(term))));
+  const states = overview.data ?? [];
+  const total = states.reduce((sum, s) => sum + s.count, 0);
+  const count = (key: string) => key ? states.find(s => s.state === key)?.count ?? 0 : total;
+  const filters = [...FILTERS, ...states.filter(s => !FILTERS.some(f => f.value === s.state))
+    .map(s => ({value: s.state, label: s.state}))];
   return (
     <section>
+      <div className="toolbar"><h1>監控總覽</h1><span className="muted">本實例全部任務 · 不受下方篩選影響</span></div>
+      {overview.error && <p className="error">統計讀取失敗：{overview.error}</p>}
+      {overview.data && <div className="stats overview">
+        <Stat label="任務總數" value={total} />
+        <Stat label="執行中" value={states.reduce((n,s) => n + (s.state.endsWith('_RUNNING') ? s.count : 0), 0)} />
+        <Stat label="等人處理" value={count('AWAIT_HUMAN')} tone="warn" />
+        <Stat label="等 PR 核准" value={count('AWAIT_PR_APPROVAL')} tone="warn" />
+        <Stat label="失敗" value={count('FAILED')} tone="bad" />
+        <Stat label="已完成" value={count('COMPLETED')} />
+      </div>}
       <div className="toolbar">
-        <h1>任務</h1>
+        <h2>任務列表</h2>
         <div className="filters">
-          {FILTERS.map((f) => (
+          {filters.map((f) => (
             <button key={f.value} aria-pressed={state === f.value} className={state === f.value ? 'chip active' : 'chip'}
               onClick={() => { setState(f.value); setHistory([]); }}>
-              {f.label}
+              {f.label}{overview.data && ` · ${count(f.value)}`}
             </button>
           ))}
         </div>
@@ -50,6 +67,8 @@ export function TaskList() {
         <input className="search" type="search" aria-label="搜尋本頁任務" placeholder="搜尋本頁編號、需求摘要或節點"
           value={search} onChange={e => setSearch(e.target.value)} />
         <span className="muted" role="status">第 {history.length + 1} 頁 · {visible.length} / {page.length} 筆</span>
+        <button className={blocked ? 'chip active' : 'chip'} aria-pressed={blocked}
+          onClick={() => setBlocked(!blocked)}>本頁有受阻紀錄 · {page.filter(t => t.blocked).length}</button>
         <button className="chip" disabled={!history.length} onClick={() => setHistory(history.slice(0, -1))}>上一頁</button>
         <button className="chip" disabled={!data || data.length <= PAGE}
           onClick={() => setHistory([...history, page[PAGE - 1].id])}>下一頁</button>
@@ -76,7 +95,10 @@ export function TaskList() {
             {visible.map((t) => (
               <tr key={t.id} onClick={() => (window.location.hash = `#/task/${t.id}`)}>
                 <td className="mono"><a href={`#/task/${t.id}`} onClick={e => e.stopPropagation()}>#{t.id}</a></td>
-                <td><StateBadge state={t.state} /></td>
+                <td><StateBadge state={t.state} />
+                  {(t.blocked || t.state === 'FAILED') && <a className="tag warn" href={`#/task/${t.id}/recovery`}
+                    onClick={e => e.stopPropagation()}>{t.blocked ? '受阻紀錄' : '排錯'}</a>}
+                </td>
                 <td className="mono">
                   {t.activeNode ? <span className="running">▶ {t.activeNode}</span> : t.node ?? <span className="muted">legacy</span>}
                   {t.dialogue && <span className="tag">對話</span>}

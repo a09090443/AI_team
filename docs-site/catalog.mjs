@@ -88,7 +88,7 @@ export const docs = [
     title: '唯讀監控頁',
     category: 'architecture',
     status: 'current',
-    summary: '選用、預設關閉、只綁本機的監控網頁：動態流程、工作圖、任務內容、提示詞、記憶分層與來回次數的資料來源與定義。',
+    summary: '選用、預設關閉、只綁本機的監控網頁：任務總覽、自主排錯、需求驗收與其他分頁的資料來源及判讀方式。',
     readWhen: '要開啟或使用監控頁、解讀來回次數等指標，或修改監控 API／前端。',
     code: ['orchestrator/src/main/java/com/zipe/aiteam/monitor/', 'monitor-ui/', 'orchestrator/src/main/resources/static/monitor/'],
   },

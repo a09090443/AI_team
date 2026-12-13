@@ -32,13 +32,18 @@ class MonitorControllerTest {
     @TempDir Path tmp;
     private MockMvc mvc;
     private MonitorStream stream;
+    private TaskStore store;
 
     @BeforeEach void setup() throws Exception {
         var ds = new org.sqlite.SQLiteDataSource(); ds.setUrl("jdbc:sqlite:" + tmp.resolve("db"));
         new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(ds);
         var jdbc = new JdbcTemplate(ds);
-        var store = new TaskStore(jdbc);
+        store = new TaskStore(jdbc);
         var audit = new AuditLog(jdbc);
+        jdbc.update("INSERT INTO stage_attempt(task_id,role,result,completed_at) VALUES (?,?,?,?)",
+                "1001", "verification", """
+                {"resolution":[{"problem":"timeout","attempt":"xoxb-1234567890-abcdefghij"}],"private":"hidden"}
+                """, Instant.now().toString());
         String now = Instant.now().toString();
         jdbc.update("INSERT INTO task(id,slack_channel,slack_thread_ts,requester_user_id,request_text,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
                 "1001", "C1", "1.0", "U1", "新增登入頁，token xoxb-1234567890-abcdefghij 不可外洩", "AWAIT_HUMAN", now, now);
@@ -96,6 +101,55 @@ class MonitorControllerTest {
                 .andExpect(jsonPath("$.flow.node").value("implementation"))
                 .andExpect(jsonPath("$.flow.project").exists());
         mvc.perform(get("/monitor/api/tasks/1002")).andExpect(status().isOk()).andExpect(jsonPath("$.flow").doesNotExist());
+    }
+
+    @Test void overviewAndRecoverySeparateHumanWaitFromBlockedFindings() throws Exception {
+        mvc.perform(get("/monitor/api/overview"))
+                .andExpect(jsonPath("$[0].state").value("AWAIT_HUMAN"))
+                .andExpect(jsonPath("$[0].count").value(1))
+                .andExpect(jsonPath("$[1].state").value("COMPLETED"));
+        var flow = store.flow("1001").orElseThrow();
+        flow.blockedFindings.put("verification", JSON.readTree("{\"reason\":\"xoxb-1234567890-abcdefghij\"}"));
+        store.saveFlow("1001", flow);
+        mvc.perform(get("/monitor/api/tasks"))
+                .andExpect(jsonPath("$[0].blocked").value(false))
+                .andExpect(jsonPath("$[1].blocked").value(true))
+                .andExpect(content().string(not(containsString("xoxb-1234567890"))));
+        mvc.perform(get("/monitor/api/tasks/1001/recovery"))
+                .andExpect(jsonPath("$.events[0].action").value("STATE_CHANGE"))
+                .andExpect(jsonPath("$.events[1].action").value("DISPATCH"))
+                .andExpect(jsonPath("$.attempts[0].report.resolution[0].problem").value("timeout"))
+                .andExpect(jsonPath("$.attempts[0].report.private").doesNotExist())
+                .andExpect(jsonPath("$.blockedFindings.verification").exists())
+                .andExpect(content().string(not(containsString("xoxb-1234567890"))))
+                .andExpect(jsonPath("$.snapshot").doesNotExist());
+    }
+
+    @Test void acceptanceOnlyIncludesResultsBoundToCurrentPlanAndBaseline() throws Exception {
+        var flow = store.flow("1001").orElseThrow();
+        flow.baselineRevision = "v1";
+        flow.receipts.put("intake", JSON.readTree("""
+                {"requirements":[{"id":"R1","acceptance_items":[{"id":"A1"}]}]}
+                """));
+        var plan = JSON.readTree("""
+                {"baseline_revision":"v1","scenarios":[{"id":"S1","requirement_ids":["R1"],"acceptance_ids":["A1"]}]}
+                """);
+        flow.receipts.put("plan", plan);
+        flow.receipts.put("verification", JSON.readTree("""
+                {"baseline_revision":"v1","plan_revision":"%s","scenario_results":[{"scenario_id":"S1","status":"PASS"}]}
+                """.formatted(com.zipe.aiteam.flow.Traceability.digest(plan))));
+        store.saveFlow("1001", flow);
+        String url = "/monitor/api/tasks/1001/acceptance";
+        mvc.perform(get(url)).andExpect(jsonPath("$.requirements[0].id").value("R1"))
+                .andExpect(jsonPath("$.plans.plan[0].acceptance_ids[0]").value("A1"))
+                .andExpect(jsonPath("$.checks[0].results[0].scenario_id").value("S1"));
+        ((com.fasterxml.jackson.databind.node.ObjectNode) plan).put("summary", "另一版");
+        store.saveFlow("1001", flow);
+        mvc.perform(get(url)).andExpect(jsonPath("$.checks[0].results").doesNotExist());
+        flow.baselineRevision = "v2";
+        store.saveFlow("1001", flow);
+        mvc.perform(get(url)).andExpect(jsonPath("$.plans.plan").doesNotExist());
+        mvc.perform(get("/monitor/api/tasks/1002/acceptance")).andExpect(content().json("{}"));
     }
 
     @Test void timelineSupportsCursor() throws Exception {

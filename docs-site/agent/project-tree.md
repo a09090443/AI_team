@@ -471,7 +471,8 @@ agent_team/
 │   ├── vite.config.ts                # base /monitor/、輸出目錄、開發時轉送 API
 │   ├── scripts/
 │   │   └── stamp.mjs                 # 計算原始碼戳記；--check 核對產物是否過期
-│   └── src/                          # 任務列表、任務詳情與六個分頁（tabs/）
+│   └── src/                          # 監控總覽、任務列表、任務詳情與八個分頁
+│       └── tabs/Trace.tsx            # 自主排錯歷程與需求驗收證據對照
 ├── deploy/                           # 部署相關
 │   ├── README.md                     # deploy/ 目錄說明與 Slack 主 App 設定
 │   ├── env.sh.template               # 環境變數範本（複製為 ~/ai-team/env.sh，權限 600）

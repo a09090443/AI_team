@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zipe.aiteam.config.AiTeamProperties;
 import com.zipe.aiteam.flow.FlowRun;
 import com.zipe.aiteam.flow.TeamCatalog;
+import com.zipe.aiteam.flow.Traceability;
 import com.zipe.aiteam.store.AuditLog;
 import com.zipe.aiteam.store.TaskStore;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -46,12 +47,19 @@ public class MonitorController {
         return ResponseEntity.status(HttpStatus.FOUND).location(URI.create("/monitor/index.html")).build();
     }
 
+    @GetMapping("/monitor/api/overview")
+    public List<MonitorQueries.StateCount> overview() {
+        return queries.overview();
+    }
+
     @GetMapping("/monitor/api/tasks")
     public List<MonitorQueries.TaskRow> tasks(@RequestParam(required = false) String state,
                                              @RequestParam(required = false) Long before,
                                              @RequestParam(defaultValue = "50") int limit) {
         if (state != null && (state.isBlank() || !state.matches("[A-Z_]{1,40}"))) state = null;
-        return queries.tasks(state, before, limit);
+        return queries.tasks(state, before, limit).stream().map(t -> new MonitorQueries.TaskRow(
+                t.id(), t.state(), t.requester(), redact(t.request()), t.createdAt(), t.updatedAt(),
+                t.node(), t.activeNode(), t.dialogue(), t.continuationOf(), t.successor(), t.blocked())).toList();
     }
 
     @GetMapping("/monitor/api/tasks/{id}")
@@ -90,6 +98,87 @@ public class MonitorController {
         for (MonitorQueries.AuditRow row : queries.audit(id, after, limit))
             rows.add(new MonitorQueries.AuditRow(row.id(), row.at(), row.actor(), row.action(), redact(row.detail()), row.costUsd(), row.sessionId()));
         return rows;
+    }
+
+    @GetMapping("/monitor/api/tasks/{id}/recovery")
+    public JsonNode recovery(@PathVariable String id) {
+        task(id);
+        var result = JSON.createObjectNode();
+        var events = result.putArray("events");
+        var attempts = result.putArray("attempts");
+        for (var a : queries.recentReports(id)) {
+            var attempt = attempts.addObject().put("id", a.id()).put("node", a.node()).put("at", a.at());
+            if (a.report() != null) {
+                try { attempt.set("report", JSON.readTree(a.report())); }
+                catch (com.fasterxml.jackson.core.JsonProcessingException ignored) { /* 保留無法解析的執行紀錄 */ }
+            }
+        }
+        for (var e : queries.recovery(id))
+            events.addObject().put("id", e.id()).put("at", e.at()).put("actor", e.actor())
+                    .put("action", e.action()).put("detail", e.detail());
+        JsonNode tree = tree(id);
+        if (tree != null) {
+            for (String key : List.of("lastBlockReason", "blockedFindings", "issueInventory", "issueEvidence",
+                    "automaticHandoffs", "assignmentHistory", "workOrders", "visits", "heads", "consultations"))
+                result.set(key, tree.get(key));
+            var reports = result.putObject("reports");
+            tree.path("receipts").fields().forEachRemaining(e -> {
+                var report = reports.putObject(e.getKey());
+                for (String field : List.of("summary", "status", "verdict", "owner_waiver"))
+                    if (e.getValue().hasNonNull(field)) report.set(field, e.getValue().get(field));
+            });
+        }
+        return redactTree(result);
+    }
+
+    @GetMapping("/monitor/api/tasks/{id}/acceptance")
+    public JsonNode acceptance(@PathVariable String id) {
+        task(id);
+        var result = JSON.createObjectNode();
+        JsonNode tree = tree(id);
+        if (tree == null) return result;
+        String baseline = text(tree.get("baselineRevision"));
+        result.put("baseline", baseline);
+        for (String key : List.of("workOrders", "issueInventory", "heads"))
+            result.set(key, tree.get(key));
+        JsonNode independent = tree.path("independentEvidence");
+        if (independent.isObject()) {
+            var evidence = result.putObject("independent");
+            for (String key : List.of("taskId", "baseline", "head", "completedAt", "changedFiles"))
+                evidence.set(key, independent.get(key));
+        }
+        var nodes = tree.path("snapshot").path("definition").path("nodes");
+        var receipts = tree.path("receipts");
+        var plans = result.putObject("plans");
+        var checks = result.putArray("checks");
+        nodes.fields().forEachRemaining(entry -> {
+            String node = entry.getKey();
+            JsonNode receipt = receipts.path(node);
+            switch (entry.getValue().path("gate").asText()) {
+                case "REQUIREMENTS" -> {
+                    if (receipt.has("requirements") && !result.has("requirements"))
+                        result.set("requirements", receipt.get("requirements"));
+                }
+                case "TEST_PLAN" -> {
+                    if (receipt.has("scenarios") && baseline != null && !baseline.isBlank()
+                            && baseline.equals(text(receipt.get("baseline_revision"))))
+                        plans.set(node, receipt.get("scenarios"));
+                }
+                case "VERIFICATION" -> {
+                    String planId = entry.getValue().path("plan").asText("");
+                    JsonNode plan = receipts.path(planId);
+                    if (!receipt.isObject()) return;
+                    var check = checks.addObject().put("node", node).put("plan", planId);
+                    // 在遮蔽前比對原始計畫，舊版本只列警示，不傳回可混用的結果。
+                    if (baseline != null && !baseline.isBlank() && baseline.equals(text(plan.get("baseline_revision")))
+                            && baseline.equals(text(receipt.get("baseline_revision")))
+                            && Traceability.digest(plan).equals(text(receipt.get("plan_revision"))))
+                        check.set("results", receipt.get("scenario_results"));
+                }
+                default -> { }
+            }
+        });
+        return redactTree(result);
     }
 
     @GetMapping("/monitor/api/tasks/{id}/graph")

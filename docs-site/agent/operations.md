@@ -256,7 +256,7 @@ Claude Code 與 Codex 明確回報額度用盡時，任務會進入 `WAITING_QUO
 
 實例的 `env.sh` 或 `team.env` 設 `AI_TEAM_MONITOR_ENABLED=true`（必要時加 `AI_TEAM_MONITOR_PORT`）後重啟服務，
 在自己電腦執行 `ssh -N -L 8787:127.0.0.1:8787 agent@<vm>`，再開 `http://127.0.0.1:8787/monitor/`。
-頁面全唯讀，可看動態流程、工作圖、任務內容、提示詞、記憶分層與來回次數；核准與操作仍在 Slack。
+首頁顯示整個實例的狀態統計，點任務可看動態流程、自主排錯、需求驗收、工作圖、任務內容、提示詞、記憶分層與來回次數。頁面全唯讀，核准與操作仍在 Slack。
 見[唯讀監控頁](/docs/monitor-dashboard)。
 
 ### 任務排隊通知（2026-10-12）

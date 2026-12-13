@@ -23,7 +23,35 @@ public class MonitorQueries {
     public MonitorQueries(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
     public record TaskRow(String id, String state, String requester, String request, String createdAt, String updatedAt,
-                          String node, String activeNode, boolean dialogue, String continuationOf, String successor) {}
+                          String node, String activeNode, boolean dialogue, String continuationOf, String successor,
+                          boolean blocked) {}
+
+    public record StateCount(String state, long count) {}
+
+    public record StageReport(long id, String node, String at, String report) {}
+
+    public List<StageReport> recentReports(String id) {
+        return jdbc.query("""
+                SELECT id, role, completed_at, CASE WHEN json_valid(result) THEN json_object(
+                    'summary', json_extract(result,'$.summary'), 'status', json_extract(result,'$.status'),
+                    'verdict', json_extract(result,'$.verdict'), 'resolution', json_extract(result,'$.resolution'),
+                    'findings', json_extract(result,'$.findings')) END
+                FROM stage_attempt WHERE task_id = ? ORDER BY id DESC LIMIT 50
+                """, (rs, n) -> new StageReport(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4)), id);
+    }
+
+    public List<StateCount> overview() {
+        return jdbc.query("SELECT state, count(*) FROM task GROUP BY state ORDER BY state",
+                (rs, n) -> new StateCount(rs.getString(1), rs.getLong(2)));
+    }
+
+    public List<AuditRow> recovery(String id) {
+        return jdbc.query("""
+                SELECT id, at, actor, action, detail, cost_usd, session_id FROM audit_log
+                WHERE task_id = ? AND action IN ('ERROR','REJECTED','TOOL_DENIED','DISPATCH','RECOVERY','STATE_CHANGE')
+                ORDER BY id DESC LIMIT 100
+                """, (rs, n) -> auditRow(rs), id);
+    }
 
     public record AuditRow(long id, String at, String actor, String action, String detail, Double costUsd, String sessionId) {}
 
@@ -37,13 +65,14 @@ public class MonitorQueries {
                        CASE WHEN json_valid(f.data) THEN json_extract(f.data, '$.activeNode') END,
                        CASE WHEN json_valid(f.data) THEN json_extract(f.data, '$.dialogue') END,
                        CASE WHEN json_valid(f.data) THEN json_extract(f.data, '$.continuationOf') END,
-                       CASE WHEN json_valid(f.data) THEN json_extract(f.data, '$.successor') END
+                       CASE WHEN json_valid(f.data) THEN json_extract(f.data, '$.successor') END,
+                       CASE WHEN json_valid(f.data) THEN EXISTS (SELECT 1 FROM json_each(f.data, '$.blockedFindings') WHERE key IS NOT NULL) END
                 FROM task t LEFT JOIN flow_run f ON f.task_id = t.id
                 WHERE (? IS NULL OR t.state = ?) AND (? IS NULL OR CAST(t.id AS INTEGER) < ?)
                 ORDER BY CAST(t.id AS INTEGER) DESC LIMIT ?
                 """, (rs, n) -> new TaskRow(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
                         rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getInt(9) == 1,
-                        rs.getString(10), rs.getString(11)),
+                        rs.getString(10), rs.getString(11), rs.getBoolean(12)),
                 state, state, before, before, capped);
     }
 
