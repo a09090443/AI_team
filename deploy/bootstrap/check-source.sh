@@ -33,4 +33,10 @@ for role in PM ARCHITECTURE BACKEND QA CODE_REVIEW INFRASTRUCTURE; do
  done
 done
 for role in pm architecture backend qa code-review infrastructure; do test -s "deploy/agent-manifests/$role.yaml"; done
-echo 'PASS：Bash 語法、管線與角色對話 prompt/schema、teams 合併規則、範例配置、五個 legacy 角色與 Infrastructure 的 Slack 設定／manifest 齊全。'
+# 監控頁建置產物要對應目前原始碼（算法同 monitor-ui/scripts/stamp.mjs：各檔去 CR 後的 sha256 清單再取 sha256），VM 只跑 mvn package、不需要 node。
+monitor_stamp=$(cd monitor-ui && find index.html package.json package-lock.json tsconfig.json vite.config.ts scripts src -type f | LC_ALL=C sort \
+ | while IFS= read -r f; do printf '%s  %s\n' "$(tr -d '\r' < "$f" | sha256sum | cut -d' ' -f1)" "$f"; done | sha256sum | cut -d' ' -f1)
+monitor_recorded=$(tr -d '\r\n' < orchestrator/src/main/resources/static/monitor/source.sha256 2>/dev/null || true)
+[ "$monitor_stamp" = "$monitor_recorded" ] || { echo "監控頁建置產物過期（記錄 ${monitor_recorded:-無}，原始碼 $monitor_stamp）：在 monitor-ui 執行 npm run build 並提交產物"; exit 1; }
+test -s orchestrator/src/main/resources/static/monitor/index.html || { echo "缺少監控頁 index.html"; exit 1; }
+echo 'PASS：Bash 語法、管線與角色對話 prompt/schema、teams 合併規則、範例配置、五個 legacy 角色與 Infrastructure 的 Slack 設定／manifest 齊全，監控頁建置產物與原始碼一致。'
