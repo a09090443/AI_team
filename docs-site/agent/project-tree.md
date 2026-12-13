@@ -28,6 +28,7 @@ description: repo 每個目錄與檔案的用途，以及「我要找某樣東�
 | CLI 參數怎麼組 | `runtime/ClaudeCodeRuntime.java`、`runtime/CodexRuntime.java`、`runtime/OpenCodeRuntime.java` |
 | 沙箱怎麼包 systemd unit | `sandbox/ExecutionSandbox.java`、`sandbox/SandboxPolicy.java` |
 | 資料表 DDL | `orchestrator/src/main/resources/schema.sql` |
+| 唯讀監控頁 | 後端 `orchestrator/src/main/java/com/zipe/aiteam/monitor/`、前端 `monitor-ui/`、產物 `orchestrator/src/main/resources/static/monitor/` |
 | 環境變數如何讀取與驗證 | `config/AiTeamProperties.java`；範本 `deploy/env.sh.template` |
 | 團隊配置與角色 prompt | `orchestrator/teams/*.json`（內附通用範例；各專案實例的配置放在實例 `team-overlay/`，不進 repo）、`orchestrator/teams/prompts/` |
 | 新機安裝與維運腳本 | `deploy/bootstrap/` |
@@ -290,6 +291,18 @@ agent_team/
 │   │   │   ├── PlanReview.java       # 測試計畫逐情境呈現與核准按鈕
 │   │   │   ├── SpinoffButtons.java   # 純詢問發現的「開成新需求」按鈕
 │   │   │   └── StageProgress.java    # 執行中階段的定期狀態卡
+│   │   ├── monitor/                  # 選用的唯讀監控頁後端（預設關閉，見監控頁文件）
+│   │   │   ├── MonitorSettings.java  # AI_TEAM_MONITOR_ENABLED／PORT：開啟時切 servlet 並固定只綁 127.0.0.1
+│   │   │   ├── MonitorController.java # 唯讀 API：任務、時間軸、工作圖、任務內容、提示詞、記憶、來回次數、SSE
+│   │   │   ├── MonitorQueries.java   # 共用主服務單一連線的唯讀 SQL（皆有上限）
+│   │   │   ├── MonitorEvents.java    # 稽核新增／快照保存的即時事件
+│   │   │   ├── MonitorStream.java    # SSE 推送：有上限佇列、背景送出，不拖慢任務執行緒
+│   │   │   ├── LoopbackOnlyFilter.java # 非本機來源一律 403
+│   │   │   ├── WorkGraphView.java    # 快照配置投影成工作圖與節點狀態
+│   │   │   ├── RoundTripMetrics.java # 角色切換、返工、諮詢／總控派工三種來回指標
+│   │   │   ├── MemoryLayers.java     # 共同記憶與角色私有記憶（只列 session 中繼資料）
+│   │   │   ├── PromptFiles.java      # 角色提示凍結版／現行版與 flow-assets 實際送出檔（白名單、截斷）
+│   │   │   └── Redaction.java        # 顯示前遮蔽常見 token 樣式與服務持有的秘密值
 │   │   ├── store/
 │   │   │   ├── TaskStore.java        # SQLite 存取：任務、階段產出、去重、快照
 │   │   │   └── AuditLog.java         # 稽核紀錄（資料庫＋log）
@@ -314,9 +327,16 @@ agent_team/
 │   │       ├── WorkspaceManager.java # 每任務獨立 clone 工作區
 │   │       └── WorkspaceReclaimer.java # 磁碟不足／閒置時回收工作區建置產物
 │   ├── src/main/resources/
-│   │   ├── application.yml           # Spring 設定：SQLite 路徑、無 HTTP server
+│   │   ├── application.yml           # Spring 設定：SQLite 路徑、預設無 HTTP server（監控頁開啟時才啟用）
 │   │   ├── system-operations/
 │   │   │   └── system-op.py          # 系統代跑操作的模型端 client（啟動時安裝到 AI_TEAM_HOME）
+│   │   ├── static/
+│   │   │   └── monitor/              # 監控頁建置產物：由 monitor-ui 的 npm run build 產生並提交，勿手改
+│   │   │       ├── index.html
+│   │   │       ├── source.sha256     # 對應 monitor-ui 原始碼的戳記，check-source.sh 核對
+│   │   │       └── assets/
+│   │   │           ├── index-*.js    # 打包後的 React 程式（檔名含內容雜湊）
+│   │   │           └── index-*.css
 │   │   └── schema.sql                # 資料表 DDL 唯一來源（啟動時執行，無遷移機制）
 │   ├── src/test/java/com/zipe/aiteam/ # 測試，套件結構同主程式
 │   │   ├── SpringWiringTest.java
@@ -341,6 +361,7 @@ agent_team/
 │   │   │   ├── AttachmentUploadTest.java # 附件上傳帶討論串、不需 files:read、錯誤不拋出
 │   │   │   ├── DocumentMarkdownTest.java # 附檔轉 Markdown：PDF 分頁、掃描檔不產生、Word 標題表格、試算表、投影片
 │   │   │   └── InboundFilesTest.java # 接收附檔：上限、檔名清洗、只送 token 到 Slack、exclude、符號連結、轉檔只做一次
+│   │   ├── monitor/                  # 監控 API／指標／遮蔽測試；MonitorDevServer 以假資料啟動監控頁供本機檢查
 │   │   ├── store/
 │   │   ├── task/
 │   │   └── workspace/
@@ -425,6 +446,16 @@ agent_team/
 │       ├── review-schema.json
 │       ├── triage-schema.json
 │       └── direct-schema.json
+├── monitor-ui/                       # 唯讀監控頁前端原始碼（React＋Vite）；npm run build 輸出到 orchestrator 靜態資源
+│   ├── .gitignore
+│   ├── package.json                  # 指令：dev、typecheck、build（含寫入 source.sha256）、check
+│   ├── package-lock.json
+│   ├── index.html
+│   ├── tsconfig.json
+│   ├── vite.config.ts                # base /monitor/、輸出目錄、開發時轉送 API
+│   ├── scripts/
+│   │   └── stamp.mjs                 # 計算原始碼戳記；--check 核對產物是否過期
+│   └── src/                          # 任務列表、任務詳情與六個分頁（tabs/）
 ├── deploy/                           # 部署相關
 │   ├── README.md                     # deploy/ 目錄說明與 Slack 主 App 設定
 │   ├── env.sh.template               # 環境變數範本（複製為 ~/ai-team/env.sh，權限 600）
@@ -546,6 +577,7 @@ agent_team/
 |---|---|
 | `orchestrator/target/` | Maven 建置輸出；服務正在使用時不可在此 clean／build |
 | `docs-site/node_modules/`、`docs-site/build/`、`docs-site/build-public/`、`docs-site/.docusaurus/` | 網站依賴與內部／公開版建置輸出 |
+| `monitor-ui/node_modules/` | 監控頁前端依賴（建置產物本身有提交，見上方 `static/monitor/`） |
 | `.build-m2/` | 本機離線 Maven repository（可用 `-Dmaven.repo.local=.build-m2`） |
 | `.build-cache/` | 本機建置快取 |
 | `.codex/` | Codex 本機設定；同步腳本只改 `config.toml` 的 `agents-sync` 標記區塊 |

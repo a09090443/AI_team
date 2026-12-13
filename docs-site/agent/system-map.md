@@ -200,7 +200,8 @@ agent 不能自行指定角色或跳到任意節點。
 | `runtime/` | 各 CLI adapter、typed timeout 與診斷 | `AgentRuntime`、`RuntimeRegistry`、`ClaudeCodeRuntime`、`CodexRuntime`、`OpenCodeRuntime`、`RuntimeTimedOut`、`QuotaExceeded`、`ProviderAccessDenied`、`ProviderRefusal` |
 | `sandbox/` | systemd 執行沙箱與政策 | `ExecutionSandbox`、`SandboxPolicy`、`SandboxUnitCleanup`、`TaskUnits` |
 | `slack/` | Slack 進入點、發言身分、按鈕、進度卡 | `SlackListener`、`SlackNotifier`、`SlackLinks`、`HumanGate`、`HumanInput`、`PlanReview`、`SpinoffButtons`、`StageProgress` |
-| `store/` | SQLite 存取與稽核 | `TaskStore`、`AuditLog` |
+| `store/` | SQLite 存取與稽核；寫入成功後發監控事件（選配） | `TaskStore`、`AuditLog` |
+| `monitor/` | 選用的唯讀監控頁後端（預設關閉、只綁本機）：查詢、指標、SSE | `MonitorController`、`MonitorQueries`、`MonitorStream`、`RoundTripMetrics`、`WorkGraphView`、`PromptFiles`、`Redaction` |
 | `workspace/` | 每任務獨立 clone；磁碟不足或閒置時回收建置產物 | `WorkspaceManager`、`WorkspaceReclaimer` |
 | `publish/` | 推分支與開 PR；GitHub issue 讀取、留言與關閉 | `PullRequestPublisher`、`GitHubIssues`、`GitHubRepo` |
 | `agent/` | legacy 階段定義與執行 | `StageSpec`、`StageRunner` |
@@ -214,6 +215,7 @@ agent 不能自行指定角色或跳到任意節點。
 | `orchestrator/teams/prompts/`、`schemas/` | 配置式節點的提示與輸出 schema |
 | `orchestrator/prompts/`、`orchestrator/schemas/` | legacy 五角色的提示與 schema |
 | `orchestrator/src/main/resources/schema.sql` | SQLite DDL 唯一來源 |
+| `monitor-ui/` | 唯讀監控頁前端原始碼；建置產物提交在 `orchestrator/src/main/resources/static/monitor/`，見[唯讀監控頁](/docs/monitor-dashboard) |
 | `deploy/bootstrap/` | 從零建置工具（新機只用這裡） |
 | `deploy/deploy-orchestrator.sh`、`deploy-jar-safe.sh` | 既有 VM 的受控部署（新機不用） |
 | `deploy/agent-manifests/` | 角色 Slack App manifest |
@@ -232,6 +234,7 @@ agent 不能自行指定角色或跳到任意節點。
 | 系統代跑固定操作收據（2026-12-06） | AI_TEAM_HOME/system-operations/&lt;task&gt;/&lt;id&gt;.json 與同名 .log；client 在 AI_TEAM_HOME/system-operations/system-op.py；工作區 `.ai-team-ops/` 只是請求佇列，見 [本機測試能力](/docs/local-test-capabilities) |
 | 取消要求／執行器心跳（來源新增） | AI_TEAM_HOME/operation-cancellations/&lt;task&gt;/&lt;id&gt;.json、AI_TEAM_HOME/operation-executor-heartbeat |
 | 服務 log | `~/ai-team/orchestrator.log` |
+| 每次 agent 呼叫實際送出的提示與輸入 | AI_TEAM_HOME/flow-assets/&lt;task&gt;/&lt;rev&gt;/&lt;node&gt;-call-*/（監控頁「提示詞」分頁讀這裡） |
 
 
 ## 服務執行工具（2026-10-10）

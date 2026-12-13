@@ -510,6 +510,9 @@ preflight 本機通過不代表登入或 Slack 成功。核對本次啟動 log�
 
 :::
 
+選用：唯讀監控頁預設關閉。要開時在 `env.sh` 加 `AI_TEAM_MONITOR_ENABLED=true` 後重啟，
+只綁 127.0.0.1，經 SSH tunnel 開 `/monitor/`；不需要在 VM 安裝 node（建置產物已在 JAR 內）。見[唯讀監控頁](monitor-dashboard.md)。
+
 服務管理拒絕已知的執行中／排隊任務，但不是完整的競態免疫 drain 協定；維護時先停止提交新需求。
 
 ## 8. 分層驗收（不能略過失敗）

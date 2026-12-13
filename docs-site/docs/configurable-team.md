@@ -129,7 +129,7 @@ checkpoint 保存的是節點 ID，不再靠 PM／QA 等角色名稱判斷續跑
 | **一組 Slack App** | 主 App 與要用的角色 App。兩個服務若用同一組 App 的 Socket Mode token，Slack 會把事件分給任一條連線，需求可能被另一個專案的服務接走 |
 
 可共用：工具鏈、Claude／Codex 登入（**額度也共用**，各實例的 `AI_TEAM_MAX_CONCURRENCY` 相加才是同時執行數）。
-服務不開網路埠（`web-application-type: none`），實例之間沒有埠衝突。
+服務預設不開網路埠（`web-application-type: none`），實例之間沒有埠衝突；只有開啟選用的[唯讀監控頁](monitor-dashboard.md)時才在 127.0.0.1 開埠，同機多實例要各設不同的 `AI_TEAM_MONITOR_PORT`。
 
 **為什麼需要 `AI_TEAM_INSTANCE`**：每個 agent 與驗證都跑在 systemd user unit，各實例的任務編號都從 #1001 起。
 「中斷這一輪」與「中止任務」以 glob 停止 unit（`TaskUnits`），沒有實例字首時，A 專案中斷 #1001

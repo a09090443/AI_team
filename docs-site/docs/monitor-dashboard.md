@@ -1,0 +1,112 @@
+---
+title: 唯讀監控頁
+description: 選用、預設關閉、只綁本機的監控網頁：六項監控內容的資料來源、來回次數定義、安全邊界與已知限制。
+---
+
+# 唯讀監控頁
+
+用瀏覽器即時看單一任務的現場，不必 ssh 進去查 SQLite、`audit_log` 與 `flow-assets`。
+網頁**全唯讀**：只有 GET 與 SSE，不放任何核准或操作按鈕，不寫資料庫、不改快照、不呼叫 runtime。
+適用任何團隊配置（固定流程或 `dynamicPlan`），由各實例以環境變數決定是否開啟。
+
+:::info[驗證狀態]
+
+程式測試通過，並以本機假資料開發伺服器（`MonitorDevServer`）在瀏覽器逐頁實測六個分頁與 SSE 即時更新。
+**尚未在任何服務實例啟用或做真實端對端驗證**；啟用到實例需另外授權。
+
+:::
+
+## 開啟方式
+
+| 環境變數 | 預設 | 說明 |
+|---|---|---|
+| `AI_TEAM_MONITOR_ENABLED` | 未設＝關閉 | 設為 `true` 才開 HTTP；其他值一律視為關閉 |
+| `AI_TEAM_MONITOR_PORT` | `8787` | 1024–65535；格式不對時服務啟動失敗（不會默默改用預設） |
+
+- 關閉時 `application.yml` 維持 `web-application-type: none`，監控 bean 全部標 `@ConditionalOnWebApplication` 不載入，行為與未加此功能前相同。
+- 開啟時 `MonitorSettings.apply` 在命令列附加 `--spring.main.web-application-type=servlet`、`--server.address=127.0.0.1`、`--server.port=<port>`。
+  命令列優先於設定檔與環境變數，所以**無法經由其他設定改成對外開放**。
+- 另有 `LoopbackOnlyFilter`：來源不是 loopback 字面 IP 一律 403，並加上 `Cache-Control: no-store`、`nosniff`、`no-referrer` 標頭（雙保險）。
+- 沒有登入機制；從自己電腦連線請用 SSH tunnel：
+
+```bash
+ssh -N -L 8787:127.0.0.1:8787 agent@<vm>
+# 之後在本機瀏覽器開 http://127.0.0.1:8787/monitor/
+```
+
+同一台 VM 有多個服務實例時，每個實例要設不同的 `AI_TEAM_MONITOR_PORT`，否則後啟動的那個會因埠被占用而啟動失敗。
+
+## 六項監控內容
+
+| 分頁 | 資料來源 | 呈現 |
+|---|---|---|
+| 動態流程 | `audit_log`（依 id 遞增，`after` 游標分頁，單次上限 500）、`task.state`、`flow_run` 的 `node`／`activeNode`／`lastBlockReason` | 時間軸，可依 action 篩選；SSE 有新事件時自動補拉 |
+| 工作圖 | 任務凍結快照的配置 → `WorkGraph.fromDefinition`，狀態用 `WorkObserver.statuses(graph, flow)`；`migrationHistory` 保留重生前的版本 | DAG（dagre 排版），節點顏色＝狀態；點節點看工作單、receipt、blockedFinding、visits。分流節點的控制邊預設隱藏，可勾選顯示 |
+| 任務內容 | `task.request_text`、`flow.context` 中的真人補充、`workPlan`、`workOrders`（每節點最新一張）、`assignmentHistory`、`assignments` | 原始需求 → 工作計畫 → 工作單對照 |
+| 提示詞 | 凍結版：快照 `assets[role.prompt()]`＋`sharedInstructions`；現行版：`TeamCatalog.snapshot().assets()`；實際送出：`AI_TEAM_HOME/flow-assets/<task>/<rev>/<node>-call-*/` 的 `system.md`、`prompt.md`、`schema.json`、`input.json`、`rejected.json` | 依角色看凍結版／現行版與逐行差異；依呼叫時間列出實際送出的檔案 |
+| 記憶分層 | 共同記憶：`context`（顯示對 `FlowContext.MAX` 的使用量）、`workPlan`、`workOrders`、`receipts`、`blockedFindings`、`issueInventory`、`issueEvidence`、`board`、`consultations`；角色私有記憶：`stage_attempt.session_id`、`task_checkpoint` 的 runtime／model／session | 兩層分區。私有層**只列 session 中繼資料**：內容在各 CLI 自己的 session，系統不保存，換 CLI 不延續 |
+| 來回次數 | 見下節 | 三個指標卡、角色×角色交接矩陣、各節點返工長條、執行序列 |
+
+`/memory` 回應會先移除 `snapshot` 與 `migrationHistory` 再遮蔽，避免整份配置與提示重複送出。
+
+### 來回次數的定義（`RoundTripMetrics`）
+
+| 指標 | 算法 |
+|---|---|
+| 角色切換 | 取 `RUNTIME_CALL` 中 `actor≠system` 且 `detail` 以「節點=」開頭的紀錄（一般節點執行），依時間排序，相鄰兩筆角色不同算一次。以「回答節點」開頭的諮詢與其他輔助呼叫**不列入** |
+| 返工 | 各節點 `max(visits−1, 0)` 合計；另列 `automaticHandoffs`／（6＋`automaticHandoffExtraBudget`）與工作單中 `rework` 不是「首次執行」的張數 |
+| 諮詢與派工 | 諮詢＝`consultUsed`（與 `consultations` 筆數）；派工＝`DISPATCH` 稽核筆數。加入此功能前的舊任務沒有 `DISPATCH`，改用 `assignmentHistory` 筆數並標示「推估」 |
+
+`DISPATCH` 是本功能新增的稽核 action：總控每核發一張工作單（已核准佇列的派發，或協調者重新派工）記一筆，
+`actor`＝核發者，`detail`＝`節點=…；角色=…；原因=…；返工=…；目標=…`。因為 `workOrders` 只保留每個節點最新一張，
+派工次數只能從稽核數。見[資料模型](data-model.md)。
+
+## API
+
+全部在 `/monitor/api/` 下，task id 必須是數字字串（否則 400），不存在回 404。
+
+| 端點 | 內容 |
+|---|---|
+| `GET /tasks?state=&before=&limit=` | 任務列表（含目前節點、承接鏈） |
+| `GET /tasks/{id}` | 摘要與 flow 主要欄位 |
+| `GET /tasks/{id}/timeline?after=` | 稽核時間軸 |
+| `GET /tasks/{id}/graph?history=` | 工作圖（`history` 指定 `migrationHistory` 的第幾版） |
+| `GET /tasks/{id}/brief` | 任務內容 |
+| `GET /tasks/{id}/prompts`、`/prompts/{revision}/{call}/{file}` | 提示詞列表與單一實際送出檔 |
+| `GET /tasks/{id}/memory` | 記憶分層 |
+| `GET /tasks/{id}/roundtrips` | 來回次數 |
+| `GET /stream` | SSE：`audit`（稽核新增）與 `flow`（快照保存）事件，只帶 `taskId`／`action`，前端再拉細節 |
+
+`/monitor`、`/monitor/` 轉到 `/monitor/index.html`；前端用 hash 路由（`#/task/<id>/<tab>`），不需要伺服器端 SPA fallback。
+
+## 安全與效能邊界
+
+- **不另開資料庫連線**：共用主服務的 `JdbcTemplate`（Hikari pool=1、SQLite 沒開 WAL）。另開唯讀連線在非 WAL 模式下會讓主服務寫入遇到 `SQLITE_BUSY`，所以刻意排隊；所有查詢都有上限。
+- **即時推送不拖慢任務**：`AuditLog.record` 與 `TaskStore.saveFlow` 成功後才發事件（publisher 是選配，未開監控時沒有接收者）；`MonitorStream` 用有上限的佇列與背景執行緒送出，最多 20 個連線、每 20 秒心跳，佇列滿就丟棄事件而不阻塞寫入端。
+- **檔案讀取白名單**（`PromptFiles`）：只列舉 `<node>-call-*` 目錄，只讀上表五個檔名，名稱不可以點開頭，`realPath` 必須仍在 `flow-assets` 內；單檔上限 256 KB（超過截斷並標示），單任務最多列 500 次呼叫。不讀 CLI 自己的對話紀錄（與登入檔同目錄）。
+- **遮蔽**（`Redaction`）：顯示前遮蔽 `xox*-`、`xapp-`、`gh*_`、`github_pat_`、`sk-`、`AKIA`、`Bearer`、PEM 私鑰樣式，以及服務實際持有的 GitHub／Slack token 值。這是降低誤露的保護，不是完整的機密掃描；頁面仍只應經 SSH tunnel 給維運者看。
+
+## 前端與建置產物
+
+- 原始碼在 repo 根目錄 `monitor-ui/`（React 19＋TypeScript＋Vite，`@xyflow/react`＋`@dagrejs/dagre` 畫工作圖，未用 UI 框架）。
+- `npm run build` 會做型別檢查、把產物輸出到 `orchestrator/src/main/resources/static/monitor/`，並寫入 `source.sha256`（每個原始檔去掉 CR 後取 sha256，清單再取 sha256）。**產物有提交進版控**：VM 的 `install-app.sh` 只跑 `mvn package`，不需要在 VM 上裝 node 或下載 npm 套件，建置維持離線可重現。
+- `deploy/bootstrap/check-source.sh` 以 `sha256sum` 重算戳記比對；改了 `monitor-ui/` 卻沒重建產物會失敗（不需要 node）。`npm run check` 是同一檢查的 node 版。
+- 本機檢查畫面：`orchestrator` 測試 classpath 下的 `MonitorDevServer` 用假資料（兩個任務、node-web 快照、稽核與一次 flow-assets 呼叫，並每 8 秒追加一筆模擬事件）啟動監控頁，不連 Slack、不讀真實資料庫：
+
+```bash
+cd orchestrator
+mvn -q test-compile dependency:build-classpath -Dmdep.outputFile=target/cp.txt
+java -cp "target/test-classes:target/classes:$(cat target/cp.txt)" \
+  com.zipe.aiteam.monitor.MonitorDevServer target/monitor-dev 18787
+# 開 http://127.0.0.1:18787/monitor/ ；Windows 的 classpath 分隔符改用 ;
+# 前端開發：另開 cd monitor-ui && npm run dev（Vite 會把 /monitor/api 轉到 18787）
+```
+
+## 設計取捨與已知限制
+
+- **內嵌主服務而非獨立程式**：可直接共用單一 SQLite 連線、即時事件與 `TeamCatalog`，不必處理跨程序鎖；代價是主服務多了 servlet 依賴（未開啟時不啟動 web server）。
+- 遮蔽規則另建 `Redaction`，沒有把 `PullRequestPublisher.redact` 抽成共用：兩者用途不同（PR 內文 vs 顯示任意檔案），避免改動發布路徑。
+- 前端用 hash 路由，沒有引入 react-router。
+- 工作圖顯示的是**任務凍結快照**的配置；現行磁碟配置只在提示詞分頁比對差異。
+- 只看單一實例；多實例要各自開埠、各自 tunnel。
+- 指標只反映有稽核的事件：舊任務的派工數是推估；諮詢以外的輔助呼叫不列入角色切換。

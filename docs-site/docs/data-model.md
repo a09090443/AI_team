@@ -160,6 +160,7 @@ Slack `event_id` 去重表。
 | `REJECTED` | 權限或閘門拒絕 |
 | `RECOVERY` | 恢復授權相關 |
 | `TOOL_DENIED` | Agent 想用但被權限設定擋下的工具呼叫。不記錄的話會被誤判成 agent 能力不足 |
+| `DISPATCH` | 總控核發一張工作單（已核准佇列派發或協調者重新派工）。`actor`＝核發者，`detail`＝`節點=…；角色=…；原因=…；返工=…；目標=…`。`workOrders` 只留每節點最新一張，派工次數以此計（[唯讀監控頁](monitor-dashboard.md)）。2026-12-13 起；舊任務沒有 |
 | `OWNER_CLOSE` | 驗收負責人按了 agent 提出的結案選項（`action=close`）。任務狀態同樣是 `ABORTED`，啟動清理靠這筆紀錄保留工作區（2026-10-06 起；舊版 JAR 不認得，會照一般中止刪除） |
 
 稽核寫入失敗不會讓任務失敗，但會留下 `log.error`。常用查詢：

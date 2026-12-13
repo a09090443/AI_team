@@ -62,6 +62,7 @@
   DDL 以 `orchestrator/src/main/resources/schema.sql` 為準，改 schema 或 `FlowRun`／`Checkpoint`
   等序列化型別時要同步更新本文，並注意沒有遷移機制、舊資料解析失敗會直接拋錯。
 - 現行 VM 部署版本與實測：本機 `.ai/records/deploy-log.md`；各實例配置與啟用狀態：本機 `.ai/records/instances.md`（都不進版控，新機沒有時自行建立）。
+- 唯讀監控頁（選用、預設關閉、只綁本機）：[docs-site/docs/monitor-dashboard.md](docs-site/docs/monitor-dashboard.md)；改 `monitor-ui/` 後要 `npm run build` 重建並提交產物。
 - 失敗與發布閘門：[docs-site/docs/failure-reporting.md](docs-site/docs/failure-reporting.md)、[docs-site/docs/review-gate.md](docs-site/docs/review-gate.md)。
 - Session 與用量：[docs-site/docs/quota-continuation.md](docs-site/docs/quota-continuation.md)。
 - 真人計畫核准與 Slack 按鈕：[docs-site/docs/plan-approval-buttons.md](docs-site/docs/plan-approval-buttons.md)；核准收據綁版本，計畫核准不等於核准 PR。
