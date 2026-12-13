@@ -170,6 +170,7 @@ public class ConfiguredExecutor {
         if (flow.dialogue) context.append(DialogueReferences.collect(role.references()));
         if (!flow.dialogue) context.append("\n本階段可使用／規畫的操作契約：").append(availableOperations(flow, node));
         if (!flow.dialogue) context.append(inspectionNotice(flow, node));
+        if (!flow.dialogue) context.append(SandboxE2e.receiptNotice(flow, props.homePath(), task.id()));
         if (!flow.dialogue) context.append(ServiceDelivery.notice(flow, node, pendingCommits(task, flow, node)));
         if (!flow.dialogue) context.append(SandboxE2e.notice(flow, node));
         if (!flow.dialogue) context.append(DynamicPlan.plannerNotice(flow, node));
@@ -271,6 +272,7 @@ public class ConfiguredExecutor {
         if (!flow.dialogue && baseline != null) context.append(baseline.notice(flow.snapshot.definition()));
         context.append("\nroute 欄位只可選擇下列配置好的流程分支：")
                 .append(node.routes() == null ? Set.of() : node.routes().keySet());
+        context.append(ServiceDelivery.graphDeploymentRetryNotice(flow, node));
         if (!focused) context.append(AgentDispatch.notice(flow, node));
         schema = AgentDispatch.schema(schema, flow, node);
         schema = IssueTracker.schema(schema, node, flow);
@@ -518,23 +520,36 @@ public class ConfiguredExecutor {
      * 觀察者「只觀察」，不執行工作、不改檔。角色取 {@code flow.observerRole}（重生時存的 planner 角色）。
      */
     public AgentRuntime.RuntimeResult observe(Task task, FlowRun flow, WorkItem item, JsonNode report, String finalGoal) throws Exception {
+        return observeReadOnly(task, flow, flow.observerRole, ".observe",
+                WorkObserver.observerSystem(flow.snapshot.definition().roles().get(flow.observerRole).name()),
+                WorkObserver.observerContext(item, finalGoal, report));
+    }
+
+    public AgentRuntime.RuntimeResult observeDraft(Task task, FlowRun flow, JsonNode draft, SandboxE2e.ReceiptRoute route) throws Exception {
+        String roleId = flow.snapshot.definition().project().dynamicPlan().observerRole();
+        String name = flow.snapshot.definition().roles().get(roleId).name();
+        return observeReadOnly(task, flow, roleId, ".observe-draft", WorkObserver.draftSystem(name),
+                WorkObserver.draftContext(draft, route, Traceability.baseline(flow)));
+    }
+
+    private AgentRuntime.RuntimeResult observeReadOnly(Task task, FlowRun flow, String roleId, String suffix,
+                                                    String system, String context) throws Exception {
         sandbox.requireReadyForCodeChanges();
-        Role role = flow.snapshot.definition().roles().get(flow.observerRole);
+        Role role = flow.snapshot.definition().roles().get(roleId);
         AgentRuntime runtime = runtimes.require(role.runtime());
         Node current = flow.snapshot.definition().nodes().get(flow.node);
         Path cwd = workingDirectory(task, flow, current);
         if (!Files.isDirectory(cwd.resolve(".git"))) throw new IllegalStateException("快照的工作目錄不存在或不是 repository：" + cwd);
-        String stage = flow.node + ".observe";
+        String stage = flow.node + suffix;
         Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
         Files.createDirectories(root);
         Path prompt = root.resolve(stage + ".md");
-        Files.writeString(prompt, WorkObserver.observerSystem(role.name()) + OutputLanguage.RULE);
-        var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt,
-                WorkObserver.observerContext(item, finalGoal, report),
+        Files.writeString(prompt, system + OutputLanguage.RULE);
+        var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt, context,
                 List.of("Read", "Grep", "Glob"), WorkObserver.OBSERVER_SCHEMA, null, 10, Duration.ofSeconds(300),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());
-        return runtime.execute(DispatchInput.readOnly(task, flow, flow.observerRole, request, root), session -> {});
+        return runtime.execute(DispatchInput.readOnly(task, flow, roleId, request, root), session -> {});
     }
     /**
      * 明講這個角色能執行哪些指令樣式。

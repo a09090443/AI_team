@@ -37,6 +37,7 @@ done
 test -x "$CLAUDE_BIN"; test -x "$CODEX_BIN"
 # opencode 是選用的第三個 runtime：沒設就跳過，設了就必須真的可執行。
 [[ -z ${OPENCODE_BIN:-} ]] || test -x "$OPENCODE_BIN"
+[[ -z ${ANTIGRAVITY_BIN:-} ]] || [[ $ANTIGRAVITY_BIN = /* && -x $ANTIGRAVITY_BIN ]]
 if [[ -n ${AI_TEAM_DEFINITION:-} ]]; then
  java -jar "$root/orchestrator/target/ai-team-orchestrator-0.1.0.jar" --validate-team "$AI_TEAM_DEFINITION"
 else

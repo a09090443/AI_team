@@ -24,7 +24,7 @@ public final class SlackReport {
             Map.entry("environment", "測試環境"));
 
     /** 摘要模式下 summary 的上限；超過就截斷，完整內容仍在任務紀錄裡。 */
-    private static final int SUMMARY_LIMIT = 500;
+    private static final int SUMMARY_LIMIT = 160;
 
     /**
      * route 是配置裡的節點鍵，每個專案都不一樣，不能在程式裡寫死任何名稱。
@@ -52,31 +52,36 @@ public final class SlackReport {
     public static final int MAX_DECISION_OPTIONS = 4;
 
     /**
-     * agent 需要真人決定時的完整白話說明，不做截斷摘要。
-     * 這一段是驗收負責人唯一會讀的東西：摘要模式把 summary 切在 500 字，
-     * #1014 三件待決事項因此只露出第一件的一小段，最後變成要人另外去翻完整報告。
+     * 完整報告的決策說明。摘要版保留問題、各選項的影響和查閱其他待辦的提示。
      */
     public static String decision(JsonNode report) {
+        return decision(report, false);
+    }
+
+    private static String decision(JsonNode report, boolean brief) {
         if (!hasDecision(report)) return "";
         JsonNode d = report.get("human_decision");
         StringBuilder out = new StringBuilder();
         String headline = d.path("headline").asText("");
-        if (!headline.isBlank()) out.append("*為什麼停下來*\n").append(plain(clip(headline, 400))).append("\n\n");
-        out.append("*需要你決定*\n").append(plain(clip(d.path("question").asText(), 600))).append('\n');
+        if (!headline.isBlank()) out.append("*為什麼停下來*\n").append(plain(clip(headline, brief ? 70 : 400))).append("\n\n");
+        out.append("*需要你決定*\n").append(plain(clip(d.path("question").asText(), brief ? 100 : 600))).append('\n');
         int i = 0;
         for (JsonNode option : d.path("options")) {
             if (i >= MAX_DECISION_OPTIONS) break;
             out.append("\n").append((char) ('A' + i++)).append("．")
                .append(plain(clip(option.path("label").asText(), 40))).append("\n　")
-               .append(plain(clip(option.path("consequence").asText(), 500))).append('\n');
+               .append(plain(clip(option.path("consequence").asText(), brief ? 60 : 500))).append('\n');
         }
         String recommendation = d.path("recommendation").asText("");
         if (!recommendation.isBlank())
-            out.append("\n*建議*\n").append(plain(clip(recommendation, 500))).append('\n');
+            out.append("\n*建議*\n").append(plain(clip(recommendation, brief ? 65 : 500))).append('\n');
         JsonNode also = d.path("also_needed");
         if (also.isArray() && !also.isEmpty()) {
             out.append("\n*另外也需要處理*\n");
-            for (JsonNode item : also) out.append("・").append(plain(clip(item.asText(), 300))).append('\n');
+            int limit = brief ? Math.min(also.size(), 2) : also.size();
+            for (int j = 0; j < limit; j++)
+                out.append("・").append(plain(clip(also.get(j).asText(), brief ? 50 : 300))).append('\n');
+            if (limit < also.size()) out.append("另有 ").append(also.size() - limit).append(" 項，請看完整報告。\n");
         }
         return Diagnostics.safe(out.toString().strip());
     }
@@ -93,8 +98,7 @@ public final class SlackReport {
      * 判定／執行狀態、摘要、阻礙、建議後續，其餘一律不顯示 ——
      * 不是刪掉，`stage_result` 仍保存完整報告，隨時可以叫出來。
      *
-     * 刻意不做「智慧摘要」：摘要由 agent 自己在 summary 欄位給，
-     * 這裡再壓一次只會多一層失真，而且壓縮的是唯一能追責的那份文字。
+     * 使用 agent 已產生的欄位，限制顯示長度，無須再呼叫模型。
      */
     public static String brief(JsonNode report, java.util.function.Function<String, String> routes) {
         return withRoutes(routes, () -> brief(report));
@@ -111,24 +115,24 @@ public final class SlackReport {
 
     public static String brief(JsonNode report) {
         if (report == null || report.isNull()) return "沒有有效報告";
-        // 需要人決定時，把決定事項放最前面、完整顯示；原本的摘要降為補充。
-        if (hasDecision(report)) {
-            String rest = briefBody(report);
-            return decision(report) + (rest.isBlank() ? "" : "\n\n———\n" + rest);
-        }
+        if (hasDecision(report)) return decision(report, true);
         return briefBody(report);
+    }
+
+    public static String blocked(JsonNode report, String reason) {
+        String text = "本階段受阻\n" + plain(clip(reason.replaceAll("\\s+", " ").strip(), 160));
+        return Diagnostics.safe(text + (hasDecision(report) ? "\n\n" + decision(report, true) : ""));
     }
 
     private static String briefBody(JsonNode report) {
         StringBuilder out = new StringBuilder();
 
         String status = report.path("verdict").asText(report.path("execution_status").asText(""));
-        if (!status.isBlank()) out.append(statusLabel(status)).append('\n');
+        if (!status.isBlank()) out.append(status.equals("COMPLETED") ? "本階段已完成" : statusLabel(status)).append('\n');
 
         String summary = report.path("summary").asText("");
         if (!summary.isBlank()) {
-            out.append(plain(summary.length() <= SUMMARY_LIMIT
-                    ? summary : summary.substring(0, SUMMARY_LIMIT) + "…")).append('\n');
+            out.append(plain(clip(summary.strip(), SUMMARY_LIMIT))).append('\n');
         }
 
         // 阻礙一定要看得到：這是唯一會要求人立刻做事的欄位。
@@ -137,7 +141,7 @@ public final class SlackReport {
             out.append("\n阻礙 ").append(blockers.size()).append(" 項，第一項：\n");
             StringBuilder first = new StringBuilder();
             value(first, blockers.get(0), 0);
-            out.append(Diagnostics.clip(first.toString().strip(), 300)).append('\n');
+            out.append(Diagnostics.clip(first.toString().strip(), 100)).append('\n');
         }
 
         String route = report.path("route").asText("");
@@ -146,7 +150,7 @@ public final class SlackReport {
         int omitted = 0;
         var shown = java.util.Set.of("verdict", "execution_status", "summary", "blockers", "route", "human_decision");
         for (var it = report.fieldNames(); it.hasNext(); ) if (!shown.contains(it.next())) omitted++;
-        if (omitted > 0) out.append("\n（還有 ").append(omitted).append(" 項細節沒列出來，需要時可以叫出完整報告）");
+        if (omitted > 0) out.append("\n（還有 ").append(omitted).append(" 項細節沒列出來）");
 
         String text = Diagnostics.safe(out.toString().strip());
         return text.isBlank() ? "報告未提供可顯示的內容" : text;

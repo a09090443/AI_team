@@ -41,6 +41,8 @@ Next.js 正式建置也可能產生 `next-env.d.ts` 等檔案。遇到這種情�
 可寫的驗收產物目錄（例如 `target/qa-ui`）。安裝、型別檢查、lint 與正式建置都在同一份副本依序執行。
 原產品目錄維持唯讀，副本由固定操作的 `writes` 宣告為驗收產物。
 
+Next.js 的 Turbopack 也可能需要在同一個沙箱內綁定本機連接埠。若建置日誌同時出現 `binding to a port` 與 `Address family not supported by protocol`，應核對驗收節點是否支援並啟用了 `localTestNetwork`。這個錯誤發生在建立本機 socket，停用遙測只處理遙測連線。若該驗收節點使用未支援此設定的 runtime，部署前的離線試跑會停下，須先完成隔離配置的相容性驗證。
+
 呼叫模型前，以相同內外層設定測試 localhost TCP 往返、帶上述前綴以 fetch 連 localhost HTTP（2026-10-23 新增），以及可寫路徑（unit 最長 25 秒、客戶端最長 30 秒），
 失敗就停止，不略過不相容的 CLI、不退回無沙箱。於 Codex 0.153.4 實測；未宣稱所有 CLI／OS 版本都支援。
 

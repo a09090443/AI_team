@@ -15,8 +15,10 @@ import static com.zipe.aiteam.flow.TeamDefinition.*;
 /** Opt-in QA after deployment, backed by the sandbox executor journal. */
 final class SandboxE2e {
     static final String OPERATION = "sandbox-e2e";
+    static final String DEPLOYMENT_RECEIPTS = "inspect-deployment-receipts";
     private static final String GENERATION = "_sandbox_e2e_deployment";
     private static final String EVIDENCE = "_sandbox_e2e_receipt";
+    private static final String VERIFIED_DEPLOYMENT_RECEIPTS = "_deployment_receipts";
     /** 沿用的部署收據：記下服務實際部署時的 HEAD 與後來只改了哪些檔案（系統寫入，不採信 agent）。 */
     private static final String CARRIED = "_sandbox_e2e_carried";
     /** 這次部署代號下 QA 完全沒有執行 sandbox-e2e：同節點補跑即可，不需分流。 */
@@ -49,6 +51,90 @@ final class SandboxE2e {
     static List<String> deployments(TeamDefinition team, String qa) {
         return team.nodes().entrySet().stream().filter(e -> ServiceDelivery.postDevelopment(e.getValue())
                 && qa.equals(e.getValue().next())).map(java.util.Map.Entry::getKey).toList();
+    }
+
+    record ReceiptRoute(String plan, String producer, String reviewer, String target, List<String> checks) {}
+
+    /** Derive ownership from the executable graph and the administrator's checks. */
+    static ReceiptRoute receiptRoute(TeamDefinition team) {
+        var runner = operation(team);
+        if (runner == null) return null;
+        String reviewer = runner.nodes().getFirst();
+        var producers = deployments(team, reviewer);
+        if (producers.size() != 1) return null;
+        var target = team.project().serviceTarget();
+        var checks = List.of("prepare", "start", "health").stream().filter(target.checks()::containsKey).toList();
+        return new ReceiptRoute(team.nodes().get(reviewer).plan(), producers.getFirst(), reviewer, target.name(), checks);
+    }
+
+    static void validateReceiptRoute(TeamDefinition team) {
+        var route = receiptRoute(team);
+        if (route == null) return;
+        var checks = team.project().serviceTarget().checks();
+        var producerOperations = OperationContract.forNode(team, route.producer());
+        var reviewerOperations = OperationContract.forNode(team, route.reviewer());
+        for (String check : route.checks()) {
+            String operationId = checks.get(check);
+            Operation operation = producerOperations.get(operationId);
+            TeamCatalog.require(operation != null && !reviewerOperations.containsKey(operationId)
+                            && operation.argv().size() >= 3 && operation.argv().size() <= 4
+                            && operation.argv().get(1).endsWith("/skills/service-build/scripts/client.py")
+                            && (operation.argv().size() == 3 && check.equals(operation.argv().get(2))
+                                || operation.argv().size() == 4 && "exec".equals(operation.argv().get(2))),
+                    "部署收據的 " + check + " 須由 " + route.producer() + " 的固定服務執行器產生，"
+                            + route.reviewer() + " 只負責讀取與核對");
+        }
+        TeamCatalog.require(route.checks().stream().map(checks::get).distinct().count() == route.checks().size(),
+                "每項部署檢查須有不同的固定操作，才能核對獨立收據");
+    }
+
+    static String receiptNotice(FlowRun flow, Path home, String task) {
+        var route = receiptRoute(flow.snapshot.definition());
+        if (route == null || !List.of(route.plan(), route.reviewer()).contains(flow.node)) return "";
+        String notice = "\n內建唯讀驗收 " + DEPLOYMENT_RECEIPTS + "："
+                + route.producer() + " 在 " + route.target() + " 執行 " + route.checks()
+                + " 並產生收據；" + route.reviewer() + " 只核對收據。涉及部署目標、順序、結束碼或提交的情境，"
+                + "在 operation_ids 引用此項，steps 說明比對內容，勿填部署節點的操作 ID。"
+                + "實際 E2E 情境仍須引用 sandbox-e2e。";
+        if (!flow.node.equals(route.reviewer())) return notice;
+        if (receiptScenarios(flow.receipts.get(route.plan())).isEmpty()) return notice;
+        var receipts = deploymentReceipts(flow, route, home, task);
+        return notice + "\n固定執行器部署收據：" + (receipts == null ? "缺少完整可核對的收據" : receipts);
+    }
+
+    private static ObjectNode deploymentReceipts(FlowRun flow, ReceiptRoute route, Path home, String task) {
+        var report = flow.receipts.get(route.producer());
+        String head = flow.heads.get(route.producer());
+        if (report == null || head == null) return null;
+        String deployedHead = report.path(CARRIED).path("head").asText(head);
+        var jobs = new OperationJobs(home).read(task, route.producer(), deployedHead).jobs();
+        if (jobs.stream().anyMatch(job -> !route.target().equals(job.target()))) return null;
+        var receipts = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+                .put("target", route.target()).put("head", head).put("deployedHead", deployedHead)
+                .put("deployment", generation(flow, route.producer()));
+        var output = receipts.putArray("checks");
+        var usedJobs = new java.util.HashSet<String>();
+        long previous = 0;
+        for (String check : route.checks()) {
+            String evidence = "";
+            for (JsonNode result : report.path("checks"))
+                if (check.equals(result.path("name").asText())) evidence = result.path("evidence").asText();
+            var team = flow.snapshot.definition();
+            var operationId = team.project().serviceTarget().checks().get(check);
+            var operation = OperationContract.forNode(team, route.producer()).get(operationId);
+            if (operation == null || operation.argv().size() < 3) return null;
+            String action = operation.argv().get(2);
+            String script = operation.argv().size() == 4 ? operation.argv().get(3) : "";
+            var matching = jobs.stream().filter(job -> "SUCCEEDED".equals(job.state())
+                    && action.equals(job.action()) && script.equals(job.script())).toList();
+            var job = OperationJobs.reported(matching, route.target(), evidence, "");
+            if (job == null || !usedJobs.add(job.id())) return null;
+            long completed = job.result().path("completed").asLong();
+            if (completed <= 0 || completed < previous) return null;
+            previous = completed;
+            output.addObject().put("check", check).put("job", job.id()).put("completed", completed).put("exitCode", 0);
+        }
+        return receipts;
     }
 
     static void requireDeploymentPin(FlowRun flow, Node node, WorkspaceManager workspaces, String task) throws Exception {
@@ -87,6 +173,8 @@ final class SandboxE2e {
                 "沙箱 E2E 操作須在工作區根目錄透過固定 client.py exec 執行已配置的可提交腳本");
         var nodes = team.nodes();
         var qaId = operation.nodes().getFirst();
+        // 範本的權限已由 OperationContract 驗證；重生後才有實際 QA 與部署依賴可驗證。
+        if (DynamicPlan.enabled(team) && qaId.startsWith(OperationContract.TEMPLATE_PREFIX)) return;
         Node qa = nodes.get(qaId);
         List<String> deploys = deployments(team, qaId);
         Operation start = team.project().operations().get(target.checks().get("start"));
@@ -278,7 +366,33 @@ final class SandboxE2e {
         int videos = (int) media.stream().filter(c -> BrowserE2e.isVideo(c.file())).count();
         output.putObject(EVIDENCE).put("job", job.id()).put("deployment", generation).put("head", head)
                 .put("screenshots", media.size() - videos).put("videos", videos);
+        output.remove(VERIFIED_DEPLOYMENT_RECEIPTS);
+        var route = receiptRoute(team);
+        var scenarios = receiptScenarios(flow.receipts.get(route.plan()));
+        if (!scenarios.isEmpty()) {
+            var receipts = deploymentReceipts(flow, route, home, task);
+            if (receipts == null) return "缺少部署節點的完整固定執行器收據，無法核對部署情境";
+            for (JsonNode scenario : report.path("scenario_results")) {
+                if (!scenarios.remove(scenario.path("scenario_id").asText())) continue;
+                String evidence = scenario.path("evidence").asText();
+                for (JsonNode check : receipts.path("checks")) {
+                    if (!evidence.contains(check.path("job").asText()))
+                        return "部署收據情境須列出核對的各筆作業 ID：" + scenario.path("scenario_id").asText();
+                }
+            }
+            if (!scenarios.isEmpty()) return "QA 報告缺少部署收據核對情境：" + scenarios;
+            output.set(VERIFIED_DEPLOYMENT_RECEIPTS, receipts);
+        }
         return null;
+    }
+
+    private static java.util.Set<String> receiptScenarios(JsonNode plan) {
+        var ids = new java.util.HashSet<String>();
+        if (plan != null) for (JsonNode scenario : plan.path("scenarios")) {
+            for (JsonNode operation : scenario.path("operation_ids"))
+                if (DEPLOYMENT_RECEIPTS.equals(operation.asText())) ids.add(scenario.path("id").asText());
+        }
+        return ids;
     }
 
     /**
@@ -314,7 +428,10 @@ final class SandboxE2e {
         Operation operation = operation(flow.snapshot.definition());
         if (operation == null) return null;
         String qa = operation.nodes().getFirst();
-        String deploy = deployments(flow.snapshot.definition(), qa).getFirst();
+        if (qa.startsWith("template:")) return "工作圖核准後才能驗證沙箱部署與 E2E 收據";
+        List<String> deploymentNodes = deployments(flow.snapshot.definition(), qa);
+        if (deploymentNodes.size() != 1) return "沙箱 E2E 缺少唯一的部署節點，無法發布";
+        String deploy = deploymentNodes.getFirst();
         JsonNode result = flow.receipts.get(qa);
         String generation = generation(flow, deploy);
         if (head == null || result == null || generation.isBlank() || !head.equals(flow.heads.get(deploy))

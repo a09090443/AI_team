@@ -69,6 +69,10 @@ GNU 基礎工具、程序／網路工具、flock／unshare、systemd 與可用�
 
 安裝 SSH 公鑰；使用既有公鑰，不覆蓋控制端既有私鑰。核對新主機指紋後測試：
 
+使用 Vagrant 建立 VM 時，`insert_key = true` 不足以證明映像的公開測試金鑰已移除。
+須比對 guest `authorized_keys` 與該 VM 專用金鑰的公鑰指紋，移除已確認的公開測試金鑰後，
+重新以專用金鑰與嚴格主機指紋核對登入；Windows 的專用私鑰 ACL 也須限制為本人與必要系統身分。
+
 ```powershell
 ssh -o BatchMode=yes -p 2223 vboxuser@127.0.0.1 'id; uname -m'
 ```
@@ -241,6 +245,19 @@ export AI_TEAM_SLACK_PDF2MD_PATH="$HOME/.local/pdf-inspector-1.25.2/bin/pdf2md"
 只有團隊配置啟用瀏覽器 E2E（見[瀏覽器 E2E 驗收](browser-e2e.md)）時需要。headless Chromium 需要的系統函式庫由管理者以 apt 安裝，
 清單與實測證據寫在該文件；瀏覽器本身由實作階段下載進 `cachePaths` 的 `.cache/ms-playwright`，不需另外安裝。
 
+### Antigravity CLI 選用
+
+要為配置式唯讀角色選用 Antigravity，先從[官方安裝文件](https://antigravity.google/docs/cli/getting-started/)
+取得 Linux 發行版，核對官方 manifest 的 SHA-512。設定 `ANTIGRAVITY_BIN`，並由服務帳號本人完成
+`agy login --no-browser`，用 `agy login --status` 核對登入。`agy --version` 只驗證安裝。
+用服務帳號預先建立專用索引目錄 `mkdir -p -m 700 ~/.gemini/config/projects`。
+
+驗收可使用 `teams/antigravity-readonly.json`，並以測試實例的 `AI_TEAM_REPO` 指向含 `main` 的獨立 Git repo。
+使用獨立測試服務目錄、主 Slack App、測試頻道與白名單。若要直接 @ 角色，另沿用 PM 角色 manifest 建立測試 App，
+填 `SLACK_BOT_TOKEN_ANTIGRAVITY_TEST` 與 `SLACK_APP_TOKEN_ANTIGRAVITY_TEST` 並邀請進測試頻道。
+完成靜態驗證與啟動後，在測試頻道 @ 主 App 或 @ 測試 PM 詢問唯讀問題，核對角色身分、模型呼叫及回覆。
+沒有獨立的角色 App 時由主 App 代發，無法直接 @ 測試 PM。既有實例不得共用相同 App-Level Token。
+
 ## 4. 沙箱前置條件
 
 ```bash
@@ -326,6 +343,9 @@ Ubuntu 預設沒有 `unzip`，所以用 JDK 的 `jar xf` 解壓。該實例的 e
 `GRADLE_USER_HOME=$HOME/.cache/gradle`，並在沙箱外先以可連網方式預熱一次（編譯與配置列出的測試），
 之後驗收的 `--offline` 才找得到相依。換 Gradle 版本時，要跟著 repo 的 `gradle-wrapper.properties` 一起更新並重新核對 checksum。
 
+若 Gradle 設定指定了 Java toolchain，請一併安裝該版本的 JDK，並確認 Gradle 在驗證環境能偵測到它。
+例如，使用 Java 21 執行協調器時，指定 Java 17 的範例專案仍需另裝 JDK 17。這不需要變更協調器的 `JAVA_HOME`。
+
 ## 6. Slack／設定
 
 主 App 使用 `deploy/slack-app-manifest.yaml`，五角色使用 `deploy/agent-manifests/`；
@@ -342,13 +362,13 @@ Ubuntu 預設沒有 `unzip`，所以用 JDK 的 `jar xf` 解壓。該實例的 e
 它的用途是把「切換團隊配置」（`AI_TEAM_DEFINITION`）與含憑證的 `env.sh` 分開；
 不需要 profile 的部署可以完全不建立這個檔案，直接在 `env.sh` 設定即可。
 
-`AI_TEAM_REPORT_DETAIL` 控制每個節點結束時貼進討論串的報告詳細程度，預設 `brief`：
-只顯示判定／摘要／阻礙／建議後續，其餘欄位以「另有 N 個欄位未顯示」帶過。
+`AI_TEAM_REPORT_DETAIL` 控制 Slack 階段回報及停止說明的詳細程度，預設 `brief`。
+階段回報顯示結果、主要阻礙與下一步。要真人選擇時，顯示問題、各選項的主要影響與建議。
 **完整報告沒有被丟掉**，仍保存在 `stage_result`，隨時可用
 `補充 #<ID> 檢視完整報告 [節點]` 取出（只讀資料，不呼叫模型、不推進流程）。
 受阻回覆也預設顯示簡要原因與下一步，不直接鋪陳逐情境證據。
 直接向角色提問同樣預設簡要回覆；如需細節，在同一討論串追問該角色即可。
-設成 `full` 可將流程節點回報切回完整模式，但不改變直接角色對話的簡要預設。
+設成 `full` 會附完整階段報告及適用的維護者摘要。直接角色對話維持簡要預設。
 
 `AI_TEAM_PROGRESS_INTERVAL_SECONDS` 控制 Slack 階段進度卡的更新間隔，
 預設 300 秒、最小 30 秒。那張卡只說明角色／節點與耗時，

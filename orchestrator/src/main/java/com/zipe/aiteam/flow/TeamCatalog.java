@@ -169,6 +169,10 @@ public class TeamCatalog {
             require(id.matches("[a-z][a-z0-9_]*") && !id.equals("system"), "無效角色 ID：" + id);
             require(r != null && r.name() != null && !r.name().isBlank() && r.runtime() != null && !r.runtime().isBlank(), "角色缺名稱或 runtime：" + id);
             require(r.tools() != null && !r.tools().isEmpty(), "角色缺工具政策：" + id);
+            if ("antigravity".equals(r.runtime())) {
+                require(r.tools().stream().allMatch(Set.of("Read", "Grep", "Glob")::contains),
+                        "antigravity 角色只支援 Read／Grep／Glob：" + id);
+            }
             if (r.reasoningEffort() != null && !r.reasoningEffort().isBlank()) {
                 require("codex".equals(r.runtime()), "reasoningEffort 目前僅支援 codex：" + id);
                 require(Set.of("low", "medium", "high", "xhigh").contains(r.reasoningEffort()), "不支援的 reasoningEffort：" + id);
@@ -190,6 +194,13 @@ public class TeamCatalog {
                 }
                 require(d.roles().containsKey(n.role()), "節點引用不存在角色：" + id);
                 require(n.scope() != null && n.gate() != null, "節點缺權限或驗證政策：" + id);
+                if (n.scope() != Scope.READ_ONLY) {
+                    var assigned = new HashSet<>(AgentDispatch.roles(n));
+                    if (n.protectedPathFallback() != null) assigned.add(n.protectedPathFallback().role());
+                    require(assigned.stream().map(d.roles()::get).filter(Objects::nonNull)
+                            .noneMatch(role -> "antigravity".equals(role.runtime())),
+                            "antigravity 只能指派到唯讀節點：" + id);
+                }
                 require(!n.localTestNetwork() || (n.scope() == Scope.LIMITED && n.gate() == Gate.VERIFICATION
                         && "codex".equals(d.roles().get(n.role()).runtime()) && d.project().requiredTools().contains("node")),
                         "本機測試網路只支援 Codex LIMITED 驗收，並須宣告 node 工具：" + id);
@@ -297,7 +308,7 @@ public class TeamCatalog {
             require(autonomy.pullRequestSyncRounds() >= 0 && autonomy.pullRequestSyncRounds() <= 3,
                     "project.autonomy.pullRequestSyncRounds 須為 0～3");
             if (autonomy.pullRequestSyncRounds() > 0)
-                require(PullRequestSync.implementationNode(d) != null,
+                require(PullRequestSync.implementationNode(d) != null || DynamicPlan.hasTemplate(d, Gate.IMPLEMENTATION),
                         "project.autonomy.pullRequestSyncRounds 需要主線（entry 沿 next）上有 gate=IMPLEMENTATION 的節點來解衝突");
         }
         Set<String> reached = new HashSet<>(); visit(d, d.entry(), reached);

@@ -57,7 +57,15 @@ class FlowEngineTest {
         var loaded = TeamCatalog.load(Path.of("teams/node-web-dynamic.json"), key -> tmp.resolve("repo").toString());
         var def = (ObjectNode) mapper.valueToTree(loaded.definition());
         ((ObjectNode) def.path("project")).put("requirePlanApproval", false);
-        ((ObjectNode) def.path("project").path("dynamicPlan")).put("observeDriftBudget", 0);
+        when(executor.observe(any(), any(), any(), any(), any())).thenAnswer(c -> {
+            FlowRun observed = c.getArgument(1);
+            assertThat(observed.observerRole).isEqualTo("observer");
+            var role = observed.snapshot.definition().roles().get(observed.observerRole);
+            assertThat(role.runtime()).isEqualTo("antigravity");
+            assertThat(role.model()).isEqualTo("gemini-4-neon-medium");
+            return new AgentRuntime.RuntimeResult(null, "", mapper.readTree("{\"verdict\":\"ALIGNED\"}"),
+                    null, false, null, null, null);
+        });
         var assets = new LinkedHashMap<>(loaded.assets()); assets.remove(IssueTracker.CONTRACT);
         var f = store.flow(task.id()).orElseThrow();
         f.snapshot = new TeamDefinition.Snapshot("central-dynamic", mapper.treeToValue(def, TeamDefinition.class), loaded.repository(), assets);
@@ -70,6 +78,8 @@ class FlowEngineTest {
         assertThat(store.find(task.id()).orElseThrow().state()).as("calls=%s; context=%s", calls, done.context).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
         assertThat(done.workOrders).containsKeys("wp", "wi", "wv", "wr");
         assertThat(done.snapshot.definition().coordination()).isNotNull();
+        assertThat(done.observerRole).isEqualTo("observer");
+        verify(executor, times(2)).observe(any(), any(), any(), any(), any());
         assertThat(calls).doesNotContain("triage:coordinator");
     }
     @Test void dispatchInputFailureUsesTheConfiguredTriageWithoutInventingAModelReport() throws Exception {

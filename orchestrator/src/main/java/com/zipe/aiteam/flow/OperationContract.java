@@ -13,6 +13,7 @@ public final class OperationContract {
      * 程式行為仍須引用真正的操作。#1010／#1011 純文件修改因任何配置都寫不出「讀某檔某行」的固定指令而永遠卡在測試計畫。
      */
     public static final String INSPECT_CONTENT = "inspect-content";
+    static final String TEMPLATE_PREFIX = "template:";
     public static boolean inspectAvailable(TeamDefinition definition) { return definition.version() >= 2; }
     public static Map<String, Operation> forNode(TeamDefinition definition, String node) {
         Map<String, Operation> selected = new LinkedHashMap<>();
@@ -37,6 +38,7 @@ public final class OperationContract {
             TeamCatalog.require(id.matches("[a-z][a-z0-9_-]*") && op != null, "無效操作 ID");
             TeamCatalog.require(!INSPECT_CONTENT.equals(id), "操作 ID " + INSPECT_CONTENT + " 為系統保留的內容檢視，不能宣告成指令");
             TeamCatalog.require(!FileComparison.OPERATION.equals(id), "操作 ID " + FileComparison.OPERATION + " 為系統保留的檔案比對");
+            TeamCatalog.require(!SandboxE2e.DEPLOYMENT_RECEIPTS.equals(id), "操作 ID " + id + " 為系統保留的唯讀收據核對");
             TeamCatalog.require(!JsonAdditionsComparison.OPERATION.equals(id), "操作 ID " + JsonAdditionsComparison.OPERATION + " 為系統保留的 JSON 比對");
             relative(op.directory());
             TeamCatalog.require(op.argv() != null && !op.argv().isEmpty() && op.argv().size() <= 32
@@ -54,6 +56,18 @@ public final class OperationContract {
             op.writes().forEach(OperationContract::relative);
             for (String nodeId : op.nodes()) {
                 Node node = definition.nodes().get(nodeId);
+                if (nodeId != null && nodeId.startsWith(TEMPLATE_PREFIX)) {
+                    var policy = definition.project().dynamicPlan();
+                    node = policy == null || policy.templates() == null ? null
+                            : policy.templates().get(nodeId.substring(TEMPLATE_PREFIX.length()));
+                    TeamCatalog.require(node != null && node.workspace() &&
+                                    (node.gate() == Gate.IMPLEMENTATION && node.scope() != Scope.READ_ONLY
+                                    || (node.gate() == Gate.VERIFICATION || node.gate() == Gate.SERVICE)
+                                    && node.scope() == Scope.LIMITED),
+                            "動態操作須引用有工作區的實作、限寫服務或限寫驗收範本：" + id + "／" + nodeId);
+                    TeamCatalog.require(!SandboxE2e.OPERATION.equals(id) || node.gate() == Gate.VERIFICATION,
+                            "sandbox-e2e 只能引用驗收範本：" + nodeId);
+                }
                 TeamCatalog.require(node != null && node.kind() == Kind.AGENT, "操作引用不存在的 agent 節點：" + id);
                 if (op.qaRehearsalOrder() != null) {
                     int order = op.qaRehearsalOrder();

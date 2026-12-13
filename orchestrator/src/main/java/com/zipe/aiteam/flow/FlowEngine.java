@@ -283,9 +283,10 @@ public class FlowEngine {
         state(task, Task.State.AWAIT_HUMAN, "任務 #" + task.id() + " 等待人工，禁止發布");
         String waitingFor = HumanOptions.awaitsVerificationMaintenance(task, flow)
                 ? "請依上方的驗證指引處理。" : "請看下方說明。";
+        String heading = "任務 #" + task.id() + (props.briefReports()
+                ? " 已暫停" : " 停下來了，現在沒有任何 agent 在跑，" + waitingFor);
         postHumanOptions(task, flow, (flow.acceptanceOwner == null ? "" : "<@" + flow.acceptanceOwner + "> ")
-              + "任務 #" + task.id() + " 停下來了，現在沒有任何 agent 在跑，" + waitingFor + "\n"
-                + Diagnostics.clip(reason, 7000), canSupplement);
+                + heading + "\n" + Diagnostics.clip(reason, 7000), canSupplement);
     }
 
     /**
@@ -441,6 +442,27 @@ public class FlowEngine {
                     text + "\n（按鈕無法顯示時可輸入：補充 #" + task.id() + " " + command + "）");
     }
 
+    private String observeDraft(Task task, FlowRun flow, JsonNode report) {
+        var receiptRoute = DynamicPlan.draftReceiptRoute(flow, report);
+        if (receiptRoute == null) return null;
+        String role = flow.snapshot.definition().project().dynamicPlan().observerRole();
+        try {
+            var result = executor.observeDraft(task, flow, report, receiptRoute);
+            var verdict = result.structuredOutput();
+            String decision = verdict == null ? "" : verdict.path("verdict").asText();
+            String evidence = verdict == null ? "" : Diagnostics.safe(Diagnostics.clip(verdict.path("evidence").asText(), 2000));
+            audit.record(task.id(), role, AuditLog.ACTION_STATE, "核准前工作圖審閱 "
+                    + Traceability.digest(report) + "：" + decision + "；" + evidence);
+            if ("DRIFTING".equals(decision) && !evidence.isBlank())
+                return "核准前工作圖的收據分工偏離需求：" + evidence
+                        + "。請總控選 plan，退回原 planner 依上述證據修正工作圖；沿用需求基準與既有權限。";
+        } catch (Exception e) {
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
+                    "核准前工作圖語意審閱未完成；已執行結構檢查：" + Diagnostics.clip(e.getMessage(), 200));
+        }
+        return null;
+    }
+
     /**
      * 對剛完成的動態工作項喚唯讀 AI 觀察者（{@link WorkObserver}）判是否偏離目標；回偏離原因或 null。
      * 用掉一次 budget；觀察者執行失敗視為無偏離（輔助性質，不擋工作）。偏離時由呼叫端把它當 block 走既有 blocked 路由。
@@ -523,7 +545,8 @@ public class FlowEngine {
         // 重生後 dynamicPlan 會清空：先把觀察者需要的 budget、角色與計畫存進 flow（取自目前骨架的政策）。
         var policy = flow.snapshot.definition().project().dynamicPlan();
         flow.observeDriftBudget = policy.observeDriftBudget();
-        flow.observerRole = flow.snapshot.definition().nodes().get(policy.planner()).role();
+        flow.observerRole = policy.observerRole() == null
+                ? flow.snapshot.definition().nodes().get(policy.planner()).role() : policy.observerRole();
         flow.workPlan = plan;
         var newSnapshot = DynamicPlan.regenerate(flow.snapshot.definition(), plan, Traceability.baseline(flow),
                 flow.snapshot.repository(), flow.snapshot.assets(), intakeId);
@@ -1133,6 +1156,8 @@ public class FlowEngine {
                 ? null : FlowGates.currentNodeReason(node, report, flow);
         String block = operation == OperationDisposition.FAILED ? flow.lastBlockReason
                 : centralViolation != null ? centralViolation : consultBlock != null ? consultBlock : issueBlock != null ? issueBlock : gateReason;
+        if (block == null) block = DynamicPlan.plannerReason(flow, report);
+        if (block == null) block = observeDraft(task, flow, report);
         // 下面幾種檢查自己會記 REJECTED；受阻出口只補記其餘的，否則同一次退回記兩筆，停止說明會誤判「同一原因出現 2 次」。
         boolean blockAudited = false;
         // 逐項審查（ReviewCoverage）：漏列驗收項目或逐項判定不一致時，同節點補齊重送；只在沒有其他系統原因時套用。
@@ -1354,9 +1379,10 @@ public class FlowEngine {
         JsonNode report = decision.report();
         String block = decision.block();
         AgentDispatch.Assignment assignment = decision.assignment();
+        String summary = describe(report, flow, node);
         slack.postConfigured(flow.snapshot.definition().roles().get(node.role()), task.slackChannel(), task.slackThreadTs(),
                 "任務 #" + task.id() + "｜" + flow.snapshot.definition().roles().get(node.role()).name()
-              + "（" + flow.node + "）\n" + describe(report, flow, node)
+              + "（" + flow.node + "）\n" + (props.briefReports() && block != null ? SlackReport.blocked(report, block) : summary)
               + fullReportHint(task, flow.node));
         attach(task, flow, node, flow.snapshot.definition().roles().get(node.role()), report);
         // 經系統路線回到需求節點只為依負責人的回覆結案待決問題：沿用原需求基準，新報告只用來更新問題清單。
@@ -1380,17 +1406,16 @@ public class FlowEngine {
             String asked = askOnIssue(task, flow, node, report);
             if (asked != null) { waitHuman(task, flow, asked); return StepAction.STOP; }
             if (SlackReport.hasDecision(report)) {
-                // 完整說明已由角色本人在上一則訊息貼出；這裡只放問題與按鈕，避免同一段話貼兩次。
+                // 問題與選項影響已由角色貼出，摘要停止卡只需指向說明與按鈕。
                 String role = flow.snapshot.definition().roles().get(node.role()).name();
-                waitHuman(task, flow, "*" + role + " 需要你決定*\n"
+                waitHuman(task, flow, props.briefReports() ? "請依上方「" + role + "」的說明選擇。"
+                        : "*" + role + " 需要你決定*\n"
                         + Diagnostics.clip(report.path("human_decision").path("question").asText(), 600)
                         + "\n（為什麼停下來、每個選項會怎樣，請看上方 " + role + " 的說明）");
                 return StepAction.STOP;
             }
-            waitHumanExplained(task, flow, block == null
-                    ? describe(report, flow, node) + fullReportHint(task, flow.node)
-                    : "阻礙：" + Diagnostics.clip(block, 500) + "\n"
-                      + describe(report, flow, node) + fullReportHint(task, flow.node));
+            waitHumanExplained(task, flow, block == null ? summary
+                    : "阻礙：" + Diagnostics.clip(block, 500) + "\n" + summary);
             return StepAction.STOP;
         }
         Node target = flow.snapshot.definition().nodes().get(next);

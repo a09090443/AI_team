@@ -1,9 +1,23 @@
 # 多 Runtime 設計
 
-系統同時支援多種 CLI Agent（Claude Code、Codex、opencode），架構不依賴任何單一廠商的專屬機制。
+系統提供 Claude Code、Codex、opencode，以及供配置式唯讀角色選用的 Antigravity CLI adapter。
 分層全貌見 [系統全貌](/agent/system-map)；本文只講 runtime 抽象與它外層的安全邊界。
 
 ---
+
+## Antigravity CLI（唯讀選用）
+
+配置式角色可指定 `runtime: "antigravity"` 與選填的 `model`。只有選用時才要求可執行的絕對路徑
+`ANTIGRAVITY_BIN`。使用 `--mode plan`、受控工具政策與既有 systemd 沙箱，
+只接受 Read／Grep／Glob 的唯讀節點，禁止 Shell、MCP、網頁工具及產品寫入。設定、外掛與 hooks 釘為唯讀；
+可寫範圍限 Antigravity 自身的 `~/.gemini/antigravity-cli` 狀態與 `~/.gemini/config/projects` 本機索引。
+執行檔應使用受管理的固定版本，升級後重新驗收。
+
+adapter 以 `stream-json` 讀取結果，用原生 `--json-schema` 約束結構與指定的對話 ID 續跑。
+缺少成功終止事件、對話 ID 不符或缺少結構化物件時回報失敗。外層逾時仍適用；
+CLI 未提供每次執行的模型回合上限，adapter 不宣告支援該能力。
+隔離測試配置為 `teams/antigravity-readonly.json`。Slack 真實事件與已登入的模型驗收是獨立步驟，
+詳見[安裝與測試實例](INSTALL.md#antigravity-cli-選用)及[官方非互動介面](https://antigravity.google/docs/cli/headless/)。
 
 ## 安全邊界在 runtime 之外
 
@@ -43,7 +57,7 @@
 
 ### 共用 timeout 與精確 unit 清理（2026-10-20）
 
-三個 adapter 的模型逾時統一拋 RuntimeTimedOut，繼承 AgentRuntime.RuntimeExecutionException，不改 execute 簽章。靜態 find(Throwable) 遍歷 cause chain（防循環），找不到回 null。可讀取 runtimeId、timeout、unit、stdoutLog、stderrLog、phase 與 cleanup；phase 為 MODEL、Codex 的 PREFLIGHT 或 STALLED（串流停滯提早中止），cleanup 含 status／unit／detail。
+各 adapter 的模型逾時統一拋 RuntimeTimedOut，繼承 AgentRuntime.RuntimeExecutionException，不改 execute 簽章。靜態 find(Throwable) 遍歷 cause chain（防循環），找不到回 null。可讀取 runtimeId、timeout、unit、stdoutLog、stderrLog、phase 與 cleanup；phase 為 MODEL、Codex 的 PREFLIGHT 或 STALLED（串流停滯提早中止），cleanup 含 status／unit／detail。
 
 unit 由既有 wrap 使用的名稱加 UUID 識別本次執行。ExecutionSandbox 明確設定 KillMode=control-group、TimeoutStopSec=3s、SendSIGKILL=yes；逾時或 Interrupted 先由 SandboxUnitCleanup 停精確 user unit，必要時對同 unit 全部程序送 SIGKILL，檢查 unit／cgroup 後再回收 systemd-run launcher，保留 interrupt 旗標。CONFIRMED 表示已確認停止／cgroup 清空，FAILED 表示已觀察到清理未完成，UNKNOWN 表示無法確認；不能只看 launcher 結束就宣稱所有子程序終止。
 

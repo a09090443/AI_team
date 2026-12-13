@@ -41,6 +41,12 @@ public final class DynamicPlan {
     /** 此配置是否啟用任務導向動態拆解（opt-in；未設定＝停用，舊快照一律如此）。 */
     public static boolean enabled(TeamDefinition d) { return d.project().dynamicPlan() != null; }
 
+    static boolean hasTemplate(TeamDefinition definition, Gate gate) {
+        var policy = definition.project().dynamicPlan();
+        return policy != null && policy.templates() != null && policy.templates().values().stream()
+                .anyMatch(node -> node != null && node.kind() == Kind.AGENT && node.gate() == gate);
+    }
+
     /**
      * 啟動／載入時驗證 {@code project.dynamicPlan}（未設定時不做任何事，既有配置零影響）。
      * 檢查骨架節點（planner／triage／approval）存在且類型正確，以及範本調色盤合法。
@@ -61,6 +67,12 @@ public final class DynamicPlan {
                 "dynamicPlan.approval 必須是核准節點：" + policy.approval());
         TeamCatalog.require(policy.observeDriftBudget() >= 0 && policy.observeDriftBudget() <= 64,
                 "dynamicPlan.observeDriftBudget 須為 0～64（0＝關閉語意偏離觀察）");
+        if (policy.observerRole() != null) {
+            Role observer = d.roles().get(policy.observerRole());
+            TeamCatalog.require(observer != null
+                            && observer.tools().stream().allMatch(Set.of("Read", "Grep", "Glob")::contains),
+                    "dynamicPlan.observerRole 須指向唯讀角色");
+        }
         TeamCatalog.require(policy.templates() != null && !policy.templates().isEmpty(), "dynamicPlan.templates 不能為空");
         policy.templates().forEach((id, t) -> {
             TeamCatalog.require(id != null && id.matches("[a-z][a-z0-9-]*"), "無效範本 ID：" + id);
@@ -95,6 +107,9 @@ public final class DynamicPlan {
             if (!id.matches(ITEM_ID) || RESERVED_TARGET.contains(id) || !ids.add(id)) return "工作項 ID 無效或重複：" + id;
             if (!text(item, "role") || !definition.roles().containsKey(item.path("role").asText()))
                 return "工作項 " + id + " 指派了不存在的角色：" + item.path("role").asText();
+            var policy = definition.project().dynamicPlan();
+            if (policy != null && item.path("role").asText().equals(policy.observerRole()))
+                return "工作項 " + id + " 不可指派給專用觀察者";
             if (!text(item, "objective")) return "工作項 " + id + " 缺少 objective";
             for (String key : List.of("deliverables", "completion_criteria")) {
                 JsonNode values = item.get(key);
@@ -178,6 +193,8 @@ public final class DynamicPlan {
             if (tmpl == null) return "工作項 " + id + " 引用不存在的範本：" + tmplId;
             if (tmpl.kind() != Kind.AGENT || tmpl.gate() == Gate.REQUIREMENTS)
                 return "範本 " + tmplId + " 不可作為工作項（需求基準與核准不由 planner 產生）：" + id;
+            if (tmpl.gate() == Gate.SERVICE && !tmpl.role().equals(item.path("role").asText()))
+                return "服務工作項 " + id + " 須使用範本配置的角色：" + tmpl.role();
             Role role = definition.roles().get(item.path("role").asText());
             if (role != null && tmpl.scope() != Scope.READ_ONLY
                     && !role.tools().contains("Write") && !role.tools().contains("Edit"))
@@ -212,7 +229,19 @@ public final class DynamicPlan {
             item.path("depends_on").forEach(d -> deps.add(d.asText()));
             depsOf.put(id, deps);
         }
-        for (String scaffold : List.of(intakeId, triageId, approvalId))
+        Node intake = base.nodes().get(intakeId);
+        Map<String, Node> standalone = new LinkedHashMap<>();
+        if (intake.routes() != null) for (String target : intake.routes().values()) {
+            Node service = base.nodes().get(target);
+            if (service == null || service.gate() != Gate.SERVICE || ServiceDelivery.postDevelopment(service)) continue;
+            standalone.put(target, service);
+            Node handler = service.blocked() == null ? null : base.nodes().get(service.blocked());
+            if (handler != null && handler.gate() == Gate.REPORT && !service.blocked().equals(triageId))
+                standalone.put(service.blocked(), handler);
+        }
+        Set<String> scaffoldNodes = new LinkedHashSet<>(List.of(intakeId, triageId, approvalId));
+        scaffoldNodes.addAll(standalone.keySet());
+        for (String scaffold : scaffoldNodes)
             if (templateOf.containsKey(scaffold)) throw new IllegalArgumentException("工作項 ID 不可與骨架節點相同：" + scaffold);
         Map<String, Node> nodes = new LinkedHashMap<>();
         for (int i = 0; i < order.size(); i++) {
@@ -221,7 +250,8 @@ public final class DynamicPlan {
             String next = i + 1 < order.size() ? order.get(i + 1) : approvalId;
             List<String> deps = depsOf.get(id);
             // 根工作項（沒有 item 依賴）補 intake，讓依賴鏈連回需求基準（v2 validate 要求 TEST_PLAN 相依需求）。
-            List<String> requires = deps.isEmpty() ? List.of(intakeId) : List.copyOf(deps);
+            List<String> requires = new ArrayList<>(deps);
+            if (deps.isEmpty() || tmpl.gate() == Gate.SERVICE) requires.addFirst(intakeId);
             String planRef = null;
             if (tmpl.gate() == Gate.VERIFICATION) {
                 List<String> planDeps = deps.stream()
@@ -232,29 +262,46 @@ public final class DynamicPlan {
             }
             nodes.put(id, new Node(Kind.AGENT, roleOf.get(id), tmpl.schema(), tmpl.scope(), tmpl.gate(),
                     tmpl.workspace(), tmpl.writablePaths(), planRef, next, triageId, Map.of(),
-                    requires, tmpl.maxVisits(), tmpl.timeoutSeconds(), tmpl.maxTurns(), tmpl.instructions(),
+                    List.copyOf(requires), tmpl.maxVisits(), tmpl.timeoutSeconds(), tmpl.maxTurns(), tmpl.instructions(),
                     tmpl.localTestNetwork(), tmpl.protectedPathFallback(), tmpl.candidateRoles(), tmpl.skills(),
                     tmpl.consultRoles(), tmpl.systemOperations()));
         }
         String firstItem = order.isEmpty() ? approvalId : order.getFirst();
 
-        // intake：保留原節點與收據，只改 next 指向第一個工作項，routes 只留保留目標（舊的靜態節點名已不存在）。
-        Node intake = base.nodes().get(intakeId);
+        // intake 保留需求基準及獨立服務路線，開發主線接到動態工作項。
         Map<String, String> intakeRoutes = new LinkedHashMap<>();
         if (intake.routes() != null) intake.routes().forEach((route, target) -> {
-            if (RESERVED_TARGET.contains(target)) intakeRoutes.put(route, target);
+            if (RESERVED_TARGET.contains(target) || standalone.containsKey(target)) intakeRoutes.put(route, target);
         });
         nodes.put(intakeId, rewire(intake, firstItem, intake.blocked(), intakeRoutes, intake.requires()));
+        standalone.forEach((id, node) -> {
+            Map<String, String> routes = new LinkedHashMap<>();
+            if (node.routes() != null) node.routes().forEach((route, target) -> {
+                if (RESERVED_TARGET.contains(target) || scaffoldNodes.contains(target)) routes.put(route, target);
+                else if ("implementation".equals(route)) routes.put(route, firstItem);
+            });
+            nodes.put(id, rewire(node, node.next(), node.blocked(), routes, node.requires()));
+        });
 
         // triage：受阻去處；routes 依路線語意重映射到新工作項（找不到對應就略過）。
         Node triage = base.nodes().get(triageId);
+        var deployments = order.stream().filter(id -> ServiceDelivery.postDevelopment(nodes.get(id))).toList();
         Map<String, String> triageRoutes = new LinkedHashMap<>();
         if (triage.routes() != null) triage.routes().forEach((route, target) -> {
             if (RESERVED_TARGET.contains(target)) { triageRoutes.put(route, target); return; }
-            String mapped = remapTriageTarget(route, intakeId, order, templateOf, templates);
-            if (mapped != null) triageRoutes.put(route, mapped);
+            // service 別名留給工作圖部署。總控可用明確的獨立服務路線發單；
+            // 部署返工仍由 ServiceDelivery 檢查必須回到原工作項。
+            if (!deployments.isEmpty() && standalone.containsKey(target)
+                    && (base.coordination() == null || "service".equals(route))) return;
+            String mapped = standalone.containsKey(target) ? target
+                    : remapTriageTarget(route, intakeId, order, templateOf, templates);
+            if (mapped != null && !deployments.contains(mapped)) triageRoutes.put(route, mapped);
         });
         if (base.coordination() != null) for (String id : order) triageRoutes.put(id, id);
+        for (String deployment : deployments) triageRoutes.put(deployment, deployment);
+        // 舊的 service 選項只有在部署目標明確唯一時才能作為原工作項的別名。
+        if (deployments.size() == 1 && triage.routes() != null && triage.routes().containsKey("service"))
+            triageRoutes.putIfAbsent("service", deployments.getFirst());
         nodes.put(triageId, rewire(triage, "human", "human", triageRoutes, triage.requires()));
 
         // approval：涵蓋需求基準與所有工作項。
@@ -268,12 +315,27 @@ public final class DynamicPlan {
 
         // 重生定義清空 dynamicPlan：enabled(regenerated)=false 作為「已實例化」訊號，且使 validate 施以完整 v2 gate 覆蓋強制。
         TeamDefinition.Project pj = base.project();
-        // 只保留 nodes 全部存在於重生圖的 operations（骨架的 operations 多引用靜態節點名，實例化後不存在，須濾除）。
-        // 動態工作項的固定操作目前不由範本帶入（B2b 尚未支援），因此重生圖一般沒有可用操作，由下游獨立驗證與審查把關。
+        // 範本操作只映射到採用該範本的工作項，模型提供的工作項名稱不影響授權。
         Map<String, Operation> keptOps = pj.operations() == null ? null : new LinkedHashMap<>();
         if (pj.operations() != null) pj.operations().forEach((opId, op) -> {
-            if (nodes.keySet().containsAll(op.nodes())) keptOps.put(opId, op);
+            var targets = new LinkedHashSet<String>();
+            boolean usesTemplates = op.nodes().stream().anyMatch(id -> id.startsWith(OperationContract.TEMPLATE_PREFIX));
+            for (String target : op.nodes()) {
+                if (target.startsWith(OperationContract.TEMPLATE_PREFIX)) {
+                    String template = target.substring(OperationContract.TEMPLATE_PREFIX.length());
+                    order.stream().filter(id -> template.equals(templateOf.get(id))).forEach(targets::add);
+                } else {
+                    if (scaffoldNodes.contains(target)) targets.add(target);
+                    else if (!usesTemplates) return;
+                }
+            }
+            if (!targets.isEmpty()) keptOps.put(opId, new Operation(List.copyOf(targets), op.directory(), op.argv(),
+                    op.writes(), op.scriptSha256(), op.qaRehearsalOrder()));
         });
+        if (SandboxE2e.operation(base) != null)
+            TeamCatalog.require(keptOps.containsKey(SandboxE2e.OPERATION)
+                            && keptOps.get(SandboxE2e.OPERATION).nodes().size() == 1,
+                    "沙箱 E2E 工作圖必須保留且只實例化一個配置的驗收工作項");
         TeamDefinition.Project cleared = new TeamDefinition.Project(pj.name(), pj.repositoryEnv(), pj.baseBranch(),
                 pj.buildInstructions(), pj.testInstructions(), pj.protectedPaths(), pj.cachePaths(), pj.requiredTools(),
                 pj.verification(), keptOps, pj.requirePlanApproval(), pj.autoApprovePlanWhenValid(), pj.serviceTarget(),
@@ -291,6 +353,7 @@ public final class DynamicPlan {
             case "plan" -> Gate.TEST_PLAN;
             case "implementation", "design" -> Gate.IMPLEMENTATION;
             case "verification" -> Gate.VERIFICATION;
+            case "service" -> Gate.SERVICE;
             default -> null;
         };
         if (wanted == Gate.REQUIREMENTS) return intakeId;
@@ -314,13 +377,41 @@ public final class DynamicPlan {
      */
     public static TeamDefinition.Snapshot regenerate(TeamDefinition base, JsonNode plan, JsonNode baseline,
                                                      String repository, Map<String, String> assets, String intakeId) throws Exception {
+        TeamDefinition def = validatedDefinition(base, plan, baseline, intakeId);
+        return new TeamDefinition.Snapshot(TeamCatalog.revision(def, repository, assets), def, repository, assets);
+    }
+
+    static String plannerReason(FlowRun flow, JsonNode report) {
+        TeamDefinition base = flow.snapshot.definition();
+        if (!enabled(base) || !flow.node.equals(base.project().dynamicPlan().planner())) return null;
+        try {
+            validatedDefinition(base, report, Traceability.baseline(flow), base.entry());
+            return null;
+        } catch (IllegalArgumentException e) {
+            return "工作圖未通過執行契約驗證：" + e.getMessage();
+        }
+    }
+
+    private static TeamDefinition validatedDefinition(TeamDefinition base, JsonNode plan, JsonNode baseline, String intakeId) {
         String invalid = reason(plan, base, baseline);
         if (invalid == null) invalid = templateReason(plan, base, base.project().dynamicPlan().templates());
-        if (invalid != null) throw new IllegalStateException("工作圖核准後計畫驗證失敗：" + invalid);
+        if (invalid != null) throw new IllegalArgumentException(invalid);
         var policy = base.project().dynamicPlan();
         TeamDefinition def = instantiate(base, policy.templates(), plan, intakeId, policy.triage(), policy.approval());
         TeamCatalog.validate(def);
-        return new TeamDefinition.Snapshot(TeamCatalog.revision(def, repository, assets), def, repository, assets);
+        SandboxE2e.validateReceiptRoute(def);
+        return def;
+    }
+
+    static SandboxE2e.ReceiptRoute draftReceiptRoute(FlowRun flow, JsonNode report) {
+        var base = flow.snapshot.definition();
+        if (!enabled(base) || !flow.node.equals(base.project().dynamicPlan().planner())
+                || SandboxE2e.operation(base) == null) return null;
+        var policy = base.project().dynamicPlan();
+        var routes = base.nodes().get(policy.triage()).routes();
+        if (policy.observerRole() == null || policy.observeDriftBudget() <= 0
+                || routes == null || !policy.planner().equals(routes.get("plan"))) return null;
+        return SandboxE2e.receiptRoute(validatedDefinition(base, report, Traceability.baseline(flow), base.entry()));
     }
 
     /**
@@ -334,9 +425,20 @@ public final class DynamicPlan {
         policy.templates().forEach((id, t) -> out.append("範本 ").append(id).append("：gate=").append(t.gate())
                 .append("、權限=").append(t.scope()).append("、預設角色=").append(t.role())
                 .append(t.scope() == Scope.READ_ONLY ? "（唯讀）" : "（可寫）").append('\n'));
+        if (SandboxE2e.operation(flow.snapshot.definition()) != null)
+            out.append("沙箱 E2E 驗收須採用 ")
+                    .append(SandboxE2e.operation(flow.snapshot.definition()).nodes().getFirst())
+                    .append(" 所指的唯一驗收範本。依序安排測試計畫、實作、服務部署、沙箱驗收、審查；")
+                    .append("實作直接依賴測試計畫，部署直接依賴實作，沙箱驗收直接依賴部署與測試計畫，審查直接依賴沙箱驗收。")
+                    .append("部署工作項執行服務檢查並產生收據；QA 使用 ")
+                    .append(SandboxE2e.DEPLOYMENT_RECEIPTS)
+                    .append(" 核對該前置節點的收據，再執行釘選 Runner。計畫與 QA 都不可把部署操作列為 QA 自己要執行的命令。\n");
+        out.append("服務工作項須使用該範本的預設角色。驗收工作項須直接依賴一個測試計畫工作項。\n");
         out.append("角色：\n");
-        flow.snapshot.definition().roles().forEach((id, r) -> out.append("・").append(id).append("（").append(r.name()).append("）：")
-                .append(r.capabilities() == null || r.capabilities().isBlank() ? r.runtime() : r.capabilities()).append('\n'));
+        flow.snapshot.definition().roles().forEach((id, r) -> {
+            if (!id.equals(policy.observerRole())) out.append("・").append(id).append("（").append(r.name()).append("）：")
+                    .append(r.capabilities() == null || r.capabilities().isBlank() ? r.runtime() : r.capabilities()).append('\n');
+        });
         out.append("規則：每個工作項選一個範本與一個角色（可寫範本的角色須有 Write／Edit 工具）；"
                 + "depends_on 只引用其他工作項的 id、不得成環；全部工作項的 acceptance_ids 須涵蓋需求基準的每個驗收項目；"
                 + "工作項 id 用小寫英數與底線、開頭為字母，且不可與 intake／triage／approval 相同；不要自訂權限或 gate，權限只來自範本。\n");

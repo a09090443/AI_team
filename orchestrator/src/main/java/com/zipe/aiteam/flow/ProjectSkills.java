@@ -76,7 +76,8 @@ public final class ProjectSkills {
         if (policy.proposals()) {
             TeamCatalog.require(policy.maxOpenProposals() >= 1 && policy.maxOpenProposals() <= 5,
                     "project.projectSkills.maxOpenProposals 在 proposals 開啟時須為 1～5");
-            TeamCatalog.require(d.version() >= 2 && d.nodes().values().stream().anyMatch(n -> n.gate() == Gate.REVIEW),
+            TeamCatalog.require(d.version() >= 2 && (d.nodes().values().stream().anyMatch(n -> n.gate() == Gate.REVIEW)
+                            || DynamicPlan.hasTemplate(d, Gate.REVIEW)),
                     "project.projectSkills.proposals 需要 v2 流程與審查節點");
         } else {
             TeamCatalog.require(policy.maxOpenProposals() >= 0 && policy.maxOpenProposals() <= 5,

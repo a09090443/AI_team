@@ -79,7 +79,7 @@ class SlackReportTest {
 
         String text = SlackReport.brief(report);
 
-        assertTrue(text.length() < 700);
+        assertTrue(text.length() <= 161);
         assertTrue(text.contains("…"));
         assertEquals(before, report);
     }
@@ -93,7 +93,7 @@ class SlackReportTest {
                "also_needed":["QA 環境需要補 npm 離線快取"]}}
             """;
 
-    @Test void 需要決定時完整顯示決定事項_不被摘要截斷() throws Exception {
+    @Test void 決策摘要保留問題和選項影響_省略重複階段摘要() throws Exception {
         var report = mapper.readTree(DECISION_REPORT.formatted("長".repeat(3000)));
 
         String text = SlackReport.brief(report);
@@ -105,8 +105,19 @@ class SlackReportTest {
         assertTrue(text.contains("要改需求、補情境、重跑實作與驗收"));
         assertTrue(text.contains("建議另開任務"));
         assertTrue(text.contains("QA 環境需要補 npm 離線快取"));
+        assertTrue(text.length() < 250);
+        assertFalse(text.contains("長"));
         // 決定事項本身不算「沒列出來的細節」。
         assertFalse(text.contains("human_decision"));
+    }
+
+    @Test void 系統擋下報告時摘要以實際阻礙為準() throws Exception {
+        var report = mapper.readTree("{\"execution_status\":\"COMPLETED\",\"route\":\"qa\"}");
+
+        String text = SlackReport.blocked(report, "部署連接埠已被占用");
+
+        assertEquals("本階段受阻\n部署連接埠已被占用", text);
+        assertTrue(SlackReport.render(report).contains("這個階段做完了"));
     }
 
     @Test void 完整模式也把決定事項放最前面() throws Exception {

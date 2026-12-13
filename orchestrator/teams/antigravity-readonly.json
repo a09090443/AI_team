@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "id": "antigravity-readonly",
+  "project": {
+    "name": "Antigravity 唯讀驗證",
+    "repositoryEnv": "AI_TEAM_REPO",
+    "baseBranch": "main",
+    "requiredTools": ["git"],
+    "protectedPaths": ["src/**"],
+    "verification": {"commands": [["git", "status", "--porcelain"]], "timeoutSeconds": 30}
+  },
+  "entry": "intake",
+  "maxTransitions": 4,
+  "roles": {
+    "coordinator": {
+      "name": "PM Agent",
+      "runtime": "antigravity",
+      "prompt": "prompts/coordinator.md",
+      "tools": ["Read", "Grep", "Glob"],
+      "botTokenEnv": "SLACK_BOT_TOKEN_ANTIGRAVITY_TEST",
+      "appTokenEnv": "SLACK_APP_TOKEN_ANTIGRAVITY_TEST"
+    }
+  },
+  "nodes": {
+    "intake": {
+      "kind": "AGENT",
+      "role": "coordinator",
+      "scope": "READ_ONLY",
+      "workspace": false,
+      "gate": "REQUIREMENTS",
+      "schema": "schemas/requirements.json",
+      "instructions": "prompts/intake.md",
+      "routes": {"question": "end", "human": "human"},
+      "next": "end",
+      "blocked": "human",
+      "maxVisits": 2,
+      "timeoutSeconds": 180,
+      "maxTurns": 5
+    }
+  }
+}

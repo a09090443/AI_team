@@ -22,6 +22,10 @@
       "git"
     ],
     "requirePlanApproval": true,
+    "operations": {
+      "npm-test": {"nodes": ["template:verify-tmpl"], "directory": ".", "argv": ["npm", "test"], "writes": ["coverage"]},
+      "npm-build": {"nodes": ["template:verify-tmpl"], "directory": ".", "argv": ["npm", "run", "build"], "writes": ["dist"]}
+    },
     "verification": {
       "commands": [
         ["npm", "ci"],
@@ -36,6 +40,7 @@
       "triage": "triage",
       "approval": "approval",
       "observeDriftBudget": 2,
+      "observerRole": "observer",
       "templates": {
         "plan-tmpl": {
           "kind": "AGENT", "role": "tester", "schema": "schemas/plan.json", "scope": "READ_ONLY",
@@ -66,6 +71,11 @@
     }
   },
   "roles": {
+    "observer": {
+      "name": "Work Observer", "runtime": "antigravity", "model": "gemini-4-neon-medium",
+      "prompt": "prompts/coordinator.md", "tools": ["Read", "Grep", "Glob"],
+      "capabilities": "只在工作項完成後核對語意偏離，將受阻證據交回協調者。"
+    },
     "coordinator": {
       "name": "PM Agent", "runtime": "claude-code", "model": "opus", "prompt": "prompts/coordinator.md",
       "botTokenEnv": "SLACK_BOT_TOKEN_PM", "appTokenEnv": "SLACK_APP_TOKEN_PM",
@@ -107,7 +117,7 @@
       "kind": "AGENT", "role": "coordinator", "schema": "schemas/analysis.json", "scope": "READ_ONLY",
       "gate": "REPORT", "workspace": false, "writablePaths": [], "plan": null,
       "next": "human", "blocked": "human",
-      "routes": { "implementation": "intake", "requirements": "intake", "human": "human" },
+      "routes": { "plan": "planner", "implementation": "intake", "requirements": "intake", "human": "human" },
       "requires": [], "maxVisits": 3, "timeoutSeconds": 900, "maxTurns": 40, "instructions": "prompts/triage.md"
     },
     "approval": {

@@ -54,12 +54,14 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 由 `SlackNotifier.uploadConfigured` 以角色身分上傳到討論串，失敗不影響流程。詳見[附件上傳到討論串](/docs/configurable-team#附件上傳到討論串2026-11-03)。
 反方向：使用者 @訊息的附檔由 `SlackListener` 經 `InboundFiles` 登錄（不連網），`FlowEngine.stageInbox` 在執行 agent 前以 `SlackNotifier.downloadFile` 下載並放進工作目錄的 `.ai-team-inbox/`（git exclude），PDF／Office 另由 `DocumentMarkdown` 轉出 `.md` 輔助版本。Linux 可讓 PDF 優先在隔離環境使用本機 `pdf2md`，失敗回退 PDFBox。詳見[接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06)。
 
-設定了 `project.dynamicPlan` 的團隊採任務導向動態拆解：planner 節點產出工作計畫（`DynamicPlan` 驗證），`FlowEngine` 在 planner 完成後停下請真人核准工作圖（`GraphApproval`），核准後以管理者範本把工作項實例化成全新 v2 定義（`DynamicPlan.instantiate`／`regenerate`，通過完整 `TeamCatalog.validate`）並重生該任務快照，之後原樣驅動；權限只來自範本，重生後 `dynamicPlan` 清空。工作圖模型與排程判斷在 `WorkGraph`／`WorkItem`／`WorkScheduler`；觀察者（`WorkObserver`）在驅動期回報工作圖進度（第 6 點），並在 `observeDriftBudget`&gt;0 時以唯讀 AI（有界 budget）判斷工作項是否偏離目標，偏離則循既有 `blocked` 路由交 triage，不自行擴權。記憶採兩層：共同記憶（`flow_run` 快照裡的看板、問題清單、交接、報告收據、工作計畫與觀察者狀態）持久且跨 CLI／角色／session，是唯一交接面；角色私有記憶（各 CLI 的對話 session）僅限單次會話、非交接面。未設定＝停用、既有配置不變。只有程式測試通過，真實端對端未驗。詳見[任務導向動態拆解](/docs/configurable-team#任務導向動態拆解2026-12-10)與其中的[記憶分層](/docs/configurable-team#記憶分層)。
+設定了 `project.dynamicPlan` 的團隊採任務導向動態拆解：planner 節點產出工作計畫（`DynamicPlan` 驗證），`FlowEngine` 在 planner 完成後停下請真人核准工作圖（`GraphApproval`），核准後以管理者範本把工作項實例化成全新 v2 定義（`DynamicPlan.instantiate`／`regenerate`，通過完整 `TeamCatalog.validate`）並重生該任務快照，之後原樣驅動；權限只來自範本，重生後 `dynamicPlan` 清空。工作圖模型與排程判斷在 `WorkGraph`／`WorkItem`／`WorkScheduler`；觀察者（`WorkObserver`）在驅動期回報工作圖進度（第 6 點），並在 `observeDriftBudget`&gt;0 時以唯讀 AI（有界 budget）判斷工作項是否偏離目標，偏離則循既有 `blocked` 路由交 triage，不自行擴權。記憶採兩層：共同記憶（`flow_run` 快照裡的看板、問題清單、交接、報告收據、工作計畫與觀察者狀態）持久且跨 CLI／角色／session，是唯一交接面；角色私有記憶（各 CLI 的對話 session）僅限單次會話、非交接面。未設定＝停用、既有配置不變。已在隔離 Slack 實例驗證工作圖核准、實例化、範本固定操作綁定與專用語意觀察者呼叫。詳見[任務導向動態拆解](/docs/configurable-team#任務導向動態拆解2026-12-10)與其中的[記憶分層](/docs/configurable-team#記憶分層)。
 
 ## 兩種執行模式
 
 新 v2 快照共用 `IssueTracker`：`FlowRun.issueInventory` 完整保存問題、承接不遺漏。
 啟用 `coordination.dispatcher` 時，新問題改由同一協調角色整理分類，專業角色只報證據與既有 issue_checks。`CentralDispatch` 核對角色／路線及版本綁定工作單，`WorkBrief` 固定注入工作項目標、驗收條文與交付條件；靜態工作無有效單先回總控，動態首次派發可沿用已核准工作圖，不額外呼叫總控模型。舊快照不升級，既有核准與次數上限不變。詳見[單一協調角色派工](/docs/configurable-team#單一協調角色派工2026-12-11)。
+
+沙箱 E2E 草稿由 `DynamicPlan` 與 `SandboxE2e` 核對執行部署和唯讀核對收據的節點。啟用核准前審閱時，`WorkObserver` 對已通過結構檢查的草稿回報語意偏離，沿 planner 的受阻路線交總控重派。`SandboxE2e` 以 `OperationJobs` 的固定執行器紀錄核對 QA 引用的部署收據。
 
 需求映射與逐項驗收缺漏會被 `FlowGates` 擋下，沿既有責任路由修正。角色與專案名稱不參與判斷；
 舊快照維持舊契約，詳見[跨專案問題完整性](/docs/engineering-workflow#跨專案問題完整性2026-10-11)。
@@ -77,7 +79,7 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 之後修改配置**不影響**既有任務；要讓舊任務套用新規則，需走受控配置遷移或「改用新任務繼續」。
 
 `FlowEngine.runFlow` 依序處理節點進入、前置檢查、執行、回報驗證與轉移，每個階段可以要求重新檢查節點或停止。
-失敗時依原規則恢復本輪計次與一次性授權。動態工作圖仍以重生後的循序配置執行，見[流程引擎的責任邊界](/docs/configurable-team#流程引擎的責任邊界)。
+失敗時依原規則恢復本輪計次與一次性授權。動態工作圖以重生後的循序配置執行。`DynamicPlan` 把引用實作、服務與驗收範本的固定操作綁到對應工作項，`OperationContract` 依該節點驗證操作，`SandboxE2e` 驗證部署、QA、審查與發布前置。見[流程引擎的責任邊界](/docs/configurable-team#流程引擎的責任邊界)。
 
 配置了 `service` 節點與 `serviceTarget` 的團隊另提供 `intake → service → end`：由 Infrastructure 建置既有服務並檢查啟動結果，
 失敗經 `service_triage` 派回修正。服務路線不進 QA 計畫、開發獨立驗證或 PR 發布；目標主機未配置則等待補齊。

@@ -143,6 +143,27 @@ class ServiceDeliveryTest {
         assertThat(PrReport.sandboxMedia(qa)).contains("1 張截圖、1 支影片");
         assertThat(PrReport.sandboxMedia(mapper.readTree("{\"_sandbox_e2e_receipt\":{\"job\":\"x\"}}"))).isEmpty();
         assertThat(SandboxE2e.mediaNote("42", head, 1, 1)).contains("沙箱 E2E 已通過").contains("1 張截圖、1 支影片");
+        flow.receipts.put("plan", mapper.readTree("""
+                {"scenarios":[{"id":"deploy-receipts","operation_ids":["inspect-deployment-receipts"]}]}
+                """));
+        assertThat(SandboxE2e.attest(flow, qa, home, "42", head)).contains("完整固定執行器收據");
+        start.withObjectProperty("result").put("completed", 20);
+        mapper.writeValue(startJournal.toFile(), start);
+        String healthId = "e".repeat(32);
+        var health = start.deepCopy().put("id", healthId).put("script", "sit/health.sh");
+        health.withObjectProperty("result").put("id", healthId).put("completed", 19);
+        Path healthJournal = startJournal.resolveSibling(healthId + ".json");
+        mapper.writeValue(healthJournal.toFile(), health);
+        ((ObjectNode) deployment.path("checks").get(1)).put("evidence", "job " + healthId);
+        assertThat(SandboxE2e.attest(flow, qa, home, "42", head)).contains("完整固定執行器收據");
+        health.withObjectProperty("result").put("completed", 21);
+        mapper.writeValue(healthJournal.toFile(), health);
+        var receiptScenario = qa.putArray("scenario_results").addObject().put("scenario_id", "deploy-receipts")
+                .put("evidence", startId);
+        assertThat(SandboxE2e.attest(flow, qa, home, "42", head)).contains("各筆作業 ID");
+        receiptScenario.put("evidence", startId + " " + healthId);
+        assertThat(SandboxE2e.attest(flow, qa, home, "42", head)).isNull();
+        assertThat(qa.path("_deployment_receipts").path("checks").size()).isEqualTo(2);
         flow.receipts.put("verification", qa);
         assertThat(SandboxE2e.publicationReason(flow, head)).isNull();
         flow.node = "deploy";
@@ -246,6 +267,8 @@ class ServiceDeliveryTest {
         ((ObjectNode) operations.path("service-start")).putArray("writes").add("ai-team-sandbox");
         ((ObjectNode) operations.path("service-start")).putArray("argv")
                 .add("python3").add("/opt/skills/service-build/scripts/client.py").add("exec").add("sit/start.sh");
+        ((ObjectNode) operations.path("service-health")).putArray("argv")
+                .add("python3").add("/opt/skills/service-build/scripts/client.py").add("exec").add("sit/health.sh");
         operations.set("sandbox-e2e", mapper.readTree("""
                 {"nodes":["verification"],"directory":".","argv":["python3","/opt/skills/service-build/scripts/client.py","exec","qa/sandbox-e2e.sh"],
                  "writes":["ai-team-sandbox"],"scriptSha256":"%s"}

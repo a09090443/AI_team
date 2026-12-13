@@ -17,7 +17,7 @@ public final class FlowGates {
         String issues = IssueTracker.reportReason(node, result, flow);
         if (issues != null) return issues;
         return switch (node.gate()) {
-            case REPORT -> null;
+            case REPORT -> current ? ServiceDelivery.graphDeploymentRetryReason(flow, node, result) : null;
             case SERVICE -> ServiceDelivery.blockingReason(result, flow, node);
             case REQUIREMENTS -> java.util.Set.of("question", "human").contains(result.path("route").asText()) ? null : Traceability.requirementsReason(result);
             case IMPLEMENTATION -> FailureReport.implementationIncomplete(result) ? "實作品質契約未通過或有範圍衝突" : null;

@@ -246,7 +246,7 @@ agent_team/
 │   │   │   ├── NodeInput.java        # 節點輸入指紋（判斷是否為相同輸入重跑）
 │   │   │   ├── ToolTrust.java        # 工具被拒卻宣稱完成時作廢結論
 │   │   │   ├── SystemFailure.java    # 區分系統沒跑起來與工作本身有問題
-│   │   │   ├── ErrorExplainer.java   # 請 agent 依近期紀錄把停止原因翻成白話，判斷誰要處理並附維護者摘要
+│   │   │   ├── ErrorExplainer.java   # 依近期紀錄說明停止原因和下一步，完整模式附維護者摘要
 │   │   │   └── PrReport.java         # PR 內文的驗收紀錄 Markdown
 │   │   ├── publish/
 │   │   │   ├── GitHubIssues.java     # 讀取 GitHub issue／留言、系統留言與關閉 issue（不給 agent）
@@ -259,6 +259,7 @@ agent_team/
 │   │   │   ├── CodexRuntime.java
 │   │   │   ├── CommandRuns.java      # 從 Claude session 紀錄／Codex 事件流讀出本輪指令與結束碼
 │   │   │   ├── OpenCodeRuntime.java
+│   │   │   ├── AntigravityRuntime.java # agy 本機唯讀執行、JSONL 結果與指定對話續跑
 │   │   │   ├── OutputLanguage.java   # 附在所有 agent 系統提示的台灣繁體中文輸出規則
 │   │   │   ├── CodexLocalTestPolicy.java # localTestNetwork 的 Codex 權限設定
 │   │   │   ├── CodexSandboxPreparation.java # Codex 雙層沙箱掛載點準備
@@ -380,6 +381,7 @@ agent_team/
 │   │   ├── gradle-fullstack.json     # Gradle＋前端＋文件站範例配置（啟用全部功能開關，含服務建置路線）
 │   │   ├── node-web.json             # Node 專案範例配置（功能開關全關，作為對照組）
 │   │   ├── node-web-dynamic.json     # 任務導向動態拆解示範配置（dynamicPlan：planner＋範本調色盤＋觀察 budget）
+│   │   ├── antigravity-readonly.json # 獨立 Slack 測試實例的 Antigravity 唯讀配置
 │   │   ├── prompts/                  # 節點提示
 │   │   │   ├── shared.md             # 所有角色共用的工作分類、任務效率與協作規則（sharedInstructions）
 │   │   │   ├── coordinator.md        # PM 協調角色的共用提示（需求、分流與直接對話共用）

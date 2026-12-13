@@ -80,6 +80,7 @@ public final class Traceability {
         flow.snapshot.definition().nodes().forEach((id, node) -> {
             if (node.gate() == Gate.VERIFICATION && matchingPlans.contains(node.plan())) {
                 allowedOperations.addAll(OperationContract.forNode(flow.snapshot.definition(), id).keySet());
+                if (SandboxE2e.isQa(flow.snapshot.definition(), id)) allowedOperations.add(SandboxE2e.DEPLOYMENT_RECEIPTS);
                 if (OperationContract.inspectAvailable(flow.snapshot.definition())) allowedOperations.add(OperationContract.INSPECT_CONTENT);
                 if (OperationContract.inspectAvailable(flow.snapshot.definition())) allowedOperations.add(FileComparison.OPERATION);
                 if (JsonAdditionsComparison.enabled(flow.snapshot.definition())) allowedOperations.add(JsonAdditionsComparison.OPERATION);

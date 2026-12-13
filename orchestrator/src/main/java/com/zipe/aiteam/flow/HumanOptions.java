@@ -3,6 +3,7 @@ package com.zipe.aiteam.flow;
 import com.zipe.aiteam.task.Task;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import static com.zipe.aiteam.flow.TeamDefinition.*;
 
 /**
@@ -496,12 +497,18 @@ public final class HumanOptions {
         if (flow.successor != null)
             return "\n\n這個任務已由 *任務 #" + flow.successor + "* 承接，之後請到頻道裡「任務 #" + flow.successor
                     + "」的討論串操作；這裡不會再有任何動作。";
-        if (exhausted(flow)) return exhaustedNotice(task, flow, workspace, briefReports, typed);
         List<Option> options = options(task, flow, canSupplement, briefReports, extensionToken, workspace, configUpdate);
+        if (exhausted(flow)) {
+            if (briefReports && !typed)
+                return "\n\n*任務已達自動重試上限*\n需要繼續時，請用下方的承接按鈕。"
+                        + briefActionNotes(options, flow);
+            return exhaustedNotice(task, flow, workspace, briefReports, typed);
+        }
         StringBuilder out = new StringBuilder();
         if (options.stream().anyMatch(o -> CONFIRM_REPAIR_SCOPE.equals(o.label()))) {
-            out.append("\n\n*分流還無法派工*\n你的回覆會帶入流程，但待決問題必須由需求階段確認後才能派修。")
-               .append("請用「確認修復範圍」送出修法，讓任務回到需求整理。");
+            out.append("\n\n*分流還無法派工*\n")
+               .append(typed ? "請用" : "請按下方")
+               .append("「確認修復範圍」送出修法，交回需求整理後再派工。");
         } else if (options.stream().anyMatch(o -> REQUIREMENT.equals(o.kind()) && "核准需求變更".equals(o.label()))) {
             out.append("\n\n*需求條件需要核准*\n請需求負責人使用「核准需求變更」。")
                .append("「回覆：…」只把你的選擇交回分流。");
@@ -525,6 +532,11 @@ public final class HumanOptions {
                .append("請看 agent 說明裡「另外也需要處理」的項目，那通常需要管理者或維運去做。");
         }
         if (options.isEmpty()) return out.toString();
+        if (briefReports && !typed) {
+            if (options.stream().anyMatch(o -> PLAN.equals(o.kind())))
+                out.append("\n\n請在測試計畫卡上核准。");
+            return out.append(briefActionNotes(options, flow)).toString();
+        }
         out.append("\n\n你現在可以做的事：");
         List<String> decisions = options.stream().filter(o -> DECISION.equals(o.kind())).map(Option::label).toList();
         String explain = options.stream().filter(Option::input).filter(o -> SUPPLEMENT.equals(o.kind()) || REQUIREMENT.equals(o.kind()))
@@ -549,6 +561,18 @@ public final class HumanOptions {
             else if (PLAN.equals(option.kind())) out.append("\n　請用測試計畫卡上的按鈕。");
         }
         out.append("\n停止不等於完成。只有走到發布核准並由你核准，任務才算結束；目前尚未到達。");
+        return out.toString();
+    }
+
+    private static String briefActionNotes(List<Option> options, FlowRun flow) {
+        StringBuilder out = new StringBuilder();
+        Set<String> consequentialActions = Set.of(PUBLISH, SUCCESSOR, ISSUE_DECISION, REMEDIATE);
+        if (flow.changeTarget != null && options.stream().anyMatch(o -> DECISION.equals(o.kind()) || REQUIREMENT.equals(o.kind())))
+            out.append("\n核准需求變更後會重做需求與驗收，測試計畫仍須核准。");
+        for (Option option : options) {
+            if (consequentialActions.contains(option.kind()))
+                out.append("\n・「").append(option.label()).append("」").append(option.hint());
+        }
         return out.toString();
     }
 

@@ -218,6 +218,9 @@ public class AiTeamProperties {
     @Value("${OPENCODE_BIN:}")
     private String opencodeBin;
 
+    @Value("${ANTIGRAVITY_BIN:}")
+    private String antigravityBin;
+
     @Value("${AI_TEAM_REPO:}")
     private String repoPath;
 
@@ -381,6 +384,7 @@ public class AiTeamProperties {
     public Path   claudeBin()      { return Path.of(claudeBin); }
     public Path   codexBin()       { return Path.of(codexBin); }
     public Path   opencodeBin()    { return Path.of(opencodeBin); }
+    public Path   antigravityBin() { return Path.of(antigravityBin); }
     public Path   repoPath()       { return configuredTeam() ? Path.of(teamCatalog.snapshot().repository()) : Path.of(repoPath); }
     public Path   homePath()       { return Path.of(homePath); }
     public Path   logsPath()       { return Path.of(logsPath); }
@@ -496,6 +500,15 @@ public class AiTeamProperties {
             require(opencodeBin, "OPENCODE_BIN");
             if (!opencodeBin().toFile().canExecute()) {
                 throw new IllegalStateException("OPENCODE_BIN 無法執行：" + opencodeBin);
+            }
+        }
+        if (usesRuntime("antigravity")) {
+            if (!configuredTeam()) {
+                throw new IllegalStateException("antigravity 只支援配置式團隊的唯讀節點");
+            }
+            require(antigravityBin, "ANTIGRAVITY_BIN");
+            if (!antigravityBin().isAbsolute() || !antigravityBin().toFile().canExecute()) {
+                throw new IllegalStateException("ANTIGRAVITY_BIN 須為可執行檔的絕對路徑");
             }
         }
         if (!repoPath().resolve(".git").toFile().isDirectory()) {

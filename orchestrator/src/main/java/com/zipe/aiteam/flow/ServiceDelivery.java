@@ -25,7 +25,11 @@ public final class ServiceDelivery {
         }
         ServiceTarget target = definition.project().serviceTarget();
         if (target == null) return; // 未提供目標時，可載入配置，但禁止執行／宣稱完成。
-        TeamCatalog.require(!nodes.isEmpty() && target.name() != null && !target.name().isBlank()
+        var policy = definition.project().dynamicPlan();
+        List<String> templates = policy == null || policy.templates() == null ? List.of()
+                : policy.templates().entrySet().stream().filter(e -> e.getValue() != null && e.getValue().gate() == Gate.SERVICE)
+                        .map(e -> OperationContract.TEMPLATE_PREFIX + e.getKey()).toList();
+        TeamCatalog.require((!nodes.isEmpty() || !templates.isEmpty()) && target.name() != null && !target.name().isBlank()
                 && target.name().length() <= 200 && target.checks() != null && target.checks().size() <= 12
                 && target.checks().keySet().containsAll(Set.of("start", "health")), "服務目標須有名稱、start 與 health 操作");
         for (var entry : nodes) for (var check : target.checks().entrySet()) {
@@ -33,6 +37,10 @@ public final class ServiceDelivery {
                     && OperationContract.forNode(definition, entry.getKey()).containsKey(check.getValue()),
                     "服務檢查引用未配置給該節點的操作：" + check.getKey());
         }
+        for (String template : templates) for (var check : target.checks().entrySet())
+            TeamCatalog.require(check.getKey().matches("[a-z][a-z0-9_-]*")
+                            && OperationContract.forNode(definition, template).containsKey(check.getValue()),
+                    "服務範本缺少目標檢查操作：" + template + "／" + check.getKey());
         var unaffected = target.deployUnaffectedPaths();
         if (unaffected != null) {
             TeamCatalog.require(!unaffected.isEmpty() && unaffected.size() <= 20, "serviceTarget.deployUnaffectedPaths 若有設定須為 1～20 條");
@@ -160,6 +168,35 @@ public final class ServiceDelivery {
     /** 開發後部署：SERVICE 節點成功後回審查、再進 PR 核准；只部署的 service 路線 next=end。 */
     static boolean postDevelopment(Node node) {
         return node.gate() == Gate.SERVICE && !"end".equals(node.next());
+    }
+
+    /** 部署失敗的原工作項以實際交接與受阻證據辨識，不從角色摘要或路線名稱猜測。 */
+    private static String blockedGraphDeployment(FlowRun flow, Node triage) {
+        var incoming = flow.incomingHandoff;
+        if (!flow.workGraphInstantiated || incoming == null || !flow.node.equals(incoming.target())
+                || triage.routes() == null || !flow.blockedFindings.containsKey(incoming.source())) return null;
+        Node source = flow.snapshot.definition().nodes().get(incoming.source());
+        if (source == null || !postDevelopment(source) || !flow.node.equals(source.blocked())
+                || !triage.routes().containsValue(incoming.source())) return null;
+        return incoming.source();
+    }
+
+    static String graphDeploymentRetryNotice(FlowRun flow, Node triage) {
+        String source = blockedGraphDeployment(flow, triage);
+        if (source == null) return "";
+        return "\n本輪受阻交接來自工作圖的部署節點 " + source
+                + "。若是連接埠、環境或服務狀態等可修復阻礙，route 選 " + source
+                + "，摘要指明先修復什麼、使用同一來源如何重驗；由原部署角色繼續，成功後交工作圖的 QA。"
+                + "只有查證必須改實作或需求時才改派其他階段。既有核准與權限照常適用。";
+    }
+
+    static String graphDeploymentRetryReason(FlowRun flow, Node triage, JsonNode report) {
+        String source = blockedGraphDeployment(flow, triage);
+        if (source == null) return null;
+        String chosen = triage.routes().get(report.path("route").asText());
+        Node next = chosen == null ? null : flow.snapshot.definition().nodes().get(chosen);
+        return next != null && next.gate() == Gate.SERVICE && !source.equals(chosen)
+                ? "工作圖部署返工須交回原節點 " + source + "，所選服務節點不是這次的受阻來源" : null;
     }
 
     /** 路徑落在任一 SERVICE 節點的可寫範圍內。 */

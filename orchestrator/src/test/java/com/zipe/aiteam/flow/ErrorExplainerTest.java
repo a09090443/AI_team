@@ -103,6 +103,23 @@ class ErrorExplainerTest {
                 .contains("任務 #1019 停在節點 approval").doesNotContain("通知管理者");
     }
 
+    @Test void briefSystemExplanationPointsToAuditInsteadOfPrintingLogs() throws Exception {
+        when(props.briefReports()).thenReturn(true);
+        when(runtime.execute(any(), any())).thenAnswer(c -> {
+            AgentRuntime.RuntimeRequest request = c.getArgument(0);
+            assertThat(java.nio.file.Files.readString(request.systemPromptFile())).contains("障礙與下一步各用一句");
+            assertThat(request.prompt()).contains("RuntimeTimedOut");
+            return answer(json("system", "把下方技術摘要貼給維護者"));
+        });
+
+        String text = explainer.explainStop(task, "部署", "部署連接埠已被占用", List.of(),
+                new ErrorExplainer.Context("deploy", HISTORY_1071));
+
+        assertThat(text).startsWith("*需要修正系統*").contains("把任務編號交給維護者查稽核紀錄")
+                .doesNotContain("RuntimeTimedOut", "sqlite3", "下方技術摘要");
+        assertThat(text.length()).isLessThan(100);
+    }
+
     @Test void repeatedOnlyCountsTheSameRejectionOrErrorTwiceOrMore() {
         assertThat(ErrorExplainer.repeated(HISTORY_1071)).isEqualTo("同一原因近期出現 2 次：服務檢查引用未知驗收項目");
         assertThat(ErrorExplainer.repeated(HISTORY_1071.subList(1, 4))).isEmpty();

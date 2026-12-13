@@ -61,7 +61,7 @@ final class HandoffContext {
     }
 
     static void recordTransition(FlowRun flow, String target) {
-        if (enabled(flow) && !flow.node.equals(target))
+        if ((enabled(flow) || flow.workGraphInstantiated) && !flow.node.equals(target))
             flow.incomingHandoff = new FlowRun.HandoffEdge(flow.node, target);
     }
 

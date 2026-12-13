@@ -40,7 +40,7 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 | `AI_TEAM_RESUME_OPERATION_TASK` | 2026-10-20 已部署。只在一次啟動指定一個數字 task ID，將符合條件的舊 AWAIT_HUMAN 排回原長作業；須同 activeNode、乾淨工作區與有效同 HEAD journal。不是批次掃描或核准開關，用後移除，勿常駐 env.sh／team.env |
 | `AI_TEAM_TASK_TIMEOUT_SECONDS`、`AI_TEAM_GIT_TIMEOUT_SECONDS` | 全域逾時覆寫（0＝用各階段設定）與 git 逾時 |
 | `AI_TEAM_PROGRESS_INTERVAL_SECONDS` | 進度卡更新秒數，預設 300、最小 30；**不能設成空字串** |
-| `AI_TEAM_REPORT_DETAIL` | `brief`（預設）或 `full`；完整報告可用 `補充 #<id> 檢視完整報告 [節點]` 叫出 |
+| `AI_TEAM_REPORT_DETAIL` | `brief`（預設）只顯示階段與停止重點，維護細節依任務編號查稽核；`full` 隨訊息附詳細說明。兩種模式都可用 `補充 #<id> 檢視完整報告 [節點]` 查詢階段報告 |
 | `AI_TEAM_BASELINE_VERIFY` | `on`（預設）或 `off`。on 時服務啟動會在「目前驗證指令／工具鏈＋基準分支最新 commit」還沒有結果時自動跑一次（只改提示詞、角色或流程不會觸發）[基準驗證](/docs/baseline-verification)；off 只關掉自動觸發，Slack「基準驗證」指令照樣可用 |
 | `AI_TEAM_SLACK_FILES`、`AI_TEAM_SLACK_FILES_MAX_BYTES`、`AI_TEAM_SLACK_FILES_CONVERT` | 接收使用者附檔（2026-11-06 起）。`on`（預設）時 @訊息附上的檔案在 agent 執行前下載到工作目錄的 `.ai-team-inbox/`（不進 git／PR）；`off` 時附檔不交給 agent 並在討論串說明。單檔上限預設 20971520（20 MiB），最多 50 MiB；每則訊息最多 10 個，只收文件類檔案（文字／資料格式、PDF、Office）。`AI_TEAM_SLACK_FILES_CONVERT`（預設 `on`）另把 PDF、docx、xlsx、xls、pptx 轉出同名加 `.md` 的純文字輔助版本（原檔保留），`off` 只放原檔。Slack App 需要 `files:read`，見 [接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06) |
 | `AI_TEAM_SLACK_PDF2MD_PATH` | 選用 Linux 本機 `pdf2md` 的絕對路徑。空白（預設）使用 PDFBox。設定後未加密 PDF 優先在 Bubblewrap 內以 `pdf2md` 轉成 Markdown，失敗回退 PDFBox。見 [安裝方式](/docs/INSTALL#選用-pdf-轉換器) |
@@ -125,7 +125,7 @@ repo 由主 repo 的 `origin` 判斷，token 需要 **Issues: Read and write**�
 | `buildInstructions`、`testInstructions` | 注入角色的建置／測試規範；`testInstructions` 的每一步都要有對應 `operations` |
 | `focusedHandoffs` | 選填 Boolean。`true` 依本輪派工與階段前置契約挑選提示中的報告，較早的報告可按需查閱；並略過 runtime 會自行載入的 `AGENTS.md`，服務部署歷史、檔案比對用法與看板已結項目只附給用得到的階段。省略或 `false` 沿用完整報告模式，三份內附配置已啟用。詳見 [配置式團隊](/docs/configurable-team) |
 | `operations` | 操作契約：`{ "<id>": { nodes, directory, argv, writes } }`。`argv` 不支援管線，多步驟請拆開。執行檔不可為 `rm`（Codex 會拒絕，載入配置即失敗；清空目錄用 `find <目錄> -mindepth 1 -delete`）。`writes` 中沒有 git 追蹤檔的目錄會被系統自動寫進工作區 `.git/info/exclude`，不進寫入稽核或代為提交（見 [configurable-team](/docs/configurable-team)） |
-| `verification` | 系統獨立驗證：管理者固定的 `commands` 與 `timeoutSeconds`（最多 1800；超時不算測試失敗，交給真人；啟用 `project.autonomy.verificationContinuations` 時先在同一個 clone 自動續驗剩下的指令），在 QA 前於全新 clone 執行，依賴下載快取放在 `<安裝目錄>/verification-cache`；選填 `docOnlyPaths`（路徑 glob）：系統依 git diff 判定變更全部落在其中、且不含強制全跑檔時略過建置測試；同一份清單也會寫進實作節點的指示，要求純文件變更不要自行編譯（見 engineering-workflow）；選填 `commandScopes`（與 `commands` 一一對應的負責路徑，只跑範圍內有變更的指令）與 `qaOnlyPaths`（由 QA 驗證、系統不跑指令的路徑，須與 commandScopes 一起設定且不得重疊）；有不屬於任何範圍的變更就全跑。相同輸入指紋已通過的指令會重用（2026-10-17 起） |
+| `verification` | 系統獨立驗證：管理者固定的 `commands`（1～5 條，超過時靜態驗證以「v2 缺少有界的獨立驗證指令」拒絕；要多驗一項時把 Gradle 工作併進同一條指令，例如測試後接建置工作）與 `timeoutSeconds`（最多 1800；超時不算測試失敗，交給真人；啟用 `project.autonomy.verificationContinuations` 時先在同一個 clone 自動續驗剩下的指令），在 QA 前於全新 clone 執行，依賴下載快取放在 `<安裝目錄>/verification-cache`；選填 `docOnlyPaths`（路徑 glob）：系統依 git diff 判定變更全部落在其中、且不含強制全跑檔時略過建置測試；同一份清單也會寫進實作節點的指示，要求純文件變更不要自行編譯（見 engineering-workflow）；選填 `commandScopes`（與 `commands` 一一對應的負責路徑，只跑範圍內有變更的指令）與 `qaOnlyPaths`（由 QA 驗證、系統不跑指令的路徑，須與 commandScopes 一起設定且不得重疊）；有不屬於任何範圍的變更就全跑。相同輸入指紋已通過的指令會重用（2026-10-17 起） |
 | `nodes.<實作>.protectedPathFallback` | 選填 `{"role", "paths"}`：前置計畫的 protected_path_changes 明列原實作角色 runtime 寫不了的路徑、且其中有落在 `paths`（目錄 `/**`）內的，就分段改派這些檔案（範圍外的不交出去，原角色要改時被拒而停下問人；2026-10-08 前要「全部」在範圍內才改派）：該角色只改 `paths` 內的檔案（系統核對全部在範圍內後代為提交），其餘工作仍由原角色完成；行為設定類路徑寫死禁止（見 multi-runtime） |
 | `nodes.<實作>.protectedPathFallback.programRules` | 選填布林值，省略／false＝既有改派；true 僅允許原角色為 claude-code。計畫與配置允許的清單全是已存在的 `.claude/rules/**/*.md` 時，先由原角色唯讀產生 path／sha256／content 提案、程式驗證套用；最多10檔、每檔64 KiB、總量256 KiB。提案不合或不支援安全目錄操作時回既有改派；開始寫入後的失敗停止流程。不得覆蓋專案 protectedPaths；仍須 fallback role／paths。詳見 [rules 程式套用](/docs/multi-runtime#rules-由程式套用2026-11-06) |
 | `requiredTools` | 啟動時沙箱工具鏈自檢逐一檢查，缺任一項服務不啟動 |
@@ -160,6 +160,9 @@ repo 由主 repo 的 `origin` 判斷，token 需要 **Issues: Read and write**�
 | `writablePaths` | `LIMITED` 可寫路徑，支援 `/`、`*`、`**` |
 | `localTestNetwork` | 只允許隔離 namespace 內本機 TCP；限 Codex、`LIMITED`、`VERIFICATION` 節點 |
 | `systemOperations` | 選填，預設不啟用。`true` 時本實作節點的固定操作由協調器在外層沙箱代跑，模型只送操作 ID（`system-op.py run <ID>`）。限 `IMPLEMENTATION`、`workspace: true`、未開 `localTestNetwork`，`requiredTools` 須含 `python3`。見[系統代跑](/docs/local-test-capabilities#實作節點的固定操作由系統代跑systemoperations2026-12-06) |
+
+Antigravity 可在配置式角色指定 `runtime: "antigravity"`，選填 `model`，並設定可執行的絕對路徑 `ANTIGRAVITY_BIN`。
+只允許 `READ_ONLY` 節點與 Read／Grep／Glob 工具；仍須先完成本人登入。 動態流程可用 `project.dynamicPlan.observerRole` 指定語意觀察的唯讀角色；省略沿用 planner。見[多 Runtime 設計](/docs/multi-runtime#antigravity-cli唯讀選用)。
 | `plan` | 驗收節點引用的計畫節點 |
 | `next`、`blocked`、`routes` | 成功、受阻時的下一站，以及 agent 可回傳的 route 鍵；保留目標 `human`、`end`。需求節點可加 `"light": "plan"` 讓小修改略過設計（只能略過未執行的 REPORT 節點），見[團隊名單與精簡路線](/docs/configurable-team#團隊名單與精簡路線2026-10-28) |
 | `requires` | 必須先有有效收據的前置節點；`APPROVAL` 節點至少要涵蓋實作、計畫、驗收、審查 |
@@ -226,6 +229,10 @@ E2E 預設依授權環境選擇：已有 `serviceTarget` 時使用 `sandbox-e2e`
 
 操作 `argv` 與角色 `tools` 中的 `${teams}` 在載入時展開成配置所在的 teams 目錄（反斜線轉成斜線），只在這兩處展開；快照存展開後的路徑。
 `Gate.SERVICE` 限 LIMITED 工作區，成功直接 end，不套用開發 QA／PR 閘門；完整欄位與證據限制見 [服務建置](/docs/service-delivery)。
+`project.operations.*.nodes` 可用 `template:<範本 ID>` 指向有工作區的可寫實作、限寫服務或限寫驗收範本。核准工作圖後，操作會綁定採用該範本的工作項。`sandbox-e2e` 的驗收範本須恰好產生一個工作項。見[跨專案契約](/docs/cross-project-execution)。
+
+沙箱 E2E 團隊可在骨架分流設定 `routes.plan` 指回 planner，搭配專用 `observerRole` 與正數 `observeDriftBudget` 啟用核准前收據分工的語意審閱。重生後 `plan` 路線改指測試計畫。部署操作只綁部署節點，`inspect-deployment-receipts` 由系統提供給測試計畫與 QA。見[沙箱 E2E](/docs/browser-e2e#使用已部署的沙箱驗收)。
+
 `project.operations.*.scriptSha256` 支援固定的 bash 相對腳本與 `sandbox-e2e` Runner，內容必須吻合且執行時唯讀。任務改到這些腳本時，由負責人在討論串核准新版，系統同步更新任務與服務配置。見 [跨專案契約](/docs/cross-project-execution)與[沙箱 E2E](/docs/browser-e2e#使用已部署的沙箱驗收)。
 
 `project.operations.*.qaRehearsalOrder` 可選填，設為 1–8 的整數，且同一 QA 節點內不得重複。只適用 v2 有工作區、限寫的 `VERIFICATION` 節點與本機固定操作。`sandbox-e2e` 和遠端服務執行器不能加入。需要共用於實作及 QA 的操作可另外宣告 QA 專用的操作 ID。見 [QA 配置試跑](/docs/baseline-verification#接入部署後-qa-時的試跑)。

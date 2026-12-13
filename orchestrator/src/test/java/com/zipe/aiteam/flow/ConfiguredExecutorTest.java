@@ -16,6 +16,25 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class ConfiguredExecutorTest {
+    @Test void antigravityTestTeamSelectsItsRuntimeForSlackDialogue() throws Exception {
+        flow = new FlowRun(TeamCatalog.load(Path.of("teams/antigravity-readonly.json"), key -> repo.toString()));
+        flow.dialogue = true;
+        flow.node = "intake";
+        AgentRuntime antigravity = mock(AgentRuntime.class);
+        when(antigravity.id()).thenReturn("antigravity");
+        when(antigravity.statePaths(any())).thenReturn(List.of(tmp.resolve("user/.gemini/antigravity-cli")));
+        var result = new AgentRuntime.RuntimeResult("test-conversation", "OK", null, null, false, null, null, null);
+        when(antigravity.execute(any(), any())).thenReturn(result);
+        executor = new ConfiguredExecutor(props, new RuntimeRegistry(List.of(runtime, antigravity)),
+                mock(ExecutionSandbox.class), workspace, store, preflight);
+        assertThat(executor.execute(new Task("42", "channel", "thread", "user", "請說明這個專案"),
+                flow, flow.snapshot.definition().nodes().get("intake"))).isSameAs(result);
+        var request = org.mockito.ArgumentCaptor.forClass(AgentRuntime.RuntimeRequest.class);
+        verify(antigravity).execute(request.capture(), any());
+        assertThat(request.getValue().sandboxPolicy().writablePaths()).containsExactly(tmp.resolve("user/.gemini/antigravity-cli"));
+        verify(runtime, never()).execute(any(), any());
+    }
+
     @Test void currentWorkItemObjectiveAndAcceptanceReachTheActualRuntime() throws Exception {
         flow.node = "implementation";
         var json = new com.fasterxml.jackson.databind.ObjectMapper();

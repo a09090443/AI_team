@@ -76,16 +76,9 @@ public final class BrowserE2e {
         if (!validDirectory(dir)) return;
         String p = prefix(dir);
         List<String> implementation = new ArrayList<>(), verification = new ArrayList<>();
-        tree.path("nodes").fields().forEachRemaining(e -> {
-            JsonNode node = e.getValue();
-            if (!"AGENT".equals(node.path("kind").asText())) return;
-            String gate = node.path("gate").asText();
-            if ("IMPLEMENTATION".equals(gate)) implementation.add(e.getKey());
-            else if ("VERIFICATION".equals(gate)) verification.add(e.getKey());
-            else return;
-            if (node.path("writablePaths") instanceof ArrayNode paths && !paths.isEmpty())
-                for (String out : OUTPUTS) addMissing(paths, p + out + "/**");
-        });
+        addStages(tree.path("nodes"), "", p, implementation, verification);
+        addStages(project.path("dynamicPlan").path("templates"), OperationContract.TEMPLATE_PREFIX, p,
+                implementation, verification);
         ArrayNode caches = project.path("cachePaths") instanceof ArrayNode existing ? existing : project.putArray("cachePaths");
         addMissing(caches, CACHE);
         ObjectNode ops = project.path("operations") instanceof ObjectNode existing ? existing : project.putObject("operations");
@@ -109,6 +102,20 @@ public final class BrowserE2e {
                 for (String out : OUTPUTS) addMissing(allow, p + out + "/**");
             }
         }
+    }
+
+    private static void addStages(JsonNode stages, String targetPrefix, String outputPrefix,
+                                  List<String> implementation, List<String> verification) {
+        stages.fields().forEachRemaining(e -> {
+            JsonNode node = e.getValue();
+            if (!"AGENT".equals(node.path("kind").asText())) return;
+            String gate = node.path("gate").asText();
+            if ("IMPLEMENTATION".equals(gate)) implementation.add(targetPrefix + e.getKey());
+            else if ("VERIFICATION".equals(gate)) verification.add(targetPrefix + e.getKey());
+            else return;
+            if (node.path("writablePaths") instanceof ArrayNode paths && !paths.isEmpty())
+                for (String output : OUTPUTS) addMissing(paths, outputPrefix + output + "/**");
+        });
     }
 
     /**
@@ -152,7 +159,9 @@ public final class BrowserE2e {
         if (policy == null) return;
         TeamCatalog.require(validDirectory(policy.directory()),
                 "project.browserE2e.directory 須為 repository 內的相對目錄（可為 .；不含 ..、.git）");
-        TeamCatalog.require(d.version() >= 2 && d.nodes().values().stream().anyMatch(n -> n.kind() == Kind.AGENT && n.gate() == Gate.VERIFICATION),
+        boolean hasVerification = d.nodes().values().stream().anyMatch(n -> n.kind() == Kind.AGENT && n.gate() == Gate.VERIFICATION)
+                || DynamicPlan.hasTemplate(d, Gate.VERIFICATION);
+        TeamCatalog.require(d.version() >= 2 && hasVerification,
                 "project.browserE2e 需要 v2 流程與驗收節點");
         TeamCatalog.require(d.project().operations() != null && d.project().operations().containsKey(OP_E2E),
                 "project.browserE2e 需要 " + OP_E2E + " 操作（由系統展開或管理者自訂）");
