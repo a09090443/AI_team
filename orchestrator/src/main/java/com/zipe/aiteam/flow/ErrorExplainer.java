@@ -32,6 +32,9 @@ import java.util.Map;
  */
 @Component
 public class ErrorExplainer {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zipe.aiteam.runtime.ExecutionMetrics metrics = com.zipe.aiteam.runtime.ExecutionMetrics.OFF;
+
     static final String SCHEMA = "{\"type\":\"object\",\"additionalProperties\":false,"
             + "\"required\":[\"who_acts\",\"what_happened\",\"cause_confirmed\",\"what_you_can_do\"],"
             + "\"properties\":{\"who_acts\":{\"type\":\"string\",\"enum\":[\"you\",\"system\"]},"
@@ -133,7 +136,7 @@ public class ErrorExplainer {
             var state = new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()));
             var request = new AgentRuntime.RuntimeRequest(task.id(), "explainer", dir, system, prompt, List.of(), SCHEMA,
                     null, 2, Duration.ofSeconds(90), SandboxPolicy.readOnly(state), props.explainerModel());
-            AgentRuntime.RuntimeResult result = runtime.execute(request, session -> { });
+            AgentRuntime.RuntimeResult result = metrics.run(null,"EXPLAIN",request.role(),runtime,request, session -> { });
             String text = result == null || result.isError() ? null : render(result.structuredOutput(), brief);
             if (!brief && text != null && "system".equals(result.structuredOutput().path("who_acts").asText()))
                 text += maintainerNote(task, context, technical);

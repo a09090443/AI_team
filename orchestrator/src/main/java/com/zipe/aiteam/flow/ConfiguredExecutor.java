@@ -17,6 +17,9 @@ import static com.zipe.aiteam.flow.TeamDefinition.*;
 
 @Component
 public class ConfiguredExecutor {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zipe.aiteam.runtime.ExecutionMetrics metrics = com.zipe.aiteam.runtime.ExecutionMetrics.OFF;
+
     public record ActiveCall(String taskId, String stage, String role, String runtime, String model, String startedAt) {}
     private final Map<Object, ActiveCall> activeCalls = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -25,11 +28,17 @@ public class ConfiguredExecutor {
     AgentRuntime.RuntimeResult invoke(String role, AgentRuntime runtime, AgentRuntime.RuntimeRequest request,
                                       java.util.function.Consumer<String> sessionStarted)
             throws AgentRuntime.RuntimeExecutionException {
+        return invoke(null,"STAGE",role,runtime,request,sessionStarted);
+    }
+
+    private AgentRuntime.RuntimeResult invoke(FlowRun flow, String kind, String role, AgentRuntime runtime,
+            AgentRuntime.RuntimeRequest request, java.util.function.Consumer<String> sessionStarted)
+            throws AgentRuntime.RuntimeExecutionException {
         Object key = new Object();
         activeCalls.put(key, new ActiveCall(request.taskId(), request.role(), role, runtime.id(),
                 request.model(), java.time.Instant.now().toString()));
         try {
-            return runtime.execute(request, sessionStarted);
+            return metrics.run(flow,kind,role,runtime,request,sessionStarted);
         } finally {
             activeCalls.remove(key);
         }
@@ -403,7 +412,7 @@ public class ConfiguredExecutor {
                 op -> systemOperationPolicy(flow, cwd, selectedPolicy, op), launcher(), timeoutSeconds) : null;
         AgentRuntime.RuntimeResult result;
         try {
-            result = invoke(node.role(), runtime, request, session -> store.saveCheckpoint(cp.withSession(session)));
+            result = invoke(flow, "STAGE", node.role(), runtime, request, session -> store.saveCheckpoint(cp.withSession(session)));
         } finally {
             if (runner != null) { runner.close(); systemOperationReceipts.put(task.id(), runner.receipts()); }
         }
@@ -527,7 +536,7 @@ public class ConfiguredExecutor {
                 Math.min(node.maxTurns(), 10), Duration.ofSeconds(Math.min(node.timeoutSeconds(), 300)),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());
-        return invoke(node.role(), runtime, DispatchInput.readOnly(task, flow, node.role(), request, root), session -> {});
+        return invoke(flow, "RULES", node.role(), runtime, DispatchInput.readOnly(task, flow, node.role(), request, root), session -> {});
     }
     /**
      * 回答一題諮詢：與提問節點相同的工作目錄，強制唯讀沙箱與唯讀工具，新 session。
@@ -560,7 +569,7 @@ public class ConfiguredExecutor {
                 List.of("Read", "Grep", "Glob"), Consultation.ANSWER_SCHEMA, null, 15, Duration.ofSeconds(600),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());
-        return invoke(question.role(), runtime, DispatchInput.readOnly(task, flow, question.role(), request, root), session -> {});
+        return invoke(flow, "CONSULT", question.role(), runtime, DispatchInput.readOnly(task, flow, question.role(), request, root), session -> {});
     }
 
     /**
@@ -598,7 +607,7 @@ public class ConfiguredExecutor {
                 List.of("Read", "Grep", "Glob"), WorkObserver.OBSERVER_SCHEMA, null, 10, Duration.ofSeconds(300),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());
-        return invoke(roleId, runtime, DispatchInput.readOnly(task, flow, roleId, request, root), session -> {});
+        return invoke(flow, "OBSERVER", roleId, runtime, DispatchInput.readOnly(task, flow, roleId, request, root), session -> {});
     }
     /**
      * 明講這個角色能執行哪些指令樣式。

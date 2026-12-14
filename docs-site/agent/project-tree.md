@@ -277,6 +277,8 @@ agent_team/
 │   │   │   ├── GitHubRepo.java       # 由 origin 位址解析 GitHub owner/repo
 │   │   │   └── PullRequestPublisher.java # 推分支與開 PR、查詢 PR 狀態、推回既有 PR
 │   │   ├── runtime/                  # 各 agent CLI 的 adapter
+│   │   │   ├── ExecutionMetrics.java # 選用的逐次呼叫統計與歷史回補
+│   │   │   ├── ModelUsage.java       # CLI 分項用量，不保存模型輸出
 │   │   │   ├── AgentRuntime.java     # 廠商無關的執行介面與能力宣告
 │   │   │   ├── RuntimeRegistry.java  # 依 id 取用 runtime
 │   │   │   ├── ClaudeCodeRuntime.java
@@ -379,6 +381,7 @@ agent_team/
 │   │   │   ├── ServiceArtifactsTest.java # 部署檔保存排除機密、只補缺檔、竄改與超量
 │   │   │   └── ServiceSupportTest.java # 入口對應、對話回覆與交付閘門測試
 │   │   ├── runtime/
+│   │   │   ├── ExecutionMetricsTest.java # 用量、異常、回補與統計故障隔離
 │   │   │   ├── RuntimeTimedOutTest.java # 逾時型別與證據保存
 │   │   │   ├── CodexStallTest.java # codex 串流停滯偵測與停滯 session 判斷
 │   │   │   └── RuntimeCleanupIntegrationTest.java # 三runtime逾時及中斷清理

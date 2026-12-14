@@ -278,6 +278,7 @@ public class OpenCodeRuntime implements AgentRuntime {
         boolean hasCost = false;
         long inputTokens = 0;
         long outputTokens = 0;
+        var measurements = new java.util.ArrayList<ModelUsage>();
         List<String> errors = new ArrayList<>();
         var toolFailures = mapper.createArrayNode();
 
@@ -295,6 +296,7 @@ public class OpenCodeRuntime implements AgentRuntime {
             switch (ev.path("type").asText("")) {
                 case "text" -> lastText = part.path("text").asText(lastText);
                 case "step_finish" -> {
+                    measurements.add(ModelUsage.openCode(part.path("tokens")));
                     if (part.hasNonNull("cost")) {
                         cost += part.path("cost").asDouble();
                         hasCost = true;
@@ -357,7 +359,7 @@ public class OpenCodeRuntime implements AgentRuntime {
                 stderrLog,
                 describeModel(req, inputTokens, outputTokens),
                 // 實際工具終態失敗，不推測為權限問題；成功替代操作仍可繼續。
-                toolFailures);
+                toolFailures, measurements);
     }
 
     /**

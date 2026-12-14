@@ -344,3 +344,7 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 維護預設關閉，啟用需同時開啟 enabled、learning 與 maintenance.enabled。上述即各欄預設值，天數 1～3650，maxJobsPerDay 為實例每日 1～50 件（UTC）。staleDays 控制缺證據時記錄待查的期限。archivedDays 從封存日起算，期滿會自動刪除經驗正文。啟用前請確認既有資料年齡與保留需求。
 
 詳見[專案長期經驗](/docs/configurable-team#專案長期經驗)。
+
+## 執行統計
+
+`AI_TEAM_METRICS_ENABLED=true` 於服務啟動時啟用。預設關閉，可獨立於監控頁啟用。停用後既有資料保留。詳見[統計資料](/docs/data-model#模型執行統計)。

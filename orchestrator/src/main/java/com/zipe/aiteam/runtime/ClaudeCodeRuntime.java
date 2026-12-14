@@ -348,7 +348,7 @@ public class ClaudeCodeRuntime implements AgentRuntime {
                     root.path("is_error").asBoolean(false),
                     stderrLog,
                     modelsOf(root),
-                    annotateDenials(root.get("permission_denials")));
+                    annotateDenials(root.get("permission_denials")), ModelUsage.claude(root));
         } catch (Exception e) {
             throw new RuntimeExecutionException(
                     "無法解析 Claude Code 的 JSON 輸出：" + truncate(stdout, 1500), e);

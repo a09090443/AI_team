@@ -24,6 +24,9 @@ import java.util.List;
  */
 @Component
 public class StageRunner {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zipe.aiteam.runtime.ExecutionMetrics metrics = com.zipe.aiteam.runtime.ExecutionMetrics.OFF;
+
 
     /** 跨工具通用的 agent 導覽入口檔名（非 Claude Code 專屬）。 */
     private static final String AGENTS_FILE = "AGENTS.md";
@@ -131,7 +134,7 @@ public class StageRunner {
                 policy,
                 checkpoint.model());
         try (var progress = new com.zipe.aiteam.slack.StageProgress(slack, store, task, stage.displayName(), props.progressIntervalSeconds())) {
-            return runtime.execute(request, sessionStarted);
+            return metrics.run(null,"LEGACY",request.role(),runtime,request, sessionStarted);
         } catch (AgentRuntime.RuntimeExecutionException e) {
             String detail = com.zipe.aiteam.runtime.Diagnostics.describe(e);
             // 只有明確的「session 不存在」才以新 session 接手；網路、額度、權限問題不算。
@@ -149,7 +152,7 @@ public class StageRunner {
                     request.workingDirectory(), request.systemPromptFile(), request.prompt(), request.allowedTools(),
                     request.jsonSchema(), null, request.maxTurns(), request.timeout(), request.sandboxPolicy(), request.model());
             try (var progress = new com.zipe.aiteam.slack.StageProgress(slack, store, task, stage.displayName() + "／新 session 接手", props.progressIntervalSeconds())) {
-              return runtime.execute(fresh, session -> {
+              return metrics.run(null,"LEGACY",fresh.role(),runtime,fresh, session -> {
                 if (store != null) store.saveCheckpoint(fallback.withSession(session));
               });
             }

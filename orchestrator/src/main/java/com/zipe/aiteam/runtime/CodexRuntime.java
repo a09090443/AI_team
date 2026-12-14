@@ -369,6 +369,7 @@ public class CodexRuntime implements AgentRuntime {
         String threadId = null;
         String lastMessage = "";
         JsonNode usage = null;
+        var measurements = new java.util.ArrayList<ModelUsage>();
         List<String> errors = new ArrayList<>();
         boolean turnFailed = false;
         var toolFailures = mapper.createArrayNode();
@@ -413,7 +414,10 @@ public class CodexRuntime implements AgentRuntime {
                     turnFailed = true;
                     errors.add(ev.path("error").path("message").asText("turn.failed 未提供錯誤內容"));
                 }
-                case "turn.completed" -> usage = ev.get("usage");
+                case "turn.completed" -> {
+                    usage = ev.get("usage");
+                    measurements.add(ModelUsage.codex(ev.path("usage")));
+                }
                 default -> { }
             }
         }
@@ -454,7 +458,7 @@ public class CodexRuntime implements AgentRuntime {
                 stderrLog,
                 describeModel(req, usage),
                 // 實際 command_execution 失敗，不推測為權限問題；成功替代操作仍可繼續。
-                toolFailures);
+                toolFailures, measurements);
     }
 
     /**

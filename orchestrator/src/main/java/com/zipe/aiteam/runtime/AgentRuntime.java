@@ -165,8 +165,14 @@ public interface AgentRuntime {
              * 這是 agent 「想做但做不到」的清單。不看它的話，一個因為工具沒開
              * 而做不完的任務，看起來會像是 agent 自己能力不足 —— 兩者的處理方式完全不同。
              */
-            JsonNode permissionDenials
-    ) {}
+            JsonNode permissionDenials,
+            java.util.List<ModelUsage> usage
+    ) {
+        public RuntimeResult(String sessionId, String rawText, JsonNode structuredOutput, Double costEstimate,
+                             boolean isError, Path diagnosticsLog, String modelsUsed, JsonNode permissionDenials) {
+            this(sessionId,rawText,structuredOutput,costEstimate,isError,diagnosticsLog,modelsUsed,permissionDenials,java.util.List.of());
+        }
+    }
 
     /**
      * 本輪 agent 實際執行過的 shell 指令與結束碼，讀自 CLI 自己的紀錄。

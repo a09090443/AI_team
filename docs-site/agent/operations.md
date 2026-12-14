@@ -413,3 +413,7 @@ Linux 精確 cgroup 清理與獨立 SSH 背景 health 已實測；所有故障�
 依[設定參考](/agent/configuration#專案長期經驗設定)啟用後由新任務自動使用，無新增 Slack 指令。授權維運者可查[工作、證據與使用結果](/docs/data-model#專案經驗表)。若僅見候選，先核對發布版本與實跑驗證收據。停用設定可停止後續檢索與背景領單，不清除歷史資料。
 
 開啟維護後，先以 [事件查詢](/docs/data-model#專案經驗表) 確認停薦、重驗、替代識別及保存期限。HOLD 表示仍缺證據，後續同專案完成的任務可供自動重驗。停用 maintenance.enabled 可停止後續維護，已封存或淘汰的經驗不會恢復推薦，已刪除的內容無法由事件摘要還原。
+
+## 收集用量
+
+在實例 team.env 設定 `export AI_TEAM_METRICS_ENABLED=true`，無執行或排隊工作時循既有流程重啟。查 `SELECT * FROM agent_metric_epoch` 確認開始收集，再比對新任務的 agent_execution 與 agent_model_usage。若日誌出現「統計紀錄不完整」，檢查磁碟、資料庫及版本，缺漏期間不作績效判定。

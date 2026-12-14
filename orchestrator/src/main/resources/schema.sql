@@ -143,3 +143,20 @@ CREATE INDEX IF NOT EXISTS experience_event_item ON experience_event(project,exp
 CREATE INDEX IF NOT EXISTS experience_usage_item ON experience_usage(project,experience_id,id);
 CREATE INDEX IF NOT EXISTS experience_source_item ON experience_source(experience_id);
 CREATE INDEX IF NOT EXISTS experience_job_task ON experience_job(task_id);
+
+CREATE TABLE IF NOT EXISTS agent_execution (
+ execution_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, node_id TEXT NOT NULL, role_id TEXT NOT NULL,
+ runtime TEXT, requested_model TEXT, reasoning_effort TEXT, config_revision TEXT, call_type TEXT NOT NULL,
+ gate TEXT, resumed INTEGER, started_at TEXT, finished_at TEXT, elapsed_ms INTEGER,
+ status TEXT NOT NULL, reported_cost_usd REAL, audit_id INTEGER UNIQUE, visit INTEGER
+);
+CREATE INDEX IF NOT EXISTS agent_execution_task ON agent_execution(task_id,node_id,started_at);
+CREATE INDEX IF NOT EXISTS agent_execution_time ON agent_execution(started_at);
+CREATE TABLE IF NOT EXISTS agent_model_usage (
+ execution_id TEXT NOT NULL, ordinal INTEGER NOT NULL, actual_model TEXT, input_tokens INTEGER,
+ output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+ model_cost_usd REAL, PRIMARY KEY(execution_id,ordinal)
+);
+CREATE TABLE IF NOT EXISTS agent_metric_epoch (
+ id INTEGER PRIMARY KEY CHECK(id=1), started_at TEXT NOT NULL, audit_boundary INTEGER NOT NULL
+);
