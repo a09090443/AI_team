@@ -243,6 +243,8 @@ data    TEXT NOT NULL
 
 v2 配置式流程的整份執行快照，對應 `com.zipe.aiteam.flow.FlowRun`。
 **每次狀態變更整份覆寫**。這是四張表裡欄位最多、也最需要小心的一張。
+選填的 `snapshot.definition.nodes.<id>.model` 保存固定唯讀角色在該節點要求的模型。未設定時省略，舊快照沿用角色設定。正式執行的 checkpoint 保存套用後的模型，續跑仍須一致。無 DDL 變更。含新欄位的快照須使用支援它的版本，回復舊版前先確認快照相容性。
+
 自主派工新增 assignments／assignmentHistory，以及 snapshot.definition 中的 candidateRoles／capabilities；
 新版寫入後舊 JAR 不能直接解析，回滾需配合升級前的資料庫與配置備份。
 2026-12-11 集中派工新增 `snapshot.definition.coordination.dispatcher`、`workOrders`、`pendingDispatch`；未啟用／空值時省略，新 JAR 可讀舊快照，舊任務不自動升級。含新欄位的任務不能交舊 JAR 解析，回滾須搭配升級前備份；沒有新增 DDL。新 v2 資產標記 `contracts/work-brief-v1` 固定注入工作項說明，`workPlan.items` 可選填 deliverables／completion_criteria，缺省沿用既有階段契約。

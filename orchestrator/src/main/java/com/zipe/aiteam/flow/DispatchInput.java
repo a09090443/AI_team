@@ -153,6 +153,9 @@ final class DispatchInput {
             problems.add(new Problem("REQUEST_MISSING", flow.node, "原始需求未完整附入"));
         if (!system.endsWith(OutputLanguage.RULE)) problems.add(new Problem("OUTPUT_RULE", flow.node, "輸出語言規則缺漏或位置錯誤"));
         Role role = flow.snapshot.definition().roles().get(node.role());
+        Node configured = flow.snapshot.definition().nodes().get(flow.node);
+        if (!flow.dialogue && configured != null && Objects.equals(configured.role(), node.role()))
+            role = configured.executionRole(flow.snapshot.definition());
         if (role != null && !Objects.equals(Objects.toString(role.model(), ""), request.model()))
             problems.add(new Problem("MODEL", node.role(), "本次模型與角色配置不同"));
         if (role != null && !Objects.equals(role.reasoningEffort(), request.reasoningEffort()))

@@ -264,7 +264,8 @@ public final class DynamicPlan {
                     tmpl.workspace(), tmpl.writablePaths(), planRef, next, triageId, Map.of(),
                     List.copyOf(requires), tmpl.maxVisits(), tmpl.timeoutSeconds(), tmpl.maxTurns(), tmpl.instructions(),
                     tmpl.localTestNetwork(), tmpl.protectedPathFallback(), tmpl.candidateRoles(), tmpl.skills(),
-                    tmpl.consultRoles(), tmpl.systemOperations()));
+                    tmpl.consultRoles(), tmpl.systemOperations(),
+                    java.util.Objects.equals(tmpl.role(), roleOf.get(id)) ? tmpl.model() : null));
         }
         String firstItem = order.isEmpty() ? approvalId : order.getFirst();
 
@@ -367,7 +368,7 @@ public final class DynamicPlan {
         return new Node(src.kind(), src.role(), src.schema(), src.scope(), src.gate(), src.workspace(),
                 src.writablePaths(), src.plan(), next, blocked, routes, requires, src.maxVisits(),
                 src.timeoutSeconds(), src.maxTurns(), src.instructions(), src.localTestNetwork(),
-                src.protectedPathFallback(), src.candidateRoles(), src.skills(), src.consultRoles(), src.systemOperations());
+                src.protectedPathFallback(), src.candidateRoles(), src.skills(), src.consultRoles(), src.systemOperations(), src.model());
     }
 
     /**

@@ -44,6 +44,8 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 開啟提案時審查報告多一欄 `skill_proposal`，PR 開出後 `FlowPublication.openSkillProposal` 另開獨立任務，照正常流程與 PR 真人核准處理。
 詳見[專案 skill 索引與提案](/docs/configurable-team#專案-skill-索引與提案)。
 
+固定唯讀節點可由 `Node.executionRole` 套用快照的 `nodes.<id>.model`。進度標籤及正式呼叫採用該模型，派工檢查依快照獨立核對。角色對話仍沿用角色設定。
+
 `ConfiguredExecutor` 在 runtime 呼叫前以 `DispatchInput` 核對最終輸入並按次保存提示／schema／來源／結果；新 v2 快照以資產契約標記強制，舊快照只觀察。缺失查閱檔可重建一次，其餘走原受阻路由，防循環與權限不變。詳見[最終輸入核對](/docs/configurable-team#派工前的最終輸入核對)。
 
 設定了 `project.browserE2e` 的團隊，`TeamCatalog.load` 以 `BrowserE2e.expand` 展開固定操作；`IndependentVerifier.effectiveSpec`

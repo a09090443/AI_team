@@ -142,7 +142,8 @@ public class ConfiguredExecutor {
         Files.createDirectories(root);
         Path call = Files.createTempDirectory(root, flow.node + "-call-");
         DispatchInput.requireAssets(flow, node, call);
-        Role role = flow.snapshot.definition().roles().get(node.role());
+        Role role = flow.dialogue ? flow.snapshot.definition().roles().get(node.role())
+                : node.executionRole(flow.snapshot.definition());
         AgentRuntime runtime = runtimes.require(role.runtime());
         Path cwd = workingDirectory(task, flow, node);
         if (!flow.dialogue && !Files.isDirectory(cwd.resolve(".git"))) throw new IllegalStateException("快照的工作目錄不存在或不是 repository：" + cwd);
@@ -203,17 +204,20 @@ public class ConfiguredExecutor {
         int timeoutSeconds = AutonomousRecovery.timeoutSeconds(flow, flow.node, node);
         if (!flow.dialogue) context.append(AutonomousRecovery.timeBudgetNotice(flow, timeoutSeconds));
         if (evidence != null) context.append("\n系統派工前證據（不是建置成功或真人核准）：").append(evidence);
-        if (flow.dialogue) context.append(parentWorkspaceState(flow));
-        // 每次組提示都重新查，改寫回覆時拿到的也是當下現況；不存進 flow.context，避免單筆上限截掉清單。
-        if (flow.dialogue) context.append(DialogueReferences.collect(role.references()));
-        if (!flow.dialogue) context.append("\n本階段可使用／規畫的操作契約：").append(availableOperations(flow, node));
-        if (!flow.dialogue) context.append(inspectionNotice(flow, node));
-        if (!flow.dialogue) context.append(projectVerificationNotice(flow, node));
-        if (!flow.dialogue) context.append(IssueTracker.continuationReviewNotice(flow, node, task.id()));
-        if (!flow.dialogue) context.append(SandboxE2e.receiptNotice(flow, props.homePath(), task.id()));
-        if (!flow.dialogue) context.append(ServiceDelivery.notice(flow, node, pendingCommits(task, flow, node)));
-        if (!flow.dialogue) context.append(SandboxE2e.notice(flow, node));
-        if (!flow.dialogue) context.append(DynamicPlan.plannerNotice(flow, node));
+        if (flow.dialogue) {
+            context.append(parentWorkspaceState(flow));
+            // 每次組提示都重新查，改寫回覆時拿到的也是當下現況；不存進 flow.context，避免單筆上限截掉清單。
+            context.append(DialogueReferences.collect(role.references()));
+        } else {
+            context.append("\n本階段可使用／規畫的操作契約：").append(availableOperations(flow, node));
+            context.append(inspectionNotice(flow, node));
+            context.append(projectVerificationNotice(flow, node));
+            context.append(IssueTracker.continuationReviewNotice(flow, node, task.id()));
+            context.append(SandboxE2e.receiptNotice(flow, props.homePath(), task.id()));
+            context.append(ServiceDelivery.notice(flow, node, pendingCommits(task, flow, node)));
+            context.append(SandboxE2e.notice(flow, node));
+            context.append(DynamicPlan.plannerNotice(flow, node));
+        }
         context.append(CentralDispatch.notice(flow, node));
         context.append(WorkBrief.notice(flow, node));
         if (!flow.dialogue) context.append(ScriptPinChange.agentNotice(flow.snapshot.definition(), node));

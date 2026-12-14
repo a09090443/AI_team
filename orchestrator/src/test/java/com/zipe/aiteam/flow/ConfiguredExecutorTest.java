@@ -16,6 +16,41 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class ConfiguredExecutorTest {
+    @Test void readOnlyNodeModelIsScopedAndOldSnapshotsKeepTheirDefault() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var team = flow.snapshot.definition();
+        var original = team.nodes().get(team.entry());
+        var data = json.valueToTree(original).deepCopy();
+        assertThat(data.has("model")).isFalse();
+        assertThat(json.treeToValue(data, TeamDefinition.Node.class).executionRole(team))
+                .isSameAs(team.roles().get(original.role()));
+        var object = (com.fasterxml.jackson.databind.node.ObjectNode) data;
+        object.put("model", "alternate");
+        var node = json.treeToValue(object, TeamDefinition.Node.class);
+        assertThat(node.executionRole(team).model()).isEqualTo("alternate");
+        assertThat(node.withRole("other").model()).isNull();
+        flow.node = team.entry();
+        var tree = json.valueToTree(team);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) tree.path("nodes").path(flow.node)).put("model", "alternate");
+        var updated = json.treeToValue(tree, TeamDefinition.class);
+        flow.snapshot = new TeamDefinition.Snapshot("updated", updated, flow.snapshot.repository(), flow.snapshot.assets());
+        var captured = new AtomicReference<AgentRuntime.RuntimeRequest>();
+        when(runtime.execute(any(), any())).thenAnswer(c -> { captured.set(c.getArgument(0)); return null; });
+        executor.execute(new Task("42", "c", "t", "u", "request"), flow, node);
+        assertThat(captured.get().model()).isEqualTo("alternate");
+        var request = captured.get();
+        var task = new Task("42", "c", "t", "u", "request");
+        String system = Files.readString(request.systemPromptFile());
+        assertThat(DispatchInput.inspect(task, flow, node, request, system, null))
+                .extracting(DispatchInput.Problem::code).doesNotContain("MODEL");
+        flow.snapshot = new TeamDefinition.Snapshot("old", team, flow.snapshot.repository(), flow.snapshot.assets());
+        assertThat(DispatchInput.inspect(task, flow, node, request, system, null))
+                .extracting(DispatchInput.Problem::code).contains("MODEL");
+        object.put("scope", "WORKSPACE");
+        assertThatThrownBy(() -> json.treeToValue(object, TeamDefinition.Node.class))
+                .hasRootCauseInstanceOf(IllegalArgumentException.class);
+    }
+
     @Test void activeCallsFollowActualRequestAndClearOnFailure() throws Exception {
         var req = mock(AgentRuntime.RuntimeRequest.class);
         when(req.taskId()).thenReturn("42");

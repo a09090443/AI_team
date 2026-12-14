@@ -674,7 +674,7 @@ public class FlowEngine {
             if(flowNotices.aborted(task) || stopForInterrupt(task,flow))return StepResult.stop();
             Path inbox = flowDialogue.stageInbox(task, flow, runner);
             try (var progress = new StageProgress(slack, store, task,
-                    flow.snapshot.definition().roles().get(runner.role()).executionLabel() + "／" + flow.node, props.progressIntervalSeconds(), true)) {
+                    runner.executionRole(flow.snapshot.definition()).executionLabel() + "／" + flow.node, props.progressIntervalSeconds(), true)) {
                 var part = flow.delegatedParts.get(flow.node);
                 if (runner == node && part != null && Objects.equals(part.startHead(), flow.beforeHead))
                     flow.dispatchSegment = new CentralDispatch.Segment(runner.role(), workspaces.headSha(task.id()), List.of());

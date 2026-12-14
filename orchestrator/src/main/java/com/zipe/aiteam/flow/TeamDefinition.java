@@ -320,7 +320,27 @@ public record TeamDefinition(int version, String id, Project project, Map<String
                         * 選填（2026-12-06）：true 時本節點的固定操作由協調器在外層沙箱代跑（{@link SystemOperationRunner}），
                         * 模型只送操作 ID。null 不序列化，舊快照與配置 revision 不變。
                         */
-                       @JsonInclude(JsonInclude.Include.NON_NULL) Boolean systemOperations) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Boolean systemOperations,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) String model) {
+        public Node {
+            if (model != null && (kind != Kind.AGENT || scope != Scope.READ_ONLY || model.isBlank()
+                    || (candidateRoles != null && !candidateRoles.isEmpty())))
+                throw new IllegalArgumentException("節點 model 限固定角色的唯讀 AGENT，且不可空白");
+        }
+        public Role executionRole(TeamDefinition team) {
+            Role r = team.roles().get(role);
+            return model == null ? r : new Role(r.name(), r.runtime(), model, r.prompt(), r.botTokenEnv(),
+                    r.appTokenEnv(), r.tools(), r.reasoningEffort(), r.capabilities(), r.references());
+        }
+        public Node(Kind kind, String role, String schema, Scope scope, Gate gate, boolean workspace,
+                    List<String> writablePaths, String plan, String next, String blocked, Map<String,String> routes,
+                    List<String> requires, int maxVisits, int timeoutSeconds, int maxTurns, String instructions,
+                    boolean localTestNetwork, Fallback protectedPathFallback, List<String> candidateRoles, List<String> skills,
+                    List<String> consultRoles, Boolean systemOperations) {
+            this(kind, role, schema, scope, gate, workspace, writablePaths, plan, next, blocked, routes,
+                    requires, maxVisits, timeoutSeconds, maxTurns, instructions, localTestNetwork,
+                    protectedPathFallback, candidateRoles, skills, consultRoles, systemOperations, null);
+        }
         public Node(Kind kind, String role, String schema, Scope scope, Gate gate, boolean workspace,
                     List<String> writablePaths, String plan, String next, String blocked, Map<String,String> routes,
                     List<String> requires, int maxVisits, int timeoutSeconds, int maxTurns, String instructions,
@@ -370,7 +390,7 @@ public record TeamDefinition(int version, String id, Project project, Map<String
         public Node withRole(String other) {
             return new Node(kind, other, schema, scope, gate, workspace, writablePaths, plan, next, blocked, routes,
                     requires, maxVisits, timeoutSeconds, maxTurns, instructions, localTestNetwork, protectedPathFallback, candidateRoles, skills, consultRoles,
-                    systemOperations);
+                    systemOperations, java.util.Objects.equals(role, other) ? model : null);
         }
     }
     /** 此處只保存檔案內容與環境變數名稱，不保存 token 值。 */
