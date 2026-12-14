@@ -52,6 +52,11 @@ public class TeamCatalog {
         expandTeamsDir(tree, root.toString().replace('\\', '/'));
         // project.browserE2e：一行設定展開成固定操作，之後照常經 validate 檢查。
         BrowserE2e.expand(tree);
+        // 僅在讀取團隊檔時補預設值，舊快照省略的 false 仍依原契約解讀。
+        if (tree.path("project") instanceof com.fasterxml.jackson.databind.node.ObjectNode project) {
+            var autonomy = project.withObject("/autonomy");
+            if (!autonomy.has("autonomousResolution")) autonomy.put("autonomousResolution", true);
+        }
         TeamDefinition definition = mapper.treeToValue(tree, TeamDefinition.class);
         validate(definition);
         Map<String,String> assets = new TreeMap<>();

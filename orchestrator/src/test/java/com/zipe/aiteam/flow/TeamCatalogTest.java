@@ -9,6 +9,29 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.*;
 
 class TeamCatalogTest {
+    @Test void resolutionDefaultsApplyOnlyToTeamFiles() throws Exception {
+        Files.createDirectories(tmp.resolve(".git"));
+        var team = config();
+        var project = (ObjectNode) team.path("project");
+        project.remove("autonomy");
+        Path file = tmp.resolve("team.json");
+        copyTree(Path.of("teams"), tmp);
+        mapper.writeValue(file.toFile(), team);
+        assertThat(TeamCatalog.load(file, k -> tmp.toString()).definition().project().autonomy().autonomousResolution()).isTrue();
+        var autonomy = project.putObject("autonomy").put("reviewCoverage", true);
+        mapper.writeValue(file.toFile(), team);
+        var defaults = TeamCatalog.load(file, k -> tmp.toString()).definition().project().autonomy();
+        assertThat(defaults.autonomousResolution()).isTrue();
+        assertThat(defaults.reviewCoverage()).isTrue();
+        autonomy.put("autonomousResolution", false);
+        mapper.writeValue(file.toFile(), team);
+        var disabled = TeamCatalog.load(file, k -> tmp.toString()).definition();
+        assertThat(disabled.project().autonomy().autonomousResolution()).isFalse();
+        var frozen = mapper.writeValueAsString(disabled);
+        assertThat(frozen).doesNotContain("autonomousResolution");
+        assertThat(mapper.readValue(frozen, TeamDefinition.class).project().autonomy().autonomousResolution()).isFalse();
+    }
+
     @Test void skillsAreFrozenDeliveredAndPreservedOnRoleChange() throws Exception {
         Files.createDirectories(tmp.resolve("repo/.git"));
         Path teams = tmp.resolve("teams");
@@ -274,15 +297,16 @@ class TeamCatalogTest {
         ((ObjectNode)config.path("project").path("autonomy")).put("modelTimeoutRecoveries", 2).put("maxTimeoutSeconds", 3601);
         assertThatThrownBy(() -> validate(config)).hasMessageContaining("project.autonomy");
     }
-    @Test void fullstackEnablesAutonomyOthersDoNot() throws Exception {
+    @Test void resolutionDefaultsOnWithoutChangingOtherRecoverySettings() throws Exception {
         Files.createDirectories(tmp.resolve(".git"));
         assertThat(TeamCatalog.load(Path.of("teams/gradle-fullstack.json"), key -> tmp.toString()).definition().project().autonomy())
-                .isEqualTo(new TeamDefinition.Autonomy(2, 3600, 2, true, true, true, 2, true));
-        // maven-library 只開延後驗收，PR 衝突同步未開；node-web 作為對照組，全部停用。
+                .isEqualTo(new TeamDefinition.Autonomy(2, 3600, 2, true, true, true, 2, true, false, false, true));
+        // 除了自主排錯，maven-library 另開延後驗收，node-web 其餘選項均停用。
         for (String team : java.util.List.of("maven-library"))
             assertThat(TeamCatalog.load(Path.of("teams/" + team + ".json"), key -> tmp.toString()).definition().project().autonomy())
-                    .isEqualTo(new TeamDefinition.Autonomy(0, 0, 0, false, false, true));
-        assertThat(TeamCatalog.load(Path.of("teams/node-web.json"), key -> tmp.toString()).definition().project().autonomy()).isNull();
+                    .isEqualTo(new TeamDefinition.Autonomy(0, 0, 0, false, false, true, 0, false, false, false, true));
+        assertThat(TeamCatalog.load(Path.of("teams/node-web.json"), key -> tmp.toString()).definition().project().autonomy())
+                .isEqualTo(new TeamDefinition.Autonomy(0, 0, 0, false, false, false, 0, false, false, false, true));
     }
     @Test void broadCacheWriteRejected() throws Exception {
         var config = config(); ((ObjectNode)config.path("project")).putArray("cachePaths").add(".ssh");

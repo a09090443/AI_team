@@ -73,11 +73,12 @@ class DynamicPlanTest {
                 "evidence":"abc","owner_reason":"d","recommendation":"e"}]}
                 """);
             String original = snapshot.assets().get(node.schema());
+            var legacy = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.valueToTree(snapshot.definition());
+            legacy.withObject("/project/autonomy").remove("autonomousResolution");
+            flow.snapshot = new TeamDefinition.Snapshot("legacy", mapper.treeToValue(legacy, TeamDefinition.class), snapshot.repository(), snapshot.assets());
             assertThat(AutonomousResolution.schema(original, flow, node)).isEqualTo(original);
             assertThat(AutonomousResolution.assess(flow,node,report,null,List.of())).isEqualTo(AutonomousResolution.Decision.CONTINUE);
-            var raw = mapper.valueToTree(snapshot.definition());
-            ((com.fasterxml.jackson.databind.node.ObjectNode) raw.path("project")).putObject("autonomy").put("autonomousResolution",true);
-            flow.snapshot = new TeamDefinition.Snapshot("test",mapper.treeToValue(raw,TeamDefinition.class),snapshot.repository(),snapshot.assets());
+            flow.snapshot = snapshot;
             assertThat(AutonomousResolution.schema(original, flow, node)).contains("resolution");
             var receipt = new SystemOperationRunner.Receipt("abc","check",List.of(),".",1,"","","","");
             assertThat(AutonomousResolution.assess(flow,node,report,null,List.of(receipt))).isEqualTo(AutonomousResolution.Decision.EVIDENCED);
