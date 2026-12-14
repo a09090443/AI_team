@@ -414,6 +414,7 @@ public class ConfiguredExecutor {
         store.saveCheckpoint(cp);
         java.time.Instant started = java.time.Instant.now();
         commandRuns.remove(task.id());
+        supervision.remove(task.id());
         systemOperationReceipts.remove(task.id());
         SystemOperationRunner runner = systemOperations ? SystemOperationRunner.start(task.id(), flow.node, props.unitPrefix(), cwd,
                 props.homePath(), grantedOperations(role, runtime, OperationContract.forNode(flow.snapshot.definition(), flow.node)),
@@ -428,14 +429,16 @@ public class ConfiguredExecutor {
                 watch.verifyWith(() -> ServiceSupport.liveStatus(props.homePath(), target, ServiceSupport::httpStatus));
             }
             var callback = LiveSupervisor.start(watch, session -> store.saveCheckpoint(cp.withSession(session)),
-                    facts -> supervisor.assess(runtime, request, task.requestText(), facts, review ->
-                            invoke(flow, "LIVE_REVIEW", node.role(), runtime,
+                    facts -> supervisor.assess(supervisor.reviewer(runtime), request, task.requestText(), facts, review ->
+                            invoke(flow, "LIVE_REVIEW", node.role(), supervisor.reviewer(runtime),
                                     DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {})));
             result = invoke(flow, "STAGE", node.role(), runtime, request, callback);
         } finally {
             if (runner != null) { runner.close(); systemOperationReceipts.put(task.id(), runner.receipts()); }
         }
         try {
+            java.util.Optional.ofNullable(watch).flatMap(LiveSupervisor.Watch::block)
+                    .ifPresent(reason -> supervision.put(task.id(), reason));
             commandRuns.put(task.id(), mergeRuns(runtime.commandRuns(request, result, started),
                     systemOperationReceipts.getOrDefault(task.id(), List.of()),
                     OperationContract.forNode(flow.snapshot.definition(), flow.node)));
@@ -512,6 +515,8 @@ public class ConfiguredExecutor {
     }
 
     /** 每個任務最近一次 execute 期間 agent 實際執行的指令；同一實例同一時間只跑一個任務的一個節點。 */
+    private final Map<String,String> supervision = new java.util.concurrent.ConcurrentHashMap<>();
+    String supervisionBlock(String task) { return supervision.remove(task); }
     private final Map<String, List<CommandRuns.CommandRun>> commandRuns = new java.util.concurrent.ConcurrentHashMap<>();
 
     static boolean implementationCommits(Node node, Role role) {

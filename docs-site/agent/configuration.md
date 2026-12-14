@@ -347,10 +347,12 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 
 ## 執行中監督
 
-在 `team.env` 或 `env.sh` 設定，重啟後生效。兩項均預設為 `true`。
+在 `team.env` 或 `env.sh` 設定，重啟後生效。下列兩個開關均預設為 `true`。
 
 - `AI_TEAM_LIVE_SUPERVISION` 控制主階段的工具事件監督、進度提醒、授權範圍內的登錄入口抽查及複核。關閉時不影響既有逾時或完工審查。
-- `AI_TEAM_LIVE_REVIEW` 單獨控制異常時的額外唯讀模型呼叫。設為 `false` 仍保留本機偵測與回饋。每任務上限一次，沿用執行角色的 runtime、模型及推理設定，詳見[監督流程](/docs/configurable-team#執行中監督)。
+- `AI_TEAM_LIVE_REVIEW` 單獨控制異常時的額外唯讀模型呼叫。設為 `false` 仍保留本機偵測與回饋。
+- `AI_TEAM_LIVE_REVIEW_RUNTIME`、`AI_TEAM_LIVE_REVIEW_MODEL` 預設皆空，沿用執行角色設定。若改用輕量模型須成對指定，使用該 runtime 的預設推理設定。
+- `AI_TEAM_LIVE_REVIEW_LIMIT` 預設 3，範圍 0–3，每任務跨階段與續跑共用。 `AI_TEAM_LIVE_REVIEW_TOKENS` 預設 32000，須為正數，代表下一次用量檢查的增量門檻。詳見[監督流程](/docs/configurable-team#執行中監督)。
 
 ## 執行統計
 

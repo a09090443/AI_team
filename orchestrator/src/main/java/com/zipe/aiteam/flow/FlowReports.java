@@ -109,7 +109,7 @@ final class FlowReports {
         }
         // 只被節點閘門否決（之後的系統核對都還沒跑）時另外記下：之後重新檢查通過可自動恢復（ContractRecovery.GATE_ONLY）。
         String block = operation == OperationDisposition.FAILED ? flow.lastBlockReason
-                : firstFailure(() -> centralViolation, () -> consultBlock, () -> issueBlock);
+                : firstFailure(() -> centralViolation, () -> consultBlock, () -> issueBlock, () -> executor.supervisionBlock(task.id()));
         String gateReason = block == null ? FlowGates.currentNodeReason(node, report, flow) : null;
         if (block == null) block = firstFailure(() -> gateReason, () -> DynamicPlan.plannerReason(flow, execution.report()),
                 () -> engine.observeDraft(task, flow, execution.report()));

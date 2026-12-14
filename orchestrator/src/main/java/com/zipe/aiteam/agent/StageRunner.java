@@ -33,12 +33,15 @@ public class StageRunner {
 
     private AgentRuntime.RuntimeResult supervised(Task task, AgentRuntime runtime, AgentRuntime.RuntimeRequest request,
             java.util.function.Consumer<String> checkpoint, LiveSupervisor.Watch watch) throws AgentRuntime.RuntimeExecutionException {
+        AgentRuntime.RuntimeResult result;
         try (watch) {
             var callback = LiveSupervisor.start(watch, checkpoint,
-                    facts -> supervisor.assess(runtime, request, task.requestText(), facts,
-                            review -> metrics.run(null, "LIVE_REVIEW", request.role(), runtime, review, ignored -> {})));
-            return metrics.run(null, "LEGACY", request.role(), runtime, request, callback);
+                    facts -> supervisor.assess(supervisor.reviewer(runtime), request, task.requestText(), facts,
+                            review -> metrics.run(null, "LIVE_REVIEW", request.role(), supervisor.reviewer(runtime), review, ignored -> {})));
+            result = metrics.run(null, "LEGACY", request.role(), runtime, request, callback);
         }
+        if (watch != null && watch.block().isPresent()) throw new AgentRuntime.RuntimeExecutionException(watch.block().get());
+        return result;
     }
 
     /** 跨工具通用的 agent 導覽入口檔名（非 Claude Code 專屬）。 */

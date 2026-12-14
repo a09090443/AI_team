@@ -790,6 +790,16 @@ class FlowEngineTest {
         verify(slack, atLeastOnce()).post(any(), any(), any(), contains("承接成新任務"));
     }
 
+    @Test void missingLiveActionBlocksAnOtherwiseCleanReport() throws Exception {
+        when(executor.supervisionBlock(task.id())).thenReturn("觀察者缺少收訖後的替代驗證");
+        engine.run(task);
+        var flow = store.flow(task.id()).orElseThrow();
+        assertThat(flow.receipts).doesNotContainKey("intake");
+        assertThat(flow.blockedFindings).containsKey("intake");
+        assertThat(flow.lastBlockReason).contains("缺少收訖後的替代驗證");
+        assertThat(calls).noneMatch(c -> c.startsWith("implementation:"));
+    }
+
     @Test void deniedToolTurnsAnOtherwiseCleanReportIntoABlock() throws Exception {
         // #1014：coordinator 完全沒有 Bash，triage 卻回報查核完成並直接分流。
         var flowBefore = store.flow(task.id()).orElseThrow();

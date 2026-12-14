@@ -6,7 +6,7 @@ description: Slack 上建立與操作任務的指令、按鈕語意，以及維�
 
 # 操作與指令
 
-執行中若反覆失敗，可在任務稽核搜尋 `RECOVERY` 的「執行中監督」。先核對階段、探測位置與收據，再看角色有沒有改用其他驗證。紀錄表示系統已發出回饋，不能證明角色已讀或驗收通過。[設定與限制](/docs/configurable-team#執行中監督)
+執行中若反覆失敗，可在任務稽核搜尋 `RECOVERY` 的「執行中監督」。先核對階段、探測位置與收據，再看角色有沒有改用其他驗證。若判定偏離，依同一檔名核對「已收訖」與「已行動」。缺證時查受阻原因，另看正式驗收收據。[設定與限制](/docs/configurable-team#執行中監督)
 
 派工輸入異常會先由系統核對並依原受阻路由處理，不新增確認按鈕。維運查核時可在
 `AI_TEAM_HOME/flow-assets/<task>/<revision>/<node>-call-<unique>/` 查看 `input.json` 與同次的 `system.md`、`prompt.md`、`schema.json`；

@@ -51,16 +51,16 @@ class LiveSupervisorTest {
         }
     }
 
-    @Test void singleConflictingResultProbesWithoutCallingModel() throws Exception {
+    @Test void singleConflictingResultProbesAndCallsModelOnce() throws Exception {
         try (var w = monitor(true).prepare("42","deploy","codex")) {
             w.receipts(() -> List.of(new com.zipe.aiteam.flow.OperationJobs.Job("id","exec","sandbox","SUCCEEDED",
                     "head",Instant.now().getEpochSecond(),0,null,null,null,null)));
             w.verifyWith(() -> "Agent VM HTTP 200");
             w.events.read(Files.writeString(dir.resolve("failure"), event("probe",7)),Instant.EPOCH);
-            w.check(3, facts -> { throw new AssertionError(); });
+            w.check(3, facts -> { assertThat(facts).contains("HTTP 200"); return "ALIGNED"; });
             w.check(4, facts -> { throw new AssertionError(); });
-            assertThat(audit).hasSize(1);
-            assertThat(audit.getFirst()).contains("成功作業收據","HTTP 200");
+            assertThat(audit).hasSize(4);
+            assertThat(audit.toString()).contains("成功作業收據","HTTP 200");
         }
     }
 
@@ -86,7 +86,7 @@ class LiveSupervisorTest {
         assertThat(verdict).isEqualTo("DRIFTING");
     }
 
-    @Test void healthyLongRunningJobAndDisabledModeDoNotCallModel() throws Exception {
+    @Test void healthyShortJobIsFreeAndLongJobReviewedOnce() throws Exception {
         assertThat(LiveSupervisor.instructions(LiveSupervisor.OFF.prepare("2","test","codex"))).isEmpty();
         try (var w = monitor(true).prepare("2","test","codex")) {
             Path p = Files.writeString(dir.resolve("events"), "bad\n" + event("build",1) + event("build",0) + event("build",1));
@@ -94,9 +94,10 @@ class LiveSupervisorTest {
             w.events.read(p,Instant.EPOCH);
             w.check(299, f -> {throw new AssertionError();});
             assertThat(audit).isEmpty();
-            w.check(300, f -> {throw new AssertionError();});
-            assertThat(audit).hasSize(1);
-            assertThat(Files.exists(dir.resolve("2/.live-review-used"))).isFalse();
+            w.check(300, f -> "ALIGNED");
+            w.check(600, f -> {throw new AssertionError();});
+            assertThat(audit).hasSize(3);
+            assertThat(Files.exists(dir.resolve("2/.live-review-used"))).isTrue();
         }
     }
 
@@ -131,6 +132,63 @@ class LiveSupervisorTest {
         w.close();
         w.check(601, f -> {throw new AssertionError();});
         assertThat(audit).hasSize(3);
+    }
+
+    @Test void acknowledgmentMustPrecedeDifferentSuccessfulTaggedAction() throws Exception {
+        try (var w = monitor(true).prepare("77","verify","codex")) {
+            Path p = dir.resolve("77/verify.codex.jsonl");
+            w.events.read(Files.writeString(p,event("broken",7).repeat(2)),Instant.EPOCH);
+            w.check(2, f -> "DRIFTING");
+            Path file;
+            try (var paths = Files.list(p.getParent())) {
+                file = paths.filter(a -> a.toString().endsWith(".txt")).findFirst().orElseThrow();
+            }
+            String tag = Files.readString(file).split("# ")[1].split(" ")[0].substring(0,17);
+            String cat = "cat " + file.toString().replace("\\","\\\\");
+            String action = output("other # " + tag,0,"verified");
+            Files.writeString(p,action + output(cat,0,"stale") + output("next # " + tag,0,"ok"),StandardOpenOption.APPEND);
+            w.events.read(p,Instant.EPOCH);
+            assertThat(w.block()).get().asString().contains("缺少指示收訖");
+            Files.writeString(p,output(cat,0,tag) + output("broken # "+tag,0,"ok")
+                    + output("echo ok # "+tag,0,"ok") + output("bad # "+tag,1,"failure")
+                    + output("other2",0,"ok") + action,StandardOpenOption.APPEND);
+            w.events.read(p,Instant.EPOCH);
+            assertThat(w.block()).get().asString().contains("缺少收訖後");
+            Files.writeString(p,output("alternate # "+tag,0,"proof"),StandardOpenOption.APPEND);
+            w.events.read(p,Instant.EPOCH);
+            assertThat(w.block()).isEmpty();
+        }
+        assertThat(audit.toString()).contains("已收訖","已行動");
+    }
+
+    private String output(String cmd,int exit,String body) {
+        return event(cmd,exit).replace("\"exit_code\"", "\"aggregated_output\":\""+body+"\",\"exit_code\"");
+    }
+
+    @Test void threeDistinctSignalsShareTaskBudgetAcrossRestarts() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        for (int i=0; i<4; i++) try (var w = monitor(true).prepare("88","probe","codex")) {
+            w.events.read(Files.writeString(dir.resolve("p"),event("tool"+i,1).repeat(2)), Instant.EPOCH);
+            w.check(5, f -> {calls.incrementAndGet(); return "ALIGNED";});
+        }
+        assertThat(calls.get()).isEqualTo(3);
+    }
+
+    @Test void tokenThresholdExcludesCachedInputAndIdleUsesNewSuccess() throws Exception {
+        try (var w = monitor(true).prepare("89","probe","codex")) {
+            String data = "{\"timestamp\":\"2026-01-01T00:00:00Z\",\"payload\":{\"type\":\"token_count\","
+                    + "\"info\":{\"last_token_usage\":{\"input_tokens\":40000,\"cached_input_tokens\":25000,\"output_tokens\":1000}}}}\n";
+            Path path = Files.writeString(dir.resolve("usage"),data);
+            w.events.read(path, Instant.EPOCH);
+            w.check(1, f -> {throw new AssertionError();});
+            w.events.read(Files.writeString(path,data,StandardOpenOption.APPEND), Instant.EPOCH);
+            w.check(2, f -> "ALIGNED");
+            assertThat(audit.toString()).contains("32000");
+            w.events.read(Files.writeString(path,event("new",0),StandardOpenOption.APPEND),Instant.EPOCH);
+            w.check(4, f -> {throw new AssertionError();});
+            w.check(184, f -> "ALIGNED");
+            assertThat(audit.toString()).contains("三分鐘");
+        }
     }
 
     @Test void claudeOpenCodeAndRepeatedSuccessfulCommands() throws Exception {
