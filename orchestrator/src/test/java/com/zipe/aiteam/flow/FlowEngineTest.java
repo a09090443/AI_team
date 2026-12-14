@@ -59,6 +59,7 @@ class FlowEngineTest {
         when(workspace.provision(any(), any(), any())).thenAnswer(c -> { provisioned = true; return tmp; });
         var loaded = TeamCatalog.load(Path.of("teams/node-web-dynamic.json"), key -> tmp.resolve("repo").toString());
         var def = (ObjectNode) mapper.valueToTree(loaded.definition());
+        def.withObject("/project/autonomy").remove("autonomousResolution"); // 舊版工作圖沒有預檢欄位
         ((ObjectNode) def.path("project")).put("requirePlanApproval", false);
         when(executor.observe(any(), any(), any(), any(), any())).thenAnswer(c -> {
             FlowRun observed = c.getArgument(1);
@@ -1777,6 +1778,7 @@ class FlowEngineTest {
         legacyAssets.remove(IssueTracker.CONTRACT);
         ObjectNode legacyDefinition = mapper.valueToTree(original.definition());
         ((ObjectNode)legacyDefinition.path("project")).put("requirePlanApproval", false);
+        legacyDefinition.withObject("/project/autonomy").remove("autonomousResolution");
         when(catalog.snapshot()).thenReturn(new TeamDefinition.Snapshot(original.revision(),
                 mapper.treeToValue(legacyDefinition, TeamDefinition.class), original.repository(), legacyAssets));
         when(props.allowedUsers()).thenReturn(Set.of("u"));

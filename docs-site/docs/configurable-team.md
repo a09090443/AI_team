@@ -1010,7 +1010,7 @@ WHERE actor='system' AND action='BRANCH_REVIEW' ORDER BY id DESC;
 
 ## 規劃預檢與自主處理
 
-在團隊 JSON 的 `project.autonomy` 內設定 `"autonomousResolution": true`。省略或 false 沿用原契約，已建立的快照不因磁碟設定改變。靜態團隊也能使用[真人升級檢查](pm-triage.md#真人升級前的自主處理)。
+載入團隊 JSON 時，新任務預設開啟自主排錯，即使省略整段 `project.autonomy` 也會套用。若要關閉，在該區段設定 `"autonomousResolution": false`。其他自主恢復選項不受影響，已建立的快照不因磁碟設定改變。靜態團隊也能使用[真人升級檢查](pm-triage.md#真人升級前的自主處理)。
 
 動態 Planner 先查文件、CI、工具、權限與相依環境，在工作圖的 `preflight` 陣列逐項填寫下列資料。系統在工作圖送審與重生時都用展開後的配置核對。
 

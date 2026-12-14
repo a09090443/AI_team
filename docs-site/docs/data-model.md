@@ -577,7 +577,7 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 
 ## 自主處理紀錄
 
-快照的 `project.autonomy.autonomousResolution` 預設 false，false 不序列化。開啟時工作圖報告可含 `preflight`，可升級節點的回報含 `resolution`。沿用 `FlowRun.systemRetries` 的 `<節點>#resolution` 記錄一次補查，續跑不重設。無新增資料表。
+`TeamCatalog.load` 載入團隊檔時為缺少的 `project.autonomy.autonomousResolution` 補上 true。快照中的 true 會保留，false 不序列化。讀回既有快照時，缺欄位仍視為 false。開啟時工作圖報告可含 `preflight`，可升級節點的回報含 `resolution`。沿用 `FlowRun.systemRetries` 的 `<節點>#resolution` 記錄一次補查，續跑不重設。無新增資料表。
 
 ## 專案經驗表
 

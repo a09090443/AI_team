@@ -306,7 +306,7 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 
 ## 自主處理開關
 
-`project.autonomy.autonomousResolution` 預設 false。啟用後增加[工作圖預檢](/docs/configurable-team#規劃預檢與自主處理)與真人升級證據檢查。系統獨立驗證失敗且有可用的 REPORT 受阻分流時，先交分流角色判讀證據，再依配置返工或重驗。角色權限不變。
+`project.autonomy.autonomousResolution` 在載入團隊檔時預設為 true。省略整段 `autonomy` 也會開啟，明確設定 false 可關閉。舊任務沿用快照。啟用後增加[工作圖預檢](/docs/configurable-team#規劃預檢與自主處理)與真人升級證據檢查。系統獨立驗證失敗且有可用的 REPORT 受阻分流時，先交分流角色判讀證據，再依配置返工或重驗。角色權限不變。
 
 ## 專案長期經驗設定
 

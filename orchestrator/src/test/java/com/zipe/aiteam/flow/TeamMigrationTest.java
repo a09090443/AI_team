@@ -85,6 +85,8 @@ class TeamMigrationTest {
         assertThatThrownBy(()->TeamMigration.preview(original,snapshot())).isInstanceOf(IllegalArgumentException.class);
     }
     @Test void autonomyPolicyIsMigratable() throws Exception {
+        ((ObjectNode) target.path("project")).remove("autonomy");
+        original = new TeamDefinition.Snapshot("legacy", mapper.treeToValue(target, TeamDefinition.class), original.repository(), original.assets());
         ((ObjectNode)target.path("project")).set("autonomy", mapper.readTree("{\"modelTimeoutRecoveries\":2,\"maxTimeoutSeconds\":3600,"
                 + "\"verificationContinuations\":2,\"requirementChangeOptions\":true,\"channelCommandRouting\":true}"));
         var next = snapshot(); var preview = TeamMigration.preview(original, next);
