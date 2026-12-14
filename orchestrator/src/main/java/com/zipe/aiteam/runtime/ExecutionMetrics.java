@@ -20,6 +20,29 @@ public class ExecutionMetrics {
     public static final ExecutionMetrics OFF = new ExecutionMetrics(null);
     private static final Pattern OLD = Pattern.compile("^節點=([a-zA-Z0-9_.-]+)；配置=([a-f0-9]{64})(?:；|$)");
     private final JdbcTemplate db;
+    private final com.fasterxml.jackson.databind.JsonNode prices = rates(System.getenv("AI_TEAM_METRICS_PRICES"));
+
+    static com.fasterxml.jackson.databind.JsonNode rates(String value) {
+        try {
+            if (value!=null && !value.isBlank()) return new com.fasterxml.jackson.databind.ObjectMapper().readTree(value);
+        } catch (Exception invalid) {
+            LoggerFactory.getLogger(ExecutionMetrics.class).warn("用量估價設定無效，略過估算");
+        }
+        return com.fasterxml.jackson.databind.node.MissingNode.getInstance();
+    }
+
+    static Double estimate(com.fasterxml.jackson.databind.JsonNode price, List<ModelUsage> usage) {
+        if (usage==null || usage.isEmpty() || price.path("revision").asText("").isBlank()) return null;
+        double total=0;
+        for (var u:usage) {
+            if (u.actual()==null || u.input()==null || u.output()==null) return null;
+            var rate=price.path("models").path(u.actual());
+            if (!rate.path("input").isNumber() || !rate.path("output").isNumber()
+                    || rate.path("input").asDouble()<0 || rate.path("output").asDouble()<0) return null;
+            total+=u.input()*rate.path("input").asDouble()+u.output()*rate.path("output").asDouble();
+        }
+        return Double.isFinite(total)?total/1_000_000:null;
+    }
 
     public ExecutionMetrics(JdbcTemplate db) {
         this.db = db;
@@ -28,6 +51,32 @@ public class ExecutionMetrics {
             db.update("INSERT OR IGNORE INTO agent_metric_epoch SELECT 1,?,coalesce(max(id),0) FROM audit_log", now());
             backfill();
         });
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.zipe.aiteam.flow.TeamCatalog catalog;
+
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void observeConfiguration() {
+        if (catalog==null || !catalog.enabled()) return;
+        safe(() -> {
+            var snap=catalog.snapshot();
+            var team=snap.definition();
+            team.roles().forEach((key,r)->observe(snap.revision(),key,"",r));
+            team.nodes().forEach((key,node)->{
+                if (node.role()!=null) observe(snap.revision(),node.role(),key,node.executionRole(team));
+            });
+        });
+    }
+
+    private void observe(String revision,String key,String node,com.zipe.aiteam.flow.TeamDefinition.Role role) {
+        db.update("""
+            INSERT INTO agent_model_revision(observed_at,revision,role_id,node_id,runtime,model,effort)
+            SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS (
+              SELECT 1 FROM (SELECT * FROM agent_model_revision WHERE role_id=? AND node_id=? ORDER BY seq DESC LIMIT 1)
+              WHERE runtime=? AND model IS ? AND effort IS ?)""",
+            now(),revision,key,node,role.runtime(),role.model(),role.reasoningEffort(),key,node,
+            role.runtime(),role.model(),role.reasoningEffort());
     }
 
     private void backfill() {
@@ -59,6 +108,7 @@ public class ExecutionMetrics {
                              Consumer<String> session) throws RuntimeExecutionException {
         if (db == null) return runtime.execute(req,session);
         String id = UUID.randomUUID().toString();
+        if (flow != null && "STAGE".equals(kind)) flow.metricExecution=id;
         safe(() -> {
             var snap = flow == null ? null : flow.snapshot;
             var node = snap == null ? null : snap.definition().nodes().get(flow.node);
@@ -85,6 +135,36 @@ public class ExecutionMetrics {
         }
     }
 
+    public void decision(FlowRun flow, String task, com.fasterxml.jackson.databind.JsonNode report,
+                         boolean accepted, boolean resend, boolean consulting, boolean gateBlocked, String next) {
+        if (db == null) return;
+        safe(() -> {
+            String id=flow.metricExecution;
+            if (id==null || flow.dialogue) return;
+            var node=flow.snapshot.definition().nodes().get(flow.node);
+            String gate=Objects.toString(node.gate(),"");
+            String head=accepted && node.workspace()?flow.heads.get(flow.node):flow.beforeHead;
+            String event=consulting?"CONSULT":resend?"RESEND":accepted?"ACCEPTED":"BLOCKED";
+            String category="UNCLASSIFIED";
+            if (accepted) category="CONTRACT";
+            else if (consulting || resend) category="PROTOCOL";
+            else if (gateBlocked && ("VERIFICATION".equals(gate) && "FAIL".equals(report.path("verdict").asText())
+                    && report.path("scenario_results").size()>0 || "REVIEW".equals(gate) && report.path("blockers").size()>0))
+                category="FINDING";
+            var evidence=flow.independentEvidence;
+            boolean independent=evidence!=null && head!=null && head.equals(evidence.head())
+                    && Objects.equals(evidence.configuration(),flow.snapshot.revision())
+                    && Objects.equals(flow.baselineRevision,evidence.baseline()) && task.equals(evidence.taskId());
+            db.update("""
+                INSERT OR IGNORE INTO agent_outcome_event(execution_id,event_type,category,baseline,head,before_head,
+                report_sha,independent,next_node,created_at)
+                SELECT execution_id,?,?,?,?,?,?,?,?,? FROM agent_execution WHERE execution_id=? AND task_id=?
+                AND node_id=? AND call_type='STAGE' AND status='OK'""",
+                event,category,flow.baselineRevision,head,flow.beforeHead,com.zipe.aiteam.flow.Traceability.digest(report),
+                independent?1:0,next,now(),id,task,flow.node);
+        });
+    }
+
     private void finish(String id,long start,String state,RuntimeResult result) {
         long ms = (System.nanoTime()-start)/1_000_000;
         safe(() -> {
@@ -93,6 +173,9 @@ public class ExecutionMetrics {
             int i=0;
             for (var u:result.usage()) db.update("INSERT INTO agent_model_usage VALUES(?,?,?,?,?,?,?,?,?)",
                     id,i++,u.actual(),u.input(),u.output(),u.read(),u.write(),u.reasoning(),u.cost());
+            var estimate=estimate(prices,result.usage());
+            if (estimate!=null) db.update("INSERT INTO agent_price_estimate VALUES(?,?,?)",
+                    id,prices.path("revision").asText(),estimate);
         });
     }
 }

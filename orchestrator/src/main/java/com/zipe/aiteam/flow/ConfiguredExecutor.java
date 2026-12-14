@@ -20,6 +20,11 @@ public class ConfiguredExecutor {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.zipe.aiteam.runtime.ExecutionMetrics metrics = com.zipe.aiteam.runtime.ExecutionMetrics.OFF;
 
+    void recordDecision(FlowRun flow, String task, JsonNode report, boolean accepted, boolean resend,
+                        boolean consulting, boolean gateBlocked, String next) {
+        metrics.decision(flow,task,report,accepted,resend,consulting,gateBlocked,next);
+    }
+
     public record ActiveCall(String taskId, String stage, String role, String runtime, String model, String startedAt) {}
     private final Map<Object, ActiveCall> activeCalls = new java.util.concurrent.ConcurrentHashMap<>();
 

@@ -11,6 +11,15 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ExecutionMetricsTest {
+    @Test void estimatesOnlyCompleteReportedModels() {
+        var prices=ExecutionMetrics.rates("""
+                {"revision":"test","models":{"known":{"input":1,"output":2}}}
+                """);
+        var one=new ModelUsage("known",1000000L,500000L,null,null,null,null);
+        assertThat(ExecutionMetrics.estimate(prices,List.of(one))).isEqualTo(2.0);
+        assertThat(ExecutionMetrics.estimate(prices,List.of(one,new ModelUsage(null,1L,1L,null,null,null,null)))).isNull();
+    }
+
     @Test void collectsWithoutChangingExecutionOrReplayingHistory() throws Exception {
         var ds=new SingleConnectionDataSource("jdbc:sqlite::memory:",true);
         try {

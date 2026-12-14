@@ -1,3 +1,4 @@
+import { Metrics } from './Metrics';
 import { useState } from 'react';
 import { formatTime, useApi, useStream } from './api';
 import type { TaskSummary } from './types';
@@ -18,6 +19,7 @@ export const TABS = [
   { id: 'brief', label: '任務內容' },
   { id: 'prompts', label: '提示詞' },
   { id: 'memory', label: '記憶分層' },
+  { id: 'usage', label: '模型用量' },
   { id: 'roundtrips', label: '來回次數' },
 ] as const;
 export type TabId = (typeof TABS)[number]['id'];
@@ -77,6 +79,7 @@ export function TaskDetail({ taskId, tab }: { taskId: string; tab: TabId }) {
         {tab === 'brief' && <BriefTab taskId={taskId} refresh={refresh} />}
         {tab === 'prompts' && <PromptsTab taskId={taskId} refresh={refresh} />}
         {tab === 'memory' && <MemoryTab taskId={taskId} refresh={refresh} />}
+        {tab === 'usage' && <Metrics key={taskId} taskId={taskId} refresh={refresh} />}
         {tab === 'roundtrips' && <RoundTripsTab taskId={taskId} refresh={refresh} />}
       </div>
     </section>

@@ -301,3 +301,4 @@ MemoryMaintenance 共用 ExperienceLearner 的背景工作者、唯讀模型及�
 ## 執行統計
 
 `ConfiguredExecutor`、`StageRunner`、`ErrorExplainer` 經選用的 `ExecutionMetrics` 包裝 runtime 呼叫。每筆確定性資料由 adapter 解析，不向模型加問。此路徑不負責派工與驗收。
+FlowReports 將已判定的節點結果連回執行識別。MetricsController 唯讀查詢，QualityEvidence 以相同基準與版本關聯成果，MetricsProjects 僅向管理者指定的 loopback 埠讀取彙總。

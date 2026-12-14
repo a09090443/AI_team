@@ -609,3 +609,8 @@ FROM experience_usage WHERE task_id=:task ORDER BY id;
 - `agent_metric_epoch` 的單列 id=1 保存首次啟用 UTC started_at 與 audit_boundary。每次啟動最多回補 5000 筆界線前正式 RUNTIME_CALL 候選，以唯一 audit_id 去重。HISTORY 只代表有稽核，時間是稽核時間、角色是紀錄者。缺欄位留空，不推算模型或耗時。
 - `agent_execution` 每次呼叫一筆 UUID execution_id，task_id、node_id、role_id、runtime、requested_model、reasoning_effort、config_revision、call_type、gate、resumed、visit 描述呼叫當下狀態。STAGE、DIALOGUE、CONSULT、RULES、OBSERVER、LEGACY、EXPLAIN 分列。started_at、finished_at 為 UTC，elapsed_ms 以單調時鐘量測整次 runtime（含工具），reported_cost_usd 只記回報金額。RUNNING 在重啟時標 INTERRUPTED，不捏造結束時間；OK、ERROR、TIMEOUT、CANCELLED 為呼叫結果，UNKNOWN 表示歷史無法判定。只有中斷訊號或取消例外能辨認取消。
 - `agent_model_usage` 以 execution_id、ordinal 關聯多模型或步驟。actual_model 只填提供者明示值。input_tokens、output_tokens、cache_read_tokens、cache_write_tokens、reasoning_tokens、model_cost_usd 分開，未知為 NULL。Codex 快取與推理可能已包含在輸入輸出中，請勿重複加總。Claude 優先採 modelUsage；opencode 逐 step_finish；Antigravity 缺用量時只保留呼叫。模型分項金額不與整次呼叫金額相加。
+### 成效與配置
+
+- `agent_outcome_event` 的 event_id 遞增，execution_id 唯一。流程完成報告判定後保存 event_type（ACCEPTED、RESEND、CONSULT、BLOCKED）、category（CONTRACT、PROTOCOL、FINDING、UNCLASSIFIED）、baseline、head、before_head、report_sha、independent、next_node 和 created_at。執行失敗未進入判定者不填補。FlowRun.metricExecution 僅在程序內關聯，不序列化。返工來源在唯讀查詢時依版本計算，不回寫原始任務。
+- `agent_model_revision` 以 seq 排序。啟動時比對各 role_id 與 node_id（空字串表示角色預設）的 runtime、model、effort，首次或要求值變動記錄 observed_at 與 revision。沒有觀測到的變更不推估。
+- `agent_price_estimate` 以 execution_id 唯一，保存 pricing_revision、estimated_usd。僅當全部模型都有明確實際名稱、輸入輸出和完整非負單價時計算，未計入快取、折扣及其他費用。

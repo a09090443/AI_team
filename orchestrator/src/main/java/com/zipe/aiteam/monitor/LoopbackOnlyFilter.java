@@ -21,6 +21,11 @@ public class LoopbackOnlyFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
+        if (Boolean.parseBoolean(System.getenv("AI_TEAM_METRICS_SUMMARY_ONLY"))
+                && !("GET".equals(request.getMethod()) && "/monitor/api/metrics/summary".equals(request.getRequestURI()))) {
+            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+            return;
+        }
         if (!loopback(request.getRemoteAddr())) {
             response.sendError(HttpServletResponse.SC_FORBIDDEN, "監控頁只接受本機連線，請使用 SSH tunnel");
             return;

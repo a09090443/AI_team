@@ -6,6 +6,8 @@ import java.util.*;
 
 /** 每次狀態變更整份保存；快照不隨磁碟上配置更動。 */
 public class FlowRun {
+    /** Telemetry correlation only. Never restore a pending call from a task snapshot. */
+    @com.fasterxml.jackson.annotation.JsonIgnore public transient String metricExecution;
     public TeamDefinition.Snapshot snapshot;
     public String node;
     public int transitions;

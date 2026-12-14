@@ -160,3 +160,20 @@ CREATE TABLE IF NOT EXISTS agent_model_usage (
 CREATE TABLE IF NOT EXISTS agent_metric_epoch (
  id INTEGER PRIMARY KEY CHECK(id=1), started_at TEXT NOT NULL, audit_boundary INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS agent_outcome_event (
+ event_id INTEGER PRIMARY KEY AUTOINCREMENT, execution_id TEXT UNIQUE NOT NULL,
+ event_type TEXT NOT NULL, category TEXT NOT NULL, baseline TEXT, head TEXT, before_head TEXT,
+ report_sha TEXT NOT NULL, independent INTEGER NOT NULL, next_node TEXT, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS agent_outcome_head ON agent_outcome_event(head,baseline);
+
+CREATE TABLE IF NOT EXISTS agent_model_revision (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT, observed_at TEXT NOT NULL, revision TEXT NOT NULL,
+ role_id TEXT NOT NULL, node_id TEXT NOT NULL, runtime TEXT NOT NULL, model TEXT, effort TEXT
+);
+CREATE INDEX IF NOT EXISTS agent_revision_key ON agent_model_revision(role_id,node_id,seq);
+
+CREATE TABLE IF NOT EXISTS agent_price_estimate (
+ execution_id TEXT PRIMARY KEY, pricing_revision TEXT NOT NULL, estimated_usd REAL NOT NULL
+);

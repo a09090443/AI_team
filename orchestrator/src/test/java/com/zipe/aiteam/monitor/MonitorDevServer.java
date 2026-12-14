@@ -39,7 +39,7 @@ public final class MonitorDevServer {
     @Configuration
     @ImportAutoConfiguration({ServletWebServerFactoryAutoConfiguration.class, DispatcherServletAutoConfiguration.class,
             WebMvcAutoConfiguration.class, JacksonAutoConfiguration.class, HttpMessageConvertersAutoConfiguration.class})
-    @Import({MonitorController.class, MonitorQueries.class, MonitorStream.class, LoopbackOnlyFilter.class})
+    @Import({MetricsProjects.class, MetricsController.class, MonitorController.class, MonitorQueries.class, MonitorStream.class, LoopbackOnlyFilter.class})
     static class Config {
         static Path home;
 

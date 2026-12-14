@@ -348,3 +348,4 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 ## 執行統計
 
 `AI_TEAM_METRICS_ENABLED=true` 於服務啟動時啟用。預設關閉，可獨立於監控頁啟用。停用後既有資料保留。詳見[統計資料](/docs/data-model#模型執行統計)。
+選填 `AI_TEAM_METRICS_PRICES` 為單行 JSON，例如 `{"revision":"example","models":{"<model>":{"input":1,"output":2}}}`。數字是每百萬 Token 的美元示意單價，未提供時不估算。分享相關的 `AI_TEAM_METRICS_SHARE`、`AI_TEAM_METRICS_SUMMARY_ONLY` 預設 false，`AI_TEAM_METRICS_PEERS` 預設空，見[跨專案彙總](/docs/monitor-dashboard#跨專案)。

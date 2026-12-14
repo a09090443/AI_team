@@ -360,6 +360,8 @@ final class FlowReports {
         String next = blocked == null ? acceptNodeReport(task, flow, node, report, keptBaseline, decision.route())
                 : blocked.next();
         boolean resend = blocked != null && blocked.resend();
+        executor.recordDecision(flow, task.id(), report, block == null, resend,
+                decision.consultBlock() != null, Objects.equals(block, decision.gateReason()), next);
         // 看板只收最終報告：重送的草稿與諮詢暫停不算。寫錯的項目只告知，不擋流程。
         if (!resend && decision.consultBlock() == null) {
             String boardNote = TeamBoard.ingest(flow, node, report);

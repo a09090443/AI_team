@@ -210,3 +210,29 @@ ol.sequence li.switch { border-color: var(--running); background: var(--running-
 @media (max-width: 1000px) {
   .graph-layout, .calls-layout { grid-template-columns: 1fr; }
 }
+
+.metrics {font-variant-numeric:tabular-nums}
+.m-title,.m-filters,.m-cards,.m-bars{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.m-title{justify-content:space-between}
+.m-title h2{margin:8px 0}
+.m-filters{align-items:end;margin:16px 0}
+.m-filters label{display:grid;gap:4px;color:var(--muted);font-size:12px;flex:1;min-width:108px}
+.m-filters select,.metrics button{background:var(--panel);color:var(--fg);border:1px solid var(--line);padding:8px;border-radius:6px;min-width:0;cursor:pointer}
+.metrics button.active{background:var(--ready-bg);color:var(--accent)}
+.m-cards article,.m-block,.m-scroll{background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.m-cards article{flex:1;min-width:134px;display:grid;gap:7px;padding:16px 12px;border-top:3px solid var(--accent)}
+.m-cards strong{font-size:23px}.m-cards small,.m-bars small,.m-note{color:var(--muted)}
+.m-block{padding:14px 20px;margin:14px 0}.m-block h3{margin:0 0 14px}
+.m-bars{align-items:end;overflow:auto;flex-wrap:nowrap}
+.m-bars>div{flex:1;min-width:58px;text-align:center}
+.m-bars>div div{background:var(--accent);max-width:54px;margin:6px auto;border-radius:4px 4px 0 0}
+.m-scroll{overflow:auto;margin:12px 0}
+.m-scroll table{white-space:nowrap;width:100%;border-collapse:collapse}
+.m-scroll th,.m-scroll td{padding:11px;text-align:right;font-size:13px;border-bottom:1px solid var(--line)}
+.m-scroll th:first-child,.m-scroll td:first-child{text-align:left}
+.m-scroll th{background:var(--pending-bg)}
+.m-scroll tr:hover{background:var(--ready-bg)}
+.m-note{margin:14px 0;line-height:1.8}
+.m-evidence{max-width:300px;overflow-wrap:anywhere;white-space:normal;text-align:left;line-height:1.8}
+.metrics summary{cursor:pointer;color:var(--accent)}
+@media(max-width:650px){.topbar{flex-wrap:wrap}.m-cards article{min-width:112px}.m-cards strong{font-size:18px}}

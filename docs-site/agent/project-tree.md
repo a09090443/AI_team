@@ -320,6 +320,9 @@ agent_team/
 │   │   ├── monitor/                  # 選用的唯讀監控頁後端（預設關閉，見監控頁文件）
 │   │   │   ├── MonitorSettings.java  # AI_TEAM_MONITOR_ENABLED／PORT：開啟時切 servlet 並固定只綁 127.0.0.1
 │   │   │   ├── MonitorController.java # 唯讀 API：任務、時間軸、工作圖、任務內容、提示詞、記憶、來回次數、SSE
+│   │   │   ├── MetricsController.java # 本機逐次呼叫及用量 API
+│   │   │   ├── MetricsProjects.java   # 同機授權實例分組彙總
+│   │   │   ├── QualityEvidence.java   # 按版本關聯返工及重驗
 │   │   │   ├── MonitorQueries.java   # 共用主服務單一連線的唯讀 SQL（皆有上限）
 │   │   │   ├── MonitorEvents.java    # 稽核新增／快照保存的即時事件
 │   │   │   ├── MonitorStream.java    # SSE 推送：有上限佇列、背景送出，不拖慢任務執行緒
@@ -393,6 +396,8 @@ agent_team/
 │   │   │   ├── AttachmentUploadTest.java # 附件上傳帶討論串、不需 files:read、錯誤不拋出
 │   │   │   ├── DocumentMarkdownTest.java # 附檔轉 Markdown：PDF 分頁、掃描檔不產生、Word 標題表格、試算表、投影片
 │   │   │   └── InboundFilesTest.java # 接收附檔：上限、檔名清洗、只送 token 到 Slack、exclude、符號連結、轉檔只做一次
+│   │   ├── monitor/MetricsControllerTest.java # 用量與彙總查詢
+│   │   ├── monitor/QualityEvidenceTest.java # 返工與不明歸屬
 │   │   ├── monitor/                  # 監控 API／指標／遮蔽測試；MonitorDevServer 以假資料啟動監控頁供本機檢查
 │   │   ├── store/
 │   │   ├── task/
@@ -488,7 +493,8 @@ agent_team/
 │   ├── scripts/
 │   │   ├── replay.test.mjs           # 回歸測試：重播倒退、配置版本與返工辨識
 │   │   └── stamp.mjs                 # 計算原始碼戳記；--check 核對產物是否過期
-│   └── src/                          # 監控總覽、任務列表、任務詳情與八個分頁
+│   └── src/                          # 監控總覽、任務列表、任務詳情與九個分頁
+│       ├── Metrics.tsx               # 效能、用量、比較與跨專案彙總
 │       ├── replay.ts                 # 合併稽核與階段回報，依重播位置還原節點紀錄
 │       ├── tabs/Replay.tsx           # 工作圖播放控制、事件時間軸與單步明細
 │       └── tabs/Trace.tsx            # 自主排錯歷程與需求驗收證據對照
