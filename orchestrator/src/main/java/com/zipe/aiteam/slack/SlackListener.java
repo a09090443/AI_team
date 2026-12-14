@@ -59,6 +59,7 @@ public class SlackListener {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     com.zipe.aiteam.task.IssueCommands issueCommands;
 
+    private final SlackEvents events = new SlackEvents(this::enqueueMention);
     private SocketModeApp socketApp;
     private final java.util.List<SocketModeApp> roleSockets = new java.util.ArrayList<>();
     private final java.util.concurrent.ExecutorService ingress = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
@@ -122,6 +123,12 @@ public class SlackListener {
         try {
             for (SlackNotifier.Identity role : props.identities()) {
                 if (role == SlackNotifier.Identity.SYSTEM) continue;
+                String http = props.roleHttpEvents(role.name());
+                if (!http.isEmpty()) {
+                    if (!notifier.isMentionable(role)) throw new IllegalStateException(role + " 無法核實 HTTP bot user ID");
+                    events.add(http, role);
+                    continue;
+                }
                 String token = props.roleAppToken(role.name());
                 if (token.isEmpty()) {
                     log.info("{} 直接對話未啟用：尚未設定角色 App-Level Token", role);
@@ -139,6 +146,11 @@ public class SlackListener {
                 roleSockets.add(socket);
                 socket.startAsync();
                 log.info("{} 直接對話 Socket Mode 已啟動（仍需實測事件送達）", role);
+            }
+            events.start();
+            for (SlackNotifier.Identity role : props.identities()) {
+                if (role != SlackNotifier.Identity.SYSTEM && !props.roleHttpEvents(role.name()).isEmpty())
+                    log.info("{} 直接對話 HTTP 已啟動（仍需實測事件送達）", role);
             }
             socketApp.start();   // 主連線阻塞
         } catch (Exception e) {
@@ -578,6 +590,7 @@ public class SlackListener {
 
     @jakarta.annotation.PreDestroy
     public void stop() {
+        events.close();
         ingress.shutdown();
         for (SocketModeApp socket : roleSockets) {
             try { socket.stop(); } catch (Exception e) { log.warn("關閉角色連線失敗"); }

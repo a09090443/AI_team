@@ -43,7 +43,7 @@ JSON 只填 token 的環境變數名稱，不填 token 值。以下為設定索�
 
      ![Basic Information 頁的 App-Level Tokens 區塊，scope 為 connections:write](./img/slack-app-level-token.png)
 
-     *主 App 和角色 App 都要在各自的 Basic Information 頁產生 App-Level Token。*
+     *使用 Socket Mode 的主 App 和角色 App 都要在各自的 Basic Information 頁產生 App-Level Token。*
 
    :::danger
 
@@ -55,23 +55,37 @@ JSON 只填 token 的環境變數名稱，不填 token 值。以下為設定索�
 
 **尚未建立 App 的配置式角色**可以使用 `register_slack_agent.py`。先依 repo 的 `docs-site/docs/slack-agent-apps.md`「選用自動註冊工具」準備 Configuration Token、受信任的 localhost 憑證與 SSH 轉送。以 node-web 為例，QA Agent 的角色 ID 是 `tester`，manifest 是 `deploy/agent-manifests/qa.yaml`。
 
+#### HTTP 模式（免貼角色 Token）
+
+管理者需先部署支援 HTTP 的服務，並準備 Slack 可存取的 HTTPS 反向代理。代理只轉送 `/slack/events/<App ID>` 到該實例的本機事件埠，保留原始請求及簽章。主 App 維持 Socket Mode。
+
+1. 在註冊指令加入 `--events-base https://events.example.org --events-port 8770 --config-file ~/.config/slack/config.json`，換成自己的基址、埠與私有檔案。JSON 含 `team_id`、`refresh_token` 時可按需更新。所有管理憑證檔限本人讀寫（600）。
+2. 需要自動邀請時加 `--channel CXXXXXXXX --invite-file ~/.config/slack/inviter`，頻道須符合實例設定。邀請者需是該頻道成員且有邀請權限。
+3. 本人開啟本次 OAuth 網址同意安裝。工具寫入 Bot Token 與含簽章密鑰的 `SLACK_HTTP_QA`，重啟服務、檢查簽章與 HTTPS 回呼，再更新事件訂閱。邀請失敗時先修正邀請權限，再用原參數續辦。
+
+![HTTP 註冊顯示簽章驗證、邀請缺權限、補足權限後續辦成功](./img/slack-http-registration.png)
+
+*實際工具在隔離測試中的兩次輸出。Slack、服務與 HTTPS 探測均使用模擬回應。第一次邀請缺少權限，第二次沿用已建立的 App 完成邀請。未驗證真實工作區。*
+
+#### 預設 Socket Mode
+
 1. 核對終端機列出的工作區和權限，依提示提供 Configuration Token。使用私有檔案指定時可省略輸入。
 2. 開啟本次執行顯示的授權網址，在五分鐘內同意安裝。工具會取得 Bot Token。
 3. 開啟終端機列出的角色 App，依上方 Basic Information 圖建立含 `connections:write` 的 `xapp-`，貼到終端機的隱藏提示。確認最後列出的變數名稱，無須手動編輯 `env.sh`。
 
 ![QA Agent 註冊終端機顯示 OAuth 授權網址、App-Level Token 隱藏輸入提示與寫入成功的兩個變數](./img/slack-register-agent.png)
 
-*使用 node-web 範例與模擬 Slack 回應執行註冊工具。最後兩行顯示服務維持停止，兩個變數已寫入測試用 env.sh。圖中網址僅供示範。*
+*使用 node-web 範例與模擬 Slack 回應執行註冊工具。畫面顯示服務維持停止，兩個變數已寫入測試用 env.sh。圖中網址僅供示範。*
 
 **手動設定或已有 App** 時，使用角色自己的兩種 Token 和下方變數名稱。新建時使用 `deploy/agent-manifests/` 的對應 manifest，已有 App 請勿重建。
 
 ### 邀請與驗收
 
-在目標頻道輸入 `/invite @App名稱` 邀請主 App 與各角色。工具會嘗試重啟原本執行中的服務，原本停止則須另行啟動。手動設定後需確認沒有執行中或排隊任務再重啟。逐一實際 @角色並驗證流程發言身分。
+在目標頻道輸入 `/invite @App名稱` 邀請主 App 與未自動邀請的角色。工具會嘗試重啟原本執行中的服務，原本停止則須另行啟動。手動設定後需確認沒有執行中或排隊任務再重啟。逐一實際 @角色並驗證流程發言身分。
 
 預設角色的環境變數後綴為 `PM`、`ARCHITECTURE`、`BACKEND`、`QA`、`CODE_REVIEW`。
 例如 QA 使用 `SLACK_BOT_TOKEN_QA` 與 `SLACK_APP_TOKEN_QA`。
-Bot Token 控制發言身分；App-Level Token 用於 Socket Mode 與直接 mention。缺 Bot Token 退回主 App 代發，缺 App-Level Token 無法直接 @角色。
+Bot Token 控制發言身分；App-Level Token 用於 Socket Mode 與直接 mention。缺 Bot Token 退回主 App 代發，缺 App-Level Token 且未設定 HTTP 時無法直接 @角色。
 
 :::warning
 

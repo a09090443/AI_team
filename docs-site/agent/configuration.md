@@ -24,6 +24,7 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 |---|---|
 | `SLACK_APP_TOKEN`、`SLACK_BOT_TOKEN` | 主 App 的 `xapp-`（Socket Mode）與 `xoxb-` token |
 | `SLACK_BOT_TOKEN_<角色>` | 角色 App 的 Bot Token；留空則以主 token 改名代發，無法被 @ |
+| `SLACK_HTTP_<後綴>` | 配置式角色 HTTP 模式，含本機埠、App ID、工作區與簽章密鑰。後綴取自 appTokenEnv，與該角色 App-Level Token 互斥，預設關閉。見[自動註冊](/docs/slack-agent-apps#選用自動註冊工具) |
 | `SLACK_APP_TOKEN_<角色>` | 角色 App 自己的 App-Level Token，啟用直接對角色提問；不可共用主 App 的 |
 | `AI_TEAM_ALLOWED_USERS` | 允許觸發的 Slack user ID，逗號分隔（不是顯示名稱） |
 | `AI_TEAM_CHANNEL_ID` | 運作頻道 ID；preflight 視為必填 |

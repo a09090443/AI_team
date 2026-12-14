@@ -2,9 +2,10 @@
 
 ## 啟用條件
 
-每個角色 App 要有自己的 App-Level Token（`SLACK_APP_TOKEN_<角色>`，scope `connections:write`）、
+配置式角色可使用[HTTP 事件入口](slack-agent-apps.md#選用自動註冊工具)，此模式免填 App-Level Token。
+預設 Socket Mode 下，每個角色 App 要有自己的 App-Level Token（`SLACK_APP_TOKEN_<角色>`，scope `connections:write`）、
 開啟 Socket Mode 並訂閱 `app_mention`；建立與填寫步驟見 [建立 Slack App](slack-agent-apps.md)。
-空白代表該角色只能發言、不能被直接 @。這與「角色可以用 Bot Token 發言」是兩件不同的事。
+兩種接收設定都空白代表該角色只能發言、不能被直接 @。這與「角色可以用 Bot Token 發言」是兩件不同的事。
 2026-09-06 v2 部署時五個 App-Level Token 尚未設定；目前是否啟用以啟動 log 與下方真實驗收為準。
 
 :::warning
@@ -54,7 +55,7 @@
 沒有有效持久診斷檢查點的重啟中斷對話會明示失敗，不會誤入實作管線；本輪新增的受控診斷接續範圍見下方已部署說明。
 
 事件以角色與 event_id 去重，拒絕 bot、編輯事件與缺少 event_id 的事件。
-Socket handler 僅放入 ingress 佇列並 ack，模型與 Slack 回覆不在 handler 中等待。
+Socket 與 HTTP handler 僅放入 ingress 佇列並 ack，模型與 Slack 回覆不在 handler 中等待。
 目前 ingress 仍是記憶體佇列：若 ack 後、持久化前服務崩潰，訊息可能遺失，需人工重送。
 
 依據：[Slack app_mention](https://docs.slack.dev/reference/events/app_mention/)、

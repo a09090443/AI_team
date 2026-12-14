@@ -33,7 +33,7 @@ title: 任務停住時怎麼辦
 ## @機器人沒有回應
 
 確認在指定頻道、本人 member ID 在白名單、App 已安裝並邀請進頻道，而且一次只 mention 一個團隊帳號。
-角色只能代發時，直接 mention 無法使用。由管理者檢查 Socket Mode 與角色 App-Level Token，不要把 token 貼進聊天。
+角色只能代發時，直接 mention 無法使用。由管理者依模式檢查 HTTPS 事件路徑和簽章，或 Socket Mode 與角色 App-Level Token，不要把 token 貼進聊天。
 若服務在接收事件後、持久化前崩潰，訊息可能遺失；管理者確認後才重送。
 
 :::warning[重送前先等一下]

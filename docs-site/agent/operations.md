@@ -219,7 +219,7 @@ Claude Code 與 Codex 明確回報額度用盡時，任務會進入 `WAITING_QUO
 - 一般文字一律視為對話，包括「幫我改」；派工必須用 `執行 ` 前綴。
 - 在沒有工作任務的新討論串派工，會交給原本的 PM 管線；在既有任務討論串派工，交給該任務的分流，不另建平行實作。
 - 對話是獨立唯讀子請求：只准 Read／Grep／Glob，不能 commit、派工、核准或取代 QA／Review 證據。
-- 前提是角色 App 已設定 Socket Mode 與 App-Level Token，見 [direct-agent-requests](/docs/direct-agent-requests)。
+- 前提是角色 App 已設定 HTTP 事件入口或 Socket Mode 與 App-Level Token，見 [direct-agent-requests](/docs/direct-agent-requests)。
 - 團隊配置啟用 `attachments` 時，可請角色「把報表附上來」：角色宣告檔案，系統驗證後上傳到討論串；被拒的檔案會列出原因。
   App 需要 `files:write`，見 [既有 App 補權限](/docs/slack-agent-apps#既有-app-補上傳檔案權限)。
 - 反方向：@主 App 或 @角色時在同一則訊息附文件（txt、md、csv、json、pdf、Office 等；圖片、影音、壓縮檔、原始碼不收），agent 執行前會放進工作目錄的 `.ai-team-inbox/`；PDF、docx、xlsx、xls、pptx 另有系統轉出的 `.md` 純文字版（表格與圖可能失真，原檔仍在）。若 PDF 的 Markdown 提示缺少文字或有編碼問題，請核對原檔；沒收下或下載失敗會在討論串列原因。

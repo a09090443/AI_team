@@ -184,7 +184,7 @@ checkpoint 保存的是節點 ID，不再靠 PM／QA 等角色名稱判斷續跑
 完整部署腳本 `deploy-orchestrator.sh` 也支援只安裝 JAR 的目錄：一律備份與更新 JAR／teams，
 `src/main` 只有原安裝包含來源時才備份、更新與回復，不因缺少來源目錄中止。
 
-**Slack App**：每個實例各自一組主 App＋角色 App，Bot Token 與 App-Level Token 都填自己的；
+**Slack App**：每個實例各自一組主 App＋角色 App，Bot Token 與 App-Level Token 都填自己的，配置式角色也可選 [HTTP 接收](slack-agent-apps.md#選用自動註冊工具) 取代 App-Level Token；
 同一頻道只留該實例的 App，避免 @ 到別組同名角色而被對方以「忽略非指定頻道」丟棄。
 
 **Slack 免費方案的替代做法**：免費 workspace 最多安裝 10 個 App，多個實例可能裝不下。

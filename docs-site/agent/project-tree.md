@@ -302,6 +302,7 @@ agent_team/
 │   │   │   ├── SandboxPolicy.java    # 單次執行的隔離條件（可寫路徑、網路、資源）
 │   │   │   └── TaskUnits.java        # 停掉某任務正在跑的 agent 與系統驗證
 │   │   ├── slack/                    # Slack 進入點、發言與版面
+│   │   │   ├── SlackEvents.java      # 角色 HTTP 接收、簽章驗證與 App 分流
 │   │   │   ├── SlackListener.java    # 事件入口：白名單、去重、指令解析、按鈕處理
 │   │   │   ├── SlackNotifier.java    # 所有對 Slack 的發言（主 App 或角色身分）、下載使用者附檔
 │   │   │   ├── InboundFiles.java     # 使用者 @訊息附檔：登錄、下載檢查、放進工作目錄 .ai-team-inbox/ 並 git exclude
@@ -385,6 +386,7 @@ agent_team/
 │   │   │   ├── SandboxUnitCleanupTest.java # 精確unit清理與失敗狀態
 │   │   │   └── SandboxUnitCleanupLinuxTest.java # Linux cgroup實測、不影響其他unit
 │   │   ├── slack/
+│   │   │   ├── SlackEventsTest.java   # 本機實測簽章、時差、工作區與事件分流
 │   │   │   ├── AttachmentUploadTest.java # 附件上傳帶討論串、不需 files:read、錯誤不拋出
 │   │   │   ├── DocumentMarkdownTest.java # 附檔轉 Markdown：PDF 分頁、掃描檔不產生、Word 標題表格、試算表、投影片
 │   │   │   └── InboundFilesTest.java # 接收附檔：上限、檔名清洗、只送 token 到 Slack、exclude、符號連結、轉檔只做一次
@@ -504,7 +506,7 @@ agent_team/
 │   ├── bootstrap/                    # 從零建置工具（新機只用這裡），安裝後位於 ~/ai-team/
 │   │   ├── provision.sh              # 以已核實 checksum 的官方封存檔安裝工具鏈
 │   │   ├── toolchain.tsv.example     # 工具鏈 URL／checksum 範本
-│   │   ├── register_slack_agent.py   # 註冊角色 App、驗證 OAuth 與 Socket Mode、套用設定
+│   │   ├── register_slack_agent.py   # 註冊角色 App、驗證 OAuth、HTTP 或 Socket Mode、自動邀請
 │   │   ├── test_register_slack_agent.py # 模擬授權、重試、身分與復原測試
 │   │   ├── install-app.sh            # 隔離建置、測試並安裝應用
 │   │   ├── model-catalog.json        # 範例模型分數、角色需求與專案辨識檔
@@ -564,6 +566,7 @@ agent_team/
     │       ├── pr-approve-to-merge.png      # PR 核准卡到合併結案
     │       ├── task-stopped-await-human.png # 任務停住等人與恢復按鈕
     │       ├── direct-role-question.png     # 直接 @角色提問
+    │       ├── slack-http-registration.png # HTTP 註冊、邀請失敗與續辦（模擬資料）
     │       ├── slack-register-agent.png     # 角色註冊工具實際輸出（模擬 Slack 回應）
     │       ├── slack-create-app.png         # 以 manifest 建立 Slack App
     │       ├── slack-bot-token.png          # Bot User OAuth Token 位置

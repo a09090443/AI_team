@@ -43,6 +43,14 @@ public class AiTeamProperties {
     @Value("${SLACK_APP_TOKEN_QA:}") private String appTokenQa;
     @Value("${SLACK_APP_TOKEN_CODE_REVIEW:}") private String appTokenCodeReview;
 
+    public String roleHttpEvents(String role) {
+        if (!configuredTeam()) return "";
+        var configured = teamCatalog.role(role);
+        String key = configured == null ? null : configured.appTokenEnv();
+        if (key == null || !key.startsWith("SLACK_APP_TOKEN_")) return "";
+        return teamCatalog.secret("SLACK_HTTP_" + key.substring("SLACK_APP_TOKEN_".length()));
+    }
+
     public String roleAppToken(String role) {
         if (configuredTeam()) {
             var configured = teamCatalog.role(role);
@@ -524,6 +532,9 @@ public class AiTeamProperties {
         if (slackBotToken != null) botTokens.add(slackBotToken.trim());
         for (String role : identities().stream().filter(i -> !i.equals(com.zipe.aiteam.slack.SlackNotifier.Identity.SYSTEM)).map(com.zipe.aiteam.slack.SlackNotifier.Identity::name).toList()) {
             String app = roleAppToken(role);
+            String http = roleHttpEvents(role);
+            if (!app.isEmpty() && !http.isEmpty()) throw new IllegalStateException(role + " 同時設定 HTTP 與 Socket Mode");
+            if (app.isEmpty()) app = http;
             if (app.isEmpty()) continue;
             String bot = roleBotToken(role);
             if (bot.isEmpty()) throw new IllegalStateException(role + " 直接對話缺少 SLACK_BOT_TOKEN_" + role);

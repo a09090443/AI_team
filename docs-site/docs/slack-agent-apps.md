@@ -11,7 +11,7 @@
 
 :::
 
-系統需要一個主 App 與五個角色 App：
+下表列出主 App 與五個常見角色。角色可選用[自動註冊](#選用自動註冊工具)，HTTP 模式免輸入角色 Token。
 
 | App | manifest | 用途 |
 |---|---|---|
@@ -60,7 +60,7 @@ token 只寫進權限 600 的 `env.sh`；**不要貼進聊天、shell 指令歷�
 | QA Agent | `SLACK_BOT_TOKEN_QA` | `SLACK_APP_TOKEN_QA` |
 | Code Reviewer | `SLACK_BOT_TOKEN_CODE_REVIEW` | `SLACK_APP_TOKEN_CODE_REVIEW` |
 
-角色缺 Bot Token 時發言退回主 App 名稱覆寫；缺 App-Level Token 時直接 @ 該角色不會有反應，其餘功能不受影響。
+角色缺 Bot Token 時發言退回主 App 名稱覆寫；缺 App-Level Token 且未設定 HTTP 時直接 @ 該角色不會有反應，其餘功能不受影響。
 
 :::warning
 
@@ -144,7 +144,7 @@ App ID 可直接開 `https://api.slack.com/apps/<App ID>`：Bot Token 在 **OAut
 - 變數名稱與其他實例相同，但填進**該實例自己的** `env.sh`（例如 `~/ai-team-<實例>/env.sh`），值是這組 App 的 token。
 - 分段改派段的 Codex 角色（例如 `builder_codex`）通常不另建 App，Bot Token 留空時由主 App 以原角色名稱代發。
 - 這組 App 都要 `/invite` 進該實例的頻道，`AI_TEAM_CHANNEL_ID` 填該頻道 ID；不要把其他實例的 App 留在這個頻道。
-- 建立後以 auth.test 確認身分，服務啟動 log 應顯示各角色為獨立帳號、Socket Mode 皆啟動；直接 @ 與流程身分仍要以真實訊息驗證。
+- 建立後以 auth.test 確認身分，服務啟動 log 應顯示各角色為獨立帳號、選定的 Socket Mode 或 HTTP 皆啟動；直接 @ 與流程身分仍要以真實訊息驗證。
 - 經驗：從瀏覽器自動化帶入 manifest 時，對 CodeMirror 呼叫 `setValue` 不會更新表單狀態，建立出來的是預設 Demo App
   （Slack 會提示 app 沒有 scope）；要以貼上方式（`replaceSelection(..., 'paste')`）帶入，並在 Review 頁核對 scope 數。
   `?new_app=1&manifest_yaml=` 預填網址曾實測無法開啟建立視窗。
@@ -206,7 +206,7 @@ App ID 可直接開 `https://api.slack.com/apps/<App ID>`：Bot Token 在 **OAut
 角色能否執行，與是否有獨立 Slack App 是兩件事：沒有角色 App 時仍可執行節點，但由主 App 代發、無法直接 @ 該角色。
 
 **交付要求**：每次新增 Agent 的完成回報都必須附上本節實際套用後的 Slack 操作方式，包括 manifest 路徑、App 建立／安裝、
-兩個 token 的環境變數名稱、`/invite`、服務重啟，以及直接 `@` 與正式流程身分的驗證結果或待辦。不可只交付團隊 JSON；
+Bot Token 和 App-Level Token 或 HTTP 設定的變數名稱、`/invite`、服務重啟，以及直接 `@` 與正式流程身分的驗證結果或待辦。不可只交付團隊 JSON；
 若決定不建立獨立角色 App，也必須明示主 App 代發與不能直接 `@` 的限制。
 
 ### 1. 先定義角色與流程責任
@@ -267,6 +267,35 @@ ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:8443:127.0.0.1:8443 <host> \
   'python3 ~/ai-team/register_slack_agent.py tester --team node-web.json --workspace TXXXXXXXX --manifest ~/ai-team/agent-manifests/qa.yaml --cert ~/.config/slack/localhost.crt --key ~/.config/slack/localhost.key'
 ```
 
+#### 免輸入角色 Token 的 HTTP 模式
+
+主 App 維持 Socket Mode。新配置式角色可逐一選擇 HTTP，既有角色不自動遷移。HTTP 只接收 `app_mention`，不代替主 App 的按鈕和核准。若沒有可供 Slack 連線的 HTTPS 基址，沿用下方 Socket Mode。第一次先由管理者完成下列準備。
+
+1. 啟動支援 `SlackEvents` 的實例，核對角色存在於啟用中的團隊。為每個實例保留不同的本機埠（預設 8770），同實例的 HTTP 角色共用一個埠。接收端只在存在 HTTP 角色時綁定 `127.0.0.1`。
+2. 由已授權的反向代理提供有效 TLS 憑證，把公開基址下的 `POST /slack/events/<App ID>` 原樣轉送至本機同一路徑；基址有前綴時先移除前綴。保留原始 body、兩個 Slack 簽章標頭與 401 狀態，禁止重新導向。限制請求大小至 1 MiB、連線時間與速率，不記錄內文，不公開監控、註冊或 OAuth 本機埠。確認管理端和 Slack 都能到達此入口。
+3. `--config-file` 可指向純文字短效 Token，或管理者本人擁有、權限 600 的 JSON 檔。JSON 至少含 `team_id`、`refresh_token`，可附 `token`、`exp`（Unix 秒）。缺 token 或剩餘不超過 300 秒時，工具在建立或更新前呼叫 [tooling.tokens.rotate](https://docs.slack.dev/reference/methods/tooling.tokens.rotate/) 並原子保存新的一對憑證。純文字不自動更新。這是按需更新，沒有背景排程。
+4. 選用自動邀請時，另備權限 600 的 `--invite-file`（單一邀請者 Token）。邀請者須已在目標頻道，具備適用的 `channels:write.invites` 或 `groups:write.invites` 等 [conversations.invite 權限](https://docs.slack.dev/reference/methods/conversations.invite/)。`--channel` 須與 env.sh 唯一的字面值 `AI_TEAM_CHANNEL_ID` 相同，不接受 team.env 覆蓋。省略這兩項就手動邀請。管理憑證都放在服務與 agent 工作區之外。
+
+在前述 SSH 命令的遠端參數末尾加入以下選項，替換基址、頻道和檔案路徑。OAuth 本機回呼仍需憑證與轉送。
+
+```bash
+--events-base https://events.example.org --events-port 8770 \
+  --config-file ~/.config/slack/config.json \
+  --channel CXXXXXXXX --invite-file ~/.config/slack/inviter
+```
+
+工具先以 Socket Mode 角色範本建立 App。本人核准 OAuth 後，用 `auth.test` 核對 Bot，將 Bot Token 和 `SLACK_HTTP_<後綴>` 寫入 env.sh。後綴取自團隊 `appTokenEnv` 的 `SLACK_APP_TOKEN_` 後段。HTTP 值含本機埠、App ID、工作區 ID 和 signing secret（以冒號分隔），不可展示或提交。同一角色的 App-Level Token 必須留空。
+
+服務安全重啟後，工具要求錯誤簽章得到 401、正確簽章得到原 challenge，才更新 manifest 關閉 Socket Mode 並設定事件網址。接收端在解析事件前依 [Slack 簽章規格](https://docs.slack.dev/authentication/verifying-requests-from-slack/) 核對原始內容及五分鐘時差，再核對路徑、App ID 與工作區。事件沿用原白名單、頻道與去重規則。最後依選項邀請角色。
+
+![HTTP 註冊顯示簽章驗證、邀請缺權限、補足權限後續辦成功](../public-docs/img/slack-http-registration.png)
+
+*實際工具在隔離測試中的兩次輸出。Slack、服務與 HTTPS 探測均使用模擬回應。第一次邀請缺少權限，第二次沿用已建立的 App 完成邀請。未驗證真實工作區。*
+
+回呼、訂閱或邀請失敗時已寫入的設定會保留。核對代理與權限，修正後以相同參數重跑。續辦會核對整份 env.sh 雜湊，變更時停止，避免對錯誤實例操作。確認真實 @ 和流程發言後才能宣告接通。
+
+#### 預設 Socket Mode
+
 在本機開啟工具列出的授權網址，五分鐘內本人同意安裝。工具用一次性 state 核對回呼，
 交換 Bot Token 並檢查工作區、App、權限。依第 1 節在該 App 建立 `connections:write` 的 `xapp-`，
 貼入隱藏提示。工具用 `auth.test` 及 [Socket Mode hello](https://docs.slack.dev/apis/events-api/using-socket-mode/)
@@ -275,13 +304,15 @@ ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:8443:127.0.0.1:8443 <host> \
 
 ![QA Agent 註冊終端機顯示 OAuth 授權網址、App-Level Token 隱藏輸入提示與寫入成功的兩個變數](../public-docs/img/slack-register-agent.png)
 
-*使用 node-web 範例與模擬 Slack 回應執行註冊工具。最後兩行顯示服務維持停止，兩個變數已寫入測試用 env.sh。圖中網址僅供示範。*
+*使用 node-web 範例與模擬 Slack 回應執行註冊工具。畫面顯示服務維持停止，兩個變數已寫入測試用 env.sh。圖中網址僅供示範。*
+
+#### 兩種模式的服務與續辦規則
 
 服務執行中會先經 `service.sh stop` 檢查任務，啟動後最多等待 45 秒確認角色啟動紀錄與程序狀態。
 啟動失敗時嘗試安全停機並復原舊設定、重新啟動；無法停機時保留新設定。原本停止則保持停止。
 仍須核對服務狀態、邀請進頻道並完成第 4、5 步的驗收，已重啟且配置未改時不必重複重啟。
 
-中斷可用相同參數重跑。工具在 `~/.local/state/ai-team-slack/` 依實例與角色暫存 App ID 和 client secret
+中斷可用相同參數重跑。工具在 `~/.local/state/ai-team-slack/` 依實例與角色暫存 App ID、client secret 及 HTTP 模式的 signing secret
 （600，成功後移除，不含兩個角色 Token）。建立請求結果不明時保留空物件並阻止自動重建；
 先到 Slack 核對是否已建立，已建立則手動完成，確認未建立才移除對應暫存重試。勿將暫存納入備份發行包。
 工具不自動刪除 Slack App，強制中斷後須核對服務與設定狀態。
