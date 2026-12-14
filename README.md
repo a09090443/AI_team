@@ -30,6 +30,38 @@ Orchestrator 不重寫 Agent 框架，只做 Agent CLI 不管的事：
 佇列狀態與錯誤由主 App 發出，刻意不假裝是某個角色說的。
 見 [docs-site/docs/interaction-model.md](docs-site/docs/interaction-model.md)。
 
+## 唯讀監控頁
+
+想知道任務卡在哪裡、誰正在處理，或修正後是否通過驗收，可以從監控總覽點選任務編號，沿著同一筆任務查到重驗證據。
+
+| 功能 | 可以查什麼 |
+|---|---|
+| 監控總覽 | 查看各狀態的任務數，按「本頁有受阻紀錄」找出曾經受阻的任務。 |
+| Agent 運行狀態 | 對照執行中的角色、任務階段、CLI 與指定模型。「CLI 預設」表示這次呼叫未指定模型。 |
+| 自主排錯 | 展開「發現依據」，追蹤問題如何被發現、派工、修正與重驗。 |
+| 需求驗收 | 逐項核對預期結果、驗證版本與證據，按「只看缺口」找出仍待確認的項目。 |
+
+![監控總覽列出三筆任務與四個角色，測試工程師正在使用 codex 執行 verify。](docs-site/docs/img/monitor/overview.png)
+
+*Chrome 實際畫面，使用本機模擬資料。上方顯示正在執行的測試任務，下方角色卡列出團隊配置。*
+
+<details>
+<summary>查看自主排錯與需求驗收的操作截圖</summary>
+
+![自主排錯展開問題 I1 的發現依據，並列出修正回報與重驗歷程。](docs-site/docs/img/monitor/recovery.png)
+
+*Chrome 實際畫面，使用本機模擬資料。開發者已回報修正清除搜尋後清單仍為空的問題，點「相關需求 R1」可接著查驗收結果。*
+
+![需求驗收開啟只看缺口後，僅列出清除搜尋後應恢復完整商品清單的 A2。](docs-site/docs/img/monitor/gaps.png)
+
+*Chrome 實際畫面，使用本機模擬資料。按「只看缺口」後，兩項驗收條件中只剩 A2 仍缺少版本相符的驗證結果。*
+
+</details>
+
+監控頁預設關閉。設定 `AI_TEAM_MONITOR_ENABLED=true` 並重新啟動服務後，在服務所在主機開啟
+<http://127.0.0.1:8787/monitor/>。服務只接受本機連線，從其他電腦查看時請使用 SSH 通道。
+詳見[監控頁啟用方式與八個任務分頁的圖文指南](docs-site/docs/monitor-dashboard.md)。
+
 ## 目錄結構
 
 ```
@@ -45,6 +77,7 @@ orchestrator/
 ├── prompts/                    # legacy 五角色的系統提示
 ├── schemas/                    # legacy 階段產出的 JSON schema
 └── teams/                      # 配置式團隊定義（v2）與其 prompts／schemas
+monitor-ui/                     # 唯讀監控頁前端
 deploy/
 ├── bootstrap/                  # 從零建置工具（新機用這裡）
 ├── agent-manifests/            # 各角色的 Slack App manifest
@@ -112,6 +145,7 @@ v2 流程加入需求基準與追溯、前置契約與失效傳遞、系統獨�
 | Linux 能力與驗證矩陣 | [linux-support.md](docs-site/docs/linux-support.md) |
 | 架構 | [system-map.md](docs-site/agent/system-map.md)、[multi-runtime.md](docs-site/docs/multi-runtime.md) |
 | 互動模型 | [interaction-model.md](docs-site/docs/interaction-model.md) |
+| 唯讀監控頁與操作截圖 | [monitor-dashboard.md](docs-site/docs/monitor-dashboard.md) |
 | 配置式團隊 | [configurable-team.md](docs-site/docs/configurable-team.md) |
 | v2 工程流程 | [engineering-workflow.md](docs-site/docs/engineering-workflow.md) |
 | QA 流程 | [qa-scenario-workflow.md](docs-site/docs/qa-scenario-workflow.md) |
