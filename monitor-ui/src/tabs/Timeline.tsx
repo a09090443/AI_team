@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { formatTime, getJson } from '../api';
 import type { AuditRow } from '../types';
 
-const ACTION_LABEL: Record<string, string> = {
+export const ACTION_LABEL: Record<string, string> = {
+  REPORT: '階段回報',
   RECEIVED: '收到需求',
   STATE_CHANGE: '狀態',
   RUNTIME_CALL: '呼叫 agent',

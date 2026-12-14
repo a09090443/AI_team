@@ -144,6 +144,15 @@ dl.kv dd { margin: 0; }
 .event-detail { margin-top: 4px; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
 
 .graph-layout { display: grid; grid-template-columns: 1fr 320px; gap: 12px; }
+.replay { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
+.replay .back-live { margin-left: auto; color: var(--accent); }
+.replay-track { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-variant-numeric: tabular-nums; font-size: 13px; }
+.replay-track input { flex: 1; min-width: 90px; accent-color: var(--running); cursor: pointer; }
+.replay-alert { font-size: 12px; background: var(--bad-bg); color: var(--bad); padding: 3px 7px; border-radius: 4px; }
+.replay-layout .graph { height: clamp(340px, 49vh, 560px); min-width: 0; }
+.replay-layout .graph-side { overflow-wrap: anywhere; max-height: clamp(340px, 49vh, 560px); }
+.replay-layout .gnode-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (prefers-reduced-motion: reduce) { .replay-layout .react-flow__edge.animated path { animation: none; } }
 .graph { height: 620px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 .graph-side { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; max-height: 620px; overflow: auto; }
 .react-flow__node { border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); font-size: 12px; padding: 6px 8px; }

@@ -40,17 +40,22 @@ Orchestrator 不重寫 Agent 框架，只做 Agent CLI 不管的事：
 | Agent 運行狀態 | 對照執行中的角色、任務階段、CLI 與指定模型。「CLI 預設」表示這次呼叫未指定模型。 |
 | 自主排錯 | 展開「發現依據」，追蹤問題如何被發現、派工、修正與重驗。 |
 | 需求驗收 | 逐項核對預期結果、驗證版本與證據，按「只看缺口」找出仍待確認的項目。 |
+| 工作圖重播 | 播放或逐步查看派工與階段回報，按「下一個異常」追蹤受阻、退回與返工。 |
 
 ![監控總覽列出三筆任務與四個角色，測試工程師正在使用 codex 執行 verify。](docs-site/docs/img/monitor/overview.png)
 
 *Chrome 實際畫面，使用本機模擬資料。上方顯示正在執行的測試任務，下方角色卡列出團隊配置。*
 
 <details>
-<summary>查看自主排錯與需求驗收的操作截圖</summary>
+<summary>查看自主排錯、工作圖重播與需求驗收的操作截圖</summary>
 
 ![自主排錯展開問題 I1 的發現依據，並列出修正回報與重驗歷程。](docs-site/docs/img/monitor/recovery.png)
 
 *Chrome 實際畫面，使用本機模擬資料。開發者已回報修正清除搜尋後清單仍為空的問題，點「相關需求 R1」可接著查驗收結果。*
+
+![工作圖重播顯示 verify 回到 build 的路徑，右側為 A2 返工單。](docs-site/docs/img/monitor/replay.png)
+
+*Chrome 實際畫面，使用本機模擬資料。按「重播工作圖」後跳到第 8 步，可看到測試失敗後的返工目標。重播只讀取既有紀錄。*
 
 ![需求驗收開啟只看缺口後，僅列出清除搜尋後應恢復完整商品清單的 A2。](docs-site/docs/img/monitor/gaps.png)
 

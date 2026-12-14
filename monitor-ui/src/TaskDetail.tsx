@@ -73,7 +73,7 @@ export function TaskDetail({ taskId, tab }: { taskId: string; tab: TabId }) {
         {tab === 'recovery' && <Recovery taskId={taskId} refresh={refresh} />}
         {tab === 'acceptance' && <Acceptance taskId={taskId} refresh={refresh} />}
         {tab === 'timeline' && <Timeline taskId={taskId} refresh={refresh} />}
-        {tab === 'graph' && <GraphTab taskId={taskId} refresh={refresh} />}
+        {tab === 'graph' && <GraphTab key={taskId} taskId={taskId} refresh={refresh} />}
         {tab === 'brief' && <BriefTab taskId={taskId} refresh={refresh} />}
         {tab === 'prompts' && <PromptsTab taskId={taskId} refresh={refresh} />}
         {tab === 'memory' && <MemoryTab taskId={taskId} refresh={refresh} />}

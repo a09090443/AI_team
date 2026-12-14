@@ -477,8 +477,11 @@ agent_team/
 │   ├── tsconfig.json
 │   ├── vite.config.ts                # base /monitor/、輸出目錄、開發時轉送 API
 │   ├── scripts/
+│   │   ├── replay.test.mjs           # 回歸測試：重播倒退、配置版本與返工辨識
 │   │   └── stamp.mjs                 # 計算原始碼戳記；--check 核對產物是否過期
 │   └── src/                          # 監控總覽、任務列表、任務詳情與八個分頁
+│       ├── replay.ts                 # 合併稽核與階段回報，依重播位置還原節點紀錄
+│       ├── tabs/Replay.tsx           # 工作圖播放控制、事件時間軸與單步明細
 │       └── tabs/Trace.tsx            # 自主排錯歷程與需求驗收證據對照
 ├── deploy/                           # 部署相關
 │   ├── README.md                     # deploy/ 目錄說明與 Slack 主 App 設定
