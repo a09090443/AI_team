@@ -283,6 +283,7 @@ agent_team/
 │   │   │   ├── RuntimeRegistry.java  # 依 id 取用 runtime
 │   │   │   ├── ClaudeCodeRuntime.java
 │   │   │   ├── CodexRuntime.java
+│   │   │   ├── LiveSupervisor.java   # 主階段即時工具事件、獨立抽查、唯讀複核額度與回饋
 │   │   │   ├── CommandRuns.java      # 從 Claude session 紀錄／Codex 事件流讀出本輪指令與結束碼
 │   │   │   ├── OpenCodeRuntime.java
 │   │   │   ├── AntigravityRuntime.java # agy 本機唯讀執行、JSONL 結果與指定對話續跑
@@ -384,6 +385,7 @@ agent_team/
 │   │   │   ├── ServiceArtifactsTest.java # 部署檔保存排除機密、只補缺檔、竄改與超量
 │   │   │   └── ServiceSupportTest.java # 入口對應、對話回覆與交付閘門測試
 │   │   ├── runtime/
+│   │   │   ├── LiveSupervisorTest.java # 執行中介入、收據矛盾、節流、續跑及隔離
 │   │   │   ├── ExecutionMetricsTest.java # 用量、異常、回補與統計故障隔離
 │   │   │   ├── RuntimeTimedOutTest.java # 逾時型別與證據保存
 │   │   │   ├── CodexStallTest.java # codex 串流停滯偵測與停滯 session 判斷

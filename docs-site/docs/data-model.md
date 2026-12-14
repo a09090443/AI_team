@@ -607,7 +607,7 @@ FROM experience_usage WHERE task_id=:task ORDER BY id;
 三張表隨 schema.sql 新增，與任務快照分開。每個實例使用自己的資料庫。服務端選用收集，監控查詢唯讀。沿用實例資料存取及備份權限，只存識別、版本與計數，沒有原始回覆、憑證或 session。永久保存至管理者清理。
 
 - `agent_metric_epoch` 的單列 id=1 保存首次啟用 UTC started_at 與 audit_boundary。每次啟動最多回補 5000 筆界線前正式 RUNTIME_CALL 候選，以唯一 audit_id 去重。HISTORY 只代表有稽核，時間是稽核時間、角色是紀錄者。缺欄位留空，不推算模型或耗時。
-- `agent_execution` 每次呼叫一筆 UUID execution_id，task_id、node_id、role_id、runtime、requested_model、reasoning_effort、config_revision、call_type、gate、resumed、visit 描述呼叫當下狀態。STAGE、DIALOGUE、CONSULT、RULES、OBSERVER、LEGACY、EXPLAIN 分列。started_at、finished_at 為 UTC，elapsed_ms 以單調時鐘量測整次 runtime（含工具），reported_cost_usd 只記回報金額。RUNNING 在重啟時標 INTERRUPTED，不捏造結束時間；OK、ERROR、TIMEOUT、CANCELLED 為呼叫結果，UNKNOWN 表示歷史無法判定。只有中斷訊號或取消例外能辨認取消。
+- `agent_execution` 每次呼叫一筆 UUID execution_id，task_id、node_id、role_id、runtime、requested_model、reasoning_effort、config_revision、call_type、gate、resumed、visit 描述呼叫當下狀態。STAGE、DIALOGUE、CONSULT、RULES、OBSERVER、LIVE_REVIEW（執行中唯讀複核）、LEGACY、EXPLAIN 分列。started_at、finished_at 為 UTC，elapsed_ms 以單調時鐘量測整次 runtime（含工具），reported_cost_usd 只記回報金額。RUNNING 在重啟時標 INTERRUPTED，不捏造結束時間；OK、ERROR、TIMEOUT、CANCELLED 為呼叫結果，UNKNOWN 表示歷史無法判定。只有中斷訊號或取消例外能辨認取消。
 - `agent_model_usage` 以 execution_id、ordinal 關聯多模型或步驟。actual_model 只填提供者明示值。input_tokens、output_tokens、cache_read_tokens、cache_write_tokens、reasoning_tokens、model_cost_usd 分開，未知為 NULL。Codex 快取與推理可能已包含在輸入輸出中，請勿重複加總。Claude 優先採 modelUsage；opencode 逐 step_finish；Antigravity 缺用量時只保留呼叫。模型分項金額不與整次呼叫金額相加。
 ### 成效與配置
 

@@ -1,0 +1,156 @@
+package com.zipe.aiteam.runtime;
+
+import com.zipe.aiteam.config.AiTeamProperties;
+import com.zipe.aiteam.store.AuditLog;
+import java.nio.file.*;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import static org.assertj.core.api.Assertions.*;
+
+class LiveSupervisorTest {
+    @TempDir Path dir;
+    final List<String> audit = Collections.synchronizedList(new ArrayList<>());
+    LiveSupervisor monitor(boolean ai) {
+        return new LiveSupervisor(new AiTeamProperties() {
+            @Override public Path logsPath() { return dir; }
+        }, new AuditLog(null) {
+            @Override public void record(String task, String actor, String action, String detail) { audit.add(detail); }
+        }, true, ai);
+    }
+
+    private String event(String command, int exit) {
+        return "{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"command\":\""
+                + command + "\",\"exit_code\":" + exit + "}}\n";
+    }
+
+    @Test void inFlightRecheckBeforeStageReturnsAndNoSecondChargeOnResume() throws Exception {
+        var calls = new AtomicInteger();
+        var probes = new AtomicInteger();
+        var monitor = monitor(true);
+        String data = event("private-input",7) + event("diagnose",0) + event("private-input",7);
+        try (var watch = monitor.prepare("1","start","codex")) {
+            assertThat(LiveSupervisor.instructions(watch)).contains("supervision-");
+            watch.verifyWith(() -> { probes.incrementAndGet(); return "Agent VM 200"; });
+            LiveSupervisor.start(watch, id -> {}, facts -> {
+                assertThat(facts).contains("Agent VM 200").doesNotContain("private-input");
+                calls.incrementAndGet();
+                return "DRIFTING";
+            });
+            Files.writeString(dir.resolve("1/start.codex.jsonl"), data);
+            for (int i=0; i<100 && !audit.toString().contains("判定偏離"); i++) Thread.sleep(100);
+            assertThat(audit.toString()).contains("同一操作", "Agent VM 200", "判定偏離").doesNotContain("private-input");
+            assertThat(probes.get()).isOne();
+        }
+        try (var next = monitor(true).prepare("1","build","codex")) {
+            next.events.read(dir.resolve("1/start.codex.jsonl"), Instant.EPOCH);
+            next.check(12, f -> { calls.incrementAndGet(); return "ALIGNED"; });
+            assertThat(calls.get()).isOne();
+        }
+    }
+
+    @Test void singleConflictingResultProbesWithoutCallingModel() throws Exception {
+        try (var w = monitor(true).prepare("42","deploy","codex")) {
+            w.receipts(() -> List.of(new com.zipe.aiteam.flow.OperationJobs.Job("id","exec","sandbox","SUCCEEDED",
+                    "head",Instant.now().getEpochSecond(),0,null,null,null,null)));
+            w.verifyWith(() -> "Agent VM HTTP 200");
+            w.events.read(Files.writeString(dir.resolve("failure"), event("probe",7)),Instant.EPOCH);
+            w.check(3, facts -> { throw new AssertionError(); });
+            w.check(4, facts -> { throw new AssertionError(); });
+            assertThat(audit).hasSize(1);
+            assertThat(audit.getFirst()).contains("成功作業收據","HTTP 200");
+        }
+    }
+
+    @Test void independentReviewHasFreshSessionReadOnlyPolicyAndBoundedContext() throws Exception {
+        var runtime = org.mockito.Mockito.mock(AgentRuntime.class);
+        var monitor = monitor(true);
+        Files.createDirectories(dir.resolve("43"));
+        var policy = new com.zipe.aiteam.sandbox.SandboxPolicy(List.of(dir),List.of(),4096,400,512,true);
+        var main = new AgentRuntime.RuntimeRequest("43","compile",dir,dir.resolve("prompt"),"main",
+                List.of("Write"),null,"existing",50,java.time.Duration.ofMinutes(10),policy,"model");
+        var verdict = monitor.assess(runtime,main,"x".repeat(5000),"重複失敗", req -> {
+            assertThat(req.sandboxPolicy().writablePaths()).doesNotContain(dir);
+            assertThat(req.sandboxPolicy().localTestNetwork()).isFalse();
+            assertThat(req.allowedTools()).containsExactly("Read","Grep","Glob");
+            assertThat(req.resumeSessionId()).isNull();
+            assertThat(req.maxTurns()).isEqualTo(2);
+            assertThat(req.timeout().toSeconds()).isEqualTo(60);
+            assertThat(req.prompt().length()).isLessThan(900);
+            var output = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+                    .put("verdict","DRIFTING").put("evidence","不可執行的模型文字");
+            return new AgentRuntime.RuntimeResult(null,null,output,null,false,null,null,null);
+        });
+        assertThat(verdict).isEqualTo("DRIFTING");
+    }
+
+    @Test void healthyLongRunningJobAndDisabledModeDoNotCallModel() throws Exception {
+        assertThat(LiveSupervisor.instructions(LiveSupervisor.OFF.prepare("2","test","codex"))).isEmpty();
+        try (var w = monitor(true).prepare("2","test","codex")) {
+            Path p = Files.writeString(dir.resolve("events"), "bad\n" + event("build",1) + event("build",0) + event("build",1));
+            w.events.read(p,Instant.EPOCH);
+            w.events.read(p,Instant.EPOCH);
+            w.check(299, f -> {throw new AssertionError();});
+            assertThat(audit).isEmpty();
+            w.check(300, f -> {throw new AssertionError();});
+            assertThat(audit).hasSize(1);
+            assertThat(Files.exists(dir.resolve("2/.live-review-used"))).isFalse();
+        }
+    }
+
+    @Test void repeatedPollingCostsNothingAndReviewFailureDoesNotBreakSupervision() throws Exception {
+        try (var w = monitor(true).prepare("9","check","codex")) {
+            Path p = Files.writeString(dir.resolve("progress"),event("poll",0).repeat(5));
+            w.events.read(p,Instant.EPOCH);
+            w.check(10, facts -> { throw new AssertionError(); });
+            assertThat(Files.exists(dir.resolve("9/.live-review-used"))).isFalse();
+            Files.writeString(p,event("check",1).repeat(2),StandardOpenOption.APPEND);
+            w.events.read(p,Instant.EPOCH);
+            w.check(135, facts -> { throw new IllegalStateException("private details"); });
+            Files.writeString(p,event("check",1).repeat(2),StandardOpenOption.APPEND);
+            w.events.read(p,Instant.EPOCH);
+            w.check(260, facts -> { throw new AssertionError(); });
+            assertThat(audit.toString()).contains("複核失敗", "執行秒數 260").doesNotContain("private details");
+        }
+    }
+
+    @Test void boundedInterventionWithoutModelAndHandlingPartialWrites() throws Exception {
+        var w = monitor(false).prepare("3","build","codex");
+        Path p = dir.resolve("events");
+        for (int time : List.of(1,2,122,243,400)) {
+            Files.writeString(p, event("a",1)+event("b",1)+event("c",1).strip(), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            w.events.read(p,Instant.EPOCH);
+            assertThat(w.events.alert()).isNull();
+            Files.writeString(p,"\n", StandardOpenOption.APPEND);
+            w.events.read(p,Instant.EPOCH);
+            w.check(time, f -> {throw new AssertionError();});
+        }
+        assertThat(audit).hasSize(3);
+        w.close();
+        w.check(601, f -> {throw new AssertionError();});
+        assertThat(audit).hasSize(3);
+    }
+
+    @Test void claudeOpenCodeAndRepeatedSuccessfulCommands() throws Exception {
+        var events = new LiveSupervisor.Events();
+        String claude = """
+            {"timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"tool_use","id":"1","input":{"command":"build"}},{"type":"tool_result","tool_use_id":"1","is_error":true}]}}
+            """;
+        String open = """
+            {"type":"tool_use","part":{"state":{"status":"error","input":{"command":"test"}}}}
+            """;
+        Path p=Files.writeString(dir.resolve("events"), claude.repeat(2) + open.repeat(2));
+        events.read(p, Instant.parse("2026-01-02T00:00:00Z"));
+        assertThat(events.alert()).contains("同一操作");
+        events.resetWindow();
+        Files.writeString(p, claude.repeat(2), StandardOpenOption.APPEND);
+        events.read(p, Instant.EPOCH);
+        assertThat(events.alert()).contains("同一操作");
+        events.resetWindow();
+        Files.writeString(p, event("poll",0).repeat(5), StandardOpenOption.APPEND);
+        events.read(p, Instant.EPOCH);
+        assertThat(events.alert()).contains("五次");
+    }
+}

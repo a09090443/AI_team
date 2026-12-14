@@ -11,16 +11,41 @@ import java.util.concurrent.TimeUnit;
 public final class ServiceSupport {
     private ServiceSupport() {}
     private static final ObjectMapper JSON=new ObjectMapper();
+    /** 只讀管理者登錄的探測入口。背景觀測有自己的上限，不能當交付收據。 */
+    public static String liveStatus(Path home, String target, java.util.function.Function<String,Integer> status) {
+        JsonNode entries = registration(home, target).path("access_endpoints");
+        if (!entries.isArray() || entries.isEmpty()) return "";
+        try {
+            var results = new java.util.ArrayList<String>();
+            for (JsonNode entry : entries) {
+                if (results.size() == 4 || Thread.currentThread().isInterrupted()) break;
+                String probe = entry.path("probe_url").asText(entry.path("url").asText());
+                if (!httpUrl(probe)) return "登錄探測位址無效";
+                results.add(java.util.Objects.toString(status.apply(probe), "連不上"));
+            }
+            return "Agent VM 依登錄順序抽查 " + results.size() + "/" + entries.size() + " 個入口 " + results
+                    + "，非使用者電腦實測，非交付收據";
+        } catch (Exception unavailable) { return "入口未能抽查"; }
+    }
+
     public static boolean configured(Path home,String target) {
-        if(home==null||target==null||!target.matches("[a-z0-9][a-z0-9-]{0,63}"))return false;
+        JsonNode entries = registration(home, target).path("access_endpoints");
+        return entries.isArray() && !entries.isEmpty();
+    }
+
+    private static JsonNode registration(Path home, String target) {
+        return registration(home, target, "[a-z0-9][a-z0-9-]{0,63}");
+    }
+
+    static JsonNode registration(Path home, String target, String targetPattern) {
+        if(home==null||target==null||!target.matches(targetPattern))return JSON.missingNode();
         Path file=home.resolve("service-context").resolve(target+".json");
         try {
-            if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)||Files.size(file)>32768)return false;
-            JsonNode registration=JSON.readTree(file.toFile());
-            return registration.path("target").asText().equals(target)
-                    && registration.path("access_endpoints").isArray()&&!registration.path("access_endpoints").isEmpty();
-        }
-        catch(Exception e){return false;}
+            if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)||Files.size(file)>32768)return JSON.missingNode();
+            JsonNode data=JSON.readTree(file.toFile());
+            if (target.equals(data.path("target").asText())) return data;
+        } catch (Exception invalid) { /* 不使用無法核對的登錄內容 */ }
+        return JSON.missingNode();
     }
     static boolean serviceDialogue(FlowRun flow) {
         return flow.dialogue && flow.parentId!=null && flow.snapshot.definition().project().serviceTarget()!=null
@@ -135,15 +160,11 @@ public final class ServiceSupport {
      * 位址來自系統設定而非模型，所以交付網址的主機可信，只剩埠與路徑要靠實測確認。
      */
     public static String userHost(Path home,String target) {
-        if(home==null||target==null||!target.matches("[a-z0-9][a-z0-9-]{0,63}"))return null;
-        Path file=home.resolve("service-context").resolve(target+".json");
-        try {
-            if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)||Files.size(file)>32768)return null;
-            JsonNode data=JSON.readTree(file.toFile());
-            String host=data.path("user_host").asText("");
-            if(!data.path("target").asText().equals(target)||!host.matches("[A-Za-z0-9.-]{1,253}"))return null;
-            return data.path("access_endpoints").isArray()&&!data.path("access_endpoints").isEmpty()?null:host;
-        }catch(Exception e){return null;}
+        JsonNode data = registration(home, target);
+        String host = data.path("user_host").asText("");
+        JsonNode entries = data.path("access_endpoints");
+        if (!host.matches("[A-Za-z0-9.-]{1,253}") || entries.isArray() && !entries.isEmpty()) return null;
+        return host;
     }
     public record Delivery(String block,String evidence) {}
     private static final java.util.regex.Pattern URL=java.util.regex.Pattern.compile("https?://[A-Za-z0-9.\\-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%!$&'*+,;=:@/\\-]*)?");
@@ -196,12 +217,7 @@ public final class ServiceSupport {
      * 不沿用模型前診斷：部署本身會改變服務狀態，且部署常超過診斷的 10 分鐘有效期（#1071 因此被退回並反覆重跑）。
      */
     public static Delivery registeredDelivery(Path home,String target,JsonNode report,java.util.function.Function<String,Integer> status) {
-        JsonNode endpoints=JSON.createArrayNode();
-        try {
-            Path file=home.resolve("service-context").resolve(target+".json");
-            if(target.matches("[a-z0-9][a-z0-9-]{0,63}")&&Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)&&Files.size(file)<=32768)
-                endpoints=JSON.readTree(file.toFile()).path("access_endpoints");
-        }catch(Exception ignored){ /* 讀不到就視為沒有可實測的登錄入口 */ }
+        JsonNode endpoints = registration(home, target).path("access_endpoints");
         if(!endpoints.isArray()||endpoints.isEmpty())return new Delivery("已登錄服務入口但讀不到登錄內容，請管理者核對 service-context/"+target+".json","");
         StringBuilder evidence=new StringBuilder();
         for(JsonNode endpoint:endpoints) {

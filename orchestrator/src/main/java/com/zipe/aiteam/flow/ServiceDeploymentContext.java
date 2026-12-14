@@ -35,8 +35,11 @@ public final class ServiceDeploymentContext {
                     out.append("\n管理者恢復說明（").append(file).append("）：");
                     for (String key : List.of("host", "program", "config_file", "start_command", "notes"))
                         if (data.hasNonNull(key)) out.append("\n").append(key).append(": ").append(safe(data,key));
-                    if(data.path("access_endpoints").isArray())
-                        out.append("\n管理者登錄的使用者入口與內部探測對應（不代表本次已實測）：").append(data.path("access_endpoints"));
+                    if(data.path("access_endpoints").isArray() && !data.path("access_endpoints").isEmpty())
+                        out.append("\n管理者登錄的使用者入口與內部探測對應（不代表本次已實測）：").append(data.path("access_endpoints"))
+                                .append("。角色沙箱連線失敗不能代表 Agent VM 或使用者連線失敗。目標端必要檢查與收據通過後，")
+                                .append("回報 RUNNING 並在摘要列出每個完整 url，標明探測位置；系統結案前會從 Agent VM 獨立實測登錄入口，")
+                                .append("不要因角色沙箱連不上反覆部署、修改網路或要求另建探測。");
                     String host=ServiceSupport.userHost(home,target);
                     if(host!=null)
                         out.append("\n使用者電腦連這台沙箱的位址：").append(host).append("（系統接沙箱時登錄，非推測）。")
@@ -87,19 +90,11 @@ public final class ServiceDeploymentContext {
             } catch (Exception ignored) { /* 下一筆 */ }
         }
         StringBuilder urls = new StringBuilder();
-        if (home != null && target != null && target.matches("[a-zA-Z0-9_-]{1,100}")) {
-            Path file = home.resolve("service-context").resolve(target + ".json");
-            try {
-                if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.size(file) <= 32768) {
-                    JsonNode data = JSON.readTree(file.toFile());
-                    if (target.equals(data.path("target").asText()))
-                        for (JsonNode e : data.path("access_endpoints"))
-                            if (e.path("url").isTextual())
-                                urls.append(urls.isEmpty() ? "" : "、").append(safe(e, "url"))
-                                        .append(e.path("audience").isTextual() ? "（" + safe(e, "audience") + "）" : "");
-                }
-            } catch (Exception ignored) { /* 讀不到就不列入口 */ }
-        }
+        JsonNode registration = ServiceSupport.registration(home, target, "[a-zA-Z0-9_-]{1,100}");
+        for (JsonNode e : registration.path("access_endpoints"))
+            if (e.path("url").isTextual())
+                urls.append(urls.isEmpty() ? "" : "、").append(safe(e, "url"))
+                        .append(e.path("audience").isTextual() ? "（" + safe(e, "audience") + "）" : "");
         if (urls.isEmpty() && running != null) {
             int probed = 0;
             for (String url : ServiceSupport.userUrls(ServiceSupport.userHost(home, target), running)) {

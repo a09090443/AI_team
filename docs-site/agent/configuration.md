@@ -345,6 +345,13 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 
 詳見[專案長期經驗](/docs/configurable-team#專案長期經驗)。
 
+## 執行中監督
+
+在 `team.env` 或 `env.sh` 設定，重啟後生效。兩項均預設為 `true`。
+
+- `AI_TEAM_LIVE_SUPERVISION` 控制主階段的工具事件監督、進度提醒、授權範圍內的登錄入口抽查及複核。關閉時不影響既有逾時或完工審查。
+- `AI_TEAM_LIVE_REVIEW` 單獨控制異常時的額外唯讀模型呼叫。設為 `false` 仍保留本機偵測與回饋。每任務上限一次，沿用執行角色的 runtime、模型及推理設定，詳見[監督流程](/docs/configurable-team#執行中監督)。
+
 ## 執行統計
 
 `AI_TEAM_METRICS_ENABLED=true` 於服務啟動時啟用。預設關閉，可獨立於監控頁啟用。停用後既有資料保留。詳見[統計資料](/docs/data-model#模型執行統計)。

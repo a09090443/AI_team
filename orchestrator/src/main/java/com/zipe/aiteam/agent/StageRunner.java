@@ -10,6 +10,7 @@ import com.zipe.aiteam.task.FailureReport;
 import com.zipe.aiteam.task.Checkpoint;
 import com.zipe.aiteam.store.TaskStore;
 import org.springframework.stereotype.Component;
+import com.zipe.aiteam.runtime.LiveSupervisor;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -25,8 +26,20 @@ import java.util.List;
 @Component
 public class StageRunner {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zipe.aiteam.runtime.LiveSupervisor supervisor = com.zipe.aiteam.runtime.LiveSupervisor.OFF;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.zipe.aiteam.runtime.ExecutionMetrics metrics = com.zipe.aiteam.runtime.ExecutionMetrics.OFF;
 
+
+    private AgentRuntime.RuntimeResult supervised(Task task, AgentRuntime runtime, AgentRuntime.RuntimeRequest request,
+            java.util.function.Consumer<String> checkpoint, LiveSupervisor.Watch watch) throws AgentRuntime.RuntimeExecutionException {
+        try (watch) {
+            var callback = LiveSupervisor.start(watch, checkpoint,
+                    facts -> supervisor.assess(runtime, request, task.requestText(), facts,
+                            review -> metrics.run(null, "LIVE_REVIEW", request.role(), runtime, review, ignored -> {})));
+            return metrics.run(null, "LEGACY", request.role(), runtime, request, callback);
+        }
+    }
 
     /** 跨工具通用的 agent 導覽入口檔名（非 Claude Code 專屬）。 */
     private static final String AGENTS_FILE = "AGENTS.md";
@@ -120,12 +133,13 @@ public class StageRunner {
         java.util.function.Consumer<String> sessionStarted = session -> {
             if (store != null) store.saveCheckpoint(checkpoint.withSession(session));
         };
+        var watch = supervisor.prepare(task.id(), stage.role(), runtime.id());
         AgentRuntime.RuntimeRequest request = new AgentRuntime.RuntimeRequest(
                 task.id(),
                 stage.role(),
                 workDir,
                 promptFile,
-                buildPrompt(task, stage, workDir, runtime, upstream, feedback) + FailureReport.INSTRUCTIONS + com.zipe.aiteam.runtime.OutputLanguage.RULE,
+                buildPrompt(task, stage, workDir, runtime, upstream, feedback) + LiveSupervisor.instructions(watch) + FailureReport.INSTRUCTIONS + com.zipe.aiteam.runtime.OutputLanguage.RULE,
                 stage.allowedTools(),
                 schema,
                 continuing ? previous.sessionId() : (feedback != null ? resumeSessionId : null),
@@ -134,7 +148,7 @@ public class StageRunner {
                 policy,
                 checkpoint.model());
         try (var progress = new com.zipe.aiteam.slack.StageProgress(slack, store, task, stage.displayName(), props.progressIntervalSeconds())) {
-            return metrics.run(null,"LEGACY",request.role(),runtime,request, sessionStarted);
+            return supervised(task, runtime, request, sessionStarted, watch);
         } catch (AgentRuntime.RuntimeExecutionException e) {
             String detail = com.zipe.aiteam.runtime.Diagnostics.describe(e);
             // 只有明確的「session 不存在」才以新 session 接手；網路、額度、權限問題不算。
@@ -148,13 +162,15 @@ public class StageRunner {
                     task.slackChannel(), task.slackThreadTs(),
                     "原 session 無法恢復（明確回報不存在）。將以新 session 在原工作區接手同一階段，"
                     + "保留未提交修改，依已保存需求／上游報告先核實進度。\n" + detail);
+            var retryWatch = supervisor.prepare(task.id(), stage.role(), runtime.id());
             AgentRuntime.RuntimeRequest fresh = new AgentRuntime.RuntimeRequest(request.taskId(), request.role(),
-                    request.workingDirectory(), request.systemPromptFile(), request.prompt(), request.allowedTools(),
+                    request.workingDirectory(), request.systemPromptFile(), request.prompt().replace(LiveSupervisor.instructions(watch), "")
+                            + LiveSupervisor.instructions(retryWatch), request.allowedTools(),
                     request.jsonSchema(), null, request.maxTurns(), request.timeout(), request.sandboxPolicy(), request.model());
             try (var progress = new com.zipe.aiteam.slack.StageProgress(slack, store, task, stage.displayName() + "／新 session 接手", props.progressIntervalSeconds())) {
-              return metrics.run(null,"LEGACY",fresh.role(),runtime,fresh, session -> {
+              return supervised(task, runtime, fresh, session -> {
                 if (store != null) store.saveCheckpoint(fallback.withSession(session));
-              });
+              }, retryWatch);
             }
         }
     }

@@ -18,6 +18,8 @@ import static com.zipe.aiteam.flow.TeamDefinition.*;
 @Component
 public class ConfiguredExecutor {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zipe.aiteam.runtime.LiveSupervisor supervisor = com.zipe.aiteam.runtime.LiveSupervisor.OFF;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.zipe.aiteam.runtime.ExecutionMetrics metrics = com.zipe.aiteam.runtime.ExecutionMetrics.OFF;
 
     void recordDecision(FlowRun flow, String task, JsonNode report, boolean accepted, boolean resend,
@@ -235,9 +237,9 @@ public class ConfiguredExecutor {
         context.append(CentralDispatch.notice(flow, node));
         context.append(WorkBrief.notice(flow, node));
         if (!flow.dialogue) context.append(ScriptPinChange.agentNotice(flow.snapshot.definition(), node));
+        String operationHead = !flow.dialogue && flow.workspaceReady ? workspaces.headSha(task.id()) : null;
         if (!flow.dialogue) {
             context.append(OperationJobs.instruction());
-            String operationHead = flow.workspaceReady ? workspaces.headSha(task.id()) : null;
             context.append(new OperationJobs(props.homePath()).read(task.id(), flow.node, operationHead).notice());
         }
         if (flow.snapshot.definition().project().serviceTarget() != null) {
@@ -388,7 +390,8 @@ public class ConfiguredExecutor {
         boolean requirementChange = !flow.dialogue && AutonomousRecovery.requirementChangeOptions(flow);
         var experience = memory.prepare(task, flow, schema);
         schema = experience.schema();
-        String completePrompt = context + experience.prompt() + FailureReport.INSTRUCTIONS
+        var watch = supervisor.prepare(task.id(), flow.node, runtime.id());
+        String completePrompt = context + experience.prompt() + LiveSupervisor.instructions(watch) + FailureReport.INSTRUCTIONS
                         + (requirementChange ? FailureReport.REQUIREMENT_CHANGE_INSTRUCTIONS : "")
                         + (deferUnverifiable ? DeferredAcceptance.INSTRUCTIONS : "")
                         + (reviewCoverage ? ReviewCoverage.INSTRUCTIONS : "")
@@ -416,8 +419,19 @@ public class ConfiguredExecutor {
                 props.homePath(), grantedOperations(role, runtime, OperationContract.forNode(flow.snapshot.definition(), flow.node)),
                 op -> systemOperationPolicy(flow, cwd, selectedPolicy, op), launcher(), timeoutSeconds) : null;
         AgentRuntime.RuntimeResult result;
-        try {
-            result = invoke(flow, "STAGE", node.role(), runtime, request, session -> store.saveCheckpoint(cp.withSession(session)));
+        try (watch) {
+            if (watch != null && node.gate() == Gate.SERVICE && !flow.dialogue) {
+                String target = flow.snapshot.definition().project().serviceTarget().name();
+                String stage = flow.node;
+                watch.receipts(() -> new OperationJobs(props.homePath()).read(task.id(), stage, operationHead)
+                        .jobs().stream().filter(job -> target.equals(job.target())).toList());
+                watch.verifyWith(() -> ServiceSupport.liveStatus(props.homePath(), target, ServiceSupport::httpStatus));
+            }
+            var callback = LiveSupervisor.start(watch, session -> store.saveCheckpoint(cp.withSession(session)),
+                    facts -> supervisor.assess(runtime, request, task.requestText(), facts, review ->
+                            invoke(flow, "LIVE_REVIEW", node.role(), runtime,
+                                    DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {})));
+            result = invoke(flow, "STAGE", node.role(), runtime, request, callback);
         } finally {
             if (runner != null) { runner.close(); systemOperationReceipts.put(task.id(), runner.receipts()); }
         }

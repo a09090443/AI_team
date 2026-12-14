@@ -151,6 +151,8 @@ executor 的獨立 operation-executor-heartbeat 不依工作區佇列心跳判�
 :::
 
 - `service-context` 的 `access_endpoints` 分開使用者完整入口（`url`、`audience`）與 Agent VM 探測位址（`probe_url`）。
+  角色沙箱無法連線時，應分開記錄探測位置。目標端必要檢查與收據齊備時回報 RUNNING，摘要列每個完整 url，勿因角色沙箱的單次失敗重複部署。
+  啟用[執行中監督](configurable-team.md#執行中監督)後，SERVICE 主階段遇到成功作業收據與工具失敗並存或重複操作警示時，Agent VM 最多依序抽查前四個已登錄入口。只做既有 GET 探測，不跟隨轉址，不採用角色輸出的任意網址，也不因探測結果自動重啟服務。
   ServiceDelivery 完成閘門核對已登錄入口本次 probe 與摘要中的 url；角色對話注入同一資訊並檢查回覆。
 - `ServiceSupport` 與固定 `support.py` 在工作區外保存 service-support 診斷紀錄，經同一 SSH 固定通道執行 health／diagnose／repair。
   repair 只以原 active 版本的 Compose 執行 `up --no-deps --no-build` 並重驗，不重新打包或建置、不操作資料庫／資料卷；

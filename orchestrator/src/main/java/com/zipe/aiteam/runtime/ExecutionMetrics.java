@@ -119,7 +119,7 @@ public class ExecutionMetrics {
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?, 'RUNNING',?)""",
                 id,req.taskId(),flow == null ? req.role() : flow.node,role,runtime.id(),req.model(),
                 req.reasoningEffort(),snap == null ? null : snap.revision(),
-                flow != null && flow.dialogue ? "DIALOGUE" : kind,
+                flow != null && flow.dialogue && !"LIVE_REVIEW".equals(kind) ? "DIALOGUE" : kind,
                 node == null ? null : Objects.toString(node.gate(),null),req.resumeSessionId()!=null?1:0,now(),
                 flow == null ? null : flow.visits.get(flow.node));
         });

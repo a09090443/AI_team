@@ -41,6 +41,12 @@ class ServiceDeploymentContextTest {
                 {"target":"sandbox","config_file":"/private/ssh.json",
                  "access_endpoints":[{"audience":"Windows 瀏覽器","url":"http://192.0.2.20:18080/app/","probe_url":"http://10.0.0.5:18080/app/"}]}
                 """);
+        assertThat(ServiceDeploymentContext.notice(tmp,"sandbox",List.of()))
+                .contains("角色沙箱連線失敗不能代表", "Agent VM 獨立實測", "完整 url");
+        var probes = new java.util.ArrayList<String>();
+        assertThat(ServiceSupport.liveStatus(tmp,"sandbox",url -> { probes.add(url); return 200; }))
+                .contains("200", "非交付收據").doesNotContain("http");
+        assertThat(probes).containsExactly("http://10.0.0.5:18080/app/");
         String text=ServiceDeploymentContext.testStageNotice(tmp,"sandbox",List.of(
                 new TaskStore.ServiceHistory("1046","2026-11-14","{\"service_status\":\"RUNNING\"}"),
                 new TaskStore.ServiceHistory("1024","2026-11-05","{\"service_status\":\"RUNNING\"}")));
@@ -49,6 +55,7 @@ class ServiceDeploymentContextTest {
                 .doesNotContain("1024","10.0.0.5","/private/ssh.json");
         Files.writeString(dir.resolve("sandbox.json"),"{\"target\":\"other\",\"access_endpoints\":[{\"url\":\"http://x/\"}]}");
         assertThat(ServiceDeploymentContext.testStageNotice(tmp,"sandbox",List.of())).isEmpty();
+        assertThat(ServiceSupport.liveStatus(tmp,"sandbox",url -> { throw new AssertionError(); })).isEmpty();
     }
     /** 沒有登錄入口的專案：從最近一次 RUNNING 部署摘要取 user_host 的網址並當場實測，所有接沙箱的專案都適用。 */
     @Test void testStageNoticeDerivesUrlsFromTheLastRunningDeploymentWithoutRegistration() throws Exception {
