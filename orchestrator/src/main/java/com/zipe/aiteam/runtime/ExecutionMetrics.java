@@ -56,7 +56,8 @@ public class ExecutionMetrics {
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.zipe.aiteam.flow.TeamCatalog catalog;
 
-    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    // Socket Mode blocks the runner before ApplicationReadyEvent can fire.
+    @jakarta.annotation.PostConstruct
     public void observeConfiguration() {
         if (catalog==null || !catalog.enabled()) return;
         safe(() -> {

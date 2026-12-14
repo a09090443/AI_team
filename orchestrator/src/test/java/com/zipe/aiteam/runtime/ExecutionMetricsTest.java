@@ -11,6 +11,30 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ExecutionMetricsTest {
+    @Test void recordsBaselineBeforeBlockingRunners(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tmp) throws Exception {
+        var ds=new SingleConnectionDataSource("jdbc:sqlite::memory:",true);
+        try (var ctx=new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
+            new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(ds);
+            var db=new JdbcTemplate(ds);
+            var catalog=mock(com.zipe.aiteam.flow.TeamCatalog.class);
+            java.nio.file.Files.createDirectories(tmp.resolve(".git"));
+            var snap=com.zipe.aiteam.flow.TeamCatalog.load(java.nio.file.Path.of("teams/node-web.json"),k->tmp.toString());
+            when(catalog.enabled()).thenReturn(true);
+            when(catalog.snapshot()).thenReturn(snap);
+            org.springframework.test.context.support.TestPropertySourceUtils.addInlinedPropertiesToEnvironment(
+                    ctx,"AI_TEAM_METRICS_ENABLED=true");
+            ctx.registerBean(JdbcTemplate.class,()->db);
+            ctx.registerBean(com.zipe.aiteam.flow.TeamCatalog.class,()->catalog);
+            ctx.register(ExecutionMetrics.class);
+            ctx.refresh();
+            String sql="select count(*) from agent_model_revision";
+            int count=db.queryForObject(sql,Integer.class);
+            assertThat(count).isGreaterThanOrEqualTo(snap.definition().roles().size()).isPositive();
+            ctx.getBean(ExecutionMetrics.class).observeConfiguration();
+            assertThat(db.queryForObject(sql,Integer.class)).isEqualTo(count);
+        } finally { ds.destroy(); }
+    }
+
     @Test void estimatesOnlyCompleteReportedModels() {
         var prices=ExecutionMetrics.rates("""
                 {"revision":"test","models":{"known":{"input":1,"output":2}}}

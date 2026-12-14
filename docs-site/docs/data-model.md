@@ -612,5 +612,5 @@ FROM experience_usage WHERE task_id=:task ORDER BY id;
 ### 成效與配置
 
 - `agent_outcome_event` 的 event_id 遞增，execution_id 唯一。流程完成報告判定後保存 event_type（ACCEPTED、RESEND、CONSULT、BLOCKED）、category（CONTRACT、PROTOCOL、FINDING、UNCLASSIFIED）、baseline、head、before_head、report_sha、independent、next_node 和 created_at。執行失敗未進入判定者不填補。FlowRun.metricExecution 僅在程序內關聯，不序列化。返工來源在唯讀查詢時依版本計算，不回寫原始任務。
-- `agent_model_revision` 以 seq 排序。啟動時比對各 role_id 與 node_id（空字串表示角色預設）的 runtime、model、effort，首次或要求值變動記錄 observed_at 與 revision。沒有觀測到的變更不推估。
+- `agent_model_revision` 以 seq 排序。統計元件完成注入後、Socket Mode 開始阻塞前，比對各 role_id 與 node_id（空字串表示角色預設）的 runtime、model、effort，首次或要求值變動記錄 observed_at 與 revision。沒有觀測到的變更不推估。啟用統計及團隊設定後，應確認至少有一筆基準紀錄。
 - `agent_price_estimate` 以 execution_id 唯一，保存 pricing_revision、estimated_usd。僅當全部模型都有明確實際名稱、輸入輸出和完整非負單價時計算，未計入快取、折扣及其他費用。
