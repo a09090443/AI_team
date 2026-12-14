@@ -362,6 +362,105 @@ class ProjectMemoryTest {
         assertThat(one("select state from experience where id='old'")).isEqualTo("ARCHIVED");
     }
 
+    private void lowMode() throws Exception {
+        var team=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.valueToTree(flow.snapshot.definition());
+        var settings=team.withObject("/experienceMemory");
+        settings.put("learningMode","LOW").put("retrieval",false);
+        settings.remove(List.of("maxLearningRunsPerTask","topK","maxQueries"));
+        settings.putObject("maintenance").put("enabled",true);
+        var low=JSON.treeToValue(team,TeamDefinition.class);
+        MemoryPolicy.validate(low);
+        assertThat(low.experienceMemory().runs()).isZero();
+        assertThat(low.experienceMemory().limit()).isOne();
+        assertThat(low.experienceMemory().queries()).isZero();
+        flow.snapshot=new TeamDefinition.Snapshot("revision",low,home.toString(),Map.of());
+        when(catalog.snapshot()).thenReturn(flow.snapshot);
+        key=project(flow.snapshot,"channel");
+        save(Task.State.COMPLETED);
+    }
+
+    private void regularTurn(boolean review,String session,boolean approved) throws Exception {
+        flow.node=review?"review":"verification";
+        var node=mock(TeamDefinition.Node.class);
+        when(node.role()).thenReturn(review?"verify":"extract");
+        when(node.gate()).thenReturn(review?TeamDefinition.Gate.REVIEW:TeamDefinition.Gate.VERIFICATION);
+        when(node.workspace()).thenReturn(true);
+        var input=memory.inline.prepare(task,flow,node,schema);
+        assertThat(input.prompt()).contains(proof);
+        assertThat(JSON.readTree(input.schema()).path("properties").has(input.field())).isTrue();
+        var report=JSON.createObjectNode().put("execution_status","COMPLETED");
+        var side=report.putObject(input.field()).put("evidence",proof);
+        if (review) {
+            assertThat(input.prompt()).contains("確認方言");
+            side.put("approved",approved).put("reason","核對收據").putArray("confirmedUsage").add(999);
+        } else side.put("title","資料庫測試").put("category","TESTING").put("conditions","SQL")
+                .put("limitations","相同版本").put("lesson","確認方言");
+        memory.inline.capture(task,flow,input,new AgentRuntime.RuntimeResult(session,"",report,null,false,null,"",null));
+        assertThat(report.has(input.field())).isFalse();
+        db.update("INSERT INTO stage_attempt(task_id,role,session_id,result,completed_at) VALUES(?,?,?,?,?)",
+                task.id(),flow.node,session,report.toString(),"now");
+        flow.receipts.put(flow.node,report);
+        flow.heads.put(flow.node,flow.publishedHead);
+        save(Task.State.COMPLETED);
+    }
+
+    @Test void lowUsesOnlyExistingAcceptedTurnsAndNoBackgroundCallsEvenAfterMerge() throws Exception {
+        lowMode();
+        regularTurn(false,"a",true);
+        regularTurn(true,"b",true);
+        save(Task.State.PR_CREATED);
+        learner.tick();
+        assertThat(one("select count(*) from experience")).isEqualTo("0");
+        save(Task.State.COMPLETED);
+        learner.tick();
+        assertThat(one("select state from experience")).isEqualTo("VERIFIED");
+        assertThat(one("select count(*) from experience_inline")).isEqualTo("0");
+        assertThat(one("select sum(calls) from experience_job")).isEqualTo("0");
+        item("expired","VERIFIED",100);
+        learner.tick();
+        assertThat(one("select state from experience where id='expired'")).isEqualTo("STALE");
+        assertThat(calls).isZero();
+    }
+
+    @Test void lowNeverUpgradesSameSessionOrMissingReview() throws Exception {
+        lowMode();
+        regularTurn(false,"same",true);
+        regularTurn(true,"same",true);
+        learner.tick();
+        assertThat(one("select state from experience")).isEqualTo("CANDIDATE");
+        assertThat(calls).isZero();
+    }
+
+    @Test void lowRespectsReviewRejection() throws Exception {
+        lowMode();
+        regularTurn(false,"a",true);
+        regularTurn(true,"b",false);
+        learner.tick();
+        assertThat(one("select state from experience")).isEqualTo("REJECTED");
+        assertThat(calls).isZero();
+    }
+
+    @Test void lowRejectsTamperedEvidenceWithoutPaidFallback() throws Exception {
+        lowMode();
+        regularTurn(false,"a",true);
+        regularTurn(true,"b",true);
+        Files.writeString(log,"changed");
+        learner.tick();
+        assertThat(one("select count(*) from experience")).isEqualTo("0");
+        assertThat(one("select count(*) from experience_inline")).isEqualTo("0");
+        assertThat(calls).isZero();
+    }
+
+    @Test void lowCannotReuseReviewFromSupersededAttempt() throws Exception {
+        lowMode();
+        regularTurn(false,"a",true);
+        regularTurn(true,"b",true);
+        db.update("INSERT INTO stage_attempt(task_id,role,session_id,completed_at) VALUES('101','review','later','now')");
+        learner.tick();
+        assertThat(one("select state from experience")).isEqualTo("CANDIDATE");
+        assertThat(calls).isZero();
+    }
+
     @Test void oldSnapshotAndDisabledPolicyLeaveInputUnchanged() throws Exception {
         var old=JSON.valueToTree(flow.snapshot.definition());
         ((com.fasterxml.jackson.databind.node.ObjectNode)old).remove("experienceMemory");

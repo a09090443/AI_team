@@ -174,6 +174,16 @@ CREATE TABLE IF NOT EXISTS agent_model_revision (
 );
 CREATE INDEX IF NOT EXISTS agent_revision_key ON agent_model_revision(role_id,node_id,seq);
 
+CREATE TABLE IF NOT EXISTS agent_session_usage (
+ execution_id TEXT PRIMARY KEY, session_hash TEXT, pricing_note TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS agent_price_estimate (
  execution_id TEXT PRIMARY KEY, pricing_revision TEXT NOT NULL, estimated_usd REAL NOT NULL
+);
+
+-- 低用量模式只保留同一任務最新一筆驗收提案與對應審查，結案匯入後清除。
+CREATE TABLE IF NOT EXISTS experience_inline (
+    task_id TEXT PRIMARY KEY, project TEXT NOT NULL, evidence TEXT NOT NULL,
+    draft_node TEXT NOT NULL, draft_session TEXT NOT NULL, draft TEXT NOT NULL,
+    review_node TEXT, review_session TEXT, review TEXT, updated INTEGER NOT NULL DEFAULT (unixepoch())
 );

@@ -25,7 +25,7 @@ class MetricsControllerTest {
             when(req.model()).thenReturn("alias");
             when(runtime.id()).thenReturn("test");
             var report=new ObjectMapper().readTree("{\"private\":true}");
-            var result=new AgentRuntime.RuntimeResult(null,"private",report,0.1,false,null,null,null,List.of(
+            var result=new AgentRuntime.RuntimeResult("private-session","private",report,0.1,false,null,null,null,List.of(
                   new ModelUsage("one",2L,3L,null,null,null,null),new ModelUsage("two",5L,4L,null,null,null,null)));
             when(runtime.execute(eq(req),any())).thenReturn(result);
             var team=mock(TeamDefinition.class);
@@ -41,6 +41,8 @@ class MetricsControllerTest {
             assertThat(api.metrics("9").get("calls")).isEqualTo(List.of());
             var calls=new ObjectMapper().valueToTree(api.metrics(null)).path("calls");
             assertThat(calls.size()).isEqualTo(1);
+            assertThat(calls.get(0).path("sessionKey").asText()).matches("[a-f0-9]{64}");
+            assertThat(calls.toString()).doesNotContain("private-session");
             assertThat(calls.get(0).path("inp").asInt()).isEqualTo(7);
             assertThat(calls.get(0).path("firstAccepted").asBoolean()).isTrue();
             var summary=new MetricsProjects(api).summarize(0);

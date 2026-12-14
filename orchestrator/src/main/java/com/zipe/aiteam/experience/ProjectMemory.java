@@ -20,11 +20,13 @@ public class ProjectMemory {
     private static final Pattern TERMS = Pattern.compile("[\\p{IsHan}]{2,}|[a-z0-9_]{3,}");
     private static final Pattern SECRET = Pattern.compile("(?i)(password|passwd|secret|token|api[_-]?key|密碼|authorization)[\"'\\s]*[:=]\\s*[\"']?[^\\s,;\"']+|://[^/\\s]+:[^/\\s]+@|-----BEGIN [^\\n]*PRIVATE KEY-----");
     private final JdbcTemplate db;
+    public final InlineLearning inline;
     private final TeamCatalog catalog;
     private final AiTeamProperties props;
 
     public ProjectMemory(JdbcTemplate db, TeamCatalog catalog, AiTeamProperties props) {
         this.db = db;
+        this.inline = new InlineLearning(db,this);
         this.catalog = catalog;
         this.props = props;
     }

@@ -109,7 +109,7 @@ final class MemoryMaintenance {
         var snapshot=catalog.snapshot();
         var p=snapshot.definition().experienceMemory();
         if (p==null || !p.maintain()) return;
-        boolean claimed=db.queryForObject("""
+        boolean claimed=p.runs()==0 || db.queryForObject("""
             SELECT count(*) FROM experience_event WHERE action='RECHECK' AND at>=unixepoch('now','start of day')
             """,Integer.class)>=p.maintenance().daily();
         for (String channel:db.queryForList("SELECT DISTINCT slack_channel FROM task",String.class)) {

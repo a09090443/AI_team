@@ -7,10 +7,19 @@ import java.util.Objects;
 public record MemoryPolicy(boolean enabled, String projectId, boolean learning, boolean retrieval,
                            String extractorRole, String verifierRole, Integer topK, Integer maxQueries, Integer maxLearningRunsPerTask,
                            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                           Maintenance maintenance) {
+                           Maintenance maintenance,
+                           @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                           LearningMode learningMode) {
+    public MemoryPolicy(boolean enabled, String projectId, boolean learning, boolean retrieval, String extractorRole,
+                        String verifierRole, Integer topK, Integer maxQueries, Integer maxLearningRunsPerTask, Maintenance maintenance) {
+        this(enabled,projectId,learning,retrieval,extractorRole,verifierRole,topK,maxQueries,maxLearningRunsPerTask,maintenance,null);
+    }
+
+    public enum LearningMode { LOW, BACKGROUND }
+    boolean low() { return learningMode==LearningMode.LOW; }
     public MemoryPolicy(boolean enabled, String projectId, boolean learning, boolean retrieval, String extractorRole,
                         String verifierRole, Integer topK, Integer maxQueries, Integer maxLearningRunsPerTask) {
-        this(enabled,projectId,learning,retrieval,extractorRole,verifierRole,topK,maxQueries,maxLearningRunsPerTask,null);
+        this(enabled,projectId,learning,retrieval,extractorRole,verifierRole,topK,maxQueries,maxLearningRunsPerTask,null,null);
     }
 
     public record Maintenance(boolean enabled, Integer candidateDays, Integer verifiedDays, Integer staleDays,
@@ -33,16 +42,16 @@ public record MemoryPolicy(boolean enabled, String projectId, boolean learning, 
 
     boolean maintain() { return enabled && maintenance!=null && maintenance.enabled(); }
 
-    int runs() { return Objects.requireNonNullElse(maxLearningRunsPerTask, 6); }
-    int limit() { return Objects.requireNonNullElse(topK, 3); }
-    int queries() { return Objects.requireNonNullElse(maxQueries, 3); }
+    int runs() { return Objects.requireNonNullElse(maxLearningRunsPerTask, low()?0:6); }
+    int limit() { return Objects.requireNonNullElse(topK, low()?1:3); }
+    int queries() { return Objects.requireNonNullElse(maxQueries, low()?0:3); }
 
     public static void validate(TeamDefinition d) {
         var p = d.experienceMemory();
         if (p == null || !p.enabled) return;
         if (p.projectId == null || !p.projectId.matches("[a-zA-Z0-9._-]{1,80}")
-                || p.runs() < 2 || p.runs() > 12 || p.limit() < 1 || p.limit() > 5 || p.queries() < 0 || p.queries() > 5)
-            throw new IllegalArgumentException("experienceMemory 需 projectId、topK 1..5、maxQueries 0..5、maxLearningRunsPerTask 2..12");
+                || (p.runs() < 2 && !(p.low() && p.runs()==0)) || p.runs() > 12 || p.limit() < 1 || p.limit() > 5 || p.queries() < 0 || p.queries() > 5)
+            throw new IllegalArgumentException("experienceMemory 需 projectId、topK 1..5、maxQueries 0..5、maxLearningRunsPerTask 2..12（LOW 亦可為 0）");
         if (p.maintain()) {
             if (!p.learning || p.maintenance.daily()<1 || p.maintenance.daily()>50)
                 throw new IllegalArgumentException("維護需要 learning 且每日工作上限為 1..50");

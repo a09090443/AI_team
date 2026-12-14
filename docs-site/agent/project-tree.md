@@ -183,6 +183,7 @@ agent_team/
 │   │   ├── experience/               # 專案長期經驗
 │   │   │   ├── MemoryPolicy.java     # 快照設定與角色、預算驗證
 │   │   │   ├── ProjectMemory.java    # 專案隔離、檢索、查詢與運用回饋
+│   │   │   ├── InlineLearning.java   # 低用量模式沿用驗收與審查回合並核對來源
 │   │   │   ├── MemoryMaintenance.java # 停薦、證據重驗、修正合併及保存期限
 │   │   │   └── ExperienceLearner.java # 結案補單、萃取、獨立驗證與保存
 │   │   ├── flow/                     # 配置式（v2）流程引擎與工作契約
@@ -496,7 +497,7 @@ agent_team/
 │   │   ├── replay.test.mjs           # 回歸測試：重播倒退、配置版本與返工辨識
 │   │   └── stamp.mjs                 # 計算原始碼戳記；--check 核對產物是否過期
 │   └── src/                          # 監控總覽、任務列表、任務詳情與九個分頁
-│       ├── Metrics.tsx               # 效能、用量、比較與跨專案彙總
+│       ├── Metrics.tsx               # 效能、Session 成本、用量、比較與跨專案彙總
 │       ├── replay.ts                 # 合併稽核與階段回報，依重播位置還原節點紀錄
 │       ├── tabs/Replay.tsx           # 工作圖播放控制、事件時間軸與單步明細
 │       └── tabs/Trace.tsx            # 自主排錯歷程與需求驗收證據對照
@@ -602,7 +603,7 @@ agent_team/
     │   ├── configuration.md          # 設定參考
     │   ├── contributing.md           # 修改專案的規則
     │   └── ai-tools.md               # 各 AI 工具的規則、skills、MCP 設定與同步
-    ├── docs/                         # 所有原始文件（/docs/），清單見文件目錄，img/monitor/ 收錄監控操作截圖
+    ├── docs/                         # 所有原始文件（/docs/），清單見文件目錄，img/monitor/ 收錄監控操作截圖（含 metrics-sessions.png 的 Session 成本）
     ├── plugins/
     │   ├── mermaid-no-elk.mjs         # 讓 Mermaid 流程圖不需安裝選用的 ELK 版面套件
     │   ├── public-llms.mjs            # 僅以公開來源產生 AI 索引與全文

@@ -319,11 +319,12 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
     "projectId": "node-web",
     "learning": true,
     "retrieval": true,
-    "extractorRole": "coordinator",
-    "verifierRole": "tester",
-    "topK": 3,
-    "maxQueries": 3,
-    "maxLearningRunsPerTask": 6,
+    "learningMode": "LOW",
+    "extractorRole": "tester",
+    "verifierRole": "security_auditor",
+    "topK": 1,
+    "maxQueries": 0,
+    "maxLearningRunsPerTask": 0,
     "maintenance": {
       "enabled": false,
       "candidateDays": 30,
@@ -339,7 +340,16 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 }
 ```
 
-省略整段或 enabled 為 false 時停用。learning、retrieval 各自預設 false。projectId 需 1～80 個英數字、點、底線或連字號，使用穩定且唯一的專案識別。學習須選不同的兩個現有角色。topK 每輪 1～5，預設 3。maxQueries 每任務每節點 0～5，預設 3，0 停用額外查詢。maxLearningRunsPerTask 每任務 2～12，預設 6，跨狀態累計，一般學習與維護共用，維護每次預留兩次。
+省略整段或 enabled 為 false 時停用。learning、retrieval 各自預設 false。projectId 需 1～80 個英數字、點、底線或連字號，使用穩定且唯一的專案識別。學習須選不同的兩個現有角色。建議從 LOW 開始。省略 learningMode 沿用 BACKGROUND，已保存的舊快照不自動轉換。
+
+| 欄位 | LOW | BACKGROUND |
+|---|---|---|
+| extractorRole、verifierRole | 既有 VERIFICATION、REVIEW 節點的實際角色，兩者須有工作區且依序執行 | 另開兩個唯讀 session，使用所選角色的 runtime 與模型 |
+| topK（1～5） | 預設 1 | 預設 3 |
+| maxQueries（0～5） | 預設 0，停用額外查詢 | 預設 3 |
+| maxLearningRunsPerTask | 預設 0，亦可設 2～12 供模型維護 | 2～12，預設 6，背景學習與維護共用 |
+
+上例適用 node-web。maven-library 可用 tester 與 inspector。每次模型維護預留兩次呼叫。切換到 LOW 時請一併檢查舊配置中的明確數值，明確設定會優先於預設。呼叫數以任務為單位，無法代表訂閱剩餘額度。未來若有經驗證的地端 runtime，可透過角色配置指定，現階段未附地端推論服務或自動切換。
 
 維護預設關閉，啟用需同時開啟 enabled、learning 與 maintenance.enabled。上述即各欄預設值，天數 1～3650，maxJobsPerDay 為實例每日 1～50 件（UTC）。staleDays 控制缺證據時記錄待查的期限。archivedDays 從封存日起算，期滿會自動刪除經驗正文。啟用前請確認既有資料年齡與保留需求。
 
@@ -357,4 +367,12 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 ## 執行統計
 
 `AI_TEAM_METRICS_ENABLED=true` 於服務啟動時啟用。預設關閉，可獨立於監控頁啟用。停用後既有資料保留。詳見[統計資料](/docs/data-model#模型執行統計)。
-選填 `AI_TEAM_METRICS_PRICES` 為單行 JSON，例如 `{"revision":"example","models":{"<model>":{"input":1,"output":2}}}`。數字是每百萬 Token 的美元示意單價，未提供時不估算。分享相關的 `AI_TEAM_METRICS_SHARE`、`AI_TEAM_METRICS_SUMMARY_ONLY` 預設 false，`AI_TEAM_METRICS_PEERS` 預設空，見[跨專案彙總](/docs/monitor-dashboard#跨專案)。
+選填 `AI_TEAM_METRICS_PRICES` 為單行 JSON，例如 `{"revision":"example","models":{"<model>":{"input":1,"output":2}}}`。數字是每百萬 Token 的美元示意單價，未提供時不估算。優先比對 `<runtime>:<model>`，再比對模型全名。opencode 保留 `provider/model`。以下為示意價，請依供應商方案填入並於調價時更新 revision。
+
+```json
+{"revision":"demo-v1","models":{"codex:<model>":{"input":2,"output":4,"cacheRead":1},"claude-code:<model>":{"input":2,"output":4,"cacheRead":1,"cacheWrite":3},"opencode:<provider>/<model>":{"input":2,"output":4,"cacheRead":1,"cacheWrite":3,"reasoning":4}}}
+```
+
+Codex 從輸入扣除快取讀取量後分開計價，推理包含在輸出。Claude Code 與 opencode 的快取讀寫另計。opencode 推理按獨立分項，若已計入輸出可明訂 reasoning 為 0。非零分項缺單價時整次不估算。
+
+分享相關的 `AI_TEAM_METRICS_SHARE`、`AI_TEAM_METRICS_SUMMARY_ONLY` 預設 false，`AI_TEAM_METRICS_PEERS` 預設空，見[跨專案彙總](/docs/monitor-dashboard#跨專案)。

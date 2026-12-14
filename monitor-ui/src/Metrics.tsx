@@ -2,6 +2,7 @@ import {useEffect,useState} from 'react';
 import {useApi,formatTime} from './api';
 
 type Call = {
+ sessionKey?:string; pricingNote?:string;
  estimate?:number; pricing?:string; taskStart?:string; taskEnd?:string; id:string; task:string; node:string; role:string; kind:string; runtime:string; model:string; actual:string;
  effort:string; revision:string; status:string; at:string; gate:string; event:string; category:string; head:string;
  inp:number|null; outp:number|null; ms:number|null; cost:number|null; cacheRead:number|null; cacheWrite:number|null;
@@ -20,6 +21,32 @@ function group(rows:Call[],key:(c:Call)=>string){
  const map=new Map<string,Call[]>();
  for(const r of rows){const k=key(r);if(!map.has(k))map.set(k,[]);map.get(k)!.push(r)}
  return Array.from(map.entries());
+}
+function Sessions({rows}:{rows:Call[]}){
+ const known=rows.filter(r=>r.sessionKey);
+ const sessions=group([...known].reverse(),r=>r.sessionKey!);
+ const [limit,setLimit]=useState(50);
+ const unique=(items:(string|undefined)[])=>[...new Set(items.filter(Boolean))].join('、');
+ function money(calls:Call[],field:'estimate'|'cost'){
+  const values=calls.flatMap(c=>c[field]==null?[]:[c[field]!]);
+  const sum=values.reduce((a,b)=>a+b,0);
+  return <td><strong>{!values.length?'—':sum>0&&sum<0.000001?'< 0.000001':sum.toFixed(6)}</strong>
+   <br/><small>{values.length===calls.length?'完整':'部分或缺漏'} · {values.length}/{calls.length} 筆</small></td>
+ }
+ return <>
+  <h3>Session 成本 · {sessions.length} 組</h3>
+  <p>僅加總篩選範圍內的呼叫，含續跑與失敗。缺少識別的 {rows.length-known.length} 筆未歸組。CLI 回報金額不代表帳單扣款。</p>
+  {!!sessions.length&&<div className="m-scroll"><table><thead><tr>
+   {['Session 指紋 / CLI','任務 / 角色','模型','呼叫','預估 API 等值成本 (USD)','CLI 回報金額 (USD)','估算依據 / 費率版'].map(h=><th key={h}>{h}</th>)}
+  </tr></thead><tbody>{sessions.slice(0,limit).map(([key,calls])=>
+   <tr key={key}><td><code title={key}>{key.slice(0,12)}</code><br/>{calls[0].runtime}</td>
+    <td>{unique(calls.map(c=>'#'+c.task))}<br/>{unique(calls.map(c=>c.role))}</td>
+    <td>{unique(calls.map(c=>c.actual||c.model||'未知'))}</td><td>{calls.length}</td>
+    {money(calls,'estimate')}{money(calls,'cost')}
+    <td>{unique(calls.map(c=>c.pricingNote))||'—'}<br/>{unique(calls.map(c=>c.pricing))}</td>
+   </tr>)}</tbody></table></div>}
+  {sessions.length>limit&&<button onClick={()=>setLimit(limit+50)}>再顯示 50 組</button>}
+ </>
 }
 function stats(rows:Call[]){
  const done=rows.filter(c=>['OK','ERROR','TIMEOUT','CANCELLED','INTERRUPTED'].includes(c.status));
@@ -103,12 +130,13 @@ export function Metrics({taskId,refresh=0}:{taskId?:string;refresh?:number}){
  <button onClick={()=>setTick(t=>t+1)}>重新整理</button></div>
  {error&&<p className="error">{error}</p>}
  {data&&<><p className="muted">{data.epoch.length?'開始收集 '+formatTime(data.epoch[0]):'此實例尚未啟用統計'} · 每分鐘更新 · 未回報顯示 — {data.truncated&&' · 僅最近 5,000 筆，跨界工作項可能不完整'}</p>
- {!taskId&&<nav className="tabs">{['總覽','Agent 分析','模型與配置比較','返工分析','跨專案'].map(v=><button className={'tab '+(view===v?'active':'')} key={v} onClick={()=>setView(v)}>{v}</button>)}</nav>}
+ {!taskId&&<nav className="tabs">{['總覽','Session 成本','Agent 分析','模型與配置比較','返工分析','跨專案'].map(v=><button className={'tab '+(view===v?'active':'')} key={v} onClick={()=>setView(v)}>{v}</button>)}</nav>}
  {view==='跨專案'?<Projects tick={tick}/>:<><div className="m-filters">{!taskId&&<label>期間<select value={days} onChange={e=>setDays(e.target.value)}>{[7,30,90,0].map(d=><option key={d} value={d}>{d?'近 '+d+' 天':'全部'}</option>)}</select></label>}
  {fields.map(([k,f])=><label key={k}>{k}<select value={filters[k]||''} onChange={e=>setFilters({...filters,[k]:e.target.value})}><option value="">全部</option>
  {Array.from(new Set(all.map(f))).sort().map(v=><option key={v} value={v}>{v}</option>)}</select></label>)}
  <button onClick={()=>setFilters({})}>清除篩選</button></div>
  {view==='模型與配置比較'?<Compare rows={rows} changes={data.changes||[]}/>:!rows.length?<p>沒有符合條件的紀錄。</p>:<>
+ {view==='Session 成本'?<Sessions rows={rows}/>:<>
  <Cards rows={rows}/>
  <details className="m-note"><summary>如何判讀指標？</summary>
  歷史回補只代表曾有稽核。執行成功指 CLI 正常結束。首次通過是節點第一次送審即通過流程契約，無法代表產品品質。品質返工只計可連回唯一實作版本、發現問題後修改版本的工作項，分母另含有獨立驗證紀錄的通過項。缺證據不歸責。輸入與輸出合計不另加快取及推理，USD 為回報值，並非訂閱帳單。</details>
@@ -119,6 +147,7 @@ export function Metrics({taskId,refresh=0}:{taskId?:string;refresh?:number}){
  <Details rows={rows.filter(r=>r.category==='FINDING'||r.repairOf||r.finding||r.verified)}/></>:<>
  <Summary groups={group(rows,r=>r.role+' / '+(view==='Agent 分析'?r.node+' / ':'')+model(r))}/>
  <Details rows={rows}/></>}
+ </>}
  </>}</>}</>}
  </section>
 }

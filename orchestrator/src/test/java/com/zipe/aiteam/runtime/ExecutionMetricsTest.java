@@ -35,13 +35,25 @@ class ExecutionMetricsTest {
         } finally { ds.destroy(); }
     }
 
+    @Test void pricesCacheAndReasoningByRuntime() {
+        var prices=ExecutionMetrics.rates("""
+            {"revision":"v1","models":{"m":{"input":2,"output":4,"cacheRead":1,"cacheWrite":3,"reasoning":4}}}
+            """);
+        var row=new ModelUsage(null,100L,20L,40L,null,10L,null);
+        assertThat(ExecutionMetrics.estimate(prices,List.of(row),"codex","m").usd()).isEqualTo(240e-6);
+        assertThat(ExecutionMetrics.estimate(prices,List.of(row),"codex",null).usd()).isNull();
+        var step=new ModelUsage(null,100L,20L,40L,10L,10L,null);
+        assertThat(ExecutionMetrics.estimate(prices,List.of(step,step),"opencode","m").usd()).isEqualTo(780e-6);
+        assertThat(ExecutionMetrics.estimate(prices,List.of(step),"claude-code","m").usd()).isEqualTo(350e-6);
+    }
+
     @Test void estimatesOnlyCompleteReportedModels() {
         var prices=ExecutionMetrics.rates("""
                 {"revision":"test","models":{"known":{"input":1,"output":2}}}
                 """);
         var one=new ModelUsage("known",1000000L,500000L,null,null,null,null);
-        assertThat(ExecutionMetrics.estimate(prices,List.of(one))).isEqualTo(2.0);
-        assertThat(ExecutionMetrics.estimate(prices,List.of(one,new ModelUsage(null,1L,1L,null,null,null,null)))).isNull();
+        assertThat(ExecutionMetrics.estimate(prices,List.of(one),"claude-code",null).usd()).isEqualTo(2.0);
+        assertThat(ExecutionMetrics.estimate(prices,List.of(one,new ModelUsage(null,1L,1L,null,null,null,null)),"claude-code",null).usd()).isNull();
     }
 
     @Test void collectsWithoutChangingExecutionOrReplayingHistory() throws Exception {

@@ -31,17 +31,41 @@ public class ExecutionMetrics {
         return com.fasterxml.jackson.databind.node.MissingNode.getInstance();
     }
 
-    static Double estimate(com.fasterxml.jackson.databind.JsonNode price, List<ModelUsage> usage) {
-        if (usage==null || usage.isEmpty() || price.path("revision").asText("").isBlank()) return null;
+    record Quote(Double usd, String note) {}
+
+    private static double charge(Long tokens, com.fasterxml.jackson.databind.JsonNode rate, String key) {
+        if (tokens == null || tokens == 0) return 0;
+        var unit = rate.path(key);
+        return tokens > 0 && unit.isNumber() && unit.asDouble() >= 0 ? tokens * unit.asDouble() : Double.NaN;
+    }
+
+    static Quote estimate(com.fasterxml.jackson.databind.JsonNode price, List<ModelUsage> usage,
+                          String runtime, String requested) {
+        if (usage==null || usage.isEmpty()) return new Quote(null,"缺用量");
+        if (price.path("revision").asText("").isBlank()) return new Quote(null,"未設定費率版");
         double total=0;
+        boolean fallback=false;
         for (var u:usage) {
-            if (u.actual()==null || u.input()==null || u.output()==null) return null;
-            var rate=price.path("models").path(u.actual());
-            if (!rate.path("input").isNumber() || !rate.path("output").isNumber()
-                    || rate.path("input").asDouble()<0 || rate.path("output").asDouble()<0) return null;
-            total+=u.input()*rate.path("input").asDouble()+u.output()*rate.path("output").asDouble();
+            boolean configured=u.actual()==null || u.actual().isBlank();
+            String model=configured ? requested : u.actual();
+            if (model==null || model.isBlank()) return new Quote(null,"缺模型");
+            fallback |= configured;
+            var models=price.path("models");
+            var rate=models.path(runtime+":"+model);
+            if (rate.isMissingNode()) rate=models.path(model);
+            if (!rate.isObject()) return new Quote(null,"缺模型費率");
+            if (u.input()==null || u.output()==null) return new Quote(null,"缺用量");
+            long input=u.input();
+            if ("codex".equals(runtime)) {
+                if (u.read()==null || u.read()>input) return new Quote(null,"快取用量不明");
+                input-=u.read();
+            }
+            total+=charge(input,rate,"input")+charge(u.output(),rate,"output")
+                    +charge(u.read(),rate,"cacheRead")+charge(u.write(),rate,"cacheWrite");
+            if ("opencode".equals(runtime)) total+=charge(u.reasoning(),rate,"reasoning");
         }
-        return Double.isFinite(total)?total/1_000_000:null;
+        return Double.isFinite(total) ? new Quote(total/1_000_000,fallback?"含指定模型":"回報模型")
+                : new Quote(null,"分項費率不完整");
     }
 
     public ExecutionMetrics(JdbcTemplate db) {
@@ -126,12 +150,12 @@ public class ExecutionMetrics {
         long start = System.nanoTime();
         try {
             var result = runtime.execute(req,session);
-            finish(id,start,result != null && !result.isError() ? "OK" : "ERROR",result);
+            finish(id,start,result != null && !result.isError() ? "OK" : "ERROR",result,runtime.id(),req);
             return result;
         } catch (RuntimeExecutionException | RuntimeException e) {
             finish(id,start,e instanceof RuntimeTimedOut ? "TIMEOUT" :
                     Thread.currentThread().isInterrupted() || e instanceof java.util.concurrent.CancellationException
-                    ? "CANCELLED" : "ERROR",null);
+                    ? "CANCELLED" : "ERROR",null,runtime.id(),req);
             throw e;
         }
     }
@@ -166,17 +190,31 @@ public class ExecutionMetrics {
         });
     }
 
-    private void finish(String id,long start,String state,RuntimeResult result) {
+    private static String fingerprint(String runtime, String session) {
+        if (session==null || session.isBlank()) return null;
+        try {
+            var digest=java.security.MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest((runtime+"\0"+session).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private void finish(String id,long start,String state,RuntimeResult result,String runtime,RuntimeRequest req) {
         long ms = (System.nanoTime()-start)/1_000_000;
         safe(() -> {
             if (db.update("UPDATE agent_execution SET finished_at=?,elapsed_ms=?,status=?,reported_cost_usd=? WHERE execution_id=?",
-                    now(),ms,state,result==null?null:result.costEstimate(),id)!=1 || result==null || result.usage()==null) return;
+                    now(),ms,state,result==null?null:result.costEstimate(),id)!=1) return;
+            String session=result!=null && result.sessionId()!=null ? result.sessionId() : req.resumeSessionId();
+            var usage=result==null ? null : result.usage();
+            var quote=estimate(prices,usage,runtime,req.model());
+            db.update("INSERT INTO agent_session_usage VALUES(?,?,?)",id,fingerprint(runtime,session),quote.note());
+            if (usage==null) return;
             int i=0;
             for (var u:result.usage()) db.update("INSERT INTO agent_model_usage VALUES(?,?,?,?,?,?,?,?,?)",
                     id,i++,u.actual(),u.input(),u.output(),u.read(),u.write(),u.reasoning(),u.cost());
-            var estimate=estimate(prices,result.usage());
-            if (estimate!=null) db.update("INSERT INTO agent_price_estimate VALUES(?,?,?)",
-                    id,prices.path("revision").asText(),estimate);
+            if (quote.usd()!=null) db.update("INSERT INTO agent_price_estimate VALUES(?,?,?)",
+                    id,prices.path("revision").asText(),quote.usd());
         });
     }
 }

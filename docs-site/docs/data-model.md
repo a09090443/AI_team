@@ -19,6 +19,7 @@ Orchestrator 的持久化結構。DDL 唯一來源是
 | 資料表 | 每列代表 | 生命週期 |
 |---|---|---|
 | [experience_event](#專案經驗表) | 經驗維護、替代與刪除事件 | 長期保留稽核摘要 |
+| [experience_inline](#專案經驗表) | LOW 驗收與審查暫存 | 結案匯入後清除，最長保留至逾 30 天後的學習掃描 |
 | [experience_job](#專案經驗表) | 背景工作與呼叫預算 | 依狀態及版本去重 |
 | [experience](#專案經驗表) | 專案內經驗 | 依內容去重 |
 | [experience_source](#專案經驗表) | 經驗的來源與判斷 | 保留每筆工作關聯 |
@@ -581,8 +582,9 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 
 ## 專案經驗表
 
-五張表隨 schema.sql 建立，不回填舊快照。快照新增選填 `snapshot.definition.experienceMemory`，null 不序列化，缺欄位停用。含新欄位的任務不可直接換回不認識欄位的舊 JAR，升級前備份並保護新增任務與核准資料。
+六張表隨 schema.sql 建立，不回填舊快照。快照新增選填 `snapshot.definition.experienceMemory`，null 不序列化，缺欄位停用。含新欄位的任務不可直接換回不認識欄位的舊 JAR，升級前備份並保護新增任務與核准資料。
 
+- `experience_inline` 每個 task_id 最多一筆，project 為專案範圍摘要，evidence 為獨立收據摘要。draft、review 為限長且過濾的 JSON，對應的 _node 與 _session 欄位分別保存節點及 session 雜湊，updated 為 Unix 秒。重新提案覆蓋舊審查。PR 等待合併時暫留。啟用學習的掃描會刪除超過 30 天的暫存。快照 experienceMemory.learningMode 缺欄位時沿用 BACKGROUND。LOW 不另存 CLI 對話。
 - `experience_job` 的 job 鍵由 task_id、phase、發布 HEAD 組成，project 為設定的 projectId。state 從 READY 到 RUNNING，再到 DONE、SKIPPED 或 EXHAUSTED。attempts、calls 計嘗試與已保留呼叫，lease 為到期秒數，reason 記結果，updated 為更新時間。
 - `experience` 的 project 是專案 ID、儲存庫與頻道組合的 SHA-256。id 由此摘要與 content JSON 計算，初版 revision 為 1，維護修正會遞增版本並建立不同 id。state 有 CANDIDATE、REJECTED、VERIFIED、STALE、DISPUTED、SUPERSEDED、RETIRED、ARCHIVED，created 為建立時間。
 - `experience_source` 以 job、experience_id 關聯來源。evidence 為獨立收據摘要，缺證據為空字串。review JSON 保存角色、session 摘要、HEAD、配置版本、輸入摘要、判斷及理由。
@@ -613,4 +615,5 @@ FROM experience_usage WHERE task_id=:task ORDER BY id;
 
 - `agent_outcome_event` 的 event_id 遞增，execution_id 唯一。流程完成報告判定後保存 event_type（ACCEPTED、RESEND、CONSULT、BLOCKED）、category（CONTRACT、PROTOCOL、FINDING、UNCLASSIFIED）、baseline、head、before_head、report_sha、independent、next_node 和 created_at。執行失敗未進入判定者不填補。FlowRun.metricExecution 僅在程序內關聯，不序列化。返工來源在唯讀查詢時依版本計算，不回寫原始任務。
 - `agent_model_revision` 以 seq 排序。統計元件完成注入後、Socket Mode 開始阻塞前，比對各 role_id 與 node_id（空字串表示角色預設）的 runtime、model、effort，首次或要求值變動記錄 observed_at 與 revision。沒有觀測到的變更不推估。啟用統計及團隊設定後，應確認至少有一筆基準紀錄。
-- `agent_price_estimate` 以 execution_id 唯一，保存 pricing_revision、estimated_usd。僅當全部模型都有明確實際名稱、輸入輸出和完整非負單價時計算，未計入快取、折扣及其他費用。
+- `agent_price_estimate` 以 execution_id 唯一，保存 pricing_revision、estimated_usd。以回報模型優先，缺少時採指定模型。按 CLI 區分快取及推理計價，非零用量須有完整非負單價，未計入折扣與工具費。既有估價維持寫入時的結果。
+- `agent_session_usage` 以 execution_id 關聯呼叫。session_hash 為 CLI 名稱、NUL 及 session ID 的 SHA-256，無識別時為 NULL。pricing_note 記錄估價依據或缺漏原因。原始 ID 不寫入統計，舊資料不回補。

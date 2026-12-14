@@ -389,9 +389,10 @@ public class ConfiguredExecutor {
         }
         boolean requirementChange = !flow.dialogue && AutonomousRecovery.requirementChangeOptions(flow);
         var experience = memory.prepare(task, flow, schema);
-        schema = experience.schema();
+        var inline = memory.inline.prepare(task,flow,node,experience.schema());
+        schema = inline.schema();
         var watch = supervisor.prepare(task.id(), flow.node, runtime.id());
-        String completePrompt = context + experience.prompt() + LiveSupervisor.instructions(watch) + FailureReport.INSTRUCTIONS
+        String completePrompt = context + experience.prompt() + inline.prompt() + LiveSupervisor.instructions(watch) + FailureReport.INSTRUCTIONS
                         + (requirementChange ? FailureReport.REQUIREMENT_CHANGE_INSTRUCTIONS : "")
                         + (deferUnverifiable ? DeferredAcceptance.INSTRUCTIONS : "")
                         + (reviewCoverage ? ReviewCoverage.INSTRUCTIONS : "")
@@ -445,6 +446,7 @@ public class ConfiguredExecutor {
         } catch (RuntimeException e) {
             // 指令紀錄只是交叉核對的證據；讀不到不能讓已完成的節點失敗。
         }
+        memory.inline.capture(task, flow, inline, result);
         memory.feedback(task, flow, experience, result);
         return result;
     }
