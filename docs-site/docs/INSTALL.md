@@ -354,7 +354,7 @@ Ubuntu 預設沒有 `unzip`，所以用 JDK 的 `jar xf` 解壓。該實例的 e
 ## 6. Slack／設定
 
 主 App 使用 `deploy/slack-app-manifest.yaml`，五角色使用 `deploy/agent-manifests/`；
-建立／安裝／加入頻道見 [slack-agent-apps.md](slack-agent-apps.md)。QA 兩階段共用 QA 身分。
+配置式角色可選用 [自動註冊工具](slack-agent-apps.md#選用自動註冊工具) 取得 Bot Token 並寫入設定。建立／安裝／加入頻道見 [slack-agent-apps.md](slack-agent-apps.md)。QA 兩階段共用 QA 身分。
 演練應使用獨立主 App 與測試頻道，避免與正式服務競爭 Socket Mode 事件。
 
 編輯 `~/ai-team/env.sh`（600），填 app token、主 bot、五角色 token、白名單、測試頻道。

@@ -35,6 +35,8 @@ if [[ -n $overlay ]]; then
 fi
 cp "$source_root/deploy/env.sh.template" "$destination/env.sh"
 cp "$source_root/deploy/bootstrap/"{start,service,preflight,audit,backup,restore,check-linux,linux-platform}.sh "$destination/"
+cp "$source_root/deploy/bootstrap/register_slack_agent.py" "$destination/"
+cp -a "$source_root/deploy/agent-manifests" "$destination/"
 cp "$build/build.log" "$destination/build.log"
 sha256sum "$destination/orchestrator/target/ai-team-orchestrator-0.1.0.jar" > "$destination/jar.sha256"
 echo "已安裝但未啟動：$destination；請填 env.sh（AI_TEAM_HOME 須指向此目錄）。建置證據：$build"

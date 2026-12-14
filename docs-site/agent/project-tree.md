@@ -500,6 +500,8 @@ agent_team/
 │   ├── bootstrap/                    # 從零建置工具（新機只用這裡），安裝後位於 ~/ai-team/
 │   │   ├── provision.sh              # 以已核實 checksum 的官方封存檔安裝工具鏈
 │   │   ├── toolchain.tsv.example     # 工具鏈 URL／checksum 範本
+│   │   ├── register_slack_agent.py   # 註冊角色 App、驗證 OAuth 與 Socket Mode、套用設定
+│   │   ├── test_register_slack_agent.py # 模擬授權、重試、身分與復原測試
 │   │   ├── install-app.sh            # 隔離建置、測試並安裝應用
 │   │   ├── model-catalog.json        # 範例模型分數、角色需求與專案辨識檔
 │   │   ├── recommend_models.py       # 預覽三種模型排序，可限次驗證並產生新團隊配置
@@ -558,6 +560,7 @@ agent_team/
     │       ├── pr-approve-to-merge.png      # PR 核准卡到合併結案
     │       ├── task-stopped-await-human.png # 任務停住等人與恢復按鈕
     │       ├── direct-role-question.png     # 直接 @角色提問
+    │       ├── slack-register-agent.png     # 角色註冊工具實際輸出（模擬 Slack 回應）
     │       ├── slack-create-app.png         # 以 manifest 建立 Slack App
     │       ├── slack-bot-token.png          # Bot User OAuth Token 位置
     │       └── slack-app-level-token.png    # App-Level Token 位置

@@ -22,27 +22,52 @@ JSON 只填 token 的環境變數名稱，不填 token 值。以下為設定索�
 
 :::
 
+### 手動建立主 App
+
+下方三張圖示範主 App 的設定。新增配置式角色時，請直接看[角色 App 註冊](#角色-app-註冊)。
+
 1. 在 [Slack App 管理介面](https://api.slack.com/apps)按「Create New App」，選「Paste a manifest」，貼上 `deploy/slack-app-manifest.yaml` 的內容建立主 App，再安裝至 workspace。
 
    ![Create new app 對話框：選 From scratch 下的 Paste a manifest](./img/slack-create-app.png)
+
+   *在建立視窗選擇 Paste a manifest，載入主 App 設定。*
 
 2. 取得兩種 token，分別設定 `SLACK_BOT_TOKEN`、`SLACK_APP_TOKEN`：
    - Bot Token：左側選「OAuth & Permissions」，複製 `xoxb-` 開頭的「Bot User OAuth Token」。
 
      ![OAuth & Permissions 頁的 Bot User OAuth Token（值已遮蔽）](./img/slack-bot-token.png)
 
+     *手動安裝後，在 OAuth & Permissions 取得 Bot Token。自動註冊角色時可省略這一步。*
+
    - App-Level Token：左側選「Basic Information」，在「App-Level Tokens」按「Generate Token and Scopes」，加入 `connections:write` 後產生 `xapp-` 開頭的 token。
 
      ![Basic Information 頁的 App-Level Tokens 區塊，scope 為 connections:write](./img/slack-app-level-token.png)
+
+     *主 App 和角色 App 都要在各自的 Basic Information 頁產生 App-Level Token。*
 
    :::danger
 
    token 只放進 `env.sh`，**不要截圖、貼到聊天或提交到 repo**。
 
    :::
-3. 每個角色使用 `deploy/agent-manifests/` 對應 manifest 建立並安裝獨立 App，使用自己的兩種 token。
-4. 邀請主 App 與已建立的角色 App 進目標頻道（在頻道輸入 `/invite @App名稱`）；安裝到 workspace 不等於已加入頻道。
-5. 確認沒有執行中或排隊任務後重啟服務，逐一實際 @角色並驗證流程發言身分。
+
+### 角色 App 註冊
+
+**尚未建立 App 的配置式角色**可以使用 `register_slack_agent.py`。先依 repo 的 `docs-site/docs/slack-agent-apps.md`「選用自動註冊工具」準備 Configuration Token、受信任的 localhost 憑證與 SSH 轉送。以 node-web 為例，QA Agent 的角色 ID 是 `tester`，manifest 是 `deploy/agent-manifests/qa.yaml`。
+
+1. 核對終端機列出的工作區和權限，依提示提供 Configuration Token。使用私有檔案指定時可省略輸入。
+2. 開啟本次執行顯示的授權網址，在五分鐘內同意安裝。工具會取得 Bot Token。
+3. 開啟終端機列出的角色 App，依上方 Basic Information 圖建立含 `connections:write` 的 `xapp-`，貼到終端機的隱藏提示。確認最後列出的變數名稱，無須手動編輯 `env.sh`。
+
+![QA Agent 註冊終端機顯示 OAuth 授權網址、App-Level Token 隱藏輸入提示與寫入成功的兩個變數](./img/slack-register-agent.png)
+
+*使用 node-web 範例與模擬 Slack 回應執行註冊工具。最後兩行顯示服務維持停止，兩個變數已寫入測試用 env.sh。圖中網址僅供示範。*
+
+**手動設定或已有 App** 時，使用角色自己的兩種 Token 和下方變數名稱。新建時使用 `deploy/agent-manifests/` 的對應 manifest，已有 App 請勿重建。
+
+### 邀請與驗收
+
+在目標頻道輸入 `/invite @App名稱` 邀請主 App 與各角色。工具會嘗試重啟原本執行中的服務，原本停止則須另行啟動。手動設定後需確認沒有執行中或排隊任務再重啟。逐一實際 @角色並驗證流程發言身分。
 
 預設角色的環境變數後綴為 `PM`、`ARCHITECTURE`、`BACKEND`、`QA`、`CODE_REVIEW`。
 例如 QA 使用 `SLACK_BOT_TOKEN_QA` 與 `SLACK_APP_TOKEN_QA`。

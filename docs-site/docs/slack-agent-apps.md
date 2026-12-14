@@ -247,7 +247,46 @@ token 變數占位與角色名稱加入 `deploy/bootstrap/check-source.sh` 的�
 依本頁第 1 節用 manifest 建立／安裝 App，取得該 App 自己的 `xoxb-` 與 `xapp-`；不同服務實例不可共用同一個
 App-Level Token。
 
-### 3. 在目標實例設定 token
+### 選用自動註冊工具
+
+已部署配置式團隊、尚未建立該角色 App 時，可用下列方式取代手動建 App 和第 3 步。
+先核對實例、啟用中的團隊檔、角色 ID、工作區 ID 與 manifest 的名稱及權限。已有 App 請沿用手動設定，
+工具不會搜尋 Slack 上的同名 App。新安裝會附工具及內建 manifest；既有實例也可從來源執行並指定 `--home`。
+
+- Linux 管理端需 Python 3、PyYAML、websocket-client，以及本人擁有、權限 600 的 `env.sh`。
+  在獨立管理環境準備瀏覽器信任、涵蓋 localhost 的 TLS 憑證及受保護的私鑰。勿略過憑證警告。
+- [Slack App Configuration Token](https://docs.slack.dev/reference/methods/apps.manifest.create/) 用於建立 App。
+  預設隱藏輸入，也可用 `--config-file` 指向管理者私有、權限 600 的短效 Token 檔，過期需更新。
+  放在發行包、實例及 agent 工作區之外，勿交給服務或下游角色。
+- 以下從本機透過 SSH 執行，替換主機、路徑與工作區 ID。範例使用 node-web 的 tester 角色（QA Agent）。
+  服務端只監聽 IPv4 loopback，SSH 轉送 [OAuth 回呼](https://docs.slack.dev/authentication/installing-with-oauth/)。
+  改用其他連接埠時同步調整轉送兩端與 `--port`。
+
+```bash
+ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:8443:127.0.0.1:8443 <host> \
+  'python3 ~/ai-team/register_slack_agent.py tester --team node-web.json --workspace TXXXXXXXX --manifest ~/ai-team/agent-manifests/qa.yaml --cert ~/.config/slack/localhost.crt --key ~/.config/slack/localhost.key'
+```
+
+在本機開啟工具列出的授權網址，五分鐘內本人同意安裝。工具用一次性 state 核對回呼，
+交換 Bot Token 並檢查工作區、App、權限。依第 1 節在該 App 建立 `connections:write` 的 `xapp-`，
+貼入隱藏提示。工具用 `auth.test` 及 [Socket Mode hello](https://docs.slack.dev/apis/events-api/using-socket-mode/)
+核對 Bot 與 App 身分，再原子更新兩個變數。僅支援標準 `SLACK_BOT_TOKEN_*`、`SLACK_APP_TOKEN_*`
+單行設定。兩者已有值會略過，部分設定、重複或被 team.env 覆蓋則拒絕。
+
+![QA Agent 註冊終端機顯示 OAuth 授權網址、App-Level Token 隱藏輸入提示與寫入成功的兩個變數](../public-docs/img/slack-register-agent.png)
+
+*使用 node-web 範例與模擬 Slack 回應執行註冊工具。最後兩行顯示服務維持停止，兩個變數已寫入測試用 env.sh。圖中網址僅供示範。*
+
+服務執行中會先經 `service.sh stop` 檢查任務，啟動後最多等待 45 秒確認角色啟動紀錄與程序狀態。
+啟動失敗時嘗試安全停機並復原舊設定、重新啟動；無法停機時保留新設定。原本停止則保持停止。
+仍須核對服務狀態、邀請進頻道並完成第 4、5 步的驗收，已重啟且配置未改時不必重複重啟。
+
+中斷可用相同參數重跑。工具在 `~/.local/state/ai-team-slack/` 依實例與角色暫存 App ID 和 client secret
+（600，成功後移除，不含兩個角色 Token）。建立請求結果不明時保留空物件並阻止自動重建；
+先到 Slack 核對是否已建立，已建立則手動完成，確認未建立才移除對應暫存重試。勿將暫存納入備份發行包。
+工具不自動刪除 Slack App，強制中斷後須核對服務與設定狀態。
+
+### 3. 在目標實例設定 token（手動）
 
 把團隊 JSON 引用的變數加入該實例的 `~/ai-team/env.sh`（權限 600）；token 不可放進 JSON、Git、聊天或 shell 歷史：
 
@@ -256,7 +295,7 @@ export SLACK_BOT_TOKEN_INFRASTRUCTURE=""
 export SLACK_APP_TOKEN_INFRASTRUCTURE=""
 ```
 
-實際值由使用者本人以編輯器填入。若此角色是 repo 隨附的通用角色，`deploy/env.sh.template` 也要加入空白占位；
+手動模式由使用者本人以編輯器填入。若此角色是 repo 隨附的通用角色，`deploy/env.sh.template` 也要加入空白占位；
 只屬於單一部署實例的角色，可只放在該實例的 `env.sh`。`team.env` 原則上放非機密的團隊切換設定，不放 token。
 
 ### 4. 邀請、靜態驗證、部署與重啟

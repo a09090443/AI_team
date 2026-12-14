@@ -7,6 +7,7 @@ for file in deploy/bootstrap/*.sh deploy/sandbox-vm/*.sh; do bash -n "$file"; do
 crlf=$(grep -rlI $'\r' deploy/bootstrap deploy/sandbox-vm orchestrator/teams/skills orchestrator/teams/scripts --include='*.py' --include='*.sh' || true)
 if [ -n "$crlf" ]; then echo "下列腳本含 CRLF，請以 LF 重新打包（Windows 用 git -c core.autocrlf=false archive）："; echo "$crlf"; exit 1; fi
 python3 -B -m unittest discover -s deploy/bootstrap -p 'test_recommend_models.py'
+python3 -B -m unittest discover -s deploy/bootstrap -p 'test_register_slack_agent.py'
 python3 -m unittest discover -s orchestrator/teams/skills/service-build/scripts -p 'test_*.py'
 python3 -m unittest discover -s orchestrator/teams/scripts -p 'test_*.py'
 bash deploy/bootstrap/test-linux-platform.sh
