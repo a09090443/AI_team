@@ -9,6 +9,15 @@ destination=$(realpath -m "$destination")
 overlay=${3:-}
 [[ ! -e $destination && ! -L $destination ]] || { echo '目的地已存在，拒絕覆蓋；升級請使用獨立目錄'; exit 1; }
 [[ -z $overlay || -d $overlay ]] || { echo "overlay 目錄不存在：$overlay"; exit 1; }
+if (( $# > 3 )); then
+  [[ $# == 5 && -d $4 && $5 =~ ^[a-zA-Z0-9_-]+\.json$ ]] || {
+    echo '模型預覽請提供第四參數專案目錄與第五參數團隊 JSON 檔名'; exit 1;
+  }
+  team="$source_root/orchestrator/teams/$5"
+  if [[ -n $overlay && -f $overlay/$5 ]]; then team="$overlay/$5"; fi
+  echo '模型建議（預覽，不呼叫模型、不更改安裝配置）'
+  python3 -B "$source_root/deploy/bootstrap/recommend_models.py" "$4" "$team"
+fi
 bash "$source_root/deploy/bootstrap/check-source.sh"
 bash "$source_root/deploy/bootstrap/check-linux.sh" runtime
 export JAVA_HOME=${JAVA_HOME:-$HOME/.local/java}

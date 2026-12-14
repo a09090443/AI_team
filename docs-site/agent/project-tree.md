@@ -501,6 +501,9 @@ agent_team/
 │   │   ├── provision.sh              # 以已核實 checksum 的官方封存檔安裝工具鏈
 │   │   ├── toolchain.tsv.example     # 工具鏈 URL／checksum 範本
 │   │   ├── install-app.sh            # 隔離建置、測試並安裝應用
+│   │   ├── model-catalog.json        # 範例模型分數、角色需求與專案辨識檔
+│   │   ├── recommend_models.py       # 預覽三種模型排序，可限次驗證並產生新團隊配置
+│   │   ├── test_recommend_models.py  # 跨團隊排序、CLI 契約、預算與輸出保護測試
 │   │   ├── copy-runtime-teams.sh     # 複製來源 teams 的執行資產，排除來源專用測試
 │   │   ├── check-linux.sh            # Linux 能力檢查（tools／runtime）
 │   │   ├── linux-platform.sh         # 發行版辨識共用函式

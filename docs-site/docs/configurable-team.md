@@ -88,6 +88,37 @@ node-web 的 `frontend` 角色 2026-11-08 起使用 UI/UX prompt `prompts/fronte
 
 overlay 本身的版本管理（私有 repo 或本機紀錄）由各實例的維運者決定。
 
+### 建立團隊前推薦模型
+
+取得專案後，在來源根目錄指定專案路徑及預計使用的團隊 JSON。工具沿用現有角色、runtime、推理強度、權限與節點，僅建議模型。預覽不呼叫模型。
+
+```bash
+python3 deploy/bootstrap/recommend_models.py ~/repo orchestrator/teams/node-web.json
+```
+
+每列依平衡、品質、成本列出候選，左側優先。`--json` 顯示各項分數、CLI 是否在 PATH 及驗證結果。
+內附 `deploy/bootstrap/model-catalog.json` 的名稱來自團隊範例，**分數是示範假設**，不代表官方評測、報價、帳號授權或剩餘額度。
+可用 `--catalog` 指定管理者維護的私有副本，在 `source` 註明依據、日期與版本。只納入允許使用的模型，額度不足可設 `enabled: false`。
+
+- `markers` 統計專案樹中的建置檔名，略過隱藏子目錄及常見相依、產物目錄。找到多份時提高平衡方案的品質權重，這是粗估，未分析原始碼。
+- `roles` 用角色 ID 對應需求，例如 `{"designer":{"ui":4}}`，優先於 `profiles` 依 prompt 路徑提供的預設。未對應就列為缺需求，請為自訂或共用 prompt 的角色指定需求。
+- `models` 的 `skills` 和相對成本 `cost` 均為 1 至 5 分。限定相同 runtime，缺任一必要能力或低於下限就排除。品質取所需能力平均，成本越低越好。平衡依「品質 × 權重 − 成本」由高至低排列，權重預設 2，多份建置檔或任一需求達 4 分時為 4。相同排名優先保留原模型。
+
+在已授權使用模型的目標環境，使用可信任的 CLI、設定與團隊檔，指定 `--verify` 才會消耗模型額度。下例限制最多四次 CLI 呼叫，輸出至新目錄。
+
+```bash
+mkdir -m 700 ~/new-overlay
+python3 deploy/bootstrap/recommend_models.py ~/repo orchestrator/teams/node-web.json \
+  --policy balanced --verify 4 --output ~/new-overlay/node-web.json
+```
+
+策略可選 `balanced`（預設）、`quality`、`cost`。目前僅提供 claude-code 與 codex 探測，於暫存目錄要求 CLI 讀隨機值並按簡單 JSON schema 回傳，不傳專案內容。
+每次上限 90 秒，總次數最多 20，依角色順序共用相同 runtime、模型與推理強度的結果，失敗嘗試下一名。次數限制不等同金額上限。
+任一角色未通過即以非零狀態結束，不輸出配置。只建立新檔，不覆寫既有檔案。確認結果後將新檔連同所需自訂資產放入安裝用 overlay。
+此測試只驗證該 CLI 呼叫的讀檔及輸出能力，無法證明供應商實際路由、正式沙箱、完整工作流程或任務品質。仍須執行下方靜態驗證與基準驗證。
+
+### 團隊靜態驗證
+
 可在啟動前只做靜態驗證，不連 Slack、不呼叫模型：
 
 ```bash

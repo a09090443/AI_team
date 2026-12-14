@@ -1,0 +1,20 @@
+{
+  "source": "內附團隊範例與示範評分，未經效能或價格實測",
+  "markers": ["package.json", "pom.xml", "build.gradle", "build.gradle.kts", "pyproject.toml", "go.mod", "Cargo.toml"],
+  "profiles": {
+    "prompts/coordinator.md": {"planning": 4},
+    "prompts/design.md": {"planning": 4, "coding": 4},
+    "prompts/implement.md": {"coding": 4},
+    "prompts/frontend-uiux.md": {"coding": 3, "ui": 3},
+    "prompts/verify.md": {"testing": 3},
+    "prompts/review.md": {"testing": 4, "coding": 4},
+    "prompts/infrastructure.md": {"coding": 4, "testing": 3},
+    "prompts/api-guide.md": {"writing": 3}
+  },
+  "roles": {},
+  "models": [
+    {"runtime":"claude-code","model":"opus","cost":5,"skills":{"planning":5,"coding":5,"testing":5,"writing":5,"ui":5}},
+    {"runtime":"claude-code","model":"sonnet","cost":2,"skills":{"planning":3,"coding":4,"testing":4,"writing":4,"ui":4}},
+    {"runtime":"codex","model":"gpt-5.6-sol","cost":3,"skills":{"planning":4,"coding":5,"testing":5,"writing":4,"ui":4}}
+  ]
+}
