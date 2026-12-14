@@ -305,3 +305,40 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 ## 自主處理開關
 
 `project.autonomy.autonomousResolution` 預設 false。啟用後增加[工作圖預檢](/docs/configurable-team#規劃預檢與自主處理)與真人升級證據檢查。系統獨立驗證失敗且有可用的 REPORT 受阻分流時，先交分流角色判讀證據，再依配置返工或重驗。角色權限不變。
+
+## 專案長期經驗設定
+
+團隊 JSON 根層可加入以下區段。示範角色 ID 請換成配置已定義的角色。可先只啟用學習，核對結果後在新任務開啟檢索。修改前讓舊工作先完成，背景工作會略過政策已不一致的快照。
+
+```json
+{
+  "experienceMemory": {
+    "enabled": true,
+    "projectId": "node-web",
+    "learning": true,
+    "retrieval": true,
+    "extractorRole": "coordinator",
+    "verifierRole": "tester",
+    "topK": 3,
+    "maxQueries": 3,
+    "maxLearningRunsPerTask": 6,
+    "maintenance": {
+      "enabled": false,
+      "candidateDays": 30,
+      "verifiedDays": 90,
+      "staleDays": 30,
+      "rejectedDays": 30,
+      "supersededDays": 90,
+      "retiredDays": 180,
+      "archivedDays": 365,
+      "maxJobsPerDay": 5
+    }
+  }
+}
+```
+
+省略整段或 enabled 為 false 時停用。learning、retrieval 各自預設 false。projectId 需 1～80 個英數字、點、底線或連字號，使用穩定且唯一的專案識別。學習須選不同的兩個現有角色。topK 每輪 1～5，預設 3。maxQueries 每任務每節點 0～5，預設 3，0 停用額外查詢。maxLearningRunsPerTask 每任務 2～12，預設 6，跨狀態累計，一般學習與維護共用，維護每次預留兩次。
+
+維護預設關閉，啟用需同時開啟 enabled、learning 與 maintenance.enabled。上述即各欄預設值，天數 1～3650，maxJobsPerDay 為實例每日 1～50 件（UTC）。staleDays 控制缺證據時記錄待查的期限。archivedDays 從封存日起算，期滿會自動刪除經驗正文。啟用前請確認既有資料年齡與保留需求。
+
+詳見[專案長期經驗](/docs/configurable-team#專案長期經驗)。

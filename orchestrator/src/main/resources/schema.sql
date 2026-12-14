@@ -109,3 +109,37 @@ CREATE TABLE IF NOT EXISTS stage_result (
     completed_at TEXT NOT NULL,     -- ISO-8601 UTC
     PRIMARY KEY (task_id, role)
 );
+
+-- 專案經驗、背景作業、證據及各輪回饋。
+CREATE TABLE IF NOT EXISTS experience_job (
+    job TEXT PRIMARY KEY, task_id TEXT NOT NULL, phase TEXT NOT NULL, project TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'READY', attempts INTEGER NOT NULL DEFAULT 0,
+    lease INTEGER NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0, reason TEXT, updated INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE TABLE IF NOT EXISTS experience (
+    id TEXT PRIMARY KEY, project TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
+    state TEXT NOT NULL, content TEXT NOT NULL, created INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS experience_project ON experience(project,state);
+CREATE TABLE IF NOT EXISTS experience_source (
+    job TEXT NOT NULL, experience_id TEXT NOT NULL, evidence TEXT NOT NULL, review TEXT NOT NULL,
+    PRIMARY KEY(job,experience_id)
+);
+CREATE TABLE IF NOT EXISTS experience_usage (
+    id INTEGER PRIMARY KEY, project TEXT NOT NULL, task_id TEXT NOT NULL, node TEXT NOT NULL,
+    experience_id TEXT NOT NULL, revision INTEGER NOT NULL, decision TEXT NOT NULL,
+    detail TEXT, outcome TEXT, created INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS experience_usage_task ON experience_usage(task_id,project);
+
+-- 維護日誌僅存識別、狀態、原因代碼與摘要。內容到期後仍可追溯處置及關聯。
+CREATE TABLE IF NOT EXISTS experience_event (
+    seq INTEGER PRIMARY KEY, project TEXT NOT NULL, experience_id TEXT NOT NULL,
+    revision INTEGER NOT NULL, action TEXT NOT NULL, previous TEXT NOT NULL,
+    next_state TEXT NOT NULL, related TEXT, task_id TEXT, evidence TEXT, audit TEXT,
+    usage_id INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS experience_event_item ON experience_event(project,experience_id,seq);
+CREATE INDEX IF NOT EXISTS experience_usage_item ON experience_usage(project,experience_id,id);
+CREATE INDEX IF NOT EXISTS experience_source_item ON experience_source(experience_id);
+CREATE INDEX IF NOT EXISTS experience_job_task ON experience_job(task_id);

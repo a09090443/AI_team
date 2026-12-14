@@ -342,7 +342,7 @@ public final class DynamicPlan {
                 pj.autonomy(), pj.jsonAdditionsComparison(), pj.focusedHandoffs(), pj.projectSkills(), pj.browserE2e());
         return new TeamDefinition(base.version(), base.id(), cleared, base.roles(), intakeId,
                 base.maxTransitions(), nodes, base.collaboration(), base.sharedInstructions(), base.attachments(),
-                base.githubIssues(), base.coordination());
+                base.githubIssues(), base.coordination(), base.experienceMemory());
     }
 
     /** 依路線名把 triage 的舊靜態目標映射到新工作項：requirements→intake、其餘→該 gate 的第一個工作項；無對應回 null。 */

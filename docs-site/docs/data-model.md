@@ -9,7 +9,7 @@ Orchestrator 的持久化結構。DDL 唯一來源是
 - **沒有遷移機制**：schema 改了不會自動升級既有資料庫；加欄位要自己補 `ALTER TABLE`，
   這也是流程狀態刻意存成 JSON 而非展開欄位的原因（見 [執行現場](#執行現場四張-json-快照表)）。
 - **沒有外鍵**：所有 `task_id` 都是邏輯關聯，刪除 `task` 不會連動刪除其他表。
-- **時間格式**：所有時間欄位都是 `TEXT`，`Instant.toString()` 的 ISO-8601 UTC
+- **時間格式**：除專案經驗表使用整數 Unix 秒外，其餘時間欄位都是 `TEXT`，`Instant.toString()` 的 ISO-8601 UTC
   （例如 `2026-09-10T14:42:16.123Z`），可直接字串排序。
 - **金額單位**：`cost_usd` 為美元。只有 runtime 實際回報花費時才有值；
   claude 與 codex 多半回報 `null`，opencode 會回報實際金額（見 [opencode-runtime-report.md](opencode-runtime-report.md)）。
@@ -18,6 +18,11 @@ Orchestrator 的持久化結構。DDL 唯一來源是
 
 | 資料表 | 每列代表 | 生命週期 |
 |---|---|---|
+| [experience_event](#專案經驗表) | 經驗維護、替代與刪除事件 | 長期保留稽核摘要 |
+| [experience_job](#專案經驗表) | 背景工作與呼叫預算 | 依狀態及版本去重 |
+| [experience](#專案經驗表) | 專案內經驗 | 依內容去重 |
+| [experience_source](#專案經驗表) | 經驗的來源與判斷 | 保留每筆工作關聯 |
+| [experience_usage](#專案經驗表) | 檢索、採用或查詢 | 按輪次保留 |
 | [`task`](#task) | 一則 Slack 需求 | 永久保留 |
 | [`task_sequence`](#task_sequence) | 全域唯一列，任務 ID 發號器 | 永久，只有一列 |
 | [`processed_event`](#processed_event) | 一個已處理的 Slack event_id | 保留 1 小時後清除 |
@@ -571,3 +576,26 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 ## 自主處理紀錄
 
 快照的 `project.autonomy.autonomousResolution` 預設 false，false 不序列化。開啟時工作圖報告可含 `preflight`，可升級節點的回報含 `resolution`。沿用 `FlowRun.systemRetries` 的 `<節點>#resolution` 記錄一次補查，續跑不重設。無新增資料表。
+
+## 專案經驗表
+
+五張表隨 schema.sql 建立，不回填舊快照。快照新增選填 `snapshot.definition.experienceMemory`，null 不序列化，缺欄位停用。含新欄位的任務不可直接換回不認識欄位的舊 JAR，升級前備份並保護新增任務與核准資料。
+
+- `experience_job` 的 job 鍵由 task_id、phase、發布 HEAD 組成，project 為設定的 projectId。state 從 READY 到 RUNNING，再到 DONE、SKIPPED 或 EXHAUSTED。attempts、calls 計嘗試與已保留呼叫，lease 為到期秒數，reason 記結果，updated 為更新時間。
+- `experience` 的 project 是專案 ID、儲存庫與頻道組合的 SHA-256。id 由此摘要與 content JSON 計算，初版 revision 為 1，維護修正會遞增版本並建立不同 id。state 有 CANDIDATE、REJECTED、VERIFIED、STALE、DISPUTED、SUPERSEDED、RETIRED、ARCHIVED，created 為建立時間。
+- `experience_source` 以 job、experience_id 關聯來源。evidence 為獨立收據摘要，缺證據為空字串。review JSON 保存角色、session 摘要、HEAD、配置版本、輸入摘要、判斷及理由。
+- `experience_usage` 每次提供經驗一列，含 id、project 摘要、task_id、node、experience_id、revision、decision、detail、outcome、created。查詢以 QUERY、空經驗識別及版本 0 記錄，結果 MATCHES 加筆數。採用確認以 CONFIRMED 加收據摘要記錄。時間皆為 Unix 秒。
+
+- `experience_event` 依 seq 排序，project、experience_id、revision 指定範圍與版本。action、previous、next_state 及 at 記處置與時間，空 next_state 代表嘗試紀錄。related 連到替代識別，usage_id 記最近觸發停薦的使用列，task_id、evidence 與 audit 記驗證任務、收據摘要、決策依據或錯誤類型。DELETE 事件保留內容摘要與識別以防重新寫入。封存期滿的交易刪除 experience 列、清空相關 usage.detail，移除來源及維護決策的理由文字，保留結構化事件與雜湊。維護設定省略時不寫入舊快照。
+
+授權維運者可用唯讀連線依任務或經驗參數查核，不直接輸出來源內容。
+
+```sql
+SELECT seq,at,revision,action,previous,next_state,related,task_id,usage_id,evidence
+FROM experience_event WHERE project=:project AND experience_id=:id ORDER BY seq;
+SELECT j.phase,j.state,j.attempts,j.calls,j.reason,s.experience_id,s.evidence
+FROM experience_job j LEFT JOIN experience_source s ON s.job=j.job
+WHERE j.task_id=:task ORDER BY j.updated;
+SELECT node,experience_id,revision,decision,outcome
+FROM experience_usage WHERE task_id=:task ORDER BY id;
+```

@@ -289,3 +289,9 @@ FlowEngine先執行固定ServiceSupport worker並用StageProgress回報，再呼
 ## 受阻處理邊界
 
 `ConfiguredExecutor` 組裝選用的自主處理契約，`DynamicPlan` 驗證展開後的工作圖。`FlowReports` 在正式諮詢後、登錄問題前呼叫 `AutonomousResolution` 核對升級證據。既有格式補件由 `ReportRecovery` 判定，技術方案由 Agent 在配置路線內選擇。
+
+## 專案長期經驗
+
+TeamCatalog 驗證 MemoryPolicy，DynamicPlan 保留快照設定。ConfiguredExecutor 透過 ProjectMemory 在正式派工前檢索、回報後取出查詢與回饋。ExperienceLearner 從終態補單，使用既有唯讀沙箱及角色分開萃取與驗證，獨立於原任務的核准和結案。見[專案長期經驗](/docs/configurable-team#專案長期經驗)。
+
+MemoryMaintenance 共用 ExperienceLearner 的背景工作者、唯讀模型及呼叫額度。ProjectMemory 在矛盾回饋和檢索前先隔離失效項目。維護只讀同專案已完成任務的驗證收據，寫入 experience_event，沒有遞迴派工。

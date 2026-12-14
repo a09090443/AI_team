@@ -176,6 +176,11 @@ agent_team/
 │   │   │   └── StageSpec.java        # 各 legacy 階段的工具、權限、逾時、回合上限
 │   │   ├── config/
 │   │   │   └── AiTeamProperties.java # 從環境變數讀取並驗證所有設定
+│   │   ├── experience/               # 專案長期經驗
+│   │   │   ├── MemoryPolicy.java     # 快照設定與角色、預算驗證
+│   │   │   ├── ProjectMemory.java    # 專案隔離、檢索、查詢與運用回饋
+│   │   │   ├── MemoryMaintenance.java # 停薦、證據重驗、修正合併及保存期限
+│   │   │   └── ExperienceLearner.java # 結案補單、萃取、獨立驗證與保存
 │   │   ├── flow/                     # 配置式（v2）流程引擎與工作契約
 │   │   │   ├── AutonomousResolution.java # 工作圖驗收預檢與真人升級前的證據核對
 │   │   │   ├── ReportRecovery.java   # 隔離既有回報補件契約、重送鍵與優先順序
@@ -354,6 +359,8 @@ agent_team/
 │   │   └── schema.sql                # 資料表 DDL 唯一來源（啟動時執行，無遷移機制）
 │   ├── src/test/java/com/zipe/aiteam/ # 測試，套件結構同主程式
 │   │   ├── SpringWiringTest.java
+│   │   ├── experience/
+│   │   │   └── ProjectMemoryTest.java # SQLite 學習、隔離、維護、預算與刪除回歸
 │   │   ├── agent/
 │   │   ├── flow/
 │   │   │   ├── FlowBranchBudgetTest.java # javac 統計流程分支與新增字串特判

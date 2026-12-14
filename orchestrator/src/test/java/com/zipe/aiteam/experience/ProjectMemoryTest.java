@@ -1,0 +1,377 @@
+package com.zipe.aiteam.experience;
+
+import com.zipe.aiteam.config.AiTeamProperties;
+import com.zipe.aiteam.flow.*;
+import com.zipe.aiteam.runtime.*;
+import com.zipe.aiteam.sandbox.ExecutionSandbox;
+import com.zipe.aiteam.store.TaskStore;
+import com.zipe.aiteam.task.Task;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import java.nio.file.*;
+import java.util.*;
+import static com.zipe.aiteam.experience.ProjectMemory.*;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class ProjectMemoryTest {
+    @TempDir Path home;
+    JdbcTemplate db;
+    TaskStore store;
+    FlowRun flow;
+    Task task=new Task("101","channel","thread","owner","資料庫測試");
+    TeamCatalog catalog=mock(TeamCatalog.class);
+    AgentRuntime runtime=mock(AgentRuntime.class);
+    ProjectMemory memory;
+    ExperienceLearner learner;
+    Path log;
+    String proof;
+    String schema="{\"type\":\"object\",\"properties\":{}}";
+    boolean reuse;
+    int calls;
+
+    @BeforeEach void setup() throws Exception {
+        var ds=new org.sqlite.SQLiteDataSource();
+        ds.setUrl("jdbc:sqlite:"+home.resolve("db"));
+        new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(ds);
+        db=new JdbcTemplate(ds);
+        store=new TaskStore(db);
+        var policy=new MemoryPolicy(true,"one",true,true,"extract","verify",3,1,6);
+        var role=new TeamDefinition.Role("role","test","model","prompt",null,null,List.of(),null);
+        var team=new TeamDefinition(2,"team",null,Map.of("extract",role,"verify",role),"entry",10,Map.of(),
+                null,null,null,null,null,policy);
+        MemoryPolicy.validate(team);
+        flow=new FlowRun(new TeamDefinition.Snapshot("revision",team,home.toString(),Map.of()));
+        when(catalog.enabled()).thenReturn(true);
+        when(catalog.snapshot()).thenReturn(flow.snapshot);
+        var props=mock(AiTeamProperties.class);
+        when(props.homePath()).thenReturn(home);
+        when(runtime.id()).thenReturn("test");
+        when(runtime.execute(any())).thenAnswer(i -> {
+            AgentRuntime.RuntimeRequest r=i.getArgument(0);
+            assertThat(r.resumeSessionId()).isNull();
+            assertThat(r.allowedTools()).isEmpty();
+            calls++;
+            var out=JSON.createObjectNode().put("evidence",proof);
+            if (r.role().equals("experience-extract"))
+                out.put("title","資料庫測試").put("category","TESTING").put("conditions","SQL")
+                        .put("limitations","相同版本").put("lesson","確認方言");
+            else if (r.role().startsWith("experience-maintain-"))
+                out.put("action",action).put("target",target).put("reason","版本比對").put("category","TESTING")
+                        .put("title","資料庫驗證").put("conditions","SQL").put("limitations","相同版本").put("lesson","修正方言");
+            else out.put("approved",approve).put("reason","已核對").putArray("confirmedUsage").add(1);
+            return new AgentRuntime.RuntimeResult(reuse?"same":r.role(),"",out,null,false,null,"test",null);
+        });
+        memory=new ProjectMemory(db,catalog,props);
+        learner=new ExperienceLearner(db,store,memory,catalog,props,new RuntimeRegistry(List.of(runtime)),
+                mock(ExecutionSandbox.class),new DataSourceTransactionManager(ds));
+        log=Files.createDirectories(home.resolve("verification-runs/101")).resolve("test.log");
+        Files.writeString(log,"ok");
+        flow.publishedHead="commit";
+        flow.independentEvidence=new IndependentVerifier.Receipt("commit",null,"revision","start","end",
+                List.of(new IndependentVerifier.CommandResult(List.of("test"),0,log.toString(),digest("ok"))),
+                null,null,null,null,task.id());
+        proof=learner.evidence(task,flow);
+        save(Task.State.COMPLETED);
+    }
+
+    void save(Task.State state) {
+        task.state(state);
+        store.save(task);
+        store.saveFlow(task.id(),flow);
+    }
+    String one(String sql) { return db.queryForObject(sql,String.class); }
+
+    @Test void learnsOnceAndOnlyOffersWithinProjectAndChannel() {
+        learner.tick();
+        learner.tick();
+        assertThat(one("select state from experience_job")).isEqualTo("DONE");
+        assertThat(one("select state from experience")).isEqualTo("VERIFIED");
+        assertThat(calls).isEqualTo(2);
+        assertThat(memory.prepare(task,flow,schema).offered()).isEmpty();
+        var other=new Task("102","other","thread","owner","資料庫");
+        assertThat(memory.prepare(other,flow,schema).offered()).isEmpty();
+        var next=new Task("103","channel","thread","owner","資料庫");
+        var input=memory.prepare(next,flow,schema);
+        assertThat(input.prompt()).contains("確認方言");
+        assertThat(input.offered()).hasSize(1);
+        var report=JSON.createObjectNode().put("experienceQuery","方言");
+        report.putArray("experienceFeedback").addObject().put("id",input.offered().keySet().iterator().next())
+                .put("decision","APPLIED").put("reason","相同版本");
+        memory.feedback(next,flow,input,new AgentRuntime.RuntimeResult("s","",report,null,false,null,"",null));
+        assertThat(report.isEmpty()).isTrue();
+        assertThat(one("select decision from experience_usage where id=1")).isEqualTo("APPLIED");
+        assertThat(one("select outcome from experience_usage where id=1")).isNull();
+        assertThat(memory.prepare(next,flow,schema).offered()).hasSize(1);
+        assertThat(one("select outcome from experience_usage where decision='QUERY'")).isEqualTo("MATCHES:1");
+        assertThat(project(flow.snapshot,"channel")).isNotEqualTo(project(new TeamDefinition.Snapshot(
+                "revision",flow.snapshot.definition(),"other",Map.of()),"channel"));
+    }
+
+    @Test void prIsProvisionalAndCompletionPromotesWithoutDuplicating() {
+        save(Task.State.PR_CREATED);
+        learner.tick();
+        assertThat(one("select state from experience")).isEqualTo("CANDIDATE");
+        save(Task.State.COMPLETED);
+        learner.tick();
+        assertThat(one("select state from experience")).isEqualTo("VERIFIED");
+        assertThat(one("select count(*) from experience_source")).isEqualTo("2");
+    }
+
+    @Test void corruptEvidenceAndWrongVersionCannotBeLearned() throws Exception {
+        flow.publishedHead="new";
+        assertThat(learner.evidence(task,flow)).isEmpty();
+        Files.writeString(log,"changed");
+        learner.tick();
+        assertThat(one("select state from experience")).isEqualTo("CANDIDATE");
+        assertThat(memory.prepare(new Task("104","channel","t","u","資料庫"),flow,schema).offered()).isEmpty();
+    }
+
+    @Test void sessionReuseFailsClosedAndRetryIsBounded() {
+        reuse=true;
+        learner.tick();
+        learner.tick();
+        learner.tick();
+        assertThat(one("select state from experience_job")).isEqualTo("EXHAUSTED");
+        assertThat(one("select count(*) from experience")).isEqualTo("0");
+        assertThat(calls).isEqualTo(4);
+        assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.COMPLETED);
+    }
+
+    @Test void failedTaskAndExpiredLeaseRecoverAsCandidateOnly() {
+        save(Task.State.FAILED);
+        db.update("insert into experience_job(job,task_id,phase,project,state,attempts) values('101:FAILED:commit','101','FAILED','one','RUNNING',1)");
+        learner.tick();
+        assertThat(one("select state from experience")).isEqualTo("CANDIDATE");
+        assertThat(one("select attempts from experience_job")).isEqualTo("2");
+    }
+
+    @Test void confirmedUsageRequiresIndependentEvidenceAndAnOfferedId() {
+        db.update("insert into experience(id,project,state,content) values(?,?,'VERIFIED',?)",
+                "known",project(flow.snapshot,"channel"),"資料庫");
+        var input=memory.prepare(task,flow,schema);
+        var report=JSON.createObjectNode();
+        var items=report.putArray("experienceFeedback");
+        items.addObject().put("id","known").put("decision","ADAPTED").put("reason","依版本調整");
+        items.addObject().put("id","other").put("decision","APPLIED").put("reason","無來源");
+        memory.feedback(task,flow,input,new AgentRuntime.RuntimeResult("s","",report,null,false,null,"",null));
+        assertThat(one("select count(*) from experience_usage")).isEqualTo("1");
+        learner.tick();
+        assertThat(one("select outcome from experience_usage")).isEqualTo("CONFIRMED:"+proof);
+    }
+
+    @Test void exhaustedBudgetAndUnavailableStoreDoNotInterruptTask() {
+        db.update("insert into experience_job(job,task_id,phase,project,state,calls) values('older','101','FAILED','one','DONE',6)");
+        learner.tick();
+        assertThat(calls).isZero();
+        assertThat(one("select state from experience_job where phase='COMPLETED'")).isEqualTo("EXHAUSTED");
+        db.execute("drop table experience_usage");
+        assertThat(memory.prepare(task,flow,schema).schema()).isEqualTo(schema);
+        assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.COMPLETED);
+    }
+
+    @Test void bundledTeamsValidateAndDoNotShareSameRepositoryMemory() throws Exception {
+        Files.createDirectories(home.resolve(".git"));
+        learner.tick();
+        for (String name:List.of("node-web","maven-library")) {
+            Path manifest=Path.of("teams",name+".json").toAbsolutePath();
+            var config=new org.springframework.mock.env.MockEnvironment()
+                    .withProperty("AI_TEAM_DEFINITION",manifest.toString())
+                    .withProperty(JSON.readTree(manifest.toFile()).at("/project/repositoryEnv").asText(),home.toString());
+            var original=new TeamCatalog(config).snapshot();
+            var tree=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.valueToTree(original.definition());
+            tree.set("experienceMemory",JSON.valueToTree(new MemoryPolicy(true,name,true,true,"coordinator","tester",3,3,6)));
+            var team=JSON.treeToValue(tree,TeamDefinition.class);
+            TeamCatalog.validate(team);
+            var snapshot=new TeamDefinition.Snapshot("new",team,original.repository(),original.assets());
+            when(catalog.snapshot()).thenReturn(snapshot);
+            var next=new FlowRun(snapshot);
+            assertThat(memory.prepare(new Task("102","channel","t","u","資料庫"),next,schema).offered()).isEmpty();
+            assertThat(JSON.readValue(JSON.writeValueAsString(next),FlowRun.class).snapshot).isEqualTo(snapshot);
+            tree.withObject("/experienceMemory").put("verifierRole","coordinator");
+            assertThatThrownBy(() -> TeamCatalog.validate(JSON.treeToValue(tree,TeamDefinition.class)))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("experienceMemory");
+        }
+    }
+
+    String action="KEEP", target="peer";
+    boolean approve=true;
+    String key;
+
+    void enableMaintenance() throws Exception {
+        var tree=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.valueToTree(flow.snapshot.definition());
+        tree.withObject("/experienceMemory").putObject("maintenance").put("enabled",true);
+        var team=JSON.treeToValue(tree,TeamDefinition.class);
+        MemoryPolicy.validate(team);
+        flow.snapshot=new TeamDefinition.Snapshot("revision",team,home.toString(),Map.of());
+        when(catalog.snapshot()).thenReturn(flow.snapshot);
+        save(Task.State.COMPLETED);
+        key=project(flow.snapshot,"channel");
+        db.update("insert into experience_job(job,task_id,phase,project,state,calls) values('101:COMPLETED:commit','101','COMPLETED','one','DONE',2)");
+    }
+
+    void item(String id,String state,int days) {
+        db.update("insert into experience(id,project,state,content,created) values(?,?,?,?,unixepoch()-?)",
+                id,key,state,"{\"title\":\"資料庫測試\",\"lesson\":\"確認方言 "+id+"\"}",days*86400);
+    }
+
+    @Test void conflictStopsRetrievalAndIndependentCorrectionLinksBothIdentities() throws Exception {
+        enableMaintenance();
+        item("old","VERIFIED",1);
+        var next=new Task("102","channel","t","owner","資料庫");
+        var input=memory.prepare(next,flow,schema);
+        var report=JSON.createObjectNode();
+        report.putArray("experienceFeedback").addObject().put("id","old").put("decision","CONTRADICTED").put("reason","版本變更");
+        memory.feedback(next,flow,input,new AgentRuntime.RuntimeResult("s","",report,null,false,null,"",null));
+        assertThat(one("select state from experience")).isEqualTo("DISPUTED");
+        assertThat(memory.prepare(next,flow,schema).offered()).isEmpty();
+        action="CORRECT";
+        db.update("update experience_job set updated=unixepoch()");
+        learner.tick();
+        assertThat(one("select state from experience where id='old'")).isEqualTo("SUPERSEDED");
+        assertThat(one("select revision from experience where state='VERIFIED'")).isEqualTo("2");
+        assertThat(one("select related from experience_event where action='CORRECT'"))
+                .isEqualTo(one("select id from experience where state='VERIFIED'"));
+        assertThat(memory.prepare(next,flow,schema).prompt()).contains("修正方言");
+        assertThat(calls).isEqualTo(2);
+    }
+
+    @Test void expiryUsesAnotherIntactReceiptAndNoSelfRecursion() throws Exception {
+        enableMaintenance();
+        item("old","VERIFIED",91);
+        learner.tick();
+        learner.tick();
+        assertThat(one("select state from experience")).isEqualTo("VERIFIED");
+        assertThat(one("select evidence from experience_event where action='KEEP'")).isEqualTo(proof);
+        assertThat(one("select count(*) from experience_job")).isEqualTo("1");
+        assertThat(calls).isEqualTo(2);
+    }
+
+    @Test void deniedOrDuplicateSessionCannotRetire() throws Exception {
+        enableMaintenance();
+        item("old","DISPUTED",2);
+        action="RETIRE";
+        approve=false;
+        learner.tick();
+        assertThat(one("select action from experience_event order by seq desc limit 1")).isEqualTo("DENIED");
+        assertThat(one("select state from experience")).isEqualTo("DISPUTED");
+        approve=true;
+        reuse=true;
+        item("other","DISPUTED",3);
+        learner.tick();
+        assertThat(one("select action from experience_event order by seq desc limit 1")).isEqualTo("ERROR");
+        assertThat(one("select count(*) from experience where state='RETIRED'")).isEqualTo("0");
+    }
+
+    @Test void mergeOnlyAcceptsVerifiedPeerInSameScope() throws Exception {
+        enableMaintenance();
+        item("old","DISPUTED",2);
+        item("peer","VERIFIED",1);
+        action="MERGE";
+        learner.tick();
+        assertThat(one("select related from experience_event where action='MERGE'")).isEqualTo("peer");
+        assertThat(one("select id from experience where state='VERIFIED'")).isEqualTo("peer");
+        item("other","DISPUTED",4);
+        db.update("update experience set project='foreign' where id='peer'");
+        learner.tick();
+        assertThat(one("select state from experience where id='other'")).isEqualTo("DISPUTED");
+    }
+
+    @Test void retireArchiveAndDeleteAreSeparateAndTraceable() throws Exception {
+        enableMaintenance();
+        item("old","DISPUTED",2);
+        action="RETIRE";
+        learner.tick();
+        assertThat(one("select state from experience")).isEqualTo("RETIRED");
+        db.update("update experience_event set at=unixepoch()-180*86400 where action='RETIRE'");
+        learner.tick();
+        assertThat(one("select state from experience")).isEqualTo("ARCHIVED");
+        learner.tick();
+        assertThat(one("select count(*) from experience")).isEqualTo("1");
+        db.update("update experience_event set at=unixepoch()-365*86400 where action='ARCHIVE'");
+        db.update("insert into experience_usage(project,task_id,node,experience_id,revision,decision,detail) values(?,'102','entry','old',1,'APPLIED','private')",key);
+        learner.tick();
+        assertThat(one("select count(*) from experience")).isEqualTo("0");
+        assertThat(one("select detail from experience_usage")).isNull();
+        assertThat(one("select evidence from experience_event where action='RETIRE'")).isEqualTo(proof);
+        assertThat(learner.maintenance.deleted(key,"old")).isTrue();
+    }
+
+    @Test void missingProofHoldsStaleAndArchivesExpiredCandidatesOnlyInScope() throws Exception {
+        enableMaintenance();
+        Files.writeString(log,"tampered");
+        item("stale","STALE",31);
+        item("candidate","CANDIDATE",30);
+        item("rejected","REJECTED",30);
+        item("superseded","SUPERSEDED",90);
+        item("foreign","ARCHIVED",400);
+        db.update("update experience set project='other' where id='foreign'");
+        learner.tick();
+        learner.tick();
+        assertThat(calls).isZero();
+        assertThat(one("select count(*) from experience where state='ARCHIVED'")).isEqualTo("4");
+        assertThat(one("select count(*) from experience_event where action='HOLD'")).isEqualTo("1");
+    }
+
+    @Test void maintenanceHonorsSharedBudgetAndNeverUsesOriginalReceipt() throws Exception {
+        enableMaintenance();
+        item("old","DISPUTED",2);
+        db.update("insert into experience_source values('101:COMPLETED:commit','old',?,'{}')",proof);
+        learner.tick();
+        assertThat(calls).isZero();
+        item("blocked","STALE",2);
+        db.update("update experience_job set calls=6");
+        learner.tick();
+        assertThat(calls).isZero();
+    }
+
+    @Test void failedApplicationStopsRecommendationWithoutAssumingCause() throws Exception {
+        enableMaintenance();
+        item("failed","VERIFIED",2);
+        var failed=new Task("104","channel","t","owner","資料庫");
+        failed.state(Task.State.FAILED);
+        store.save(failed);
+        db.update("insert into experience_usage(project,task_id,node,experience_id,revision,decision) values(?,'104','work','failed',1,'ADAPTED')",key);
+        Files.writeString(log,"modified");
+        learner.tick();
+        assertThat(one("select state from experience")).isEqualTo("DISPUTED");
+        assertThat(one("select action from experience_event")).isEqualTo("SUSPEND");
+        assertThat(calls).isZero();
+    }
+
+    @Test void dailyCapStopsModelsButNotExpiryOrPurge() throws Exception {
+        enableMaintenance();
+        for (int n=0;n<5;n++)
+            db.update("insert into experience_event(project,experience_id,revision,action,previous,next_state) values(?,'another',1,'RECHECK','STALE','')",key);
+        item("old","VERIFIED",91);
+        item("obsolete","ARCHIVED",366);
+        learner.tick();
+        assertThat(calls).isZero();
+        assertThat(one("select state from experience")).isEqualTo("STALE");
+        assertThat(learner.maintenance.deleted(key,"obsolete")).isTrue();
+    }
+
+    @Test void disabledMaintenanceNeverPurgesOldRows() {
+        key=project(flow.snapshot,"channel");
+        item("old","ARCHIVED",800);
+        learner.tick();
+        assertThat(one("select state from experience where id='old'")).isEqualTo("ARCHIVED");
+    }
+
+    @Test void oldSnapshotAndDisabledPolicyLeaveInputUnchanged() throws Exception {
+        var old=JSON.valueToTree(flow.snapshot.definition());
+        ((com.fasterxml.jackson.databind.node.ObjectNode)old).remove("experienceMemory");
+        var team=JSON.treeToValue(old,TeamDefinition.class);
+        assertThat(JSON.valueToTree(team).has("experienceMemory")).isFalse();
+        flow.snapshot=new TeamDefinition.Snapshot("old",team,"old",Map.of());
+        save(Task.State.COMPLETED);
+        learner.tick();
+        assertThat(calls).isZero();
+        assertThat(memory.prepare(task,flow,schema).schema()).isEqualTo(schema);
+        assertThat(memory.clean("password=example xoxb-12345678901234")).doesNotContain("example","xoxb-");
+    }
+}

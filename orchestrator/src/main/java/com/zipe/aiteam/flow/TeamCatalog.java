@@ -263,6 +263,7 @@ public class TeamCatalog {
         BrowserE2e.validate(d);
         DynamicPlan.validatePolicy(d);
         CentralDispatch.validate(d);
+        com.zipe.aiteam.experience.MemoryPolicy.validate(d);
         if (d.githubIssues() != null)
             require(d.githubIssues().clarifyRounds() >= 1 && d.githubIssues().clarifyRounds() <= 5, "githubIssues.clarifyRounds 須為 1～5");
         for (String id : d.nodes().keySet()) dependencies(d, id, new HashSet<>());

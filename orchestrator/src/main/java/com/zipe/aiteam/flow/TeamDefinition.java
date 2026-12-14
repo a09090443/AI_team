@@ -18,7 +18,13 @@ public record TeamDefinition(int version, String id, Project project, Map<String
                              /** 選填：GitHub issue 接單、在 issue 提問釐清與合併後關單。未設定＝停用（舊快照一律如此），見 {@link GitHubIssueFlow}。 */
                              @JsonInclude(JsonInclude.Include.NON_NULL) GithubIssues githubIssues,
                              /** 選填：唯一派工角色的入口節點；舊快照省略時沿用上游交接。 */
-                             @JsonInclude(JsonInclude.Include.NON_NULL) Coordination coordination) {
+                             @JsonInclude(JsonInclude.Include.NON_NULL) Coordination coordination,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.experience.MemoryPolicy experienceMemory) {
+    public TeamDefinition(int version, String id, Project project, Map<String, Role> roles,
+                          String entry, int maxTransitions, Map<String, Node> nodes, Collaboration collaboration,
+                          String sharedInstructions, AttachmentPolicy attachments, GithubIssues githubIssues, Coordination coordination) {
+        this(version, id, project, roles, entry, maxTransitions, nodes, collaboration, sharedInstructions, attachments, githubIssues, coordination, null);
+    }
     public record Coordination(String dispatcher) {}
     public TeamDefinition(int version, String id, Project project, Map<String, Role> roles,
                           String entry, int maxTransitions, Map<String, Node> nodes, Collaboration collaboration,

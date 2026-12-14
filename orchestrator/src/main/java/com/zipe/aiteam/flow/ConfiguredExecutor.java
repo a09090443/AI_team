@@ -1,6 +1,7 @@
 package com.zipe.aiteam.flow;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.zipe.aiteam.experience.ProjectMemory;
 import com.zipe.aiteam.config.AiTeamProperties;
 import com.zipe.aiteam.runtime.*;
 import com.zipe.aiteam.sandbox.*;
@@ -45,6 +46,8 @@ public class ConfiguredExecutor {
     /** 基準驗證結果；同一配置版本最新一次有失敗時，以系統事實告訴每個節點。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     BaselineVerifier baseline;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    ProjectMemory memory = ProjectMemory.OFF;
     /**
      * 角色對話的回覆是直接給使用者看的。#1017 使用者問 QA「你是否沒 commit」，得到滿是 HEAD、驗收術語、
      * 還叫人用「執行 需求」的回答，看不懂也不知道下一步。
@@ -365,7 +368,9 @@ public class ConfiguredExecutor {
             }
         }
         boolean requirementChange = !flow.dialogue && AutonomousRecovery.requirementChangeOptions(flow);
-        String completePrompt = context + FailureReport.INSTRUCTIONS
+        var experience = memory.prepare(task, flow, schema);
+        schema = experience.schema();
+        String completePrompt = context + experience.prompt() + FailureReport.INSTRUCTIONS
                         + (requirementChange ? FailureReport.REQUIREMENT_CHANGE_INSTRUCTIONS : "")
                         + (deferUnverifiable ? DeferredAcceptance.INSTRUCTIONS : "")
                         + (reviewCoverage ? ReviewCoverage.INSTRUCTIONS : "")
@@ -405,6 +410,7 @@ public class ConfiguredExecutor {
         } catch (RuntimeException e) {
             // 指令紀錄只是交叉核對的證據；讀不到不能讓已完成的節點失敗。
         }
+        memory.feedback(task, flow, experience, result);
         return result;
     }
 

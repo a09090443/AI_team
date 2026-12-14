@@ -77,6 +77,7 @@ Orchestrator 不重寫 agent 框架，只做 CLI 不管的事：任務狀態機�
 | 任務或問題 | 權威文件 | 相關程式 |
 |---|---|---|
 | 從零安裝、升級服務 | [INSTALL](/docs/INSTALL) | `deploy/bootstrap/` |
+| 設定專案長期經驗、查核證據及檢索 | [配置式團隊](/docs/configurable-team#專案長期經驗)、[資料模型](/docs/data-model#專案經驗表) | `experience/` |
 | 用網頁看任務流程、工作圖、提示詞、記憶與來回次數 | [monitor-dashboard](/docs/monitor-dashboard) | `monitor/`、`monitor-ui/` |
 | 「能不能從零建置？」「哪個 Linux 可用？」 | [rebuild-verification](/docs/rebuild-verification)、[linux-support](/docs/linux-support) | `deploy/bootstrap/check-linux.sh` |
 | 建立測試環境、部署既有服務 | [service-delivery](/docs/service-delivery) | `flow/ServiceDelivery.java`、`teams/prompts/service.md` |
