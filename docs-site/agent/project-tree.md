@@ -96,6 +96,8 @@ agent_team/
 │       │       ├── enroll.py         # 管理者固定來源雜湊
 │       │       ├── login.ps1         # Windows 遮蔽輸入與私人登入檔
 │       │       └── test_service_agent.py # 執行工具測試
+│       ├── slack-agent-registration/ # 管理端角色 Slack App 註冊
+│       │   └── SKILL.md              # 角色配置、授權、續辦及身分驗收
 │       └── virtualbox-control/       # 本機 VirtualBox VM 建立與管理（上游原版）
 │           ├── SKILL.md              # 目標確認、電源／快照／資源操作與破壞性操作授權
 │           ├── agents/
@@ -150,6 +152,8 @@ agent_team/
 │       │       ├── enroll.py         # 管理者固定來源雜湊
 │       │       ├── login.ps1         # Windows 遮蔽輸入與私人登入檔
 │       │       └── test_service_agent.py # 執行工具測試
+│       ├── slack-agent-registration/ # Slack 角色註冊 skill 的同步鏡像
+│       │   └── SKILL.md              # 由單一來源產生
 │       └── virtualbox-control/       # VirtualBox 控制 skill 的同步鏡像
 │           ├── SKILL.md
 │           ├── agents/

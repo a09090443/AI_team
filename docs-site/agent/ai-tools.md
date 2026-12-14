@@ -67,8 +67,13 @@ skill 是執行步驟，規則本文仍只寫在 `AGENTS.md`；兩者衝突時�
 | `design-import` | 把任何來源的設計稿（claude.ai 設計 artifact、網頁、Figma、截圖、HTML）整理成設計包放進目標 repo，再派工給前端 agent，見[設計稿交給前端 agent](#設計稿交給前端-agent) |
 | `docs-sync` | 依「文件優先」規則開工前找文件、發現缺漏或落差時修正、功能異動後核對文件並驗證 |
 | `context-compression` | 長任務的結構化摘要與交接，保留目標、決策、檔案異動、風險及下一步；附評估參考與工具 |
+| `slack-agent-registration` | 新增角色時核對 Slack 身分、選用或準備 manifest、執行註冊與續辦，見[角色註冊](/docs/slack-agent-apps#選用自動註冊工具) |
 | `sandbox-setup` | 建立／重建共用沙箱 VM、以 `sandbox-onboard.sh` 讓專案接上沙箱、驗證與排錯（本專案自建，見 [共用沙箱環境](/docs/sandbox-environment)） |
 | `virtualbox-control` | 以 VBoxManage 管理本機 VirtualBox VM（電源、快照、資源、複製／匯入匯出），以 Vagrant 建立 Ubuntu 開發／測試 VM，新 VM 預設 SSH 金鑰登入 |
+
+可要求管理專案的 AI「使用 `$slack-agent-registration` 檢查 node-web 的 tester 角色，僅預檢」。
+支援自動探索的工具也可依新增角色的需求選用。重新載入專案後若清單尚未更新，請重開工作階段。
+這個 skill 不會隨團隊 JSON 變更自動執行，也不會提供給 Slack 執行任務的角色。真人 OAuth 與隱藏輸入仍由管理者完成。
 
 2026-10-29 安裝 [a09090443/agent-skills](https://github.com/a09090443/agent-skills/tree/main/virtualbox-control) 的
 `virtualbox-control` 原版（上游 commit `3e24062`，只含文件、無腳本），單一來源為 `.agents/skills/virtualbox-control/`。
