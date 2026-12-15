@@ -19,7 +19,7 @@ public final class FlowGates {
         return switch (node.gate()) {
             case REPORT -> current ? ServiceDelivery.graphDeploymentRetryReason(flow, node, result) : null;
             case SERVICE -> ServiceDelivery.blockingReason(result, flow, node);
-            case REQUIREMENTS -> java.util.Set.of("question", "human").contains(result.path("route").asText()) ? null : Traceability.requirementsReason(result);
+            case REQUIREMENTS -> java.util.Set.of("question", "human").contains(result.path("route").asText()) ? null : Traceability.requirementsReason(result, flow);
             case IMPLEMENTATION -> FailureReport.implementationIncomplete(result) ? "實作品質契約未通過或有範圍衝突" : null;
             case TEST_PLAN -> flow.snapshot.definition().version() >= 2 ? Traceability.planReason(result, flow) : QaGate.planReason(result);
             case VERIFICATION -> {
@@ -70,7 +70,7 @@ public final class FlowGates {
         String issues = IssueTracker.completionReason(flow);
         if (issues != null) return issues;
         if (flow.snapshot.definition().version() >= 2) {
-            String invalid = Traceability.requirementsReason(Traceability.baseline(flow));
+            String invalid = Traceability.requirementsReason(Traceability.baseline(flow), flow);
             if (invalid != null) return invalid;
             if (flow.acceptanceOwner == null || flow.acceptanceOwner.isBlank()) return "缺少真人驗收負責人";
             if (!Traceability.digest(Traceability.baseline(flow)).equals(flow.baselineRevision)) return "需求基準版本不一致";

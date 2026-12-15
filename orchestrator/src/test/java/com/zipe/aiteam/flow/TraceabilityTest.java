@@ -220,4 +220,92 @@ class TraceabilityTest {
         JsonNode schema = mapper.readTree(DeferredAcceptance.extendSchema("{\"type\":\"object\",\"properties\":{},\"required\":[]}"));
         assertThat(schema.path("required").toString()).contains("deferred_acceptance");
     }
+
+    private ObjectNode enableDelivery() throws Exception {
+        ObjectNode definition = mapper.valueToTree(flow.snapshot.definition());
+        definition.withObject("/project/autonomy").put("autonomousResolution", true)
+                .put("capabilityPlanning", true).put("deferUnverifiable", true);
+        var team = mapper.treeToValue(definition, TeamDefinition.class);
+        TeamCatalog.validate(team);
+        flow.snapshot = new TeamDefinition.Snapshot("delivery", team, flow.snapshot.repository(), flow.snapshot.assets());
+        var checks = baseline.putArray("delivery_checks");
+        checks.addObject().put("acceptance_id", "R1-DELIVER").put("owner", "builder")
+                .put("repair", "調整測試傳輸設定").put("recheck", "驗證送達").put("essential", true)
+                .putArray("operations").addObject().put("node", "verification").put("operation", "test");
+        ObjectNode check = checks.addObject().put("acceptance_id", "R2-PLAIN").put("owner", "tester")
+                .put("essential", false).put("repair", "取得測試日誌").put("recheck", "獨立重驗");
+        check.putArray("operations");
+        return check;
+    }
+
+    private void bindDelivery() {
+        flow.baselineRevision = Traceability.digest(baseline);
+        plan.put("baseline_revision", flow.baselineRevision);
+        flow.node = "plan";
+    }
+
+    @Test void mandatoryOutcomeCannotBeDeferredOrClaimedByAnUnrelatedScenario() throws Exception {
+        ObjectNode check = enableDelivery();
+        bindDelivery();
+        assertThat(planCheck(deferPlainLog("無正式環境"))).isNull();
+        check.put("essential", true);
+        bindDelivery();
+        assertThat(planCheck(deferPlainLog("無正式環境"))).contains("R2-PLAIN", "不得延後", "tester", "獨立重驗");
+        check.putArray("operations").addObject().put("node", "deploy").put("operation", "service-stop");
+        check.withArray("operations").addObject().put("node", "deploy").put("operation", "service-stopped");
+        bindDelivery();
+        assertThat(planCheck(plan)).contains("deploy/service-stop", "deploy/service-stopped");
+        check.putArray("operations").addObject().put("node", "deploy").put("operation", "test");
+        bindDelivery();
+        assertThat(planCheck(plan)).contains("deploy/test");
+        check.putArray("operations").addObject().put("node", "verification").put("operation", "test");
+        bindDelivery();
+        assertThat(planCheck(plan)).isNull();
+    }
+
+    @Test void planningChecksRolePermissionsAndSharesTheOriginalGoalWithSupervision() throws Exception {
+        assertThat(AutonomousResolution.supervisionContext(flow)).isEmpty();
+        enableDelivery();
+        bindDelivery();
+        var planNode = flow.snapshot.definition().nodes().get("plan");
+        assertThat(AutonomousResolution.permissionReason(flow, planNode, (node, role) -> java.util.List.of("test")))
+                .contains("R1-DELIVER", "verification", "test", "builder");
+        assertThat(AutonomousResolution.permissionReason(flow, planNode, (node, role) -> java.util.List.of())).isNull();
+        assertThat(AutonomousResolution.supervisionContext(flow)).contains("R1-DELIVER", "驗證送達");
+    }
+
+    @Test void dynamicTemplateNeedsTheSameAcceptanceAndActualVerificationOperation() throws Exception {
+        enableDelivery();
+        ((ObjectNode) baseline.at("/delivery_checks/0/operations/0")).put("node", "template:check");
+        flow.workPlan = json("""
+                {"items":[{"id":"verification","template":"check","acceptance_ids":["R2-PLAIN"]}]}
+                """);
+        bindDelivery();
+        assertThat(planCheck(plan)).contains("template:check/test");
+        ((ObjectNode) flow.workPlan.at("/items/0")).withArray("acceptance_ids").add("R1-DELIVER");
+        assertThat(planCheck(plan)).isNull();
+        ((ObjectNode) plan.at("/scenarios/0")).putArray("operation_ids").add("inspect-content");
+        assertThat(planCheck(plan)).contains("template:check/test");
+    }
+
+    @Test void deliveryContractIsOptInAndRequiresCompleteOwnership() throws Exception {
+        var intake = flow.snapshot.definition().nodes().get("intake");
+        String original = Files.readString(Path.of("teams/schemas/requirements.json"));
+        flow.node = "intake";
+        assertThat(AutonomousResolution.schema(original, flow, intake)).doesNotContain("delivery_checks");
+        assertThat(Traceability.requirementsReason(baseline, flow)).isNull();
+        ObjectNode check = enableDelivery();
+        var schema = mapper.readTree(AutonomousResolution.schema(original, flow, intake));
+        assertThat(schema.path("required").toString()).contains("delivery_checks");
+        assertThat(AutonomousResolution.instructions(flow, intake)).contains("delivery_checks", "test →");
+        assertThat(Traceability.requirementsReason(baseline, flow)).isNull();
+        check.put("owner", "unknown");
+        assertThat(Traceability.requirementsReason(baseline, flow)).contains("負責角色");
+        check.put("owner", "tester").put("acceptance_id", "R1-DELIVER");
+        assertThat(Traceability.requirementsReason(baseline, flow)).contains("重複");
+        baseline.withArray("delivery_checks").remove(1);
+        assertThat(Traceability.requirementsReason(baseline, flow)).contains("R2-PLAIN");
+        baseline.remove("delivery_checks");
+        assertThat(Traceability.requirementsReason(baseline, flow)).contains("delivery_checks");
+    }
 }

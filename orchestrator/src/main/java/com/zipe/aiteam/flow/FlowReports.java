@@ -117,7 +117,9 @@ final class FlowReports {
         if (block == null) {
             String gate = FlowGates.currentNodeReason(node, report, flow);
             gateReason = gate;
-            block = firstFailure(() -> gate, () -> DynamicPlan.plannerReason(flow, execution.report()),
+            block = firstFailure(() -> gate, () -> AutonomousResolution.permissionReason(flow, node,
+                            (id, role) -> executor.eligibility(flow).missing(id, role)),
+                    () -> DynamicPlan.plannerReason(flow, execution.report()),
                     () -> engine.observeDraft(task, flow, execution.report()));
         }
         // 下面幾種檢查自己會記 REJECTED；受阻出口只補記其餘的，否則同一次退回記兩筆，停止說明會誤判「同一原因出現 2 次」。
@@ -446,7 +448,7 @@ final class FlowReports {
             flow.browserE2eOffer = new FlowRun.BrowserE2eOffer(BrowserE2e.offerReason(report), null);
             offerBrowserE2e(task, flow);
         }
-        if (keptBaseline == null && node.gate() == Gate.REQUIREMENTS && Traceability.requirementsReason(report) == null) {
+        if (keptBaseline == null && node.gate() == Gate.REQUIREMENTS && Traceability.requirementsReason(report, flow) == null) {
             flow.baselineRevision = Traceability.digest(report);
             flow.issueScopeChangeAuthorized = false;
             audit.record(task.id(), node.role(), AuditLog.ACTION_STATE, "建立需求基準=" + flow.baselineRevision + "；負責人=" + flow.acceptanceOwner);

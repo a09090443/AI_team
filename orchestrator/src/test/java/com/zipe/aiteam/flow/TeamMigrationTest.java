@@ -38,6 +38,13 @@ class TeamMigrationTest {
         assertThat(flow.automaticHandoffExtraBudget).isZero();
         assertThat(flow.automaticHandoffExtensionKeys).containsExactly("used-token");
     }
+    @Test void migrationCannotAddOrRemoveDeliveryRequirementsOnAnExistingBaseline() throws Exception {
+        target.withObject("/project/autonomy").put("capabilityPlanning", true);
+        var changed = snapshot();
+        assertThatThrownBy(() -> TeamMigration.preview(original, changed)).hasMessageContaining("capabilityPlanning");
+        assertThatThrownBy(() -> TeamMigration.preview(changed, original)).hasMessageContaining("capabilityPlanning");
+    }
+
     @Test void enablingSystemOperationsIsACapabilityMigration() throws Exception {
         ((ObjectNode)target.path("nodes").path("implementation")).put("systemOperations", true);
         var preview = TeamMigration.preview(original, snapshot());

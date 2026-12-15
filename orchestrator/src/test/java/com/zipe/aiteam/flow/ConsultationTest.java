@@ -43,6 +43,20 @@ class ConsultationTest {
     }
     ObjectNode answer(String text) { return JSON.createObjectNode().put("answer", text).put("confidence", "HIGH").put("evidence", "src/App.ts:12"); }
 
+    @Test void collaboratingExamplesAllowEarlyPmConsultationWithinExistingBudget() throws Exception {
+        for (String team : List.of("gradle-fullstack", "maven-library")) {
+            var run = new FlowRun(TeamCatalog.load(Path.of("teams/" + team + ".json"), k -> tmp.toString()));
+            for (String id : List.of("design", "plan", "implementation", "verification")) {
+                run.node = id;
+                Node node = run.snapshot.definition().nodes().get(id);
+                assertThat(Consultation.parse(run, node, request("coordinator", "缺少必要操作，應如何改派？")))
+                        .extracting(Consultation.Question::role).containsExactly("coordinator");
+            }
+            run.consultUsed = run.snapshot.definition().collaboration().consultPerTask();
+            assertThat(Consultation.offers(run, run.snapshot.definition().nodes().get(run.node))).isFalse();
+        }
+    }
+
     @Test void oldSnapshotsHaveNoConsultationAtAll() throws Exception {
         FlowRun old = new FlowRun(TeamCatalog.load(Path.of("teams/node-web.json"), k -> tmp.toString()));
         old.node = "plan";

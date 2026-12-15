@@ -300,7 +300,7 @@ class TeamCatalogTest {
     @Test void resolutionDefaultsOnWithoutChangingOtherRecoverySettings() throws Exception {
         Files.createDirectories(tmp.resolve(".git"));
         assertThat(TeamCatalog.load(Path.of("teams/gradle-fullstack.json"), key -> tmp.toString()).definition().project().autonomy())
-                .isEqualTo(new TeamDefinition.Autonomy(2, 3600, 2, true, true, true, 2, true, false, false, true));
+                .isEqualTo(new TeamDefinition.Autonomy(2, 3600, 2, true, true, true, 2, true, false, false, true, true));
         // 除了自主排錯，maven-library 另開延後驗收，node-web 其餘選項均停用。
         for (String team : java.util.List.of("maven-library"))
             assertThat(TeamCatalog.load(Path.of("teams/" + team + ".json"), key -> tmp.toString()).definition().project().autonomy())

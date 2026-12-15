@@ -1303,6 +1303,43 @@ class FlowEngineTest {
         assertThat(calls).containsSubsequence("implementation:builder_codex", "implementation:builder");
     }
 
+    private void enableCapabilityPlanning() throws Exception {
+        var flow = store.flow(task.id()).orElseThrow();
+        ObjectNode definition = mapper.valueToTree(flow.snapshot.definition());
+        definition.withObject("/project/autonomy").put("autonomousResolution", true)
+                .put("capabilityPlanning", true).put("deferUnverifiable", true);
+        flow.snapshot = new TeamDefinition.Snapshot("capabilities", mapper.treeToValue(definition, TeamDefinition.class),
+                flow.snapshot.repository(), flow.snapshot.assets());
+        store.saveFlow(task.id(), flow);
+    }
+
+    @Test void missingRequiredOperationsReachPmBeforeImplementation() throws Exception {
+        enableCapabilityPlanning();
+        mode = "capabilityMissing";
+        engine.run(task);
+        assertThat(calls).containsSubsequence("plan:tester", "triage:coordinator")
+                .noneMatch(c -> c.startsWith("implementation:") || c.startsWith("deploy:"));
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        var flow = store.flow(task.id()).orElseThrow();
+        assertThat(flow.blockedFindings).containsKey("plan");
+        assertThat(flow.context).contains("deploy/service-stop", "deploy/service-stopped", "R1-A1", "重新核對收據");
+        verifyNoInteractions(publisher);
+    }
+
+    @Test void pmReassignsAuthorizedRepairAndRechecksBeforeApproval() throws Exception {
+        enableAgentDispatch();
+        enableCapabilityPlanning();
+        mode = "dispatchCapability";
+        engine.run(task);
+        assertThat(calls).containsSubsequence("implementation:infrastructure", "verification:tester",
+                "triage:coordinator", "implementation:infrastructure", "verification:tester", "review:security_auditor");
+        var flow = store.flow(task.id()).orElseThrow();
+        assertThat(flow.assignments.get("implementation").source()).isEqualTo("triage");
+        assertThat(flow.blockedFindings).doesNotContainKey("verification");
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        verifyNoInteractions(publisher);
+    }
+
     @Test void conflictingDeferredPlanIsCorrectedOnceWithoutTriage() throws Exception {
         enablePlanDeferral(); mode = "planConflictOnce"; engine.run(task);
         assertThat(calls.stream().filter(v -> v.startsWith("plan:"))).hasSize(2);
@@ -2002,6 +2039,24 @@ class FlowEngineTest {
                                 || (mode.equals("dispatchFormatOnce") && calls.stream().filter(s -> s.startsWith("plan:")).count() == 1) ? "security_auditor"
                                 : mode.equals("dispatchDisplayName") ? "Infrastructure Agent（環境）" : "infrastructure")
                         .put("reason", "環境建置需要此專業").put("instruction", "完成 Compose 與驗證");
+            if (AutonomousResolution.capabilityPlanning(flow) && node.gate() == TeamDefinition.Gate.REQUIREMENTS) {
+                boolean missing = mode.equals("capabilityMissing");
+                var ops = ((ObjectNode) report).putArray("delivery_checks").addObject().put("acceptance_id", "R1-A1")
+                        .put("owner", missing ? "builder" : "infrastructure").put("essential", true)
+                        .put("repair", "修復入口").put("recheck", "重新核對收據").putArray("operations");
+                if (missing) {
+                    ops.addObject().put("node", "deploy").put("operation", "service-stop");
+                    ops.addObject().put("node", "deploy").put("operation", "service-stopped");
+                } else ops.addObject().put("node", "verification").put("operation", "test");
+            }
+            if (mode.equals("dispatchCapability")) {
+                if (flow.node.equals("verification") && calls.stream().filter(call -> call.startsWith("verification:")).count() == 1)
+                    ((ObjectNode) report).withArray("uncertainties").add("R1-A1 測試入口失效，需修復並重新核對收據");
+                if (flow.node.equals("triage"))
+                    ((ObjectNode) report).put("route", "implementation").putObject("handoff")
+                            .put("role", "infrastructure").put("reason", "R1-A1 測試入口失效")
+                            .put("instruction", "修復入口後重跑 test，交驗收角色重新核對收據");
+            }
             if (mode.equals("dispatchDirty") && flow.node.equals("implementation")) workspaceClean = false;
             if (mode.equals("dispatchQuota") && flow.node.equals("implementation")) {
                 store.saveCheckpoint(new Checkpoint("42", flow.node, "codex", "sonnet", "dispatch-session", "context", "head1", "quota"));

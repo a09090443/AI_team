@@ -257,6 +257,9 @@ public class TeamCatalog {
                 && d.project().requiredTools().stream().allMatch(t -> t.matches("[a-zA-Z][a-zA-Z0-9_.+-]*")), "須宣告安全的 requiredTools 名稱");
         d.project().protectedPaths().forEach(PathRules::validate);
         if (d.project().cachePaths() != null) d.project().cachePaths().forEach(ConfiguredExecutor::validateCache);
+        require(d.project().autonomy() == null || !d.project().autonomy().capabilityPlanning()
+                        || d.version() >= 2 && AutonomousResolution.enabled(d),
+                "capabilityPlanning 需要 v2 與 autonomousResolution");
         OperationContract.validate(d);
         SandboxE2e.validate(d);
         if (JsonAdditionsComparison.enabled(d)) require(d.version() >= 2, "JSON 新增比對只支援 v2 驗收流程");

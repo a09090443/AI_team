@@ -45,17 +45,42 @@ public final class Traceability {
         }
         return null;
     }
+    /** 只檢查需求契約形狀。缺少操作仍保存基準，讓後續規劃能帶著原目標交回分流。 */
+    static String requirementsReason(JsonNode report, FlowRun flow) {
+        String reason = requirementsReason(report);
+        if (reason != null || !AutonomousResolution.capabilityPlanning(flow)) return reason;
+        Set<String> ids = new LinkedHashSet<>();
+        report.path("requirements").forEach(r -> r.path("acceptance_items").forEach(i -> ids.add(i.path("id").asText())));
+        JsonNode checks = report.path("delivery_checks");
+        try {
+            TeamCatalog.require(!ids.isEmpty() && checks.isArray(), "需求基準缺少原子驗收或 delivery_checks");
+            boolean essential = false;
+            for (JsonNode check : checks) {
+                String id = check.path("acceptance_id").asText();
+                TeamCatalog.require(ids.remove(id), "交付核對引用未知或重複的驗收 ID：" + id);
+                TeamCatalog.require(text(check, "owner") && flow.snapshot.definition().roles().containsKey(check.path("owner").asText())
+                                && text(check, "repair") && text(check, "recheck") && check.path("essential").isBoolean()
+                                && check.path("operations").isArray(), "交付核對缺少有效負責角色、修復或重驗條件：" + id);
+                essential |= check.path("essential").booleanValue();
+                for (JsonNode op : check.path("operations"))
+                    TeamCatalog.require(text(op, "node") && text(op, "operation"), "必要操作缺少節點或操作 ID：" + id);
+            }
+            TeamCatalog.require(ids.isEmpty(), "未安排交付核對：" + ids);
+            TeamCatalog.require(essential, "需求須指定至少一項必要成果");
+            return null;
+        } catch (IllegalArgumentException e) { return e.getMessage(); }
+    }
+
     public static JsonNode baseline(FlowRun flow) {
         return flow.snapshot.definition().nodes().entrySet().stream().filter(e -> e.getValue().gate() == Gate.REQUIREMENTS)
                 .map(Map.Entry::getKey).map(flow.receipts::get).filter(Objects::nonNull).findFirst().orElse(null);
     }
     public static String planReason(JsonNode plan, FlowRun flow) {
-        String invalid = QaGate.planReason(plan);
-        if (invalid != null) return invalid;
-        invalid = requirementsReason(baseline(flow));
-        if (invalid == null) invalid = FileComparison.planReason(plan);
-        if (invalid == null) invalid = JsonAdditionsComparison.planReason(plan, flow.snapshot.definition());
-        if (invalid == null) invalid = ProtectedPathFallback.planReason(plan);
+        String invalid = java.util.stream.Stream.<java.util.function.Supplier<String>>of(
+                () -> QaGate.planReason(plan), () -> requirementsReason(baseline(flow), flow),
+                () -> FileComparison.planReason(plan), () -> JsonAdditionsComparison.planReason(plan, flow.snapshot.definition()),
+                () -> ProtectedPathFallback.planReason(plan))
+                .map(java.util.function.Supplier::get).filter(Objects::nonNull).findFirst().orElse(null);
         if (invalid != null) return invalid;
         if (flow.baselineRevision == null || !flow.baselineRevision.equals(plan.path("baseline_revision").asText()))
             return "測試計畫引用的需求基準版本不符";
@@ -114,7 +139,10 @@ public final class Traceability {
         }
         // 依 project.autonomy.deferUnverifiable 延後的驗收項目算作已涵蓋（DeferredAcceptance）；未開啟時為空集合。
         Set<String> deferred;
-        try { deferred = DeferredAcceptance.deferred(plan, flow, acceptanceOwners); }
+        try {
+            deferred = DeferredAcceptance.deferred(plan, flow, acceptanceOwners);
+            AutonomousResolution.requireDelivery(flow, plan, deferred);
+        }
         catch (IllegalArgumentException e) { return e.getMessage(); }
         coveredAcceptance.addAll(deferred);
         deferred.forEach(id -> covered.add(acceptanceOwners.get(id)));

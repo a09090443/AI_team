@@ -216,6 +216,7 @@ App-Level Token 留空**：發言與交接 tag 使用同一個角色身分，不
 | 共用工作規則 | `sharedInstructions` |
 | 角色諮詢與共享看板 | `collaboration`／`consultRoles` |
 | 自主恢復（逾時接續、續驗、需求變更選項、頂層指令） | `project.autonomy` |
+| 必要驗收與操作核對 | `project.autonomy.capabilityPlanning` |
 | 驗收環境驗不了的項目自動延後 | `project.autonomy.deferUnverifiable` |
 | 專案 skill 索引與提案 | `project.projectSkills`（見[專案 skill 索引與提案](#專案-skill-索引與提案)） |
 | 瀏覽器 E2E（一行啟用、詢問安裝、就緒自動生效） | `project.browserE2e`（見[瀏覽器 E2E 驗收](browser-e2e.md)） |
@@ -1028,7 +1029,7 @@ WHERE actor='system' AND action='BRANCH_REVIEW' ORDER BY id DESC;
 
 ## 規劃預檢與自主處理
 
-載入團隊 JSON 時，新任務預設開啟自主排錯，即使省略整段 `project.autonomy` 也會套用。若要關閉，在該區段設定 `"autonomousResolution": false`。其他自主恢復選項不受影響，已建立的快照不因磁碟設定改變。靜態團隊也能使用[真人升級檢查](pm-triage.md#真人升級前的自主處理)。
+載入團隊 JSON 時，新任務預設開啟自主排錯，即使省略整段 `project.autonomy` 也會套用。若已啟用交付核對，請先一併關閉 `capabilityPlanning`。若要關閉自主排錯，在該區段設定 `"autonomousResolution": false`。其他自主恢復選項不受影響，已建立的快照不因磁碟設定改變。靜態團隊也能使用[真人升級檢查](pm-triage.md#真人升級前的自主處理)。
 
 動態 Planner 先查文件、CI、工具、權限與相依環境，在工作圖的 `preflight` 陣列逐項填寫下列資料。系統在工作圖送審與重生時都用展開後的配置核對。
 
@@ -1120,3 +1121,26 @@ WHERE actor='system' AND action='BRANCH_REVIEW' ORDER BY id DESC;
 主角色仍在執行時，判定 DRIFTING 只發固定指示，模型原文不當指令。角色須獨立讀取本輪檔案，接著以另一個已授權的唯讀指令補驗，在指令末端加上檔內指定的註解。稽核 RECOVERY 分列判定、已收訖、已行動。成功讀取須回傳本輪識別碼，之後不同的指令須帶同一識別碼、成功並有輸出。這只能證明工具事件，不能單靠標記判斷業務內容正確。無 shell 權限、工具輸出無法辨識或無可行替代時回報受阻，不為回覆監督而擴權。缺證時配置式節點在報告檢查進入既有受阻處理，legacy 主呼叫回報執行例外。監督不強殺程序，不取代核准、驗收、逾時與重試限制。
 
 隔離演練以受控工具故障、真實 Codex 執行與 Claude 唯讀複核驗證收訖及換路，未涵蓋正式 Slack 派工或其他 CLI 作為執行角色的採用率。
+
+## 必要驗收與操作核對
+
+在 v2 團隊的 `project.autonomy` 設定 `"capabilityPlanning": true`，並保留 `autonomousResolution: true`。此功能預設關閉，內附 gradle-fullstack 範例已開啟。開關會影響需求基準，只能在新任務或承接時切換。
+
+需求負責角色將每個原子驗收 ID 各列一次，存在需求回報的 `delivery_checks`。純問答及尚待釐清的回報可填空陣列。下例是一筆核對資料。
+
+```json
+{
+  "acceptance_id": "AC-DELIVERY",
+  "essential": true,
+  "owner": "builder",
+  "operations": [{"node": "verification", "operation": "test"}],
+  "repair": "核對測試服務設定，使用核准的本機測試入口",
+  "recheck": "由驗收角色重跑寄送測試，核對收件紀錄"
+}
+```
+
+- `essential` 標示交付必需的結果，至少一項為 true。PM 應按原始需求判斷，不能因目前缺能力而改成選配。系統檢查宣告的一致性，無法自行推斷未列出的需求。
+- `owner` 是團隊內建議負責角色，`repair` 與 `recheck` 說明修復和重驗條件。實際派工仍依節點候選角色、工具授權與既有工作單。這份清單不授予新權限。
+- `operations` 列必要的固定操作，無需固定操作才填空陣列。缺少登錄也要提出需求。動態圖以 `template:<範本 ID>` 指向核准後展開且涵蓋該驗收 ID 的工作項。
+- 有測試計畫的流程在計畫放行及重驗時核對必要項目。未登錄、授權節點不符、驗收節點的必要操作未排入同一驗收 ID 的情境，或必要項目被延後，都走計畫節點的 `blocked` 路線。請將它指向具備派工能力的分流節點。計畫送出時另以目前的 runtime 及角色工具政策檢查必要操作所在節點是否有合格候選，沒有候選也會受阻。執行前檢查和獨立驗收仍照常進行。無測試計畫的維運路線沿用服務契約與收據檢查。
+- 角色可經 `collaboration` 與 `consultRoles` 在額度內唯讀詢問 PM。內附 gradle-fullstack 和 maven-library 的設計、規劃、實作及驗收節點已加入 coordinator。啟用決策監督時，派工與升級複核會附上最多 1,400 字元的交付核對摘要，沿用原有觀察額度。諮詢不會寫入工作區，需追加工作時依[受阻分流](pm-triage.md#受阻後重派)處理。

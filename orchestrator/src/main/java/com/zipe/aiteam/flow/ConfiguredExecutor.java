@@ -158,7 +158,7 @@ public class ConfiguredExecutor {
 
     boolean reviewDecision(Task task, FlowRun flow, Node node, LiveSupervisor.Priority priority, String facts) {
         var role = node.executionRole(flow.snapshot.definition());
-        String evidence = facts + "，當前角色 " + node.role() + "，最近阻礙 " + Diagnostics.clip(flow.lastBlockReason, 500)
+        String evidence = facts + AutonomousResolution.supervisionContext(flow) + "，當前角色 " + node.role() + "，最近阻礙 " + Diagnostics.clip(flow.lastBlockReason, 500)
                 + "，系統收據 " + lastSystemOperations(task.id()).stream().limit(10)
                     .map(r -> r.operation() + "=" + r.exitCode()).toList();
         return supervisor.decision(task.id(), flow.node, priority, evidence, input -> {

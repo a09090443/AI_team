@@ -71,6 +71,7 @@
   "roles": {
     "coordinator": {
       "name": "PM Agent",
+      "capabilities": "核對需求與必要交付、協調跨角色缺口及修復先後。諮詢僅提供判斷，追加工作由受阻分流正式派工。",
       "runtime": "claude-code",
       "model": "opus",
       "prompt": "prompts/coordinator.md",
@@ -248,7 +249,7 @@
     },
     "design": {
       "kind": "AGENT",
-      "consultRoles": ["builder","tester"],
+      "consultRoles": ["coordinator","builder","tester"],
       "role": "architect",
       "schema": "schemas/analysis.json",
       "scope": "READ_ONLY",
@@ -272,7 +273,7 @@
     "plan": {
       "instructions": "prompts/plan.md",
       "kind": "AGENT",
-      "consultRoles": ["architect","builder"],
+      "consultRoles": ["coordinator","architect","builder"],
       "role": "tester",
       "schema": "schemas/plan.json",
       "scope": "READ_ONLY",
@@ -292,7 +293,7 @@
     },
     "implementation": {
       "kind": "AGENT",
-      "consultRoles": ["architect","tester"],
+      "consultRoles": ["coordinator","architect","tester"],
       "role": "builder",
       "schema": "schemas/implementation.json",
       "scope": "WORKSPACE",
@@ -321,7 +322,7 @@
     },
     "verification": {
       "kind": "AGENT",
-      "consultRoles": ["architect","builder"],
+      "consultRoles": ["coordinator","architect","builder"],
       "role": "tester",
       "schema": "schemas/verification.json",
       "scope": "LIMITED",

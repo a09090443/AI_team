@@ -13,6 +13,10 @@ public final class TeamMigration {
         if (!before.repository().equals(after.repository()) || !before.assets().equals(after.assets()))
             throw new IllegalArgumentException("repository 或提示／schema 資產已變更，不能原地遷移；請另建任務");
         ObjectNode left = MAPPER.valueToTree(before.definition()), right = MAPPER.valueToTree(after.definition());
+        // 交付核對改變需求基準形狀，不能沿用舊基準，也不能直接移除必要驗收。
+        TeamCatalog.require(left.at("/project/autonomy/capabilityPlanning").asBoolean()
+                        == right.at("/project/autonomy/capabilityPlanning").asBoolean(),
+                "capabilityPlanning 改變需求基準，請承接成新任務");
         List<String> changes = new ArrayList<>();
         // autonomy 是管理者授權的恢復政策（次數有上限、不擴權），與能力設定一樣可原地套用（2026-10-22，#1053）。
         for (String field : List.of("requiredTools", "cachePaths", "buildInstructions", "testInstructions",

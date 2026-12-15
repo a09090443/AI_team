@@ -82,8 +82,8 @@ public final class Consultation {
                 .map(Answer::round).distinct().count();
     }
     static boolean offers(FlowRun flow, Node node) {
-        if (CentralDispatch.worker(flow, node)) return false;
-        if (!enabled(flow) || node == null || node.consultRoles() == null || node.consultRoles().isEmpty()) return false;
+        if (!enabled(flow) || node == null || node.consultRoles() == null || node.consultRoles().isEmpty()
+                || CentralDispatch.worker(flow, node)) return false;
         Collaboration c = limits(flow);
         return roundsUsed(flow) < c.consultPerVisit() && flow.consultUsed < c.consultPerTask();
     }
@@ -167,11 +167,9 @@ public final class Consultation {
         return hits.size() == 1 ? hits.iterator().next() : null;
     }
     static String correction(FlowRun flow, Node node, String problem) {
-        StringBuilder ids = new StringBuilder();
-        if (node.consultRoles() != null) for (String id : node.consultRoles()) {
-            if (ids.length() > 0) ids.append("、");
-            ids.append(id).append("（").append(flow.snapshot.definition().roles().get(id).name()).append("）");
-        }
+        StringJoiner ids = new StringJoiner("、");
+        for (String id : Optional.ofNullable(node.consultRoles()).orElse(List.of()))
+            ids.add(id + "（" + flow.snapshot.definition().roles().get(id).name() + "）");
         return "系統修正要求：上一份回報的 consult 不合格（" + problem + "）。"
                 + (offers(flow, node) ? "role 逐字填角色 ID，可填：" + ids + "；本輪最多 " + questionLimit(flow) + " 題。"
                                       : "諮詢額度已用完，consult 填 null，依目前掌握的資訊完成本階段；不確定處寫進 summary 或看板。")

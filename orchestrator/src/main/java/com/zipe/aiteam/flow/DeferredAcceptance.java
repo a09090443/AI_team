@@ -23,7 +23,7 @@ public final class DeferredAcceptance {
         【驗收環境驗不了的項目：deferred_acceptance】
         本專案開放延後驗收：某個驗收項目必須用本專案驗收節點的操作契約沒有的能力才能驗證時
         （例如實際部署後探測網址、連線外部系統或真實資料庫、讀取專案以外的檔案），把它列進 deferred_acceptance，
-        不要為它寫情境，也不要因此回報受阻。每項寫 acceptance_id、reason（為什麼這個環境驗不了）、needs（要什麼環境或能力才能驗）。
+        僅限允許延後的項目，不要為它寫情境。需求基準 delivery_checks 標為 essential 的項目不得延後，缺少能力要回報受阻並交分流處理。每項寫 acceptance_id、reason（為什麼這個環境驗不了）、needs（要什麼環境或能力才能驗）。
         能用已授權操作或讀檔（inspect-content）驗證的項目不得延後；延後的項目會在 PR 逐項列出，由負責人核准 PR 時決定。
         沒有要延後的項目時給空陣列。
         """;
@@ -44,9 +44,9 @@ public final class DeferredAcceptance {
                             "needs":{"type":"string","minLength":1}},
               "required":["acceptance_id","reason","needs"]}}
             """));
-        boolean required = false;
-        for (JsonNode key : root.withArray("required")) if (FIELD.equals(key.asText())) required = true;
-        if (!required) root.withArray("required").add(FIELD);
+        var required = root.withArray("required");
+        if (java.util.stream.StreamSupport.stream(required.spliterator(), false)
+                .noneMatch(key -> FIELD.equals(key.asText()))) required.add(FIELD);
         return root.toString();
     }
 
@@ -59,9 +59,9 @@ public final class DeferredAcceptance {
         Set<String> ids = new LinkedHashSet<>();
         for (JsonNode item : plan.path(FIELD)) {
             String id = item.path("acceptance_id").asText();
-            if (!acceptanceOwners.containsKey(id) || !ids.add(id)) throw new IllegalArgumentException("延後驗收引用未知或重複的驗收項目 ID：" + id);
+            TeamCatalog.require(acceptanceOwners.containsKey(id) && ids.add(id), "延後驗收引用未知或重複的驗收項目 ID：" + id);
             for (String field : List.of("reason", "needs"))
-                if (item.path(field).asText().isBlank()) throw new IllegalArgumentException("延後驗收 " + id + " 缺少 " + field);
+                TeamCatalog.require(!item.path(field).asText().isBlank(), "延後驗收 " + id + " 缺少 " + field);
         }
         String conflict = conflict(plan, ids);
         if (conflict != null) throw new IllegalArgumentException(conflict);
@@ -91,9 +91,8 @@ public final class DeferredAcceptance {
                 .forEach(i -> criteria.put(i.path("id").asText(), i.path("criterion").asText())));
         List<String> lines = new ArrayList<>();
         flow.snapshot.definition().nodes().forEach((id, node) -> {
-            if (node.gate() != Gate.TEST_PLAN) return;
             JsonNode plan = flow.receipts.get(id);
-            if (plan == null) return;
+            if (node.gate() != Gate.TEST_PLAN || plan == null) return;
             for (JsonNode item : plan.path(FIELD)) {
                 String acceptance = item.path("acceptance_id").asText();
                 lines.add(acceptance + "（" + criteria.getOrDefault(acceptance, "") + "）：" + item.path("reason").asText()

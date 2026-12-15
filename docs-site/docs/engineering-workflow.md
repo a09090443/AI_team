@@ -91,7 +91,7 @@
 起因：一個只改部署設定與文件的任務花了約 48 小時，需求、設計、計畫、實作與驗收各重跑 8～19 次。
 
 - **延後驗收**（`project.autonomy.deferUnverifiable`，`DeferredAcceptance`）：開啟時測試計畫 schema 多必填陣列 `deferred_acceptance`
-  （acceptance_id、reason、needs）。需要驗收節點操作契約沒有的能力才能驗的項目列入其中，`Traceability.planReason` 算作已涵蓋；
+  （acceptance_id、reason、needs）。啟用 [capabilityPlanning](configurable-team.md#必要驗收與操作核對) 時，需求基準標為 essential 的項目不得延後。其他需要驗收節點操作契約沒有的能力才能驗的項目列入其中，`Traceability.planReason` 算作已涵蓋；
   ID 必須存在、reason／needs 不得空白、不得同時有情境。驗收提示說明它們不屬本次驗收、不列 uncertainties；核准 PR 訊息與 PR 說明逐項列出。未開啟的團隊不變。
   延後的是計畫中的驗收項目。問題清單的 `issue_checks` 仍依上方規則獨立核對，驗收應分開記錄當階段已取得的修復證據與留待部署確認的實機項目。
 - **沿用前次結果**（`ReceiptReuse`，所有團隊）：`Traceability.invalidate` 與需求重訂清掉收據前先存進 `FlowRun.priorReceipts`。

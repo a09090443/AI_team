@@ -7,6 +7,8 @@
     "requirePlanApproval": true,
     "autoApprovePlanWhenValid": true,
     "autonomy": {
+      "autonomousResolution": true,
+      "capabilityPlanning": true,
       "modelTimeoutRecoveries": 2,
       "maxTimeoutSeconds": 3600,
       "verificationContinuations": 2,
@@ -592,6 +594,7 @@
   "roles": {
     "coordinator": {
       "name": "PM Agent",
+      "capabilities": "核對需求與必要交付、協調跨角色缺口及修復先後。諮詢僅提供判斷，追加工作由受阻分流正式派工。",
       "runtime": "claude-code",
       "model": "opus",
       "prompt": "prompts/coordinator.md",
@@ -804,6 +807,7 @@
     "design": {
       "kind": "AGENT",
       "consultRoles": [
+        "coordinator",
         "builder",
         "tester"
       ],
@@ -836,6 +840,7 @@
       "instructions": "prompts/plan.md",
       "kind": "AGENT",
       "consultRoles": [
+        "coordinator",
         "architect",
         "builder",
         "infrastructure"
@@ -860,6 +865,7 @@
     "implementation": {
       "kind": "AGENT",
       "consultRoles": [
+        "coordinator",
         "architect",
         "tester"
       ],
@@ -897,6 +903,7 @@
     "verification": {
       "kind": "AGENT",
       "consultRoles": [
+        "coordinator",
         "architect",
         "builder"
       ],

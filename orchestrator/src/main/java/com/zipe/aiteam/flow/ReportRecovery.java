@@ -25,7 +25,7 @@ record ReportRecovery(String correction, String retryKey, String problem, boolea
                 && FailureReport.blockingReason("generic", report) == null
                 && report.path("open_questions").isArray() && report.path("open_questions").isEmpty()
                 && ((!Set.of("question", "human").contains(report.path("route").asText())
-                      && Traceability.requirementsReason(report) != null)
+                      && Traceability.requirementsReason(report, flow) != null)
                     || (IssueTracker.enabled(flow) && (issueBlock != null || IssueTracker.reportReason(node, report, flow) != null)));
         if (repairDraft) {
             if (needsOwner) return new ReportRecovery(IssueTracker.ownerReplyCorrection(flow, taskId, issueBlock),

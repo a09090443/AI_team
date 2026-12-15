@@ -589,6 +589,8 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 
 ## 自主處理紀錄
 
+`project.autonomy.capabilityPlanning` 預設 false 且為 false 時不序列化。啟用後需求收據包含 `delivery_checks`，隨基準一併計算摘要，欄位見[必要驗收與操作核對](configurable-team.md#必要驗收與操作核對)。未改資料表。舊版程式不能讀取帶新設定的快照。
+
 `TeamCatalog.load` 載入團隊檔時為缺少的 `project.autonomy.autonomousResolution` 補上 true。快照中的 true 會保留，false 不序列化。讀回既有快照時，缺欄位仍視為 false。開啟時工作圖報告可含 `preflight`，可升級節點的回報含 `resolution`。沿用 `FlowRun.systemRetries` 的 `<節點>#resolution` 記錄一次補查，續跑不重設。無新增資料表。
 
 ## 專案經驗表
