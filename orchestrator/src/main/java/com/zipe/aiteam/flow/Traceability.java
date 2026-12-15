@@ -62,8 +62,11 @@ public final class Traceability {
                                 && text(check, "repair") && text(check, "recheck") && check.path("essential").isBoolean()
                                 && check.path("operations").isArray(), "交付核對缺少有效負責角色、修復或重驗條件：" + id);
                 essential |= check.path("essential").booleanValue();
-                for (JsonNode op : check.path("operations"))
-                    TeamCatalog.require(text(op, "node") && text(op, "operation"), "必要操作缺少節點或操作 ID：" + id);
+                for (JsonNode op : check.path("operations")) {
+                    TeamCatalog.require(text(op, "node") && text(op, "operation"), "必要操作缺少節點或操作 ID，請核對唯一匹配或提出具名配置草案：" + id);
+                    TeamCatalog.require(AutonomousResolution.consistent(flow.snapshot.definition(), op),
+                            "操作提案與同節點既有授權不符，不可覆寫：" + id);
+                }
             }
             TeamCatalog.require(ids.isEmpty(), "未安排交付核對：" + ids);
             TeamCatalog.require(essential, "需求須指定至少一項必要成果");

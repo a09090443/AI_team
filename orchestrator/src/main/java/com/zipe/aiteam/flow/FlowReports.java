@@ -115,6 +115,8 @@ final class FlowReports {
                 : firstFailure(() -> centralViolation, () -> consultBlock, () -> issueBlock, () -> executor.supervisionBlock(task.id()));
         String gateReason = null;
         if (block == null) {
+            AutonomousResolution.bindProposals(flow, node, report, detail ->
+                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, detail));
             String gate = FlowGates.currentNodeReason(node, report, flow);
             gateReason = gate;
             block = firstFailure(() -> gate, () -> AutonomousResolution.permissionReason(flow, node,
@@ -298,6 +300,7 @@ final class FlowReports {
 
     private StepResult<String> handleReportConsultation(Task task, FlowRun flow, Node node, JsonNode report,
                                                         String centralViolation, NodeAttempt attempt) throws Exception {
+        report = AutonomousResolution.repairConsultation(flow, node, report);
         if (centralViolation == null && Consultation.requested(flow, report)) {
             String problem;
             try {

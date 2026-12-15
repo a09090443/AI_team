@@ -3,6 +3,7 @@ package com.zipe.aiteam.flow;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.*;
+import java.util.stream.*;
 import static com.zipe.aiteam.flow.TeamDefinition.*;
 
 /** 只核對規劃與升級契約。技術選擇仍由 agent 在原路線、權限內完成。 */
@@ -50,7 +51,7 @@ final class AutonomousResolution {
             var properties = check.withObject("/properties");
             properties.putObject("essential").put("type", "boolean");
             properties.putObject("operations").put("type", "array").put("maxItems", 30)
-                    .set("items", fields(List.of("node", "operation")));
+                    .set("items", operationSchema());
             check.withArray("required").add("essential").add("operations");
             props.putObject("delivery_checks").put("type", "array").set("items", check);
             root.withArray("required").add("delivery_checks");
@@ -79,6 +80,95 @@ final class AutonomousResolution {
         return obj;
     }
 
+    static ObjectNode operationSchema() {
+        var op = fields(List.of("node", "operation"));
+        var proposal = fields(List.of("directory", "scriptSha256"));
+        proposal.putArray("type").add("object").add("null");
+        var props = proposal.withObject("/properties");
+        for (String key : List.of("argv", "writes")) {
+            props.putObject(key).put("type", "array").put("maxItems", 32)
+                    .putObject("items").put("type", "string").put("maxLength", 200);
+            proposal.withArray("required").add(key);
+        }
+        props.putObject("isolatedBuild").put("type", "boolean");
+        proposal.withArray("required").add("isolatedBuild");
+        op.withObject("/properties").set("proposal", proposal);
+        op.withArray("required").add("proposal");
+        return op;
+    }
+
+    // 只在需求草稿定版前解析。提案不是指令，不能寫回配置、覆蓋具名操作或跨節點借權。
+    static void bindProposals(FlowRun flow, Node node, JsonNode report, java.util.function.Consumer<String> audit) {
+        if (!intake(flow, node) || !applies(flow, node)) return;
+        var team = flow.snapshot.definition();
+        for (var check : report.path("delivery_checks")) for (var op : check.path("operations")) {
+            String target = op.path("node").asText();
+            Optional.of(op).filter(o -> o.path("operation").isTextual() && o.path("operation").textValue().isEmpty()
+                    && o.path("proposal").isObject()).map(o -> OperationContract.forNode(team, target).entrySet().stream()
+                    .filter(e -> contract(e.getValue()).equals(o.get("proposal")))
+                    .map(Map.Entry::getKey).limit(2).toList()).filter(matches -> matches.size() == 1)
+                    .ifPresent(matches -> {
+                        ((ObjectNode) op).put("operation", matches.getFirst());
+                        audit.accept("需求操作提案符合唯一已授權契約 " + target + "/" + matches.getFirst());
+                    });
+        }
+    }
+
+    static boolean consistent(TeamDefinition team, JsonNode op) {
+        return Optional.ofNullable(op.get("proposal")).filter(p -> !p.isNull())
+                .map(p -> p.isObject() && Optional.ofNullable(OperationContract.forNode(team, op.path("node").asText())
+                        .get(op.path("operation").asText())).map(AutonomousResolution::contract)
+                        .map(p::equals).orElse(true)).orElse(true);
+    }
+
+    private static ObjectNode contract(Operation op) {
+        ObjectNode value = JSON.createObjectNode().put("directory", op.directory())
+                .put("scriptSha256", Objects.toString(op.scriptSha256(), "")).put("isolatedBuild", op.isolatedBuild());
+        value.set("argv", JSON.valueToTree(op.argv()));
+        value.set("writes", JSON.valueToTree(op.writes()));
+        return value;
+    }
+
+    private record Need(String id, String owner, String node, String operation, String recheck) {
+        Set<String> registered(FlowRun flow) {
+            var nodes = targets(flow, id, node);
+            nodes.removeIf(n -> !OperationContract.forNode(flow.snapshot.definition(), n).containsKey(operation));
+            return nodes;
+        }
+    }
+
+    private static Stream<Need> needs(JsonNode baseline) {
+        return Optional.ofNullable(baseline).stream()
+                .flatMap(b -> StreamSupport.stream(b.path("delivery_checks").spliterator(), false)).filter(c -> c.path("essential").booleanValue())
+                .flatMap(c -> StreamSupport.stream(c.path("operations").spliterator(), false).map(op -> new Need(c.path("acceptance_id").asText(),
+                        c.path("owner").asText(), op.path("node").asText(), op.path("operation").asText(),
+                        c.path("recheck").asText())));
+    }
+
+    /** 需求草稿與分流交真人前，合併同一負責人的缺口。沿用唯讀諮詢的名單、額度與中斷恢復。 */
+    static JsonNode repairConsultation(FlowRun flow, Node node, JsonNode report) {
+        if (!capabilityPlanning(flow) || !applies(flow, node) || !report.isObject()
+                || !Consultation.offers(flow, node) || Consultation.requested(flow, report)
+                || !(node.gate() == Gate.REQUIREMENTS || node.gate() == Gate.REPORT && escalates(flow, node, report))) return report;
+        ObjectNode draft = report.deepCopy();
+        var asked = flow.consultations.stream().filter(a -> a.node().equals(flow.node)
+                && a.visit() == Consultation.visit(flow)).map(Consultation.Answer::role).toList();
+        var source = Optional.of(report).filter(r -> node.gate() == Gate.REQUIREMENTS)
+                .orElseGet(() -> Traceability.baseline(flow));
+        var gaps = needs(source).filter(n -> node.consultRoles().contains(n.owner()) && !asked.contains(n.owner())
+                && !n.operation().isBlank() && n.registered(flow).isEmpty()
+                && !OperationContract.forNode(flow.snapshot.definition(), n.node()).containsKey(n.operation()))
+                .collect(Collectors.groupingBy(Need::owner,
+                LinkedHashMap::new, Collectors.mapping(n -> n.id() + " " + n.node() + "/" + n.operation(),
+                        Collectors.joining("、"))));
+        var questions = draft.putArray("consult");
+        gaps.entrySet().stream().limit(Consultation.questionLimit(flow)).forEach(e -> questions.addObject()
+                .put("role", e.getKey()).put("why", "必要操作未登錄，升級前核對可派工的修復與權限邊界")
+                .put("question", "請唯讀核對既有替代操作。若無，提出最小配置草案、缺少的實作及獨立重驗方式。無法進入實作節點時在回答附可審閱的腳本草案，清楚標記尚未提交與未驗證。不可執行或授權。待核對資料：" +
+                        com.zipe.aiteam.runtime.Diagnostics.clip(e.getValue(), 1500)));
+        return draft;
+    }
+
     static String instructions(FlowRun flow, Node node) {
         if (!applies(flow, node)) return "";
         StringBuilder out = new StringBuilder("\n先在授權內查證、嘗試替代方案，必要時依配置諮詢、改派或重規劃。不得擴權、降低驗收或代替真人核准。\n");
@@ -92,10 +182,13 @@ final class AutonomousResolution {
                     acceptance_id 對應原子項目。使用者要求的最終成果必須 essential=true，不能因工具或授權不足改為選配。
                     owner 填團隊角色 ID，repair 寫缺口、權限內修復或替代方法，recheck 寫修復後要取得的獨立證據。
                     operations 逐一列必要固定操作的 node 與 operation，缺少登錄也要列出所需 ID，不代表已授權。動態圖用 template:範本ID。無需固定操作才填 []。驗收節點的必要操作須列入對應驗收項目的情境。
+                    已知操作 ID 時 proposal 填 null。若需新操作，先和負責角色核對，在 proposal 提出 directory、argv、writes、scriptSha256（無則空字串）、isolatedBuild；不得放憑證。
+                    操作 ID 未知但有完整契約才填 operation 空字串，系統只匹配同節點唯一且完全相同的授權。沒有匹配須填擬議新 ID 並列出缺口，不得取代具名必要操作。
+                    缺少必要操作時，需求草稿仍要列出負責實作的角色與缺口供諮詢，依回覆補足配置提案。不可為了進入實作繞過計畫核准。
                     設計與規劃先查相依環境、操作與執行權限。有疑問可依 consult 名單詢問協調者。需追加工作時以 BLOCKED 與 failure_report
                     將驗收 ID、證據、建議負責角色、修復與重驗條件送回分流，不得把必要成果移到延後清單或以模擬代替。
                     PM 分流先查可派工的修復、替代方案與重規劃。用既有 handoff 或工作單指定責任角色、修復與原項重驗，追蹤至獨立驗證。
-                    只剩授權邊界才列明管理者要決定的事項。不得自行登錄、改權限或移除原目標。
+                    先派具寫入權的合格角色補齊腳本、獨立查核及測試，無權執行的部分保留。只剩授權邊界才列明最小配置差異、已提交路徑與雜湊及管理者要決定的事項。不得自行登錄、改權限或移除原目標。
                     """);
             out.append("團隊角色 ID（派工仍限合格候選）：").append(flow.snapshot.definition().roles().keySet()).append('\n');
         }
@@ -122,7 +215,7 @@ final class AutonomousResolution {
         // 動態圖在需求基準之後才展開，依核准工作項的範本和驗收 ID 解析。
         if (flow.workPlan != null) for (var item : flow.workPlan.path("items")) {
             if (node.equals(OperationContract.TEMPLATE_PREFIX + item.path("template").asText())
-                    && java.util.stream.StreamSupport.stream(item.path("acceptance_ids").spliterator(), false)
+                    && StreamSupport.stream(item.path("acceptance_ids").spliterator(), false)
                             .anyMatch(ac -> id.equals(ac.asText()))) targets.add(item.path("id").asText());
         }
         targets.retainAll(flow.snapshot.definition().nodes().keySet());
@@ -134,18 +227,10 @@ final class AutonomousResolution {
         if (node.gate() != Gate.TEST_PLAN || !capabilityPlanning(flow)) return null;
         var d = flow.snapshot.definition();
         Map<String, Boolean> eligible = new HashMap<>();
-        for (JsonNode check : Traceability.baseline(flow).path("delivery_checks")) {
-            String id = check.path("acceptance_id").asText();
-            for (var op : check.path("operations")) {
-                String target = op.path("node").asText(), operation = op.path("operation").asText();
-                if (check.path("essential").booleanValue() && targets(flow, id, target).stream()
-                        .filter(n -> OperationContract.forNode(d, n).containsKey(operation))
-                        .noneMatch(n -> eligible.computeIfAbsent(n, k -> !eligibility.eligible(k, d.nodes().get(k)).isEmpty())))
-                    return "必要驗收 " + id + " 的節點 " + target + " 無通過工具預檢的角色，請分流核對 " + operation
-                            + "；負責角色 " + check.path("owner").asText() + "；重驗 " + check.path("recheck").asText();
-            }
-        }
-        return null;
+        return needs(Traceability.baseline(flow)).filter(need -> need.registered(flow).stream()
+                .noneMatch(n -> eligible.computeIfAbsent(n, k -> !eligibility.eligible(k, d.nodes().get(k)).isEmpty())))
+                .findFirst().map(need -> "必要驗收 " + need.id() + " 的節點 " + need.node() + " 無通過工具預檢的角色，請分流核對 "
+                        + need.operation() + "；負責角色 " + need.owner() + "；重驗 " + need.recheck()).orElse(null);
     }
 
     /** 配置只證明入口存在。驗收操作還要放入同一驗收項目的情境，結果仍走原有的證據閘門。 */
@@ -213,6 +298,16 @@ final class AutonomousResolution {
                 && ("operation".equals(k) || !entry.path(k).asText().isBlank()));
     }
 
+    private static boolean escalates(FlowRun flow, Node node, JsonNode report) {
+        String route = report.path("route").asText("");
+        String target = route.isBlank() ? node.next() : node.routes() == null ? null : node.routes().get(route);
+        boolean blocked = "BLOCKED".equals(report.path("execution_status").asText());
+        boolean asksOwner = "human".equals(target) || !report.path("human_decision").path("question").asText().isBlank();
+        boolean blockedAtOwner = blocked && "human".equals(node.blocked())
+                && !FlowGates.dispatchesBlockedWork(node, report, flow);
+        return asksOwner || blockedAtOwner;
+    }
+
     enum Decision { CONTINUE, RECONSIDER, EVIDENCED, EXHAUSTED }
 
     static Decision assess(FlowRun flow, Node node, JsonNode report, JsonNode failures,
@@ -222,14 +317,7 @@ final class AutonomousResolution {
 
     static Decision assess(FlowRun flow, Node node, JsonNode report, JsonNode failures,
                            List<SystemOperationRunner.Receipt> operations, java.util.function.BooleanSupplier drift) {
-        if (!applies(flow, node) || !humanExit(node)) return Decision.CONTINUE;
-        String route = report.path("route").asText("");
-        String target = route.isBlank() ? node.next() : node.routes() == null ? null : node.routes().get(route);
-        boolean blocked = "BLOCKED".equals(report.path("execution_status").asText());
-        boolean asksOwner = "human".equals(target) || !report.path("human_decision").path("question").asText().isBlank();
-        boolean blockedAtOwner = blocked && "human".equals(node.blocked())
-                && !FlowGates.dispatchesBlockedWork(node, report, flow);
-        if (!asksOwner && !blockedAtOwner) return Decision.CONTINUE;
+        if (!applies(flow, node) || !humanExit(node) || !escalates(flow, node, report)) return Decision.CONTINUE;
         JsonNode resolution = report.path("resolution");
         var entry = resolution.path(0);
         String ref = entry.path("evidence").asText("");

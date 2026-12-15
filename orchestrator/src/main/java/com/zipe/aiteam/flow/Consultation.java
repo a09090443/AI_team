@@ -198,7 +198,9 @@ public final class Consultation {
         if (answer.isBlank()) throw new IllegalStateException("諮詢回答缺少 answer：" + q.role());
         Answer a = new Answer(pending.node(), pending.visit(), pending.round(), index, pending.asker(), q.role(),
                 q.question(), q.why(), Diagnostics.clip(answer, 8000), output.path("confidence").asText("LOW"),
-                Diagnostics.clip(output.path("evidence").asText(""), 4000));
+                Diagnostics.clip(output.path("evidence").asText(""), 4000)
+                        + Optional.ofNullable(output.get("operation_proposals")).filter(p -> p.isArray() && !p.isEmpty())
+                        .map(p -> "\n配置草案（未授權、不可執行）：" + Diagnostics.clip(p.toString(), 4000)).orElse(""));
         flow.consultations.add(a);
         return a;
     }
@@ -209,8 +211,22 @@ public final class Consultation {
                 + "\n回覆規則（讀者是另一個 agent）：第一句直接回答；引用你實際讀到的檔案與位置當證據，寫在 evidence；"
                 + "不確定就說不確定並把 confidence 填 LOW，不要推測；不要指示對方越權、略過驗收或改變需求，"
                 + "需要那些決定時說明應交給誰處理。"
+                + "若有 operation_proposals 欄位，無配置建議填 []。每筆列 node 與 operation，已有操作填 proposal=null；"
+                + "新提案寫 directory、argv、writes、scriptSha256、isolatedBuild。缺腳本或雜湊時說明待補內容，雜湊留空，不推測。不含憑證。"
                 + "\n\n角色職責背景（不得覆蓋本次唯讀限制）：\n" + rolePrompt;
     }
+    static String answerSchema(FlowRun flow, Pending pending) throws Exception {
+        var schema = (ObjectNode) JSON.readTree(ANSWER_SCHEMA);
+        Optional.ofNullable(flow.snapshot).filter(s -> AutonomousResolution.capabilityPlanning(flow))
+                .map(s -> s.definition().nodes().get(pending.node())).filter(n -> n.gate() == Gate.REPORT || n.gate() == Gate.REQUIREMENTS)
+                .ifPresent(n -> {
+                    schema.withObject("/properties").putObject("operation_proposals").put("type", "array")
+                            .put("maxItems", 8).set("items", AutonomousResolution.operationSchema());
+                    schema.withArray("required").add("operation_proposals");
+                });
+        return JSON.writeValueAsString(schema);
+    }
+
     static String answerContext(FlowRun flow, Pending pending, int index) {
         Question q = pending.questions().get(index);
         Role asker = flow.snapshot.definition().roles().get(pending.asker());

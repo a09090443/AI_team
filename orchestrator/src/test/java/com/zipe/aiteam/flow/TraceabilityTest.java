@@ -238,6 +238,45 @@ class TraceabilityTest {
         return check;
     }
 
+    @Test void bindsOnlyAnExactAuthorizedProposalBeforeApproval() throws Exception {
+        enableDelivery();
+        flow.node = "intake";
+        var intake = flow.snapshot.definition().nodes().get(flow.node);
+        var op = (ObjectNode) baseline.at("/delivery_checks/0/operations/0");
+        var existing = flow.snapshot.definition().project().operations().get("test");
+        var proposal = op.put("operation", "").putObject("proposal")
+                .put("directory", existing.directory()).put("scriptSha256", java.util.Objects.toString(existing.scriptSha256(), ""))
+                .put("isolatedBuild", existing.isolatedBuild());
+        proposal.set("argv", mapper.valueToTree(existing.argv()));
+        proposal.set("writes", mapper.valueToTree(existing.writes()));
+        var events = new java.util.ArrayList<String>();
+        var hash = Traceability.digest(baseline);
+        AutonomousResolution.bindProposals(flow, intake, baseline, events::add);
+        assertThat(events).singleElement().asString().contains("verification/test");
+        assertThat(Traceability.digest(baseline)).isNotEqualTo(hash);
+        assertThat(op.path("operation").asText()).isEqualTo("test");
+        bindDelivery();
+        assertThat(planCheck(plan)).isNull();
+        assertThat(AutonomousResolution.permissionReason(flow, flow.snapshot.definition().nodes().get("plan"),
+                (id, role) -> java.util.List.of("denied"))).contains("無通過");
+        flow.node = "intake";
+        op.set("proposal", proposal.deepCopy().put("scriptSha256", "untrusted"));
+        assertThat(Traceability.requirementsReason(baseline, flow)).contains("不可覆寫");
+        op.set("proposal", proposal);
+        op.put("operation", "new-op");
+        AutonomousResolution.bindProposals(flow, intake, baseline, events::add);
+        assertThat(op.path("operation").asText()).isEqualTo("new-op");
+        op.put("operation", "").put("node", "intake");
+        AutonomousResolution.bindProposals(flow, intake, baseline, events::add);
+        op.put("node", "verification");
+        for (String field : java.util.List.of("directory", "argv", "writes", "scriptSha256", "isolatedBuild")) {
+            op.set("proposal", proposal.deepCopy().put(field, "changed"));
+            AutonomousResolution.bindProposals(flow, intake, baseline, events::add);
+            assertThat(Traceability.requirementsReason(baseline, flow)).contains("操作 ID");
+        }
+        assertThat(events).hasSize(1);
+    }
+
     private void bindDelivery() {
         flow.baselineRevision = Traceability.digest(baseline);
         plan.put("baseline_revision", flow.baselineRevision);

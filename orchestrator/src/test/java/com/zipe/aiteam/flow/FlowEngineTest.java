@@ -1313,6 +1313,48 @@ class FlowEngineTest {
         store.saveFlow(task.id(), flow);
     }
 
+    @Test void intakeConsultsBeforeFreezingThePlanAndKeepsTheMissingOperationBlocked() throws Exception {
+        enableCollaboration();
+        enableCapabilityPlanning();
+        var flow = store.flow(task.id()).orElseThrow();
+        ObjectNode definition = mapper.valueToTree(flow.snapshot.definition());
+        definition.withObject("/nodes/intake").putArray("consultRoles").add("builder");
+        var team = mapper.treeToValue(definition, TeamDefinition.class);
+        TeamCatalog.validate(team);
+        flow.snapshot = new TeamDefinition.Snapshot("intake-repair", team, flow.snapshot.repository(), flow.snapshot.assets());
+        store.saveFlow(task.id(), flow);
+        mode = "capabilityMissing";
+        engine.run(task);
+        flow = store.flow(task.id()).orElseThrow();
+        assertThat(consults).containsExactly("builder");
+        assertThat(flow.consultations.getFirst().node()).isEqualTo("intake");
+        assertThat(flow.blockedFindings).containsKey("plan");
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        verifyNoInteractions(publisher);
+    }
+
+    @Test void pmRequestsOneRepairProposalForBothMissingOperationsBeforeEscalating() throws Exception {
+        enableCollaboration();
+        enableCapabilityPlanning();
+        var flow = store.flow(task.id()).orElseThrow();
+        ObjectNode definition = mapper.valueToTree(flow.snapshot.definition());
+        definition.withObject("/nodes/triage").putArray("consultRoles").add("builder");
+        var team = mapper.treeToValue(definition, TeamDefinition.class);
+        TeamCatalog.validate(team);
+        flow.snapshot = new TeamDefinition.Snapshot("repair", team, flow.snapshot.repository(), flow.snapshot.assets());
+        store.saveFlow(task.id(), flow);
+        mode = "capabilityMissing";
+        engine.run(task);
+        assertThat(consults).containsExactly("builder");
+        flow = store.flow(task.id()).orElseThrow();
+        assertThat(flow.consultations.getFirst().question()).contains("service-stop", "service-stopped", "獨立重驗");
+        assertThat(flow.consultUsed).isEqualTo(1);
+        assertThat(flow.consultations.getFirst().evidence()).contains("配置草案", "proposed-op");
+        assertThat(flow.snapshot.definition().project().operations()).doesNotContainKey("proposed-op");
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        verifyNoInteractions(publisher);
+    }
+
     @Test void missingRequiredOperationsReachPmBeforeImplementation() throws Exception {
         enableCapabilityPlanning();
         mode = "capabilityMissing";
@@ -2205,6 +2247,14 @@ class FlowEngineTest {
             consults.add(pending.questions().get(index).role());
             if (mode.equals("consultQuota") && consults.size() == 1) throw new QuotaExceeded("usage_limit_reached");
             if (mode.equals("consultInterrupt") && consults.size() == 1) engine.interrupt(c.getArgument(0), "u");
+            if (mode.equals("capabilityMissing")) {
+                FlowRun current = c.getArgument(1);
+                assertThat(Consultation.answerSchema(current, pending)).contains("operation_proposals");
+                ObjectNode answer = mapper.createObjectNode().put("answer", "需補查核腳本").put("confidence", "HIGH").put("evidence", "src");
+                answer.putArray("operation_proposals").addObject().put("node", "deploy").put("operation", "proposed-op")
+                        .putNull("proposal");
+                return new AgentRuntime.RuntimeResult("consult-session", "", answer, 0.05, false, tmp.resolve("log"), "model", null);
+            }
             return new AgentRuntime.RuntimeResult("consult-session", "", mapper.readTree("{\"answer\":\"回答 "
                     + pending.questions().get(index).question() + "\",\"confidence\":\"HIGH\",\"evidence\":\"src/x.ts\"}"),
                     0.05, false, tmp.resolve("log"), "model", null);

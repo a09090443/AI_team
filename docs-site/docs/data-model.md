@@ -260,7 +260,7 @@ snapshot.definition.project.operations 的 `isolatedBuild` 為選填布林值，
 |---|---|
 | `board` | 看板，依 `B-<n>` 編號存放 `TeamBoard.Entry`（id、kind、text、to、refs、author、node、status、resolution、supersededBy、origin） |
 | `boardSeq` | 下一個看板編號 |
-| `consultations` | 已完成的問答，型別是 `Consultation.Answer`，以 node、visit、round、index 定位 |
+| `consultations` | 已完成的問答，型別是 `Consultation.Answer`，以 node、visit、round、index 定位。交付核對開啟時，需求及分流諮詢的非空 `operation_proposals` 以未授權草案附在 evidence，草案最多保留 4,000 字元，完整回覆見 stage_result |
 | `pendingConsult` | 還沒答完的一輪，型別是 `Consultation.Pending` |
 | `consultUsed` | 整個任務已用掉的題數 |
 | `serviceCommittedPaths` | 只部署的 service 由系統提交的部署檔路徑（2026-10-31）；service_triage 改派開發時據此移出，空值不寫入 |
@@ -589,7 +589,7 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 
 ## 自主處理紀錄
 
-`project.autonomy.capabilityPlanning` 預設 false 且為 false 時不序列化。啟用後需求收據包含 `delivery_checks`，隨基準一併計算摘要，欄位見[必要驗收與操作核對](configurable-team.md#必要驗收與操作核對)。未改資料表。舊版程式不能讀取帶新設定的快照。
+`project.autonomy.capabilityPlanning` 預設 false 且為 false 時不序列化。啟用後需求收據包含 `delivery_checks`，包含操作提案與比對後的操作 ID，隨基準一併計算摘要。舊收據不要求補 proposal。欄位見[必要驗收與操作核對](configurable-team.md#必要驗收與操作核對)。未改資料表。舊版程式不能讀取帶新設定的快照。
 
 `TeamCatalog.load` 載入團隊檔時為缺少的 `project.autonomy.autonomousResolution` 補上 true。快照中的 true 會保留，false 不序列化。讀回既有快照時，缺欄位仍視為 false。開啟時工作圖報告可含 `preflight`，可升級節點的回報含 `resolution`。沿用 `FlowRun.systemRetries` 的 `<節點>#resolution` 記錄一次補查，續跑不重設。無新增資料表。
 

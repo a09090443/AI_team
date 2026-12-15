@@ -646,7 +646,7 @@ public class ConfiguredExecutor {
         context.append(TeamBoard.notice(flow, question.role()));
         context.append(Consultation.answerContext(flow, pending, index));
         var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt, context.toString(),
-                List.of("Read", "Grep", "Glob"), Consultation.ANSWER_SCHEMA, null, 15, Duration.ofSeconds(600),
+                List.of("Read", "Grep", "Glob"), Consultation.answerSchema(flow, pending), null, 15, Duration.ofSeconds(600),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());
         return invoke(task, flow, "CONSULT", question.role(), runtime, DispatchInput.readOnly(task, flow, question.role(), request, root), session -> {});

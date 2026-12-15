@@ -1133,7 +1133,7 @@ WHERE actor='system' AND action='BRANCH_REVIEW' ORDER BY id DESC;
   "acceptance_id": "AC-DELIVERY",
   "essential": true,
   "owner": "builder",
-  "operations": [{"node": "verification", "operation": "test"}],
+  "operations": [{"node": "verification", "operation": "test", "proposal": null}],
   "repair": "核對測試服務設定，使用核准的本機測試入口",
   "recheck": "由驗收角色重跑寄送測試，核對收件紀錄"
 }
@@ -1142,5 +1142,7 @@ WHERE actor='system' AND action='BRANCH_REVIEW' ORDER BY id DESC;
 - `essential` 標示交付必需的結果，至少一項為 true。PM 應按原始需求判斷，不能因目前缺能力而改成選配。系統檢查宣告的一致性，無法自行推斷未列出的需求。
 - `owner` 是團隊內建議負責角色，`repair` 與 `recheck` 說明修復和重驗條件。實際派工仍依節點候選角色、工具授權與既有工作單。這份清單不授予新權限。
 - `operations` 列必要的固定操作，無需固定操作才填空陣列。缺少登錄也要提出需求。動態圖以 `template:<範本 ID>` 指向核准後展開且涵蓋該驗收 ID 的工作項。
+- 已知操作填 ID 及 `proposal: null`。要提最小配置草案時，填入物件，列出 `directory`、`argv`、`writes`、`scriptSha256`（未釘選填空字串）及布林值 `isolatedBuild`。不得包含憑證。未登錄的操作須填擬議 ID，供 PM 分流，不會執行草案。
+- 只有不知道 ID 且具備完整契約時，才可將 `operation` 填空字串。需求定版前，系統逐欄比對同節點快照中的操作，含參數與寫入路徑順序。恰好一筆完全相符時自動填回既有 ID 並記錄 RECOVERY。零筆、多筆或具名操作的契約衝突都不能通過需求核對。此程序不新增操作、不跨節點借權、不改寫團隊設定或既有需求基準。
 - 有測試計畫的流程在計畫放行及重驗時核對必要項目。未登錄、授權節點不符、驗收節點的必要操作未排入同一驗收 ID 的情境，或必要項目被延後，都走計畫節點的 `blocked` 路線。請將它指向具備派工能力的分流節點。計畫送出時另以目前的 runtime 及角色工具政策檢查必要操作所在節點是否有合格候選，沒有候選也會受阻。執行前檢查和獨立驗收仍照常進行。無測試計畫的維運路線沿用服務契約與收據檢查。
-- 角色可經 `collaboration` 與 `consultRoles` 在額度內唯讀詢問 PM。內附 gradle-fullstack 和 maven-library 的設計、規劃、實作及驗收節點已加入 coordinator。啟用決策監督時，派工與升級複核會附上最多 1,400 字元的交付核對摘要，沿用原有觀察額度。諮詢不會寫入工作區，需追加工作時依[受阻分流](pm-triage.md#受阻後重派)處理。
+- 角色可經 `collaboration` 與 `consultRoles` 在額度內唯讀詢問 PM。需求及服務分流的自動詢問同樣要配置可諮詢的角色。內附 gradle-fullstack 在 intake、service_triage 沿用 triage 的名單。內附 gradle-fullstack 和 maven-library 的設計、規劃、實作及驗收節點已加入 coordinator。啟用決策監督時，派工與升級複核會附上最多 1,400 字元的交付核對摘要，沿用原有觀察額度。諮詢不會寫入工作區，需追加工作時依[受阻分流](pm-triage.md#受阻後重派)處理。
