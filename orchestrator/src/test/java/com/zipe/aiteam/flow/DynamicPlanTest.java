@@ -82,6 +82,11 @@ class DynamicPlanTest {
             assertThat(AutonomousResolution.schema(original, flow, node)).contains("resolution");
             var receipt = new SystemOperationRunner.Receipt("abc","check",List.of(),".",1,"","","","");
             assertThat(AutonomousResolution.assess(flow,node,report,null,List.of(receipt))).isEqualTo(AutonomousResolution.Decision.EVIDENCED);
+            var drift = mapper.readValue(mapper.writeValueAsBytes(flow),FlowRun.class);
+            assertThat(AutonomousResolution.assess(drift,node,report,null,List.of(receipt), () -> true))
+                    .isEqualTo(AutonomousResolution.Decision.RECONSIDER);
+            assertThat(AutonomousResolution.assess(drift,node,report,null,List.of(receipt), () -> true))
+                    .isEqualTo(AutonomousResolution.Decision.EXHAUSTED);
             assertThat(AutonomousResolution.assess(flow,node,report,null,List.of())).isEqualTo(AutonomousResolution.Decision.RECONSIDER);
             var restored = mapper.readValue(mapper.writeValueAsBytes(flow),FlowRun.class);
             assertThat(AutonomousResolution.assess(restored,node,report,null,List.of())).isEqualTo(AutonomousResolution.Decision.EXHAUSTED);

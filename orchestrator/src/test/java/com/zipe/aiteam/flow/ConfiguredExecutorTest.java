@@ -16,6 +16,68 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class ConfiguredExecutorTest {
+    @Test void decisionReviewUsesReadOnlySessionAndReturnsMisroutedWorkForCorrection() throws Exception {
+        flow.node = "plan";
+        var source = flow.snapshot.definition().nodes().get(flow.node);
+        var task = new Task("42","channel","thread","user","建立測試環境");
+        Files.createDirectories(props.homePath().resolve("flow-assets/42").resolve(flow.snapshot.revision()));
+        when(props.logsPath()).thenReturn(tmp.resolve("logs"));
+        when(runtime.permitsCommand(any(),any())).thenReturn(true);
+        var monitor = new LiveSupervisor(props,mock(com.zipe.aiteam.store.AuditLog.class),true,true);
+        org.springframework.test.util.ReflectionTestUtils.setField(executor,"supervisor",monitor);
+        var assignment = new AgentDispatch.Assignment("plan","implementation","builder","修改頁面","token=private-value");
+        var verdict = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+                .put("verdict","DRIFTING").put("evidence","不應把觀察者原文變成指令");
+        when(runtime.execute(any(),any())).thenReturn(new AgentRuntime.RuntimeResult("fresh","",verdict,null,false,null,null,null));
+        executor.validateAssignment(flow,assignment);
+        assertThatThrownBy(() -> executor.reviewAssignment(task,flow,source,assignment))
+                .isInstanceOf(AgentDispatch.HandoffFormat.class).hasMessageContaining("監督判定").hasMessageNotContaining("觀察者原文");
+        var captured = org.mockito.ArgumentCaptor.forClass(AgentRuntime.RuntimeRequest.class);
+        verify(runtime).execute(captured.capture(),any());
+        assertThat(captured.getValue().prompt()).contains("建立測試環境","builder","修改頁面").doesNotContain("private-value");
+        assertThat(captured.getValue().allowedTools()).containsExactly("Read","Grep","Glob");
+        assertThat(captured.getValue().resumeSessionId()).isNull();
+        assertThat(flow.assignments).isEmpty();
+    }
+
+    @Test void handoffFiltersIneligibleRuntimesAndRechecksForgedRole() throws Exception {
+        var snapshot = TeamCatalog.load(Path.of("teams/gradle-fullstack.json"), k -> repo.toString());
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var tree = (com.fasterxml.jackson.databind.node.ObjectNode) json.valueToTree(snapshot.definition());
+        var argv = tree.withArray("/project/operations/ui-build/argv");
+        argv.insert(0,"DISABLE_TELEMETRY=1").insert(0,"env");
+        tree.withObject("/roles").set("frontend",tree.at("/roles/builder").deepCopy());
+        tree.withArray("/nodes/implementation/candidateRoles").add("frontend");
+        var d = json.treeToValue(tree, TeamDefinition.class);
+        flow = new FlowRun(new TeamDefinition.Snapshot("test", d, snapshot.repository(), snapshot.assets()));
+        flow.node = "plan";
+        var plan = d.nodes().get(flow.node);
+        var target = d.nodes().get("implementation");
+        var cmd = d.project().operations().get("ui-build").argv();
+        when(runtime.permitsCommand(any(), any())).thenReturn(true);
+        when(runtime.permitsCommand(any(), eq(cmd))).thenReturn(false);
+        assertThat(executor.eligibility(flow).eligible("implementation", target)).isEmpty();
+        String schema = snapshot.assets().get(plan.schema());
+        assertThat(json.readTree(AgentDispatch.schema(schema,flow,plan,executor.eligibility(flow)))
+                .at("/properties/handoff/type").asText()).isEqualTo("null");
+        var rejected = new AgentDispatch.Assignment("plan","implementation","builder","why","what");
+        assertThatThrownBy(() -> executor.validateAssignment(flow,rejected)).isExactlyInstanceOf(IllegalArgumentException.class);
+        var codex = mock(AgentRuntime.class);
+        when(codex.id()).thenReturn("codex");
+        when(codex.permitsCommand(any(), any())).thenReturn(true);
+        executor = new ConfiguredExecutor(props, new RuntimeRegistry(List.of(runtime,codex)), mock(ExecutionSandbox.class),
+                workspace, store, preflight);
+        var check = executor.eligibility(flow);
+        assertThat(check.eligible("implementation", target)).containsExactly("infrastructure");
+        assertThat(AgentDispatch.notice(flow,plan,check)).contains("[infrastructure]").doesNotContain("builder（", "frontend（");
+        assertThat(json.readTree(AgentDispatch.schema(schema,flow,plan,check))
+                .at("/properties/handoff/properties/role/enum")).isEqualTo(json.valueToTree(List.of("infrastructure")));
+        assertThatThrownBy(() -> executor.validateAssignment(flow,rejected)).isInstanceOf(AgentDispatch.HandoffFormat.class)
+                .hasMessageContaining("ui-build").hasMessageContaining("infrastructure");
+        executor.validateAssignment(flow,new AgentDispatch.Assignment("plan","implementation","infrastructure","why","what"));
+        assertThat(flow.assignments).isEmpty();
+    }
+
     @Test void readOnlyNodeModelIsScopedAndOldSnapshotsKeepTheirDefault() throws Exception {
         var json = new com.fasterxml.jackson.databind.ObjectMapper();
         var team = flow.snapshot.definition();

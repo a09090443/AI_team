@@ -2840,6 +2840,7 @@ class FlowEngineTest {
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
     }
     void enableAgentDispatch() throws Exception {
+        when(executor.eligibility(any())).thenReturn((node, role) -> List.of());
         FlowRun f = store.flow("42").orElseThrow();
         ObjectNode d = mapper.valueToTree(f.snapshot.definition());
         ObjectNode roles = (ObjectNode) d.path("roles");
@@ -2886,14 +2887,14 @@ class FlowEngineTest {
         assertThat(flow.systemRetries).doesNotContainKey("plan" + AgentDispatch.FORMAT_RETRY);
         assertThat(flow.assignments.get("implementation").role()).isEqualTo("infrastructure");
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
-        verify(slack).post(any(), any(), any(), contains("交接（handoff）格式不對，系統已請它自動修正重送（不計次）"));
+        verify(slack).post(any(), any(), any(), contains("交接（handoff）未通過檢查，系統已請它自動修正重送（不計次）"));
     }
     @Test void persistentlyInvalidHandoffIsResentOnlyOnce() throws Exception {
         // 一直填錯：只重送一次，之後照原受阻路線交給分流／真人。
         enableAgentDispatch(); mode = "dispatchInvalid";
         engine.run(task);
         assertThat(calls.stream().filter(s -> s.startsWith("plan:")).count()).isEqualTo(2);
-        verify(slack, times(1)).post(any(), any(), any(), contains("交接（handoff）格式不對"));
+        verify(slack, times(1)).post(any(), any(), any(), contains("交接（handoff）未通過檢查"));
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
     }
     @Test void agentDispatchPersistsChoiceAcrossQuotaResume() throws Exception {
@@ -2906,6 +2907,18 @@ class FlowEngineTest {
         assertThat(calls.getFirst()).isEqualTo("implementation:infrastructure");
         assertThat(store.find("42").orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
     }
+    @Test void rejectedDecisionCannotBeReplayedWhenReviewBudgetRunsOut() throws Exception {
+        enableAgentDispatch(); mode = "dispatch";
+        doThrow(new AgentDispatch.HandoffFormat("監督判定派工偏離")).doNothing()
+                .when(executor).reviewAssignment(any(), any(), any(), any());
+        engine.run(task);
+        assertThat(calls.stream().filter(s -> s.startsWith("plan:")).count()).isEqualTo(2);
+        assertThat(calls).noneMatch(c -> c.startsWith("implementation:"));
+        assertThat(store.flow("42").orElseThrow().assignments).isEmpty();
+        verify(executor, times(1)).reviewAssignment(any(), any(), any(), any());
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
+    }
+
     @Test void agentDispatchChecksOperationPermissionBeforeAssignment() throws Exception {
         enableAgentDispatch(); mode = "dispatch";
         doThrow(new IllegalArgumentException("缺少必要操作的工具權限")).when(executor).validateAssignment(any(), any());

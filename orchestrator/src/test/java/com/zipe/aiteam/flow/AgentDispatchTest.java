@@ -12,6 +12,7 @@ class AgentDispatchTest {
     @TempDir Path temp;
     ObjectMapper mapper = new ObjectMapper();
     FlowRun flow;
+    final AgentDispatch.Eligibility all = (node, role) -> List.of();
     @BeforeEach void setup() throws Exception {
         Files.createDirectories(temp.resolve(".git"));
         flow = new FlowRun(TeamCatalog.load(Path.of("teams/gradle-fullstack.json"), k -> temp.toString()));
@@ -30,7 +31,7 @@ class AgentDispatchTest {
                 .isInstanceOf(AgentDispatch.HandoffFormat.class).hasMessageContaining("重複相同派工");
         ((ObjectNode)request.path("handoff")).put("instruction", "先比對可寫目錄與上次操作收據");
         assertThat(AgentDispatch.choose(flow, source, "design", request)).isNotNull();
-        assertThat(AgentDispatch.notice(flow, source)).contains("前次派工");
+        assertThat(AgentDispatch.notice(flow, source, all)).contains("前次派工");
     }
 
     @Test void choosesRoleFromCapabilitiesAndRestoresFromSnapshot() throws Exception {
@@ -73,7 +74,7 @@ class AgentDispatchTest {
         assertThatThrownBy(() -> AgentDispatch.choose(flow, triage, "implementation", mapper.createObjectNode()))
                 .isInstanceOf(AgentDispatch.HandoffFormat.class);
         assertThat(AgentDispatch.choose(flow, triage, "verification", mapper.createObjectNode())).isNull();
-        assertThat(AgentDispatch.correction(flow, "implementation", "角色不具備下一階段派工資格：x"))
+        assertThat(AgentDispatch.correction(flow, "implementation", "角色不具備下一階段派工資格：x", all))
                 .contains("builder（Backend Agent）", "infrastructure（Infrastructure Agent）", "逐字填角色 ID", "照原本內容重送");
     }
     @Test void cannotSmugglePermissionsInHandoff() {
@@ -95,12 +96,12 @@ class AgentDispatchTest {
     }
     @Test void promptListsCapabilitiesAndOnlyExtendsEligibleSchemas() throws Exception {
         var source = flow.snapshot.definition().nodes().get("intake");
-        assertThat(AgentDispatch.notice(flow, source)).contains("infrastructure", "架構", "handoff", "權限 READ_ONLY");
+        assertThat(AgentDispatch.notice(flow, source, all)).contains("infrastructure", "架構", "handoff", "權限 READ_ONLY");
         String original = flow.snapshot.assets().get(source.schema());
-        assertThat(mapper.readTree(AgentDispatch.schema(original, flow, source)).path("required").toString()).contains("handoff");
+        assertThat(mapper.readTree(AgentDispatch.schema(original, flow, source, all)).path("required").toString()).contains("handoff");
         flow.dialogue = true;
-        assertThat(AgentDispatch.schema(original, flow, source)).isEqualTo(original);
-        assertThat(AgentDispatch.notice(flow, source)).isEmpty();
+        assertThat(AgentDispatch.schema(original, flow, source, all)).isEqualTo(original);
+        assertThat(AgentDispatch.notice(flow, source, all)).isEmpty();
     }
     @Test void reviewerCannotBeAnImplementationCandidate() throws Exception {
         ObjectNode d = mapper.valueToTree(flow.snapshot.definition());

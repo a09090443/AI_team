@@ -165,6 +165,28 @@ class LiveSupervisorTest {
         return event(cmd,exit).replace("\"exit_code\"", "\"aggregated_output\":\""+body+"\",\"exit_code\"");
     }
 
+    @Test void routineFailureCannotStarveDispatchAndIncidentAcrossRestart() throws Exception {
+        var routine = LiveSupervisor.Priority.ROUTINE;
+        var dispatch = LiveSupervisor.Priority.DISPATCH;
+        var incident = LiveSupervisor.Priority.INCIDENT;
+        var m = monitor(true);
+        LiveSupervisor.Review never = facts -> { throw new AssertionError(); };
+        assertThat(m.decision("30","first",routine,"tokens", f -> {throw new Exception("private");})).isFalse();
+        try (var w = monitor(true).prepare("30","design","codex")) {
+            w.check(300, never);
+        }
+        assertThat(m.decision("30","plan",dispatch,"role", f -> "DRIFTING")).isTrue();
+        assertThat(m.decision("30","plan",dispatch,"different", never)).isFalse();
+        assertThat(monitor(true).decision("30","triage",incident,"blocked", f -> "DRIFTING")).isTrue();
+        assertThat(m.decision("30","triage",incident,"more", never)).isFalse();
+        assertThat(audit.toString()).contains("複核失敗","DISPATCH DRIFTING","INCIDENT DRIFTING").doesNotContain("private");
+        m.configure(null, "", "", 1, 100);
+        assertThat(m.decision("31","plan",dispatch,"role", never)).isFalse();
+        assertThat(m.decision("31","triage",incident,"blocked", f -> "DRIFTING")).isTrue();
+        Files.createFile(Files.createDirectories(dir.resolve("32")).resolve(".live-review-used"));
+        assertThat(m.decision("32","triage",incident,"blocked", never)).isFalse();
+    }
+
     @Test void threeDistinctSignalsShareTaskBudgetAcrossRestarts() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         for (int i=0; i<4; i++) try (var w = monitor(true).prepare("88","probe","codex")) {

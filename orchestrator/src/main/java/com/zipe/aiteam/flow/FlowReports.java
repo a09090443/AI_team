@@ -62,11 +62,14 @@ final class FlowReports {
     }
 
     private boolean reconsiderEscalation(Task task, FlowRun flow, Node node, JsonNode report, JsonNode failures) {
-        var decision = AutonomousResolution.assess(flow, node, report, failures, executor.lastSystemOperations(task.id()));
+        var decision = AutonomousResolution.assess(flow, node, report, failures, executor.lastSystemOperations(task.id()),
+                () -> executor.reviewDecision(task, flow, node, LiveSupervisor.Priority.INCIDENT,
+                        "擬交真人，諮詢次數 " + Consultation.roundsUsed(flow) + "，權限拒絕數 " + Optional.ofNullable(failures).map(JsonNode::size).orElse(0)
+                                + "，處理紀錄 " + Diagnostics.clip(report.path("resolution").toString(), 1200)));
         if (decision == AutonomousResolution.Decision.CONTINUE) return false;
         boolean retry = decision == AutonomousResolution.Decision.RECONSIDER;
         if (retry) {
-            flow.context = FlowContext.append(flow.context, "系統未核對到完整處理紀錄。請在本輪授權內查證、諮詢、改派或重規劃一次。"
+            flow.context = FlowContext.append(flow.context, "處理證據不足或監督判定仍可自主解決。請在本輪授權內查證、諮詢、改派或重規劃一次。"
                     + "不可重做已完成的副作用、擴權或略過核准。仍須真人時補齊 resolution，無證據就如實說明。");
             store.saveFlow(task.id(), flow);
         }
@@ -187,20 +190,24 @@ final class FlowReports {
                 assignment = AgentDispatch.choose(flow, node, destination, report);
                 if (assignment != null) {
                     String selector = CentralDispatch.coordinator(flow, node) ? "work_order" : "handoff";
+                    TeamCatalog.require(previousFinding == null || !flow.systemRetries.containsKey(flow.node + AgentDispatch.FORMAT_RETRY)
+                                    || !previousFinding.path("route").equals(report.path("route"))
+                                    || !previousFinding.path(selector).equals(report.path(selector)),
+                            "原樣重送已退回的派工，請依證據改派或調整方法");
                     String written = report.path(selector).path("role").asText("");
                     if (!written.equals(assignment.role()))
                         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
                                 "節點 " + flow.node + " 的 " + selector + ".role 填「" + Diagnostics.clip(written, 200)
                                         + "」，系統對應為唯一合格角色 " + assignment.role());
                     executor.validateAssignment(flow, assignment);
+                    executor.reviewAssignment(task, flow, node, assignment);
                 }
-            } catch (AgentDispatch.HandoffFormat e) {
-                block = "自主派工未通過：" + e.getMessage();
-                handoffCorrection = AgentDispatch.correction(flow, destination, e.getMessage());
             } catch (IllegalArgumentException e) {
                 block = "自主派工未通過：" + e.getMessage();
                 if (CentralDispatch.coordinator(flow, node)) {
-                    handoffCorrection = "總控工作單格式不合格：" + e.getMessage() + "。依集中協調指示補齊 work_order，不改原始需求、權限或驗收標準。";
+                    handoffCorrection = "總控工作單未通過：" + e.getMessage() + "。依集中協調指示補齊 work_order，不改原始需求、權限或驗收標準。";
+                } else if (e instanceof AgentDispatch.HandoffFormat) {
+                    handoffCorrection = AgentDispatch.correction(flow, destination, e.getMessage(), executor.eligibility(flow));
                 }
             }
         }

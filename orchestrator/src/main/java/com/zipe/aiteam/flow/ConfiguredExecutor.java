@@ -125,20 +125,66 @@ public class ConfiguredExecutor {
                 +"\n依本輪操作契約及可信作業結果選擇下一步；歷史成功、目前健康與本次交付分開。先對帳原job，不能以模型逾時推論遠端失敗。"
                 +"不知道原因先使用既有診斷能力；修復須列新證據、具體改變與重驗條件，同原因沒有改變時不可原樣重試。\n";
     }
+    private List<String> missingOperations(FlowRun flow, String id, Collection<Map.Entry<String, Operation>> operations) {
+        Role role = flow.snapshot.definition().roles().get(id);
+        return runtimes.find(role.runtime()).map(runtime -> denied(role, runtime, operations))
+                .orElseGet(() -> List.of("runtime " + role.runtime() + " 未載入"));
+    }
+
+    private static List<String> denied(Role role, AgentRuntime runtime, Collection<Map.Entry<String, Operation>> operations) {
+        return operations.stream().filter(e -> !runtime.permitsCommand(role.tools(), e.getValue().argv()))
+                .map(Map.Entry::getKey).toList();
+    }
+
+    AgentDispatch.Eligibility eligibility(FlowRun flow) {
+        return (node, role) -> missingOperations(flow, role, OperationContract.forNode(flow.snapshot.definition(), node).entrySet());
+    }
+
+    void reviewAssignment(Task task, FlowRun flow, Node source, AgentDispatch.Assignment assignment) {
+        var d = flow.snapshot.definition();
+        String id = assignment.node();
+        Node target = d.nodes().get(id);
+        boolean incident = flow.blockedFindings.containsKey(id) || flow.lastBlockReason != null;
+        if (!incident && target.scope() == Scope.READ_ONLY) return;
+        var eligible = eligibility(flow).eligible(id, target);
+        String facts = "目標 " + id + "／" + target.gate() + "，必要操作 " + OperationContract.forNode(d, id).keySet()
+                + "，通過工具預檢者 " + eligible.stream().map(role -> role + " " +
+                    Diagnostics.clip(d.roles().get(role).capabilities(), 180)).toList()
+                + "，擬派工 " + Diagnostics.clip(assignment.toString(), 1000)
+                + "，前次 " + Diagnostics.clip(Objects.toString(flow.assignments.get(id)), 400);
+        if (reviewDecision(task, flow, source, incident ? LiveSupervisor.Priority.INCIDENT : LiveSupervisor.Priority.DISPATCH, facts))
+            throw new AgentDispatch.HandoffFormat("監督判定派工偏離，請依交付物、職責與受阻證據重選或調整方法，不得重做成功操作");
+    }
+
+    boolean reviewDecision(Task task, FlowRun flow, Node node, LiveSupervisor.Priority priority, String facts) {
+        var role = node.executionRole(flow.snapshot.definition());
+        String evidence = facts + "，當前角色 " + node.role() + "，最近阻礙 " + Diagnostics.clip(flow.lastBlockReason, 500)
+                + "，系統收據 " + lastSystemOperations(task.id()).stream().limit(10)
+                    .map(r -> r.operation() + "=" + r.exitCode()).toList();
+        return supervisor.decision(task.id(), flow.node, priority, evidence, input -> {
+            var runtime = supervisor.reviewer(runtimes.require(role.runtime()));
+            Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
+            var subject = new LiveSupervisor.Subject(task.id(), flow.node, workingDirectory(task, flow, node),
+                    Objects.toString(role.model(), ""), role.reasoningEffort());
+            return supervisor.assess(runtime, subject, Diagnostics.safe(task.requestText()), input, review ->
+                    invoke(task, flow, "LIVE_REVIEW", node.role(), runtime,
+                            DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {}));
+        });
+    }
+
     public void validateAssignment(FlowRun flow, AgentDispatch.Assignment assignment) {
-        Role role = flow.snapshot.definition().roles().get(assignment.role());
-        AgentRuntime runtime = runtimes.require(role.runtime());
-        for (var entry : OperationContract.forNode(flow.snapshot.definition(), assignment.node()).entrySet()) {
-            if (!runtime.permitsCommand(role.tools(), entry.getValue().argv()))
-                throw new IllegalArgumentException("所選角色缺少必要操作 " + entry.getKey() + " 的工具權限：" + assignment.role());
-        }
+        var check = eligibility(flow);
+        var missing = check.missing(assignment.node(), assignment.role());
+        if (missing.isEmpty()) return;
+        var target = flow.snapshot.definition().nodes().get(assignment.node());
+        var eligible = check.eligible(assignment.node(), target);
+        String reason = "所選角色缺少必要操作 " + missing + " 的工具權限：" + assignment.role() + "，合格候選 " + eligible;
+        if (eligible.isEmpty() || CentralDispatch.enabled(flow)) throw new IllegalArgumentException(reason);
+        throw new AgentDispatch.HandoffFormat(reason);
     }
     void validateQaRehearsal(FlowRun flow, Node qa, List<Map.Entry<String, Operation>> operations) {
-        Role role = flow.snapshot.definition().roles().get(qa.role());
-        AgentRuntime runtime = runtimes.require(role.runtime());
-        for (var entry : operations)
-            if (!runtime.permitsCommand(role.tools(), entry.getValue().argv()))
-                throw new IllegalStateException("QA 試跑操作未授權給 " + qa.role() + "：" + entry.getKey());
+        var missing = missingOperations(flow, qa.role(), operations);
+        if (!missing.isEmpty()) throw new IllegalStateException("QA 試跑操作未授權給 " + qa.role() + "：" + missing);
     }
     public AgentRuntime.RuntimeResult execute(Task task, FlowRun flow, Node node) throws Exception {
         if (!isDelegatedSegment(flow)) return executeRequest(task, flow, node);
@@ -218,7 +264,7 @@ public class ConfiguredExecutor {
                 + "\n指定角色：" + role.name() + "\n工作目錄：" + cwd + "\n本階段契約：" + node.gate() + "；權限：" + node.scope() + "\n使用者需求：\n" + task.requestText()
                 + "\n建置規範：" + (ServiceDelivery.serviceStage(flow, node) ? "依需求基準與核准操作達成指定服務狀態。" : flow.snapshot.definition().project().buildInstructions())
                 + "\n測試規範：" + (ServiceDelivery.serviceStage(flow, node) ? "啟動用 serviceTarget.checks，停止用 stop、stopped，失敗自修並重驗；不套用開發 QA 計畫。" : flow.snapshot.definition().project().testInstructions()));
-        if (focused) context.append(AgentDispatch.notice(flow, node));
+        context.append(AgentDispatch.notice(flow, node, eligibility(flow)));
         context.append("\n補充與已知阻礙：\n").append(focused ? FlowContext.withoutRepeatedFindings(flow.context) : flow.context);
         context.append(executionFacts(task, flow, node));
         context.append(remoteNotice);
@@ -239,7 +285,7 @@ public class ConfiguredExecutor {
             context.append(SandboxE2e.notice(flow, node));
             context.append(DynamicPlan.plannerNotice(flow, node));
         }
-        context.append(CentralDispatch.notice(flow, node));
+        context.append(CentralDispatch.notice(flow, node, eligibility(flow)));
         context.append(WorkBrief.notice(flow, node));
         if (!flow.dialogue) context.append(ScriptPinChange.agentNotice(flow.snapshot.definition(), node));
         String operationHead = !flow.dialogue && flow.workspaceReady ? workspaces.headSha(task.id()) : null;
@@ -339,8 +385,7 @@ public class ConfiguredExecutor {
         context.append("\nroute 欄位只可選擇下列配置好的流程分支：")
                 .append(node.routes() == null ? Set.of() : node.routes().keySet());
         context.append(ServiceDelivery.graphDeploymentRetryNotice(flow, node));
-        if (!focused) context.append(AgentDispatch.notice(flow, node));
-        schema = AgentDispatch.schema(schema, flow, node);
+        schema = AgentDispatch.schema(schema, flow, node, eligibility(flow));
         schema = IssueTracker.schema(schema, node, flow);
         context.append(IssueTracker.notice(flow));
         // 協作區塊只在 collaboration 啟用的快照出現；舊快照的提示與 schema 維持逐字不變。
@@ -466,8 +511,8 @@ public class ConfiguredExecutor {
     }
     /** 代跑只接受角色本來就被授予的操作；管理者沒給的操作不因改由系統執行而變成可用。 */
     static Map<String, Operation> grantedOperations(Role role, AgentRuntime runtime, Map<String, Operation> operations) {
-        Map<String, Operation> granted = new LinkedHashMap<>();
-        operations.forEach((id, op) -> { if (runtime.permitsCommand(role.tools(), op.argv())) granted.put(id, op); });
+        Map<String, Operation> granted = new LinkedHashMap<>(operations);
+        denied(role, runtime, operations.entrySet()).forEach(granted::remove);
         return granted;
     }
     /** 測試可替換；預設以外層 systemd 沙箱執行。 */

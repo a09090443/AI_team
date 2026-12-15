@@ -36,7 +36,7 @@ record ReportRecovery(String correction, String retryKey, String problem, boolea
         String issue = IssueTracker.formatCorrection(flow, node, issueBlock);
         if (issue != null) return new ReportRecovery(issue, IssueTracker.FORMAT_RETRY, "問題清單格式不對", false);
         if (handoffCorrection != null)
-            return new ReportRecovery(handoffCorrection, AgentDispatch.FORMAT_RETRY, "交接（handoff）格式不對", false);
+            return new ReportRecovery(handoffCorrection, AgentDispatch.FORMAT_RETRY, "交接（handoff）未通過檢查", false);
         if (node.gate() == Gate.TEST_PLAN && issueBlock == null && consultBlock == null
                 && FailureReport.blockingReason("generic", report) == null
                 && block.equals(DeferredAcceptance.conflict(report, flow)))

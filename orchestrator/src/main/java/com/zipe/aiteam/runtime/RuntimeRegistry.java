@@ -24,6 +24,11 @@ public class RuntimeRegistry {
         }
     }
 
+    /** 派工前逐一核對候選。未載入的 runtime 不可接單，其他候選仍可評估。 */
+    public java.util.Optional<AgentRuntime> find(String id) {
+        return java.util.Optional.ofNullable(byId.get(id));
+    }
+
     /**
      * 找不到就直接失敗，不要默默退回預設。
      *

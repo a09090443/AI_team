@@ -223,7 +223,7 @@ final class CentralDispatch {
         f.pendingDispatch = null;
     }
 
-    static String notice(FlowRun f, Node node) {
+    static String notice(FlowRun f, Node node, AgentDispatch.Eligibility check) {
         if (!enabled(f) || f.pinReview != null) return "";
         if (worker(f, node)) return "\n【集中協調】本輪只執行工作單，成果、證據、問題及需協助事項一律回報總協調者；不填 route／handoff／consult，不對其他角色派工。"
                 + "新問題寫入 summary 與 failure_report 交總控整理分類，issue_updates 填空陣列；既有 issue_checks 仍須依實際證據填寫。\n";
@@ -235,7 +235,7 @@ final class CentralDispatch {
                 + "\n工作單 operation_ids 填本輪需要的已授權 ID。重派缺少可執行驗收的測試計畫時，列出可覆蓋缺口的驗收 ID；角色工具白名單與命令字串都不是 ID。未指定操作時填 []。"
                 + "\n本角色無能力不等於團隊無能力；先核對配置角色與操作。已登記 DECISION 不得自行降級，核准與驗收仍由系統強制。"
                 + "\n各工作節點：" + f.snapshot.definition().nodes().entrySet().stream().filter(e -> worker(f, e.getValue()))
-                    .map(e -> e.getKey() + "：" + e.getValue().gate() + "／候選 " + AgentDispatch.roles(e.getValue())
+                    .map(e -> e.getKey() + "：" + e.getValue().gate() + "／通過必要操作預檢的候選 " + check.eligible(e.getKey(), e.getValue())
                             + "／操作 " + (e.getValue().gate() == Gate.TEST_PLAN
                                 ? VerificationPlan.operationIds(f.snapshot.definition(), Set.of(e.getKey()))
                                 : OperationContract.forNode(f.snapshot.definition(), e.getKey()).keySet())

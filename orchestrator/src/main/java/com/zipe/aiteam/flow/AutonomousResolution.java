@@ -116,6 +116,11 @@ final class AutonomousResolution {
 
     static Decision assess(FlowRun flow, Node node, JsonNode report, JsonNode failures,
                            List<SystemOperationRunner.Receipt> operations) {
+        return assess(flow, node, report, failures, operations, () -> false);
+    }
+
+    static Decision assess(FlowRun flow, Node node, JsonNode report, JsonNode failures,
+                           List<SystemOperationRunner.Receipt> operations, java.util.function.BooleanSupplier drift) {
         if (!applies(flow, node) || !humanExit(node)) return Decision.CONTINUE;
         String route = report.path("route").asText("");
         String target = route.isBlank() ? node.next() : node.routes() == null ? null : node.routes().get(route);
@@ -130,7 +135,7 @@ final class AutonomousResolution {
         if (resolution.isArray() && resolution.size() == 1 && complete(entry, RESOLUTION)
                 && (("consult".equals(ref) && Consultation.roundsUsed(flow) > 0)
                 || ("tool".equals(ref) && failures != null && failures.isArray() && !failures.isEmpty())
-                || operations.stream().anyMatch(r -> r.exitCode() != 0 && ref.equals(r.id()))))
+                || operations.stream().anyMatch(r -> r.exitCode() != 0 && ref.equals(r.id()))) && !drift.getAsBoolean())
             return Decision.EVIDENCED;
         return flow.systemRetries.putIfAbsent(flow.node + "#resolution", 1) == null
                 ? Decision.RECONSIDER : Decision.EXHAUSTED;
