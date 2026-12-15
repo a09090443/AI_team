@@ -832,7 +832,7 @@ Runnable 交給 TaskOrchestrator，由真正的執行中工作與 FIFO 排隊清
 - 任務在真實額度中斷與重啟後的續跑。
 - 以新模式走到 PR 人工閘門，再由使用者另行核准發布。
 - Node 範例是配置與流程測試範例，不代表已在任意 Node repo 完成產品驗收。
-- 專案 skill 索引與提案（`project.projectSkills`）只有程式測試，尚無真實 Slack 端對端紀錄。
+- 專案 skill 索引與提案（`project.projectSkills`）有程式測試，另有隔離 CLI 讀檔驗證，尚無真實 Slack 端對端紀錄。
 - 瀏覽器 E2E（`project.browserE2e`）的詢問按鈕、安裝任務與就緒後自動生效只有程式測試，尚無真實 Slack 端對端紀錄。
 ## 角色的 reasoningEffort
 
@@ -944,7 +944,8 @@ AGENT 節點可設定 `skills`，最多八份不重複的 SKILL.md／references 
 | `directory` | skill 根目錄，相對 repository；其下每個子目錄一份 `SKILL.md`。不得含 `..` 或 `.git` |
 | `proposals` | 審查角色可提出 skill 提案；需要 v2 流程與審查節點 |
 | `maxOpenProposals` | 同時未結束（含 PR 尚未合併）的 skill 任務上限；`proposals` 開啟時 1～5 |
-| `learning` | 選填，預設關閉，需要 proposals。開啟同專案使用回饋與跨任務分析 |
+| `learning` | 選填，預設關閉，需要 proposals。開啟同專案使用回饋、讀取事件與跨任務分析 |
+| `mirrorDirectory` | 選填，需 proposals。指定另一個不與來源重疊的相對目錄，例如 `.claude/skills` |
 
 **同專案分析**。各階段優先查閱適用的 skill。啟用 learning 後，有索引的非對話節點及審查節點可用 `skillFeedback` 回報最多三筆觀察，沒有則填空陣列。只接受索引中的目錄名（2～40 個小寫英數或連字號）。審查也能用 GAP 記錄尚無 skill 的用途短名，先累積觀察，無須立刻提案。維護任務不參與。
 
@@ -952,10 +953,19 @@ AGENT 節點可設定 `skills`，最多八份不重複的 SKILL.md／references 
 
 角色自報與任務狀態、全任務呼叫次數及累計毫秒分列，缺值不推算，不代表個別 skill 節省的成本。回饋只供判斷，不能取代實跑證據。新任務須先排查異名重複，再以適用與不適用案例核對並在授權範圍內重驗。派工前若目前團隊、專案、儲存庫或目錄變更，舊提案不開單。詳見[回饋資料](data-model.md#專案-skill-使用觀察)。
 
-**索引**：每次非對話派工，系統掃描工作目錄的 `<directory>/*/SKILL.md`，只取 front matter 的 `name` 與 `description`，
+**索引**：在配置式階段、直接對話和 `DispatchInput.readOnly` 處理的規則提案、諮詢、工作觀察與執行中複核，系統掃描工作目錄的 `<directory>/*/SKILL.md`，只取 front matter 的 `name` 與 `description`，
 在提示列出「名稱 — 說明（檔案路徑）」，由角色在相關時自行讀檔。最多列 20 份、每則說明 200 字，超過 64KB 或讀不了的檔案略過。
-這樣做的理由：不把全文塞進每一輪提示；不依賴各 CLI 是否會自動發現 skill（例如 Claude Code 只讀 `.claude/skills`，
-看不到 `.agents/skills`）。索引段會註明內容是參考資料，不改變該階段的權限、操作契約與驗收標準；實際權限仍由沙箱與操作契約強制。
+索引不包含全文。角色只可依原有工具與權限讀取。執行中複核仍禁止呼叫工具，僅參考索引。能否由 CLI 原生發現技能，另受版本、目錄與工具權限影響。例如 Claude Code 的專案技能目錄是 `.claude/skills/`，有讀取權限的角色仍可依索引讀取 `.agents/skills/` 下的檔案。角色以索引指向的來源為準。
+
+**副本同步**。啟用 mirrorDirectory 後，系統建立的技能維護任務會把來源與同名副本一起列入需求。實作角色依原計畫和授權在任務根目錄以 Python 3 執行團隊配置旁的 `scripts/sync_project_skill.py`，依序傳入來源目錄、鏡像目錄、技能名稱。例如：
+
+```bash
+python3 "$teams/scripts/sync_project_skill.py" .agents/skills .claude/skills web-test
+```
+
+此處 teams 表示已部署的團隊目錄。工具只同步一個一般檔案，不會刪除或批次改寫技能。缺少副本時建立，更新時比對任務 Git 基準。拒絕路徑越界、符號連結、基準衝突或未同步的獨立修改。沒有寫入權限時走原有改派與受阻流程，工具不會授予權限。進入發布和推送前，系統再核對基準及 HEAD 的兩份 Git 檔案內容與模式。沒有設定、手動修改或一般任務不自動補齊副本。部署需一併帶入腳本。
+
+核對時應分開檢查派工內容、實際讀檔或技能載入紀錄，以及採用後的執行結果。索引和角色回饋都無法單獨證明已讀取或採用。技能內容僅供參考，權限、操作契約與驗收標準不變。
 
 **提案**：開啟後，審查節點的 schema 多一個必填、可為 null 的 `skill_proposal`（`name`、`description`、`content`、`evidence`），
 提示附上判斷原則——任務中付出明顯代價才弄清楚、之後很可能再遇到、且無法從程式或現有文件很快得知的作法才提，多數任務填 null。
@@ -978,7 +988,7 @@ PR 開出後，系統核對提案並另開一個獨立任務（`FlowPublication.
   `protectedPathFallback` 改派；設在 `.agents/skills` 則不受影響。純 Markdown 變更可用 `verification.docOnlyPaths` 略過建置。
 - 這不是團隊層 skill 的寫入管道：agent 不能修改 `teams/skills/` 或 `node.skills`，那仍由管理者維護。
 
-內附範例只有 `gradle-fullstack.json` 開啟。目前只有程式測試，尚無真實 Slack 端對端紀錄。
+內附範例只有 `gradle-fullstack.json` 開啟。四種 CLI 已在隔離沙箱以合成技能確認指定路徑讀取，尚無真實 Slack 端對端紀錄。
 
 ## 相容分支淘汰
 

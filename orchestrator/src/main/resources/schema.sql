@@ -193,3 +193,10 @@ CREATE TABLE IF NOT EXISTS skill_usage (
     name TEXT NOT NULL, version TEXT NOT NULL, result TEXT NOT NULL,
     PRIMARY KEY(scope,task_id,node,name)
 );
+
+CREATE TABLE IF NOT EXISTS skill_read (
+    scope TEXT NOT NULL, task_id TEXT NOT NULL, stage TEXT NOT NULL,
+    runtime TEXT NOT NULL, started TEXT NOT NULL, name TEXT NOT NULL,
+    version TEXT NOT NULL, call_result TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_skill_read_scope ON skill_read(scope);

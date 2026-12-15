@@ -160,9 +160,10 @@ public record TeamDefinition(int version, String id, Project project, Map<String
      * @param maxOpenProposals 同時進行中的 skill 提案任務上限（proposals 開啟時 1..5）
      */
     public record SkillPolicy(String directory, boolean proposals, int maxOpenProposals,
-                              @JsonInclude(JsonInclude.Include.NON_NULL) Boolean learning) {
+                              @JsonInclude(JsonInclude.Include.NON_NULL) Boolean learning,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) String mirrorDirectory) {
         public SkillPolicy(String directory, boolean proposals, int maxOpenProposals) {
-            this(directory, proposals, maxOpenProposals, null);
+            this(directory, proposals, maxOpenProposals, null, null);
         }
     }
     /**

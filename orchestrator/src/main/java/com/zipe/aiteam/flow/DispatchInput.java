@@ -108,7 +108,11 @@ final class DispatchInput {
         if (background == null || background.isBlank()) problems.add(new Problem("ASSET_MISSING", role.prompt(), "角色背景缺失"));
         var source = new Source("role-background", role.prompt(), background == null ? "" : hash(background),
                 "mode-specific; not necessarily injected");
-        return persist(task, flow, node, roleId, request, system, directory, problems, List.of(source)).request();
+        String index = ProjectSkills.index(cwd, ProjectSkills.policy(flow));
+        var indexed = new RuntimeRequest(request.taskId(), request.role(), request.workingDirectory(), request.systemPromptFile(),
+                request.prompt() + index, request.allowedTools(), request.jsonSchema(), request.resumeSessionId(),
+                request.maxTurns(), request.timeout(), request.sandboxPolicy(), request.model(), request.reasoningEffort());
+        return persist(task, flow, node, roleId, indexed, system, directory, problems, List.of(source)).request();
     }
 
     private static Prepared persist(Task task, FlowRun flow, Node node, String roleId, RuntimeRequest request,

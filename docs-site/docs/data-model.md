@@ -557,8 +557,10 @@ TeamDefinition.Project 新增選填 `browserE2e`（`directory`、`offer`），�
 
 ## 專案 skill 使用觀察
 
-快照 projectSkills 增加選填布林 learning，缺值不寫入。舊版回滾前須留存啟用前的 DB。
+快照 projectSkills 增加選填布林 learning 與選填字串 mirrorDirectory，缺值不寫入。舊版回滾前須留存啟用前的 DB。
 `skill_usage` 以 scope、task_id、node、name 為主鍵，同一節點重報同名時保留最後一筆。scope 為團隊 id、專案名、儲存庫、頻道和目錄的 JSON 陣列 SHA-256。version 為 SKILL.md 文字 SHA-256，缺項 GAP 以短橫線表示。result 為角色自報 APPLIED（沿用）、ADAPTED（調整）、FAILED（使用受阻）、MISSED（漏用）、GAP（缺項）。不存正文，無自動清除。skillFeedback 在角色回覆後取出，不加入驗收收據。
+`skill_read` 另記相同 scope 下的 task_id、stage、runtime、started（本輪開始時間）、name、version（來源 SHA-256）和 call_result（整次呼叫 OK 或 ERROR）。同一輪同一技能去重，只記索引中名稱符合提案格式且前後內容一致的成功讀取訊號，不保存全文，未設定自動清除。審查附上同範圍最近 8 筆。缺資料、格式不符、未回傳結果或事件檔超過 16 MiB 都可能漏記。讀取不等於採用，也不代表讀完每行。
+
 審查時依 task.id 取當下狀態並彙整 agent_execution，缺紀錄時用量未知。觀察可來自後續未通過的回合，不作為驗證依據。
 
 ## 2026-11-11：project.projectSkills

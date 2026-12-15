@@ -213,8 +213,9 @@ bash deploy/bootstrap/check-source.sh
 ## 專案 skill（project.projectSkills）
 
 選填，null＝停用。`directory`（repository 內相對目錄）、`proposals`（審查角色可提案）、`maxOpenProposals`（`proposals` 開啟時 1～5，否則 0～5）。
-有設定就在每次非對話派工列出該目錄下 skill 的名稱與說明；`proposals` 另讓審查報告多一欄 `skill_proposal`，PR 開出後由系統另開獨立任務處理。
+有設定就在一般階段、對話、規則提案、諮詢、工作觀察及執行中複核的派工提示列出該目錄下 skill 的名稱與說明；`proposals` 另讓審查報告多一欄 `skill_proposal`，PR 開出後由系統另開獨立任務處理。
 選填 `learning: true` 需要 `proposals: true`，預設停用。回饋與歷史分析只在快照與現行專案及 skill 配置一致時運作，不依賴 experienceMemory。
+選填 `mirrorDirectory` 指定一個與來源不重疊的相對目錄，例如 `.claude/skills`。需要 proposals，預設不產生副本。實作角色須具備同步需要的工具與寫入授權。
 索引讀任務快照的設定；開立任務時還要**目前載入**的配置也開啟提案。詳見[專案 skill 索引與提案](/docs/configurable-team#專案-skill-索引與提案)。
 
 ## 瀏覽器 E2E（project.browserE2e，2026-11-15）

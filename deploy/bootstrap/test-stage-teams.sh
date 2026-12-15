@@ -37,14 +37,14 @@ fresh
 mkdir -p "$tmp/case/source/skills/service-build/scripts/__pycache__" "$tmp/case/source/scripts" "$tmp/case/overlay/skills/service-build/scripts"
 touch "$tmp/case/source/skills/service-build/scripts/"{client.py,test_direct_ssh.py,service_fixture.py}
 touch "$tmp/case/source/skills/service-build/scripts/__pycache__/test_direct_ssh.cpython-314.pyc"
-touch "$tmp/case/source/scripts/"{verify-gradle-jars.py,test_verify_gradle_jars.py,test_project.py}
+touch "$tmp/case/source/scripts/"{verify-gradle-jars.py,test_verify_gradle_jars.py,test_project.py,sync_project_skill.py,test_sync_project_skill.py}
 touch "$tmp/case/overlay/skills/service-build/scripts/test_overlay.py"
 AI_TEAM_DEFINITION= stage || fail '排除來源測試後仍應通過'
 runtime="$tmp/case/out/skills/service-build/scripts"
 [[ -f $runtime/client.py && -f $runtime/test_overlay.py && -f $tmp/case/out/scripts/verify-gradle-jars.py \
    && -f $tmp/case/out/scripts/test_project.py && ! -e $runtime/test_direct_ssh.py && ! -e $runtime/service_fixture.py \
    && ! -e $runtime/__pycache__ \
-   && ! -e $tmp/case/out/scripts/test_verify_gradle_jars.py && -f $tmp/case/source/scripts/test_verify_gradle_jars.py ]] \
+   && -f $tmp/case/out/scripts/sync_project_skill.py && ! -e $tmp/case/out/scripts/test_sync_project_skill.py && ! -e $tmp/case/out/scripts/test_verify_gradle_jars.py && -f $tmp/case/source/scripts/test_verify_gradle_jars.py ]] \
   || fail '來源測試排除範圍不正確'
 pass '只排除內附來源測試，保留執行腳本、來源檔與實例 overlay'
 

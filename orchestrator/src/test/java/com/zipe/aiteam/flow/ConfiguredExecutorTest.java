@@ -707,6 +707,14 @@ class ConfiguredExecutorTest {
         verify(workspace, never()).refreshOrigin(any(), any());
     }
     @Test void consultAnswersReadOnlyWithoutTouchingTheAskersCheckpoint() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var team = (com.fasterxml.jackson.databind.node.ObjectNode) json.valueToTree(flow.snapshot.definition());
+        ((com.fasterxml.jackson.databind.node.ObjectNode) team.path("project")).putObject("projectSkills")
+                .put("directory","docs/skills");
+        flow.snapshot = new TeamDefinition.Snapshot("skills",json.treeToValue(team,TeamDefinition.class),
+                flow.snapshot.repository(),flow.snapshot.assets());
+        Files.writeString(Files.createDirectories(repo.resolve("docs/skills/web-test")).resolve("SKILL.md"),
+                "---\nname: web-test\ndescription: test suite\n---\nprivate body");
         flow.snapshot = ConsultationTest.collaborative(flow.snapshot, 1, 4);
         flow.node = "plan"; flow.visits.put("plan", 1);
         var plan = flow.snapshot.definition().nodes().get("plan");
@@ -720,6 +728,7 @@ class ConfiguredExecutorTest {
 
         var sent = captured.get();
         assertThat(sent.role()).isEqualTo("plan-consult-1-1");
+        assertThat(sent.prompt()).contains("docs/skills/web-test/SKILL.md").doesNotContain("private body");
         assertThat(sent.allowedTools()).containsExactly("Read", "Grep", "Glob");
         assertThat(sent.sandboxPolicy().writablePaths()).doesNotContain(repo);
         assertThat(sent.resumeSessionId()).isNull();

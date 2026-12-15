@@ -42,9 +42,9 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 
 設定了 `attachments` 的團隊，agent 可在報告宣告要給使用者下載的檔案；`Attachments` 驗證路徑、機密檔與大小後，
 
-設定了 `project.projectSkills` 的團隊，`ConfiguredExecutor` 派工時以 `ProjectSkills.index` 列出專案 repo 內 skill 的名稱與說明；
+設定了 `project.projectSkills` 的團隊，`ConfiguredExecutor` 和 `DispatchInput.readOnly` 以 `ProjectSkills.index` 列出專案 repo 內 skill 的名稱與說明；
 開啟提案時審查報告多一欄 `skill_proposal`，PR 開出後 `FlowPublication.openSkillProposal` 另開獨立任務，照正常流程與 PR 真人核准處理。
-選用的 SkillLearning 在既有回合記錄使用觀察，審查時附上同專案歷史。詳見[專案 skill 索引與提案](/docs/configurable-team#專案-skill-索引與提案)。
+選用的 SkillLearning 在既有回合記錄使用觀察，SkillReads 另核對 CLI 讀檔事件，審查時附上同專案歷史。詳見[專案 skill 索引與提案](/docs/configurable-team#專案-skill-索引與提案)。
 
 固定唯讀節點可由 `Node.executionRole` 套用快照的 `nodes.<id>.model`。進度標籤及正式呼叫採用該模型，派工檢查依快照獨立核對。角色對話仍沿用角色設定。
 

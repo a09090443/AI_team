@@ -110,6 +110,20 @@ class ProjectSkillsTest {
         // 未設定時不寫進序列化結果，既有配置的 revision 不變。
         assertThat(mapper.writeValueAsString(off)).doesNotContain("projectSkills");
 
+        var mirrors = project.putObject("projectSkills").put("directory","docs/skills")
+                .put("proposals",true).put("maxOpenProposals",1);
+        for (String invalid : java.util.List.of("docs/skills","docs","docs/skills/x","../x",".GiT/hooks")) {
+            mirrors.put("mirrorDirectory",invalid);
+            assertThatThrownBy(() -> TeamCatalog.validate(mapper.treeToValue(config, TeamDefinition.class)))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        mirrors.put("mirrorDirectory","tools/skills");
+        var configured = mapper.treeToValue(config, TeamDefinition.class);
+        TeamCatalog.validate(configured);
+        assertThat(ProjectSkills.requestText(configured.project().projectSkills(),
+                new ProjectSkills.Proposal("web-test","desc","steps","evidence"),"42"))
+                .contains("tools/skills/web-test/SKILL.md","衝突").doesNotContain("只新增或更新上述一個檔案");
+
         for (String bad : new String[]{"../outside", "/abs", ".git/hooks", "a//b", ""}) {
             project.putObject("projectSkills").put("directory", bad).put("proposals", false).put("maxOpenProposals", 0);
             assertThatThrownBy(() -> TeamCatalog.validate(mapper.treeToValue(config, TeamDefinition.class)))

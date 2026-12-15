@@ -2,6 +2,11 @@ package com.zipe.aiteam.experience;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.zipe.aiteam.flow.FlowRun;
+import com.zipe.aiteam.flow.ProjectSkills;
+import com.zipe.aiteam.runtime.AgentRuntime;
+import com.zipe.aiteam.config.AiTeamProperties;
+import java.time.Instant;
+import java.util.function.Consumer;
 import com.zipe.aiteam.flow.TeamCatalog;
 import com.zipe.aiteam.runtime.AgentRuntime.RuntimeResult;
 import com.zipe.aiteam.task.Task;
@@ -41,7 +46,7 @@ public final class SkillLearning {
     public record Input(String schema, String prompt, String scope, Map<String,String> versions, boolean review) {}
 
     private String scope(Task task, FlowRun flow) throws com.fasterxml.jackson.core.JsonProcessingException {
-        if (catalog == null || flow.dialogue || flow.skillProposal != null || !catalog.enabled()) return null;
+        if (catalog == null || flow == null || !catalog.enabled()) return null;
         var snap = flow.snapshot;
         var team = snap.definition();
         var project = team.project();
@@ -55,11 +60,49 @@ public final class SkillLearning {
                 task.slackChannel(),policy.directory())));
     }
 
+    public Consumer<RuntimeResult> observe(Task task, FlowRun flow, AgentRuntime runtime,
+                                            AgentRuntime.RuntimeRequest request, AiTeamProperties props) {
+        Consumer<RuntimeResult> off = result -> {};
+        try {
+            String key = scope(task, flow);
+            if (key == null) return off;
+            var policy = flow.snapshot.definition().project().projectSkills();
+            var offered = new LinkedHashMap<String,String>();
+            var cwd = request.workingDirectory();
+            String index = ProjectSkills.index(cwd, policy, offered);
+            if (index.isEmpty() || !request.prompt().contains(index)) return off;
+            Instant start = Instant.now();
+            var events = new SkillReads(cwd, policy.directory(), offered, start);
+            return result -> {
+                try {
+                    if (result == null || !key.equals(scope(task,flow))) return;
+                    events.collect(runtime, request, result.sessionId(), props);
+                    if (events.read.isEmpty()) return;
+                    var current = new LinkedHashMap<String,String>();
+                    ProjectSkills.index(cwd,policy,current);
+                    for (String name : events.read) {
+                        if (!NAME.matcher(name).matches() || !offered.get(name).equals(current.get(name))) continue;
+                        db.update("""
+                                INSERT INTO skill_read(scope,task_id,stage,runtime,started,name,version,call_result)
+                                VALUES(?,?,?,?,?,?,?,?)
+                                """,key,task.id(),request.role(),runtime.id(),start.toString(),name,
+                                digest(offered.get(name)),result.isError() ? "ERROR" : "OK");
+                    }
+                } catch (Exception ex) {
+                    LOG.warn("任務 {} 技能讀取證據不足 {}",task.id(),ex.getClass().getSimpleName());
+                }
+            };
+        } catch (Exception ex) {
+            LOG.warn("本輪未建立技能觀察 {}",ex.getClass().getSimpleName());
+            return off;
+        }
+    }
+
     public Input prepare(Task task, FlowRun flow, boolean review, Map<String,String> offered, String schema) {
         var off = new Input(schema,"",null,Map.of(),false);
         try {
             String key = scope(task,flow);
-            if (key == null || (!review && offered.isEmpty())) return off;
+            if (flow.dialogue || flow.skillProposal != null || key == null || (!review && offered.isEmpty())) return off;
             var versions = new LinkedHashMap<String,String>();
             offered.forEach((name,body) -> {
                 if (NAME.matcher(name).matches()) versions.put(name,digest(body));
@@ -104,7 +147,12 @@ public final class SkillLearning {
                 """, (rs,i) -> "#%s %s %s@%.12s %s %s calls=%s ms=%s".formatted(
                 rs.getString("task_id"),rs.getString("node"),rs.getString("name"),rs.getString("version"),
                 rs.getString("result"),rs.getString("state"),rs.getString("calls"),rs.getString("ms")), key,id,key,id,id);
-        return String.join("\n",rows);
+        var reads = db.query("""
+                SELECT task_id,stage,runtime,name,version,call_result FROM skill_read
+                WHERE scope=? ORDER BY rowid DESC LIMIT 8
+                """,(rs,i) -> "#%s %s %s %s@%.12s 呼叫=%s".formatted(rs.getString(1),rs.getString(2),
+                rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6)),key);
+        return String.join("\n",rows) + "\n工具讀取紀錄（不代表採用或驗收）：\n" + String.join("\n",reads);
     }
 
     public void capture(Task task, FlowRun flow, Input input, RuntimeResult result) {

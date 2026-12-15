@@ -35,17 +35,20 @@ public class ConfiguredExecutor {
     AgentRuntime.RuntimeResult invoke(String role, AgentRuntime runtime, AgentRuntime.RuntimeRequest request,
                                       java.util.function.Consumer<String> sessionStarted)
             throws AgentRuntime.RuntimeExecutionException {
-        return invoke(null,"STAGE",role,runtime,request,sessionStarted);
+        return invoke(null,null,"STAGE",role,runtime,request,sessionStarted);
     }
 
-    private AgentRuntime.RuntimeResult invoke(FlowRun flow, String kind, String role, AgentRuntime runtime,
+    private AgentRuntime.RuntimeResult invoke(Task task, FlowRun flow, String kind, String role, AgentRuntime runtime,
             AgentRuntime.RuntimeRequest request, java.util.function.Consumer<String> sessionStarted)
             throws AgentRuntime.RuntimeExecutionException {
         Object key = new Object();
         activeCalls.put(key, new ActiveCall(request.taskId(), request.role(), role, runtime.id(),
                 request.model(), java.time.Instant.now().toString()));
         try {
-            return metrics.run(flow,kind,role,runtime,request,sessionStarted);
+            var reads = skillLearning.observe(task, flow, runtime, request, props);
+            var result = metrics.run(flow,kind,role,runtime,request,sessionStarted);
+            reads.accept(result);
+            return result;
         } finally {
             activeCalls.remove(key);
         }
@@ -328,7 +331,7 @@ public class ConfiguredExecutor {
             else context.append("\nAGENTS.md：\n").append(Diagnostics.clip(Files.readString(agents), 16000));
         }
         var offeredSkills = new java.util.LinkedHashMap<String,String>();
-        if (!flow.dialogue) context.append(ProjectSkills.index(cwd, ProjectSkills.policy(flow), offeredSkills));
+        context.append(ProjectSkills.index(cwd, ProjectSkills.policy(flow), offeredSkills));
         HandoffContext.appendReports(context, flow, node, handoff);
         appendBlockedFindings(context, flow);
         if (node.gate() == Gate.REVIEW) context.append(ReviewCoverage.priorNotice(flow, flow.node, changedSinceAttempt(task, flow)));
@@ -435,9 +438,9 @@ public class ConfiguredExecutor {
             }
             var callback = LiveSupervisor.start(watch, session -> store.saveCheckpoint(cp.withSession(session)),
                     facts -> supervisor.assess(supervisor.reviewer(runtime), request, task.requestText(), facts, review ->
-                            invoke(flow, "LIVE_REVIEW", node.role(), supervisor.reviewer(runtime),
+                            invoke(task, flow, "LIVE_REVIEW", node.role(), supervisor.reviewer(runtime),
                                     DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {})));
-            result = invoke(flow, "STAGE", node.role(), runtime, request, callback);
+            result = invoke(task, flow, "STAGE", node.role(), runtime, request, callback);
         } finally {
             if (runner != null) { runner.close(); systemOperationReceipts.put(task.id(), runner.receipts()); }
         }
@@ -567,7 +570,7 @@ public class ConfiguredExecutor {
                 Math.min(node.maxTurns(), 10), Duration.ofSeconds(Math.min(node.timeoutSeconds(), 300)),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());
-        return invoke(flow, "RULES", node.role(), runtime, DispatchInput.readOnly(task, flow, node.role(), request, root), session -> {});
+        return invoke(task, flow, "RULES", node.role(), runtime, DispatchInput.readOnly(task, flow, node.role(), request, root), session -> {});
     }
     /**
      * 回答一題諮詢：與提問節點相同的工作目錄，強制唯讀沙箱與唯讀工具，新 session。
@@ -600,7 +603,7 @@ public class ConfiguredExecutor {
                 List.of("Read", "Grep", "Glob"), Consultation.ANSWER_SCHEMA, null, 15, Duration.ofSeconds(600),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());
-        return invoke(flow, "CONSULT", question.role(), runtime, DispatchInput.readOnly(task, flow, question.role(), request, root), session -> {});
+        return invoke(task, flow, "CONSULT", question.role(), runtime, DispatchInput.readOnly(task, flow, question.role(), request, root), session -> {});
     }
 
     /**
@@ -638,7 +641,7 @@ public class ConfiguredExecutor {
                 List.of("Read", "Grep", "Glob"), WorkObserver.OBSERVER_SCHEMA, null, 10, Duration.ofSeconds(300),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());
-        return invoke(flow, "OBSERVER", roleId, runtime, DispatchInput.readOnly(task, flow, roleId, request, root), session -> {});
+        return invoke(task, flow, "OBSERVER", roleId, runtime, DispatchInput.readOnly(task, flow, roleId, request, root), session -> {});
     }
     /**
      * 明講這個角色能執行哪些指令樣式。

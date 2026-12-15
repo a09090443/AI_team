@@ -665,6 +665,24 @@ public class WorkspaceManager {
         }
         return List.copyOf(result);
     }
+    /** 只核對已提交的樹，鏡像的產生仍由原沙箱內的授權實作角色負責。 */
+    public void verifySkillMirror(String taskId, String head, com.zipe.aiteam.flow.TeamDefinition.SkillPolicy policy,
+                                  com.zipe.aiteam.flow.FlowRun.SkillProposalLink proposal) throws WorkspaceException {
+        if (proposal == null || policy == null || policy.mirrorDirectory() == null) return;
+        String suffix = "/" + proposal.name() + "/SKILL.md";
+        String source = policy.directory() + suffix, mirror = policy.mirrorDirectory() + suffix;
+        String base = baseSha(taskId);
+        if (!base.matches("[0-9a-f]{40,64}") || !head.matches("[0-9a-f]{40,64}")
+                || !proposal.name().matches("[a-z0-9-]{2,40}")) throw new WorkspaceException("技能比對基準無效");
+        Path ws = pathFor(taskId);
+        String original = fileIdentity(ws, base, mirror, true);
+        if (!original.isEmpty() && !original.equals(fileIdentity(ws, base, source, true)))
+            throw new WorkspaceException("基準版本已有不同的技能副本，須保留並釐清衝突：" + mirror);
+        String actual = fileIdentity(ws, head, source, true);
+        if (actual.isEmpty() || !actual.equals(fileIdentity(ws, head, mirror, true)))
+            throw new WorkspaceException("技能來源與副本缺少或不一致：" + mirror);
+    }
+
     private String fileIdentity(Path ws, String ref, String path, boolean requireRegular) throws WorkspaceException {
         String entry = gitOutput(ws, "--no-replace-objects", "--literal-pathspecs", "ls-tree", "-z", ref, "--", path);
         if (entry.isEmpty()) return "";

@@ -25,6 +25,25 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class WorkspaceManagerTest {
 
+    @Test void skillMirrorRequiresMatchingCommittedBlobsAndUncontestedBase() throws Exception {
+        var policy = new com.zipe.aiteam.flow.TeamDefinition.SkillPolicy("docs/source", true, 1, true, "tools/copy");
+        var link = new com.zipe.aiteam.flow.FlowRun.SkillProposalLink("99", "web-test");
+        Path ws = manager.provision(task("1001"));
+        Path source = Files.createDirectories(ws.resolve("docs/source/web-test")).resolve("SKILL.md");
+        Path copy = Files.createDirectories(ws.resolve("tools/copy/web-test")).resolve("SKILL.md");
+        Files.writeString(source, "source");
+        Files.writeString(copy, "different");
+        run(ws,"git","add","."); run(ws,"git","commit","-qm","mismatch");
+        String mismatch = manager.headSha("1001");
+        assertThatThrownBy(() -> manager.verifySkillMirror("1001", mismatch, policy, link)).hasMessageContaining("不一致");
+        Files.writeString(copy,"source");
+        run(ws,"git","add","."); run(ws,"git","commit","-qm","match");
+        String match = manager.headSha("1001");
+        manager.verifySkillMirror("1001",match,policy,link);
+        run(ws,"git","config",WorkspaceManager.BASE_SHA_CONFIG_KEY,mismatch);
+        assertThatThrownBy(() -> manager.verifySkillMirror("1001", match, policy, link)).hasMessageContaining("衝突");
+    }
+
     @Test void readsOnlyBoundedUtf8FromTheRequestedGitCommit() throws Exception {
         Path ws = manager.provision(task("1001"));
         String base = manager.headSha("1001");

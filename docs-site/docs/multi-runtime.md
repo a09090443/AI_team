@@ -5,6 +5,12 @@
 
 ---
 
+## 專案技能讀取證據
+
+開啟 [專案技能分析](configurable-team.md#專案-skill-索引與提案) 時，依各 CLI 的工具紀錄比對工作目錄內索引所列的來源。Claude Code 使用本輪 session 的 Read 和成功回覆配對，OpenCode 使用完成的 read，Antigravity 使用完成的 read_file。Codex 使用成功完成且指令含檔案路徑、輸出含來源全文的命令事件。這些都是觀察訊號，不能作為授權或驗收收據。原生技能自動載入未產生上述紀錄時不作推論。
+
+隔離測試以合成專案內的 SKILL.md 保存隨機識別碼，四種 CLI 依指定路徑回傳並比對，另重播工具紀錄。Antigravity 對工作區外的測試檔拒絕讀取，移入工作區後通過。未驗證原生探索、所有模型或正式 Slack 任務採用率。
+
 ## Antigravity CLI（唯讀選用）
 
 配置式角色可指定 `runtime: "antigravity"` 與選填的 `model`。只有選用時才要求可執行的絕對路徑

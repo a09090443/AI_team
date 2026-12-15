@@ -182,6 +182,7 @@ agent_team/
 │   │   │   └── AiTeamProperties.java # 從環境變數讀取並驗證所有設定
 │   │   ├── experience/               # 專案長期經驗
 │   │   │   ├── MemoryPolicy.java     # 快照設定與角色、預算驗證
+│   │   │   ├── SkillReads.java       # 從四種 CLI 的本輪工具事件核對專案技能讀取
 │   │   │   ├── SkillLearning.java    # 追蹤專案 skill 版本與使用回饋，組合審查歷史
 │   │   │   ├── ProjectMemory.java    # 專案隔離、檢索、查詢與運用回饋
 │   │   │   ├── InlineLearning.java   # 低用量模式沿用驗收與審查回合並核對來源
@@ -409,6 +410,8 @@ agent_team/
 │   │   └── workspace/
 │   ├── teams/                        # 配置式團隊定義（現行模式），修改後重啟、只影響新任務
 │   │   ├── scripts/
+│   │   │   ├── sync_project_skill.py # 以任務基準核對衝突、同步單一專案技能副本
+│   │   │   ├── test_sync_project_skill.py # 同步、衝突與路徑邊界回歸
 │   │   │   ├── verify-gradle-jars.py # 複製配置的範例根目錄、建置 Gradle／Maven plain JAR 並檢查封裝
 │   │   │   ├── test_verify_gradle_jars.py # 範例 JAR 空包、Boot layout、損毀與路徑邊界測試
 │   │   │   └── test_system_op.py   # 系統代跑 client：等待接續、結束碼透傳、收據不符與離線
