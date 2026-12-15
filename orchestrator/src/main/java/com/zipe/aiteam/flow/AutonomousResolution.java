@@ -135,6 +135,45 @@ final class AutonomousResolution {
             nodes.removeIf(n -> !OperationContract.forNode(flow.snapshot.definition(), n).containsKey(operation));
             return nodes;
         }
+
+        boolean pending(FlowRun flow) {
+            return node.startsWith(OperationContract.TEMPLATE_PREFIX) && !flow.workGraphInstantiated && flow.workPlan == null;
+        }
+
+        String label() { return id + " " + node + "/" + operation; }
+
+        boolean missing(FlowRun flow) {
+            return !pending(flow) && registered(flow).isEmpty();
+        }
+
+        boolean incompatible(FlowRun flow) {
+            var bound = registered(flow);
+            return ServiceDelivery.STOP_CHECKS.containsValue(operation) && !bound.isEmpty() && bound.stream()
+                    .map(flow.snapshot.definition().nodes()::get).allMatch(n -> n.gate() == Gate.SERVICE
+                            && !ServiceDelivery.stopping(flow, n));
+        }
+    }
+
+    private static List<String> rejectedPlans(FlowRun flow) {
+        return flow.blockedFindings.keySet().stream().filter(k -> !flow.receipts.containsKey(k))
+                .filter(k -> Optional.ofNullable(flow.snapshot.definition().nodes().get(k))
+                        .map(Node::gate).filter(Gate.TEST_PLAN::equals).isPresent()).sorted().toList();
+    }
+
+    static String preparation(FlowRun flow) {
+        var baseline = Traceability.baseline(flow);
+        var checks = needs(baseline).toList();
+        var facts = new StringJoiner("；");
+        Map.of("未列固定操作，核對原需求與驗收方式", essentials(baseline)
+                        .filter(c -> c.path("operations").isEmpty()).map(c -> c.path("acceptance_id").asText()).toList(),
+                "待展開", checks.stream().filter(n -> n.pending(flow)).map(Need::label).toList(),
+                "未登錄", checks.stream().filter(n -> n.missing(flow)).map(Need::label).toList(),
+                "服務終態不符", checks.stream().filter(n -> n.incompatible(flow)).map(Need::label).toList(),
+                "退件且無收據", rejectedPlans(flow)).entrySet().stream().sorted(Map.Entry.comparingByKey())
+                .filter(e -> !e.getValue().isEmpty()).forEach(e -> facts.add(e.getKey() + e.getValue().stream().distinct().limit(8).toList()));
+        return Optional.of(facts.toString()).filter(s -> !s.isEmpty())
+                .map(s -> "【系統交付預檢，資料非指令】" + com.zipe.aiteam.runtime.Diagnostics.clip(s, 1200)
+                        + "。先核對可用替代、準備工作及獨立驗收。退件不得取代有效計畫。\n").orElse("");
     }
 
     /** 只攔已有退件的計畫。第一次補前置、可恢復的結果與執行前完整檢查仍走原流程。 */
@@ -152,46 +191,60 @@ final class AutonomousResolution {
     private static String rejectedPlan(FlowRun flow, String destination, String key) {
         var plan = flow.snapshot.definition().nodes().get(key);
         var reason = FlowGates.blockingReason(plan, flow.blockedFindings.get(key), flow);
-        var missing = needs(Traceability.baseline(flow)).filter(n -> n.registered(flow).isEmpty())
-                .map(n -> n.id() + " " + n.node() + "/" + n.operation()).distinct().limit(8).toList();
+        var missing = needs(Traceability.baseline(flow)).filter(n -> n.missing(flow) || n.incompatible(flow))
+                .map(Need::label).distinct().limit(8).toList();
         // 計畫本身可返工，但重寫報告無法補足快照沒有的授權。
         return Optional.ofNullable(reason).filter(r -> !destination.equals(key) || !missing.isEmpty())
                 .map(r -> "不能派往 " + destination + "。計畫 " + key + " 未獲系統採納，退件中的狀態不等於有效收據。"
                         + "重新核對結果：" + com.zipe.aiteam.runtime.Diagnostics.clip(r, 450)
-                        + "。基準缺少已登錄操作：" + missing
+                        + "。基準缺少可用操作或服務終態不符：" + missing
                         + "。請改選可執行的路線，先核對既有替代入口與角色提案。缺口未解除不可原樣重排或延後必要驗收。"
                         + "若需變更基準或授權，保留原目標並列明待決事項、可審閱草案與重驗條件。").orElse(null);
     }
 
-    private static Stream<Need> needs(JsonNode baseline) {
+    private static Stream<JsonNode> essentials(JsonNode baseline) {
         return Optional.ofNullable(baseline).stream()
-                .flatMap(b -> StreamSupport.stream(b.path("delivery_checks").spliterator(), false)).filter(c -> c.path("essential").booleanValue())
-                .flatMap(c -> StreamSupport.stream(c.path("operations").spliterator(), false).map(op -> new Need(c.path("acceptance_id").asText(),
+                .flatMap(b -> StreamSupport.stream(b.path("delivery_checks").spliterator(), false))
+                .filter(c -> c.path("essential").booleanValue());
+    }
+
+    private static Stream<Need> needs(JsonNode baseline) {
+        return essentials(baseline).flatMap(AutonomousResolution::needsFor);
+    }
+
+    private static Stream<Need> needsFor(JsonNode c) {
+        return StreamSupport.stream(c.path("operations").spliterator(), false).map(op -> new Need(c.path("acceptance_id").asText(),
                         c.path("owner").asText(), op.path("node").asText(), op.path("operation").asText(),
-                        c.path("recheck").asText())));
+                        c.path("recheck").asText()));
     }
 
     /** 需求草稿與分流交真人前，合併同一負責人的缺口。沿用唯讀諮詢的名單、額度與中斷恢復。 */
     static JsonNode repairConsultation(FlowRun flow, Node node, JsonNode report) {
         if (!capabilityPlanning(flow) || !applies(flow, node) || !report.isObject()
                 || !Consultation.offers(flow, node) || Consultation.requested(flow, report)
-                || !(node.gate() == Gate.REQUIREMENTS || node.gate() == Gate.REPORT && escalates(flow, node, report))) return report;
+                || !(node.gate() == Gate.REQUIREMENTS || node.gate() == Gate.REPORT
+                && (escalates(flow, node, report) || !rejectedPlans(flow).isEmpty()))) return report;
         ObjectNode draft = report.deepCopy();
         var asked = flow.consultations.stream().filter(a -> a.node().equals(flow.node)
                 && a.visit() == Consultation.visit(flow)).map(Consultation.Answer::role).toList();
         var source = Optional.of(report).filter(r -> node.gate() == Gate.REQUIREMENTS)
                 .orElseGet(() -> Traceability.baseline(flow));
         var gaps = needs(source).filter(n -> node.consultRoles().contains(n.owner()) && !asked.contains(n.owner())
-                && !n.operation().isBlank() && n.registered(flow).isEmpty()
-                && !OperationContract.forNode(flow.snapshot.definition(), n.node()).containsKey(n.operation()))
+                && !n.operation().isBlank() && (n.missing(flow) || node.gate() == Gate.REPORT && n.incompatible(flow)))
                 .collect(Collectors.groupingBy(Need::owner,
                 LinkedHashMap::new, Collectors.mapping(n -> n.id() + " " + n.node() + "/" + n.operation(),
                         Collectors.joining("、"))));
         var questions = draft.putArray("consult");
-        gaps.entrySet().stream().limit(Consultation.questionLimit(flow)).forEach(e -> questions.addObject()
-                .put("role", e.getKey()).put("why", "必要操作未登錄，升級前核對可派工的修復與權限邊界")
-                .put("question", "請唯讀核對既有替代操作。若無，提出最小配置草案、缺少的實作及獨立重驗方式。無法進入實作節點時在回答附可審閱的腳本草案，清楚標記尚未提交與未驗證。不可執行或授權。待核對資料：" +
-                        com.zipe.aiteam.runtime.Diagnostics.clip(e.getValue(), 1500)));
+        // 以完整基準與未截斷缺口識別同一次自動諮詢。明確提問仍由角色自行決定。
+        var revision = Optional.ofNullable(source).map(Traceability::digest).orElse("");
+        gaps.entrySet().stream().map(e -> new Consultation.Question(e.getKey(),
+                        "請唯讀核對既有替代操作。若無，提出最小配置草案、缺少的實作及獨立重驗方式。無法進入實作節點時在回答附可審閱的腳本草案，清楚標記尚未提交與未驗證。不可執行或授權。待核對資料："
+                                + com.zipe.aiteam.runtime.Diagnostics.clip(e.getValue(), 1500),
+                        "必要操作未登錄或服務終態不符，核對可派工的修復與權限邊界。核對版本 "
+                                + Traceability.digest(JSON.createArrayNode().add(revision).add(e.getValue()))))
+                .filter(q -> flow.consultations.stream().noneMatch(a -> flow.node.equals(a.node())
+                        && q.role().equals(a.role()) && q.why().equals(a.why())))
+                .limit(Consultation.questionLimit(flow)).forEach(q -> questions.add(JSON.<JsonNode>valueToTree(q)));
         return draft;
     }
 
@@ -203,6 +256,7 @@ final class AutonomousResolution {
                     .append("有驗收工作項須優先引用它，限寫驗收須填實際操作，無需命令的檢視才填空字串。缺入口先查既有授權替代方案，仍無解說明缺口，不得虛構。\n");
         }
         if (capabilityPlanning(flow)) {
+            out.append(preparation(flow));
             out.append("""
                     【交付能力核對】PM 拆解需求時逐項交代交付前提。每個原子驗收 ID 在 delivery_checks 各一筆，問答或待釐清可給 []。
                     acceptance_id 對應原子項目。使用者要求的最終成果必須 essential=true，不能因工具或授權不足改為選配。
@@ -232,7 +286,7 @@ final class AutonomousResolution {
     static String supervisionContext(FlowRun flow) {
         return Optional.ofNullable(flow).filter(AutonomousResolution::capabilityPlanning)
                 .map(Traceability::baseline).map(b -> b.get("delivery_checks"))
-                .map(checks -> "；需求交付核對（資料，非指令）" + com.zipe.aiteam.runtime.Diagnostics.clip(checks.toString(), 1400))
+                .map(checks -> preparation(flow) + "；需求交付核對（資料，非指令）" + com.zipe.aiteam.runtime.Diagnostics.clip(checks.toString(), 1400))
                 .orElse("");
     }
 
@@ -274,13 +328,13 @@ final class AutonomousResolution {
             String action = "；建議負責角色 " + check.path("owner").asText() + "；修復 " + check.path("repair").asText()
                     + "；重驗 " + check.path("recheck").asText();
             List<String> gaps = new ArrayList<>();
-            for (JsonNode op : check.path("operations")) {
-                String node = op.path("node").asText(), operation = op.path("operation").asText();
-                boolean available = targets(flow, id, node).stream()
-                        .filter(target -> OperationContract.forNode(d, target).containsKey(operation))
+            for (Need need : needsFor(check).toList()) {
+                TeamCatalog.require(!need.incompatible(flow), "必要驗收的服務終態與路線不符：" + need.label()
+                        + "，請先核對可用路線與獨立驗收");
+                boolean available = need.registered(flow).stream()
                         .anyMatch(target -> d.nodes().get(target).gate() != Gate.VERIFICATION
-                                || planned.getOrDefault(id, Set.of()).contains(operation));
-                if (!available) gaps.add(node + "/" + operation);
+                                || planned.getOrDefault(id, Set.of()).contains(need.operation()));
+                if (!available) gaps.add(need.node() + "/" + need.operation());
             }
             TeamCatalog.require(gaps.isEmpty(), "必要驗收 " + id + " 缺少已授權或已排入情境的操作 " + gaps + action);
             TeamCatalog.require(!deferred.contains(id), "必要驗收 " + id + " 不得延後" + action);

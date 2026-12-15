@@ -1368,6 +1368,29 @@ class FlowEngineTest {
         verifyNoInteractions(publisher);
     }
 
+    @Test void rejectedDispatchConsultsOnceAcrossVisitsWithoutGrantingAccess() throws Exception {
+        enableAgentDispatch();
+        enableCollaboration();
+        enableCapabilityPlanning();
+        var flow = store.flow(task.id()).orElseThrow();
+        ObjectNode definition = mapper.valueToTree(flow.snapshot.definition());
+        definition.withObject("/nodes/triage").putArray("consultRoles").add("builder");
+        var team = mapper.treeToValue(definition, TeamDefinition.class);
+        TeamCatalog.validate(team);
+        flow.snapshot = new TeamDefinition.Snapshot("repair", team, flow.snapshot.repository(), flow.snapshot.assets());
+        store.saveFlow(task.id(), flow);
+        mode = "dispatchRejectedPlan";
+        engine.run(task);
+        flow = store.flow(task.id()).orElseThrow();
+        assertThat(consults).containsExactly("builder");
+        assertThat(flow.consultUsed).isEqualTo(1);
+        assertThat(flow.receipts).doesNotContainKeys("plan", "implementation");
+        assertThat(calls.stream().filter(c -> c.startsWith("plan:"))).hasSize(1);
+        assertThat(calls).noneMatch(c -> c.startsWith("implementation:"));
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        verifyNoInteractions(publisher);
+    }
+
     @Test void rejectedReadyPlanCannotBounceBetweenDispatchAndImplementation() throws Exception {
         enableAgentDispatch();
         enableCapabilityPlanning();

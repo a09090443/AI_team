@@ -10,6 +10,35 @@ import static org.mockito.Mockito.*;
 class ServiceDeliveryTest {
     final ObjectMapper mapper = new ObjectMapper();
 
+    @Test void registeredStopOnRunningRouteRequiresPreparationBeforeRedispatch() throws Exception {
+        FlowRun f = flow(true);
+        ObjectNode d = mapper.valueToTree(f.snapshot.definition());
+        d.withObject("/project/autonomy").put("autonomousResolution", true).put("capabilityPlanning", true);
+        var ops = d.withObject("/project/operations");
+        ops.set("service-stop", ops.get("service-start").deepCopy());
+        var team = mapper.treeToValue(d, TeamDefinition.class);
+        TeamCatalog.validate(team);
+        f.snapshot = new TeamDefinition.Snapshot("sample", team, "/repo", java.util.Map.of());
+        var intake = (ObjectNode) f.receipts.get("intake");
+        intake.put("route", "implementation").putArray("delivery_checks").addObject()
+                .put("acceptance_id", "A1").put("owner", "infrastructure").put("essential", true)
+                .putArray("operations").addObject().put("node", "deploy").put("operation", "service-stop");
+        f.node = "triage";
+        var pm = team.nodes().get(f.node);
+        var draft = mapper.createObjectNode().put("route", "implementation");
+        assertThat(AutonomousResolution.repairConsultation(f, pm, draft)).isSameAs(draft);
+        f.blockedFindings.put("plan", mapper.createObjectNode().put("status", "READY"));
+        assertThat(AutonomousResolution.preparation(f)).contains("服務終態不符", "deploy/service-stop");
+        assertThatIllegalArgumentException().isThrownBy(() -> AutonomousResolution.requireDelivery(
+                f, mapper.createObjectNode(), java.util.Set.of())).withMessageContaining("服務終態");
+        var ask = AutonomousResolution.repairConsultation(f, pm, draft);
+        assertThat(Consultation.parse(f, pm, ask)).hasSize(1);
+        assertThat(ask.at("/consult/0/role").asText()).isEqualTo("infrastructure");
+        assertThat(draft.has("consult")).isFalse();
+        f.consultUsed = team.collaboration().consultPerTask();
+        assertThat(AutonomousResolution.repairConsultation(f, pm, draft)).isSameAs(draft);
+    }
+
     @Test void sandboxQaRequiresARealNonemptyRunForTheCurrentDeployment(@org.junit.jupiter.api.io.TempDir Path home) throws Exception {
         String runnerText = "#!/bin/bash\nexit 0\n";
         FlowRun flow = sandboxFlow(home, runnerText, null);

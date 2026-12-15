@@ -344,15 +344,30 @@ class TraceabilityTest {
     @Test void dynamicTemplateNeedsTheSameAcceptanceAndActualVerificationOperation() throws Exception {
         enableDelivery();
         ((ObjectNode) baseline.at("/delivery_checks/0/operations/0")).put("node", "template:check");
+        assertThat(AutonomousResolution.preparation(flow)).contains("待展開").doesNotContain("未登錄");
         flow.workPlan = json("""
                 {"items":[{"id":"verification","template":"check","acceptance_ids":["R2-PLAIN"]}]}
                 """);
         bindDelivery();
         assertThat(planCheck(plan)).contains("template:check/test");
         ((ObjectNode) flow.workPlan.at("/items/0")).withArray("acceptance_ids").add("R1-DELIVER");
+        assertThat(AutonomousResolution.preparation(flow)).isEmpty();
         assertThat(planCheck(plan)).isNull();
         ((ObjectNode) plan.at("/scenarios/0")).putArray("operation_ids").add("inspect-content");
         assertThat(planCheck(plan)).contains("template:check/test");
+    }
+
+    @Test void preparationDistinguishesMissingAccessFromManualVerification() throws Exception {
+        enableDelivery().put("essential", true);
+        var before = baseline.deepCopy();
+        assertThat(AutonomousResolution.preparation(flow)).contains("未列固定操作", "R2-PLAIN").doesNotContain("未登錄");
+        assertThat(baseline).isEqualTo(before);
+        ((ObjectNode) baseline.at("/delivery_checks/0/operations/0")).put("operation", "missing");
+        flow.receipts.remove("plan");
+        flow.blockedFindings.put("plan", plan);
+        assertThat(AutonomousResolution.supervisionContext(flow)).contains("退件且無收據[plan]", "verification/missing");
+        flow.receipts.put("plan", plan);
+        assertThat(AutonomousResolution.preparation(flow)).doesNotContain("退件且無收據");
     }
 
     @Test void deliveryContractIsOptInAndRequiresCompleteOwnership() throws Exception {
