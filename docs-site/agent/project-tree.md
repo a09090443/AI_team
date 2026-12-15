@@ -362,6 +362,7 @@ agent_team/
 │   ├── src/main/resources/
 │   │   ├── application.yml           # Spring 設定：SQLite 路徑、預設無 HTTP server（監控頁開啟時才啟用）
 │   │   ├── system-operations/
+│   │   │   ├── isolated-build.py     # 在私有暫存區預檢、建置並比對原始碼，產物不回寫
 │   │   │   └── system-op.py          # 系統代跑操作的模型端 client（啟動時安裝到 AI_TEAM_HOME）
 │   │   ├── static/
 │   │   │   └── monitor/              # 監控頁建置產物：由 monitor-ui 的 npm run build 產生並提交，勿手改

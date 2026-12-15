@@ -36,6 +36,21 @@ class OperationContractTest {
     @TempDir Path tmp;
     ObjectMapper mapper = new ObjectMapper();
     ObjectNode config(String name) throws Exception { return (ObjectNode)mapper.readTree(Files.readString(Path.of("teams/" + name + ".json"))); }
+    @Test void isolatedBuildRequiresExplicitSystemExecutionAndKeepsOldSnapshotsStable() throws Exception {
+        ObjectNode config = config("node-web");
+        var build = (ObjectNode) config.at("/project/operations/build");
+        var legacy = mapper.treeToValue(build, TeamDefinition.Operation.class);
+        assertThat(mapper.writeValueAsString(legacy)).doesNotContain("isolatedBuild");
+        build.putArray("nodes").add("implementation");
+        build.put("isolatedBuild", true);
+        var node = (ObjectNode) config.at("/nodes/implementation");
+        node.put("systemOperations", false);
+        assertThatThrownBy(() -> TeamCatalog.validate(mapper.treeToValue(config, TeamDefinition.class)))
+                .hasMessageContaining("隔離建置");
+        node.put("systemOperations", true);
+        TeamCatalog.validate(mapper.treeToValue(config, TeamDefinition.class));
+    }
+
     @Test void bothStacksDeclareOperationsWithoutEngineRoleSwitches() throws Exception {
         for (String name : List.of("maven-library", "node-web")) {
             var definition = mapper.treeToValue(config(name), TeamDefinition.class);

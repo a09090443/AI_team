@@ -18,7 +18,8 @@
 
 ## 操作契約
 
-`project.operations` 是選填物件；各操作包括 `nodes`、`directory`、`argv`、`writes`，以及選填 `scriptSha256` 和 `qaRehearsalOrder`。
+`project.operations` 是選填物件；各操作包括 `nodes`、`directory`、`argv`、`writes`，以及選填 `scriptSha256`、`qaRehearsalOrder` 和 `isolatedBuild`。
+`isolatedBuild: true` 只用於系統代跑的 WORKSPACE 實作建置驗證，副本可刪除重建目錄，產物不回寫。詳見[隔離建置驗證](local-test-capabilities.md#隔離建置驗證)。
 目錄與寫入需求均相對於 repo 根目錄。以下只是配置片段，節點及工具須另有宣告：
 
 ```json
@@ -134,11 +135,12 @@ Codex 沒有細粒度 CLI 工具白名單，不能把前置宣告當成命令限
 
 預覽比較任務快照與目前服務載入的配置，token 綁定來源、目標與完整目標內容。
 固定操作逐項列出新增、移除或變更的內容，未變動的操作不列在差異中。
-只允許工具、快取、建置／測試指引、operations、serviceTarget、`jsonAdditionsComparison` 與 autonomy（自主恢復政策，2026-10-22）的設定差異、節點的 `writablePaths`／`localTestNetwork`／`timeoutSeconds`
+只允許工具、快取、建置／測試指引、operations、serviceTarget、`jsonAdditionsComparison` 與 autonomy（自主恢復政策，2026-10-22）的設定差異、節點的 `writablePaths`／`localTestNetwork`／`systemOperations`／`timeoutSeconds`
 （逾時只是資源上限，2026-10-22 起可遷移），以及同一 runtime 內的角色模型
 （2026-09-25 起，例如 `roles.builder.model："sonnet" → "opus"`）；
 角色集合、runtime、路由、基準分支、repo、提示／schema、保護路徑與核准政策若改變，
 拒絕原地遷移，需另建任務或另行設計受控遷移。大於 5000 字元的差異不截斷求核准。
+`nodes` 中實作節點的 `systemOperations` 可透過這個流程更新，僅改由系統代跑已授權的固定操作。動態工作圖的 `project.dynamicPlan.templates` 變更不在這項原地遷移範圍內。
 換模型後下一步一律開新對話，不以新模型接續舊模型的 session。
 
 核准後保留原快照於 migrationHistory、原工作區、需求與計畫；不使用舊 session，

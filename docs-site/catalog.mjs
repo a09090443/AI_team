@@ -291,7 +291,7 @@ export const docs = [
     status: 'current',
     summary: '節點選項 localTestNetwork（只允許本機 TCP、外連被拒）、文件副本建置方式，以及實作節點由系統代跑固定操作（systemOperations）。',
     readWhen: '驗收需要 localhost socket（如 GreenMail），或文件建置在沙箱內失敗。',
-    code: ['orchestrator/src/main/java/com/zipe/aiteam/runtime/CodexLocalTestPolicy.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/SystemOperationRunner.java', 'orchestrator/src/main/resources/system-operations/system-op.py'],
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/runtime/CodexLocalTestPolicy.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/SystemOperationRunner.java', 'orchestrator/src/main/resources/system-operations/system-op.py', 'orchestrator/src/main/resources/system-operations/isolated-build.py'],
   },
   {
     id: 'browser-e2e',

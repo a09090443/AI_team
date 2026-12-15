@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -103,29 +104,35 @@ public final class SystemOperationRunner implements AutoCloseable {
         Files.createDirectories(target.getParent());
         if (Files.isSymbolicLink(target.getParent()) || Files.isSymbolicLink(target))
             throw new IllegalStateException("系統操作 client 路徑含 symlink：" + target);
-        byte[] content;
-        try (InputStream in = SystemOperationRunner.class.getResourceAsStream("/system-operations/" + CLIENT)) {
-            if (in == null) throw new IllegalStateException("JAR 缺少系統操作 client 資源");
-            content = in.readAllBytes();
-        }
+        byte[] content = resource(CLIENT);
         if (Files.exists(target) && Arrays.equals(Files.readAllBytes(target), content)) return;
         Path temporary = Files.createTempFile(target.getParent(), ".client-", ".py");
         Files.write(temporary, content);
         Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
+    private static byte[] resource(String name) throws IOException {
+        try (InputStream in = SystemOperationRunner.class.getResourceAsStream("/system-operations/" + name)) {
+            return Objects.requireNonNull(in, "JAR 缺少系統操作資源：" + name).readAllBytes();
+        }
+    }
+
     /** 本次模型回合中已完成（含拒絕）的代跑，依完成順序。 */
     public List<Receipt> receipts() { synchronized (completed) { return List.copyOf(completed); } }
 
     private void loop() {
-        while (!closed) {
-            try {
-                heartbeat();
-                pollOnce();
-            } catch (Exception e) {
-                log.warn("任務 {} 系統操作代跑輪詢失敗：{}", taskId, e.toString());
+        // pollOnce 會同步等待整批操作；心跳只表示代跑器存活，不能當成操作成功收據。
+        try (var pulse = Executors.newSingleThreadScheduledExecutor(
+                Thread.ofVirtual().name("system-op-heartbeat-" + taskId).factory())) {
+            pulse.scheduleWithFixedDelay(() -> {
+                try { heartbeat(); }
+                catch (Exception e) { log.warn("任務 {} 系統操作心跳更新失敗：{}", taskId, e.toString()); }
+            }, 1, 1, TimeUnit.SECONDS);
+            while (!closed) {
+                try { pollOnce(); }
+                catch (Exception e) { log.warn("任務 {} 系統操作代跑輪詢失敗：{}", taskId, e.toString()); }
+                try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
             }
-            try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
         }
     }
 
@@ -133,7 +140,8 @@ public final class SystemOperationRunner implements AutoCloseable {
         if (closed) return;
         Path beat = queue.resolve("runner-heartbeat");
         if (Files.isSymbolicLink(beat)) Files.delete(beat);
-        Files.writeString(beat, Instant.now().toString());
+        Files.writeString(beat, Instant.now().toString(), StandardOpenOption.CREATE,
+                StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS);
     }
 
     /** 處理佇列中尚未處理的請求，一次一個、依建立時間先後。測試直接呼叫。 */
@@ -183,13 +191,28 @@ public final class SystemOperationRunner implements AutoCloseable {
         String reason = null;
         try {
             Path directory = OperationContract.resolve(workspace, op.directory());
-            for (String write : op.writes()) Files.createDirectories(OperationContract.resolve(workspace, write));
+            List<String> argv = op.argv();
+            SandboxPolicy policy = policyFor.apply(op);
+            if (op.isolatedBuild()) {
+                Path root = workspace.toRealPath();
+                for (String write : op.writes()) OperationContract.resolve(root, write);
+                // 私有 /tmp 由 systemd 管理，不把原工作區或其上層當成可寫快取。
+                var caches = policy.writablePaths().stream().filter(p -> !p.startsWith(root) && !root.startsWith(p)).toList();
+                policy = new SandboxPolicy(caches, policy.readOnlyPins(), policy.memoryMaxMb(),
+                        policy.cpuQuotaPct(), policy.tasksMax(), policy.localTestNetwork());
+                argv = new ArrayList<>(List.of("python3", "-I", "-B", "-c",
+                        new String(resource("isolated-build.py"), StandardCharsets.UTF_8),
+                        root.toString(), JSON.writeValueAsString(op.writes())));
+                argv.addAll(op.argv());
+            } else {
+                for (String write : op.writes()) Files.createDirectories(OperationContract.resolve(workspace, write));
+            }
             String unit = unitPrefix + taskId + "-op-" + UUID.randomUUID();
             runningUnit = unit;
-            exit = launcher.run(unit, policyFor.apply(op), directory, op.argv(), log, timeoutSeconds);
+            exit = launcher.run(unit, policy, directory, argv, log, timeoutSeconds);
         } catch (Exception e) {
             exit = 125;
-            reason = "系統無法啟動此操作：" + e.getClass().getSimpleName() + (e.getMessage() == null ? "" : "：" + e.getMessage());
+            reason = "系統無法準備或啟動此操作：" + e.getClass().getSimpleName() + (e.getMessage() == null ? "" : "：" + e.getMessage());
             Files.writeString(log, reason + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } finally {
             runningUnit = null;
@@ -206,7 +229,9 @@ public final class SystemOperationRunner implements AutoCloseable {
                 .put("started_at", started).put("finished_at", finished == null ? Instant.now().toString() : finished)
                 .put("verified", reason == null);
         receipt.set("argv", JSON.valueToTree(argv));
-        if (reason != null) receipt.put("reason", reason);
+        var view = JSON.createObjectNode().put("status", reason == null ? (exit == 0 ? "SUCCEEDED" : "FAILED") : "REJECTED")
+                .put("id", id).put("operation", operation).put("exit_code", exit).put("receipt", receiptFile.toString());
+        if (reason != null) { receipt.put("reason", reason); view.put("reason", reason); }
         if (log != null && Files.exists(log)) {
             receipt.put("log", log.toString());
             try { receipt.put("log_sha256", IndependentVerifier.hash(log)); }
@@ -220,9 +245,6 @@ public final class SystemOperationRunner implements AutoCloseable {
         if (closed) return;
         // 給 client 看的副本；可信版本是上面的收據。
         if (log != null && Files.exists(log)) copyTail(log, queue.resolve(id + ".log"));
-        var view = JSON.createObjectNode().put("status", reason == null ? (exit == 0 ? "SUCCEEDED" : "FAILED") : "REJECTED")
-                .put("id", id).put("operation", operation).put("exit_code", exit).put("receipt", receiptFile.toString());
-        if (reason != null) view.put("reason", reason);
         Path result = queue.resolve(id + ".result.json");
         Path staged = Files.createTempFile(queue, ".result-", ".json");
         Files.writeString(staged, view.toString());

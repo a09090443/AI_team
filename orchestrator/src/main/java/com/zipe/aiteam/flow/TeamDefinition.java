@@ -199,7 +199,12 @@ public record TeamDefinition(int version, String id, Project project, Map<String
     }
     /** 管理者宣告各節點的必要操作；不接受模型新增權限。writes 相對於 repository 根目錄。 */
     public record Operation(List<String> nodes, String directory, List<String> argv, List<String> writes, String scriptSha256,
-                            @JsonInclude(JsonInclude.Include.NON_NULL) Integer qaRehearsalOrder) {
+                            @JsonInclude(JsonInclude.Include.NON_NULL) Integer qaRehearsalOrder,
+                            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean isolatedBuild) {
+        public Operation(List<String> nodes, String directory, List<String> argv, List<String> writes, String scriptSha256,
+                         Integer qaRehearsalOrder) {
+            this(nodes, directory, argv, writes, scriptSha256, qaRehearsalOrder, false);
+        }
         public Operation(List<String> nodes, String directory, List<String> argv, List<String> writes, String scriptSha256) {
             this(nodes, directory, argv, writes, scriptSha256, null);
         }

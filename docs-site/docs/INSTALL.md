@@ -465,7 +465,7 @@ HEAD 的授權碼。原驗收負責人確認仍是既定範圍內可修復問題
 三件事先講清楚，免得驗收時誤判成故障：
 
 - 遷移**只接受執行能力設定**（`requiredTools`／`cachePaths`／建置與測試說明／`operations`／
-  各角色 `tools`／節點 `writablePaths`、`localTestNetwork`、`timeoutSeconds`／`project.autonomy`）與**同一 runtime 內的角色模型**。
+  各角色 `tools`／節點 `writablePaths`、`localTestNetwork`、`timeoutSeconds`、`systemOperations`／`project.autonomy`）與**同一 runtime 內的角色模型**。
   換模型後下一步一律開新對話，不以新模型接續舊 session。改 runtime、路由、角色、
   基準分支或核准政策一律拒絕，訊息是「請另建任務」——這是設計，不是 bug。
 - 套用遷移會清掉舊的計畫核准與一次性恢復授權，所以第 4 步不能省。

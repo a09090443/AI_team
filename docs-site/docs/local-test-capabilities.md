@@ -86,16 +86,41 @@ QA 遇到快取缺件時，代表實作階段沒有跑過對應建置，要退�
   argv、目錄與寫入範圍一律取自任務的配置快照，模型改不了。client 回 `OPERATION_PENDING`／`next=call_again` 時，再執行同一指令接著等原作業，不會重跑。
 - **權限不變**：只代跑角色本來就被授予的操作（`permitsCommand` 以原 argv 判斷），沒授予的操作仍列為配置缺口。
   Claude Code 角色會自動多一條只放行這支 client 的工具樣式；Codex／opencode 不以樣式過濾。
-- **在哪裡執行**：與 agent 同一套外層 systemd 沙箱包裝（`ExecutionSandbox.wrap`，網路條件相同），但可寫範圍只有**該操作的 `writes`、核准的 `cachePaths` 與私有 `/tmp`**。
+- **在哪裡執行**：與 agent 同一套外層 systemd 沙箱包裝（`ExecutionSandbox.wrap`，網路條件相同），一般模式可寫範圍只有**該操作的 `writes`、核准的 `cachePaths` 與私有 `/tmp`**。
   工作區其他部分、`.git` 與保護路徑唯讀，所以比 agent 自己的外層政策更窄。不經過 runtime 的內層沙箱，也沒有放寬它。
 - **收據**：結果寫在模型寫不到的 `AI_TEAM_HOME/system-operations/<task>/<id>.json`（含 argv、結束碼、完整紀錄與 SHA-256），
   稽核多一行「系統代跑固定操作 …」。工作區的 `.ai-team-ops/` 只是請求佇列與給 client 看的輸出副本：已排除在 git 之外，節點結束時清掉，不算證據。
 - **核對**：有代跑收據的操作，`CommandEvidence` 以收據的結束碼為準；模型若在自己的沙箱直接跑同一 argv，那些紀錄不再拿來核對該操作。
   本功能沒有新增「必須跑過哪些操作」的規則：操作沒跑仍不會被擋，這是既有限制。
+- **代跑器心跳**：輪詢期間由獨立排程每秒更新一次 `runner-heartbeat`，固定操作或佇列等待超過 30 秒時仍能回報存活。client 先查同一請求的結果，尚無結果且心跳不存在或已超過 30 秒時才回 `SYSTEM_OPERATION_RUNNER_OFFLINE`（結束碼 75），保留請求。心跳正常但單次等候達 100 秒時回 `OPERATION_PENDING`。心跳只能證明代跑器存活，操作完成須核對正式收據，節點結束時被停止的操作即使結束碼為 0 也不能算通過。
 - **時限與停止**：每個操作的上限是節點逾時；模型回合結束（完成、逾時或「中斷這一輪」）時，正在跑的操作 unit 一併停止。unit 名帶任務編號，`TaskUnits` 停任務時也會停到它。
 
 限制：只支援 `IMPLEMENTATION` 實作節點（需獨立工作區、不可同時開 `localTestNetwork`），專案 `requiredTools` 須含 `python3`。驗收節點仍用 `localTestNetwork`。
-內附範例預設不啟用。驗證狀態：程式測試通過，真實端對端未驗。
+內附範例預設不啟用。已在隔離 Linux VM 使用實際 Python client 和 systemd 驗證超過 30 秒的固定操作可取得一份成功收據。尚未驗證心跳修正後的正式 Slack 端對端流程。
+
+### 隔離建置驗證
+
+需要重建整個輸出目錄或在模組根目錄產生暫存檔時，可在單一固定操作設定 `"isolatedBuild": true`。預設關閉。
+僅支援啟用 `systemOperations` 的 WORKSPACE 實作節點，不接受釘選腳本。固定 argv、角色授權、時限及資源上限不變。
+安裝相依套件或其他需要保留產物的操作請使用一般模式。驗證的輸出不會傳給後續操作。
+
+例如已有固定操作 `build` 的團隊，可在啟用代跑的實作節點配置下使用以下操作片段。`writes` 要列入建置所需的已安裝相依目錄。
+
+```json
+{
+  "nodes": ["implementation"],
+  "directory": ".",
+  "argv": ["npm", "run", "build"],
+  "writes": ["node_modules", "dist"],
+  "isolatedBuild": true
+}
+```
+
+1. systemd 保持原工作區唯讀，僅開放核准快取和私有暫存區。Python 在同一 unit 檢查原工作區唯讀掛載及 argv 首項，透過 Git 取得追蹤檔與未忽略的新檔。另複製 `writes` 目錄下的相依套件及其他忽略檔，不複製其他忽略檔。
+   副本排除 Git 中繼資料、請求佇列、常見憑證檔及目錄（例如 .env、.npmrc、.ssh）。這是寫入隔離，原本可讀的路徑仍可讀，不應在工作區存放密鑰。
+2. 在私有副本的執行目錄與宣告目錄實測建立及刪除暫存目錄和檔案，並測試綁定本機 TCP。失敗就停止，成功時日誌記錄 `[isolated-build] preflight passed`。預檢不保證工具的所有相依服務可用。
+3. 建置前後比對原工作區和副本的來源清單、模式、SHA-256 或符號連結目標。既有來源遭修改或刪除、在宣告目錄外新增未忽略來源時，回傳 125 並記錄 `source mismatch`。核對通過才沿用指令結束碼。這是最終狀態比對，無法偵測中途改動後還原的內容。
+4. unit 結束後私有副本由 systemd 清除，保留原始 argv 的收據和日誌。每次建置都要預留副本空間及複製時間。
 
 ## 讓既有任務取得這項能力
 

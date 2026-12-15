@@ -331,7 +331,7 @@ public final class DynamicPlan {
                 }
             }
             if (!targets.isEmpty()) keptOps.put(opId, new Operation(List.copyOf(targets), op.directory(), op.argv(),
-                    op.writes(), op.scriptSha256(), op.qaRehearsalOrder()));
+                    op.writes(), op.scriptSha256(), op.qaRehearsalOrder(), op.isolatedBuild()));
         });
         if (SandboxE2e.operation(base) != null)
             TeamCatalog.require(keptOps.containsKey(SandboxE2e.OPERATION)

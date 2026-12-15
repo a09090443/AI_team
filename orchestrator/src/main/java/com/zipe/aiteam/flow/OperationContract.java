@@ -69,6 +69,10 @@ public final class OperationContract {
                             "sandbox-e2e 只能引用驗收範本：" + nodeId);
                 }
                 TeamCatalog.require(node != null && node.kind() == Kind.AGENT, "操作引用不存在的 agent 節點：" + id);
+                TeamCatalog.require(!op.isolatedBuild() || (node.runsSystemOperations() && node.workspace()
+                                && node.gate() == Gate.IMPLEMENTATION && node.scope() == Scope.WORKSPACE
+                                && op.scriptSha256() == null),
+                        "隔離建置只允許系統代跑的工作區實作節點，且不可使用釘選腳本：" + id);
                 if (op.qaRehearsalOrder() != null) {
                     int order = op.qaRehearsalOrder();
                     TeamCatalog.require(definition.version() >= 2 && node.gate() == Gate.VERIFICATION && node.workspace()

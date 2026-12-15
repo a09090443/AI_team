@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.*;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.assertj.core.api.Assumptions.assumeThat;
@@ -142,6 +143,32 @@ class SystemOperationRunnerTest {
         runner.close();
         assertThat(workspace.resolve(SystemOperationRunner.QUEUE)).doesNotExist();
         assertThat(home.resolve("system-operations/42/" + id + ".json")).exists();
+    }
+
+    @Test void heartbeatAdvancesWhileLauncherIsBlockedAndStopsOnClose() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        Path queue = workspace.resolve(SystemOperationRunner.QUEUE);
+        Path beat = queue.resolve("runner-heartbeat");
+        try (var runner = SystemOperationRunner.start("42", "implementation", "ai-team-test-", workspace,
+                home, operations, op -> policy, (unit, p, dir, argv, log, timeout) -> {
+                    entered.countDown();
+                    return release.await(15, TimeUnit.SECONDS) ? 0 : 1;
+                }, 60)) {
+            request("6".repeat(32), "backend-compile", "42", 1);
+            try {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                var initial = Files.getLastModifiedTime(beat);
+                long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (Files.getLastModifiedTime(beat).equals(initial) && System.nanoTime() < until) Thread.sleep(50);
+                assertThat(Files.getLastModifiedTime(beat)).isGreaterThan(initial);
+                assertThat(runner.receipts()).isEmpty();
+            } finally { release.countDown(); }
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (runner.receipts().isEmpty() && System.nanoTime() < until) Thread.sleep(50);
+            assertThat(runner.receipts()).extracting(SystemOperationRunner.Receipt::exitCode).containsExactly(0);
+        }
+        assertThat(queue).doesNotExist();
     }
 
     @Test void startClearsStaleQueueFromAnEarlierRound() throws Exception {

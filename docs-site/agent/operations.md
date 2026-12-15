@@ -393,7 +393,7 @@ Linux 精確 cgroup 清理與獨立 SSH 背景 health 已實測；所有故障�
 
 ### 實作節點的系統代跑操作（2026-12-06，預設不啟用）
 
-實作節點設 `systemOperations` 時，稽核會多出「系統代跑固定操作 <ID>（節點 implementation）：exit=…；收據 …」。這是協調器在外層沙箱照配置執行的結果，不是模型自陳；查建置失敗原因時讀收據旁的 `.log`。顯示「拒絕」表示模型送了本節點沒有的操作 ID，系統沒有執行任何指令。詳見[本機測試能力](/docs/local-test-capabilities#實作節點的固定操作由系統代跑systemoperations2026-12-06)。
+實作節點設 `systemOperations` 時，稽核會多出「系統代跑固定操作 <ID>（節點 implementation）：exit=…；收據 …」。這是協調器在外層沙箱照配置執行的結果，不是模型自陳；查建置失敗原因時讀收據旁的 `.log`。顯示「拒絕」表示模型送了本節點沒有的操作 ID，系統沒有執行任何指令。隔離建置的日誌可查 `preflight passed` 與 `sources unchanged`，產物不會回寫。詳見[本機測試能力](/docs/local-test-capabilities#實作節點的固定操作由系統代跑systemoperations2026-12-06)。
 
 ### 結案後服務/網址追問（已部署）
 

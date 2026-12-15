@@ -544,6 +544,7 @@ public class ConfiguredExecutor {
 
     /**
      * 代跑操作的沙箱：只開該操作宣告的 writes 與核准快取（含 /tmp 私有），工作區其餘部分、.git 與保護路徑唯讀。
+     * 隔離建置由代跑器再移除工作區寫入，僅在私有 /tmp 的副本建置。
      * 不含 runtime 自身狀態目錄；網路與 agent 的外層包裝相同。
      */
     SandboxPolicy systemOperationPolicy(FlowRun flow, Path cwd, SandboxPolicy agent, Operation op) {
@@ -735,12 +736,13 @@ public class ConfiguredExecutor {
                     ? id + "：在 `" + op.directory() + "` 執行 `" + String.join(" ", shown) + "`"
                     : id + "：執行 `" + String.join(" ", SystemOperationRunner.clientCommand(systemHome, id))
                       + "`（系統會在 `" + op.directory() + "` 代跑 `" + String.join(" ", op.argv()) + "`）";
+            if (op.isolatedBuild()) line += "（隔離建置，僅驗證）";
             // 授權仍以操作本身的 argv 判斷：代跑不替角色新增管理者沒授予的操作。
             (runtime.permitsCommand(role.tools(), op.argv()) ? granted : unusable).add(line);
         });
         StringBuilder text = new StringBuilder();
         if (!granted.isEmpty() && systemHome != null) text.append("\n本階段已授予的固定操作由系統代跑：")
-                .append("系統讀配置的指令、在你的沙箱之外執行，寫入範圍只限該操作宣告的輸出與核准快取。")
+                .append("系統讀配置的指令、在你的沙箱之外執行，一般操作僅寫宣告的輸出與核准快取。隔離建置使用私有副本，不回寫產物。")
                 .append("請用下列 client 指令，不要直接執行原始指令（你的沙箱可能缺快取寫入或本機網路，直接跑會失敗，也不算數）。")
                 .append("client 回 OPERATION_PENDING／next=call_again 時，執行同一指令接著等原作業，不會重跑；")
                 .append("完成時印出輸出尾段與結果，結束碼就是操作的結束碼。驗證結論以系統收據為準：\n・")

@@ -250,6 +250,8 @@ v2 配置式流程的整份執行快照，對應 `com.zipe.aiteam.flow.FlowRun`�
 新版寫入後舊 JAR 不能直接解析，回滾需配合升級前的資料庫與配置備份。
 2026-12-11 集中派工新增 `snapshot.definition.coordination.dispatcher`、`workOrders`、`pendingDispatch`；未啟用／空值時省略，新 JAR 可讀舊快照，舊任務不自動升級。含新欄位的任務不能交舊 JAR 解析，回滾須搭配升級前備份；沒有新增 DDL。新 v2 資產標記 `contracts/work-brief-v1` 固定注入工作項說明，`workPlan.items` 可選填 deliverables／completion_criteria，缺省沿用既有階段契約。
 2026-11-03 起 snapshot.definition 的角色可含 `references`（角色對話的固定參考網址）；含此欄位的快照同樣不能由舊 JAR 解析。
+snapshot.definition.project.operations 的 `isolatedBuild` 為選填布林值，預設 false 且不序列化，舊快照沿用原行為。啟用後需使用支援此欄位的 JAR，資料表及收據欄位不變。
+
 2026-12-06 起 snapshot.definition 的節點可含 `systemOperations`（未設定時不序列化，舊快照與配置 revision 不變）；含此欄位的快照不能由舊 JAR 解析。代跑收據不在資料庫，寫在 AI_TEAM_HOME/system-operations/&lt;task&gt;/&lt;id&gt;.json（version、id、task、node、operation、argv、directory、exit_code、started_at、finished_at、verified、reason、log、log_sha256）。
 
 角色諮詢與共享看板（2026-10-17）新增了以下欄位：
