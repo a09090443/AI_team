@@ -159,7 +159,12 @@ public record TeamDefinition(int version, String id, Project project, Map<String
      * @param proposals        審查角色可提出 skill 提案；系統核對後另開獨立任務，仍須走完整流程與 PR 真人核准
      * @param maxOpenProposals 同時進行中的 skill 提案任務上限（proposals 開啟時 1..5）
      */
-    public record SkillPolicy(String directory, boolean proposals, int maxOpenProposals) {}
+    public record SkillPolicy(String directory, boolean proposals, int maxOpenProposals,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) Boolean learning) {
+        public SkillPolicy(String directory, boolean proposals, int maxOpenProposals) {
+            this(directory, proposals, maxOpenProposals, null);
+        }
+    }
     /**
      * 瀏覽器 E2E 預設能力（管理者一行啟用）。
      * @param directory 前端目錄，相對 repository（可為 "."）

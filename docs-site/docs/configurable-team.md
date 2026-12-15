@@ -936,7 +936,7 @@ AGENT 節點可設定 `skills`，最多八份不重複的 SKILL.md／references 
 也就是專案自己累積的作法。以 `project.projectSkills` 開啟，未設定時行為與提示完全不變（`ProjectSkills`）。
 
 ```json
-"projectSkills": { "directory": ".agents/skills", "proposals": true, "maxOpenProposals": 2 }
+"projectSkills": { "directory": ".agents/skills", "proposals": true, "maxOpenProposals": 2, "learning": true }
 ```
 
 | 欄位 | 說明 |
@@ -944,6 +944,13 @@ AGENT 節點可設定 `skills`，最多八份不重複的 SKILL.md／references 
 | `directory` | skill 根目錄，相對 repository；其下每個子目錄一份 `SKILL.md`。不得含 `..` 或 `.git` |
 | `proposals` | 審查角色可提出 skill 提案；需要 v2 流程與審查節點 |
 | `maxOpenProposals` | 同時未結束（含 PR 尚未合併）的 skill 任務上限；`proposals` 開啟時 1～5 |
+| `learning` | 選填，預設關閉，需要 proposals。開啟同專案使用回饋與跨任務分析 |
+
+**同專案分析**。各階段優先查閱適用的 skill。啟用 learning 後，有索引的非對話節點及審查節點可用 `skillFeedback` 回報最多三筆觀察，沒有則填空陣列。只接受索引中的目錄名（2～40 個小寫英數或連字號）。審查也能用 GAP 記錄尚無 skill 的用途短名，先累積觀察，無須立刻提案。維護任務不參與。
+
+審查提示帶入本任務最近 8 筆、其他任務最近 12 筆觀察，限同團隊、專案、儲存庫、Slack 頻道與目錄。比對步驟失效、漏用、重複探索及返工，已有等效做法就重用，需修正時沿用原目錄名。另開啟長期經驗檢索時可參考既有驗證經驗。分析不增加模型呼叫。啟用前的任務沒有回饋，不追溯推估。
+
+角色自報與任務狀態、全任務呼叫次數及累計毫秒分列，缺值不推算，不代表個別 skill 節省的成本。回饋只供判斷，不能取代實跑證據。新任務須先排查異名重複，再以適用與不適用案例核對並在授權範圍內重驗。派工前若目前團隊、專案、儲存庫或目錄變更，舊提案不開單。詳見[回饋資料](data-model.md#專案-skill-使用觀察)。
 
 **索引**：每次非對話派工，系統掃描工作目錄的 `<directory>/*/SKILL.md`，只取 front matter 的 `name` 與 `description`，
 在提示列出「名稱 — 說明（檔案路徑）」，由角色在相關時自行讀檔。最多列 20 份、每則說明 200 字，超過 64KB 或讀不了的檔案略過。

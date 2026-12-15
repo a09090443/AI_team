@@ -182,6 +182,7 @@ agent_team/
 │   │   │   └── AiTeamProperties.java # 從環境變數讀取並驗證所有設定
 │   │   ├── experience/               # 專案長期經驗
 │   │   │   ├── MemoryPolicy.java     # 快照設定與角色、預算驗證
+│   │   │   ├── SkillLearning.java    # 追蹤專案 skill 版本與使用回饋，組合審查歷史
 │   │   │   ├── ProjectMemory.java    # 專案隔離、檢索、查詢與運用回饋
 │   │   │   ├── InlineLearning.java   # 低用量模式沿用驗收與審查回合並核對來源
 │   │   │   ├── MemoryMaintenance.java # 停薦、證據重驗、修正合併及保存期限
@@ -372,6 +373,7 @@ agent_team/
 │   ├── src/test/java/com/zipe/aiteam/ # 測試，套件結構同主程式
 │   │   ├── SpringWiringTest.java
 │   │   ├── experience/
+│   │   │   ├── SkillLearningTest.java # 專案技能回饋、隔離及舊快照回歸
 │   │   │   └── ProjectMemoryTest.java # SQLite 學習、隔離、維護、預算與刪除回歸
 │   │   ├── agent/
 │   │   ├── flow/

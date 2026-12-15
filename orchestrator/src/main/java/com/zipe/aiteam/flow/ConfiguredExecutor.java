@@ -63,6 +63,8 @@ public class ConfiguredExecutor {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     BaselineVerifier baseline;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    com.zipe.aiteam.experience.SkillLearning skillLearning = com.zipe.aiteam.experience.SkillLearning.OFF;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     ProjectMemory memory = ProjectMemory.OFF;
     /**
      * 角色對話的回覆是直接給使用者看的。#1017 使用者問 QA「你是否沒 commit」，得到滿是 HEAD、驗收術語、
@@ -325,7 +327,8 @@ public class ConfiguredExecutor {
                 context.append("\n專案規則檔 AGENTS.md 已由執行環境自動載入，本提示不重複附上；其中的規範照常適用。");
             else context.append("\nAGENTS.md：\n").append(Diagnostics.clip(Files.readString(agents), 16000));
         }
-        if (!flow.dialogue) context.append(ProjectSkills.index(cwd, ProjectSkills.policy(flow)));
+        var offeredSkills = new java.util.LinkedHashMap<String,String>();
+        if (!flow.dialogue) context.append(ProjectSkills.index(cwd, ProjectSkills.policy(flow), offeredSkills));
         HandoffContext.appendReports(context, flow, node, handoff);
         appendBlockedFindings(context, flow);
         if (node.gate() == Gate.REVIEW) context.append(ReviewCoverage.priorNotice(flow, flow.node, changedSinceAttempt(task, flow)));
@@ -390,9 +393,10 @@ public class ConfiguredExecutor {
         boolean requirementChange = !flow.dialogue && AutonomousRecovery.requirementChangeOptions(flow);
         var experience = memory.prepare(task, flow, schema);
         var inline = memory.inline.prepare(task,flow,node,experience.schema());
-        schema = inline.schema();
+        var skills = skillLearning.prepare(task, flow, skillProposals, offeredSkills, inline.schema());
+        schema = skills.schema();
         var watch = supervisor.prepare(task.id(), flow.node, runtime.id());
-        String completePrompt = context + experience.prompt() + inline.prompt() + LiveSupervisor.instructions(watch) + FailureReport.INSTRUCTIONS
+        String completePrompt = context + experience.prompt() + inline.prompt() + skills.prompt() + LiveSupervisor.instructions(watch) + FailureReport.INSTRUCTIONS
                         + (requirementChange ? FailureReport.REQUIREMENT_CHANGE_INSTRUCTIONS : "")
                         + (deferUnverifiable ? DeferredAcceptance.INSTRUCTIONS : "")
                         + (reviewCoverage ? ReviewCoverage.INSTRUCTIONS : "")
@@ -446,6 +450,7 @@ public class ConfiguredExecutor {
         } catch (RuntimeException e) {
             // 指令紀錄只是交叉核對的證據；讀不到不能讓已完成的節點失敗。
         }
+        skillLearning.capture(task, flow, skills, result);
         memory.inline.capture(task, flow, inline, result);
         memory.feedback(task, flow, experience, result);
         return result;

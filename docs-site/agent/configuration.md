@@ -214,6 +214,7 @@ bash deploy/bootstrap/check-source.sh
 
 選填，null＝停用。`directory`（repository 內相對目錄）、`proposals`（審查角色可提案）、`maxOpenProposals`（`proposals` 開啟時 1～5，否則 0～5）。
 有設定就在每次非對話派工列出該目錄下 skill 的名稱與說明；`proposals` 另讓審查報告多一欄 `skill_proposal`，PR 開出後由系統另開獨立任務處理。
+選填 `learning: true` 需要 `proposals: true`，預設停用。回饋與歷史分析只在快照與現行專案及 skill 配置一致時運作，不依賴 experienceMemory。
 索引讀任務快照的設定；開立任務時還要**目前載入**的配置也開啟提案。詳見[專案 skill 索引與提案](/docs/configurable-team#專案-skill-索引與提案)。
 
 ## 瀏覽器 E2E（project.browserE2e，2026-11-15）

@@ -581,7 +581,12 @@ final class FlowPublication {
             if (proposal == null) return;
             Snapshot next = catalog.snapshot();
             SkillPolicy policy = next.definition().project().projectSkills();
-            String reason = policy == null || !policy.proposals() ? "目前載入的配置未開啟 skill 提案" : ProjectSkills.rejection(proposal);
+            String reason = policy == null || !policy.proposals()
+                    || !next.repository().equals(flow.snapshot.repository())
+                    || !next.definition().id().equals(flow.snapshot.definition().id())
+                    || !next.definition().project().name().equals(flow.snapshot.definition().project().name())
+                    || !policy.directory().equals(ProjectSkills.policy(flow).directory())
+                    ? "目前載入的配置未開啟 skill 提案或專案範圍已變更" : ProjectSkills.rejection(proposal);
             if (reason == null) {
                 int open = 0;
                 for (String id : store.unfinishedTaskIds()) {

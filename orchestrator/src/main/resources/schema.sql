@@ -187,3 +187,9 @@ CREATE TABLE IF NOT EXISTS experience_inline (
     draft_node TEXT NOT NULL, draft_session TEXT NOT NULL, draft TEXT NOT NULL,
     review_node TEXT, review_session TEXT, review TEXT, updated INTEGER NOT NULL DEFAULT (unixepoch())
 );
+
+CREATE TABLE IF NOT EXISTS skill_usage (
+    scope TEXT NOT NULL, task_id TEXT NOT NULL, node TEXT NOT NULL,
+    name TEXT NOT NULL, version TEXT NOT NULL, result TEXT NOT NULL,
+    PRIMARY KEY(scope,task_id,node,name)
+);
