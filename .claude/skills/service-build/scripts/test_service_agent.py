@@ -72,6 +72,23 @@ class SourceTests(unittest.TestCase):
 
 
 class QueueTests(unittest.TestCase):
+    def test_stop_route_only_allows_its_pinned_scripts(self):
+        flow = fx.flow("example-dev")
+        flow["node"] = "service"
+        definition = flow["snapshot"]["definition"]
+        definition["nodes"]["service"] = {"gate":"SERVICE","next":"end"}
+        definition["nodes"]["input"] = {"gate":"REQUIREMENTS","routes":{"stop":"service"}}
+        op = {"nodes":["service"],"argv":["python3","/opt/client.py","exec","ops/stop.sh"],"scriptSha256":"a"*64}
+        definition["project"]["operations"]["service-stop"] = op
+        request = {"action":"exec","script":"ops/stop.sh"}
+        self.assertIs(client.stop_operation(flow, request), False)
+        flow["receipts"] = {"input":{"route":"stop"}}
+        self.assertIs(client.stop_operation(flow, request), op)
+        self.assertIs(client.stop_operation(flow, {"action":"start"}), False)
+        self.assertIs(client.stop_operation(flow, dict(request,script="ops/other.sh")), False)
+        op.pop("scriptSha256")
+        self.assertIs(client.stop_operation(flow, request), False)
+
     def test_sandbox_qa_payload_uses_the_pinned_runner_from_commit(self):
         import hashlib
         import ssh_client

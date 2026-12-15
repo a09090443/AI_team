@@ -110,9 +110,13 @@ final class FlowReports {
         // 只被節點閘門否決（之後的系統核對都還沒跑）時另外記下：之後重新檢查通過可自動恢復（ContractRecovery.GATE_ONLY）。
         String block = operation == OperationDisposition.FAILED ? flow.lastBlockReason
                 : firstFailure(() -> centralViolation, () -> consultBlock, () -> issueBlock, () -> executor.supervisionBlock(task.id()));
-        String gateReason = block == null ? FlowGates.currentNodeReason(node, report, flow) : null;
-        if (block == null) block = firstFailure(() -> gateReason, () -> DynamicPlan.plannerReason(flow, execution.report()),
-                () -> engine.observeDraft(task, flow, execution.report()));
+        String gateReason = null;
+        if (block == null) {
+            String gate = FlowGates.currentNodeReason(node, report, flow);
+            gateReason = gate;
+            block = firstFailure(() -> gate, () -> DynamicPlan.plannerReason(flow, execution.report()),
+                    () -> engine.observeDraft(task, flow, execution.report()));
+        }
         // 下面幾種檢查自己會記 REJECTED；受阻出口只補記其餘的，否則同一次退回記兩筆，停止說明會誤判「同一原因出現 2 次」。
         boolean blockAudited = false;
         // 逐項審查（ReviewCoverage）：漏列驗收項目或逐項判定不一致時，同節點補齊重送；只在沒有其他系統原因時套用。
@@ -132,22 +136,31 @@ final class FlowReports {
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "分流節點 " + flow.node
                     + " 附受阻報告（" + report.path("execution_status").asText() + "）但已指定 route=" + report.path("route").asText() + "，依其分流派工（受阻的是被分流的工作）");
         if (block == null && node.gate() == Gate.SERVICE) {
-            block = SandboxE2e.deploymentReason(flow, flow.node, report, props.homePath(),
-                    task.id(), workspaces.headSha(task.id()));
-            if (block == null) {
-                // 已登錄入口：交回當下實測登錄的 probe_url（#1071）；未登錄時以接沙箱時登錄的主機實測交付網址（#1003）。
-                String targetName=flow.snapshot.definition().project().serviceTarget().name();
-                boolean registered = ServiceSupport.configured(props.homePath(), targetName);
-                String host=registered?null:ServiceSupport.userHost(props.homePath(),targetName);
-                if (host!=null || registered) {
-                    var delivery=host==null?ServiceSupport.registeredDelivery(props.homePath(),targetName,report,ServiceSupport::httpStatus)
-                            :ServiceSupport.derivedDelivery(host,report,ServiceSupport::httpStatus);
-                    block=delivery.block();
-                    blockAudited = block != null;
-                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, block==null?AuditLog.ACTION_RECOVERY:AuditLog.ACTION_REJECTED,
-                            "系統實測交付網址（Agent VM，未從使用者電腦驗證）："+(block==null?delivery.evidence():block));
-                    // 收據也交給後續節點：#1012 審查在自己的沙箱連不出去，沒看到這份 206 實測就登記「交付網址未驗證」。
-                    if (block==null) flow.context=FlowContext.append(flow.context,ServiceSupport.deliveryReceipt(delivery.evidence()));
+            if (ServiceDelivery.stopping(flow, node)) {
+                var journal = new OperationJobs(props.homePath());
+                block = ServiceDelivery.stopEvidence(flow, report, engine.operationBatch(task, flow),
+                        job -> journal.targetTouchedSince(job.target(), job.updated(), task.id(), flow.node, job.sourceHead()));
+            } else {
+                block = SandboxE2e.deploymentReason(flow, flow.node, report, props.homePath(),
+                        task.id(), workspaces.headSha(task.id()));
+                if (block == null) {
+                    // 已登錄入口：交回當下實測登錄的 probe_url（#1071）；未登錄時以接沙箱時登錄的主機實測交付網址（#1003）。
+                    String targetName=flow.snapshot.definition().project().serviceTarget().name();
+                    boolean registered = ServiceSupport.configured(props.homePath(), targetName);
+                    String host=ServiceSupport.userHost(props.homePath(),targetName);
+                    if (host!=null || registered) {
+                        var delivery=registered?ServiceSupport.registeredDelivery(props.homePath(),targetName,report,ServiceSupport::httpStatus)
+                                :ServiceSupport.derivedDelivery(host,report,ServiceSupport::httpStatus);
+                        block=delivery.block();
+                        blockAudited = block != null;
+                        String prefix = "系統實測交付網址（Agent VM，未從使用者電腦驗證）：";
+                        if (block == null) {
+                            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, prefix + delivery.evidence());
+                            flow.context = FlowContext.append(flow.context, ServiceSupport.deliveryReceipt(delivery.evidence()));
+                        } else {
+                            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, prefix + block);
+                        }
+                    }
                 }
             }
         }

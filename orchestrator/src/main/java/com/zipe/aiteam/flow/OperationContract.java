@@ -50,8 +50,8 @@ public final class OperationContract {
             TeamCatalog.require(definition.project().requiredTools().contains(op.argv().getFirst())
                     && (!Set.of("sh", "bash", "cmd", "powershell", "pwsh", "zsh").contains(op.argv().getFirst())
                         || pinnedScript(op)), "操作執行檔未宣告或為未釘選的 shell：" + id);
-            TeamCatalog.require(op.scriptSha256() == null || pinnedScript(op) || SandboxE2e.OPERATION.equals(id),
-                    "scriptSha256 只支援固定的 bash 相對腳本或沙箱 E2E：" + id);
+            TeamCatalog.require(op.scriptSha256() == null || pinnedScript(op) || (sandboxScript(id) && pinnedSandboxScript(op)),
+                    "scriptSha256 只支援固定的 bash 相對腳本或沙箱執行腳本：" + id);
             TeamCatalog.require(op.nodes() != null && !op.nodes().isEmpty() && op.writes() != null, "操作缺 nodes/writes：" + id);
             op.writes().forEach(OperationContract::relative);
             for (String nodeId : op.nodes()) {
@@ -105,8 +105,20 @@ public final class OperationContract {
         }
         return pins;
     }
+    static boolean pinnedSandboxScript(Operation operation) {
+        return operation.nodes() != null && operation.nodes().size() == 1 && ".".equals(operation.directory())
+                && operation.argv().size() == 4 && "python3".equals(operation.argv().getFirst())
+                && operation.argv().get(1).endsWith("/skills/service-build/scripts/client.py")
+                && "exec".equals(operation.argv().get(2))
+                && operation.scriptSha256() != null && operation.scriptSha256().matches("[0-9a-f]{64}")
+                && operation.argv().get(3).matches("[a-zA-Z0-9_-]+(/[a-zA-Z0-9_.-]+)+\\.sh")
+                && java.util.Arrays.stream(operation.argv().get(3).split("/")).noneMatch(p -> p.startsWith("."));
+    }
+    static boolean sandboxScript(String id) {
+        return SandboxE2e.OPERATION.equals(id) || ServiceDelivery.STOP_CHECKS.containsValue(id);
+    }
     static Path scriptPin(String id, Operation op, Path cwd) throws Exception {
-        boolean sandboxE2e = SandboxE2e.OPERATION.equals(id);
+        boolean sandboxE2e = sandboxScript(id) && pinnedSandboxScript(op);
         if (!sandboxE2e && !pinnedScript(op)) throw new IllegalStateException("未核准的腳本操作");
         String relative = sandboxE2e ? op.argv().get(3) : op.argv().get(1);
         Path script = resolve(resolve(cwd, op.directory()), relative);

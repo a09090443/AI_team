@@ -98,6 +98,9 @@ public class ExecutionSandbox {
         cmd.add("-p"); cmd.add("ProtectSystem=strict");
         cmd.add("-p"); cmd.add("ProtectHome=read-only");
         cmd.add("-p"); cmd.add("PrivateTmp=yes");
+        // Never expose the user's actual configuration directory for tool writes.
+        if (Boolean.parseBoolean(System.getenv("AI_TEAM_PRIVATE_CONFIG")))
+            cmd.add("--setenv=XDG_CONFIG_HOME=/tmp/agent-config");
         // 路徑一律加 "-" 前綴：systemd 對不存在的 ReadWritePaths／ReadOnlyPaths
         // 會讓整個 unit 起不來，而且什麼都不印 —— 又是一次靜默失敗。
         // 缺少的可寫路徑另外記警告，因為那代表 agent 等一下會寫不進去。

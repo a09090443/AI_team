@@ -175,6 +175,8 @@ def submit(action, timeout=WAIT_PER_CALL, script=None):
     if script is not None:
         script = sandbox_script(root, script)
     flow = task_flow(root)
+    if stop_operation(flow, {"action": action, "script": script}) is False:
+        raise ValueError("operation does not match the authorized service goal")
     generation = sandbox_e2e(flow, action, script)
     if service_parts(flow)[1].get("gate") == "VERIFICATION" and not generation:
         print("TASK_NOT_ACTIVE: no authorized sandbox E2E operation")
@@ -275,7 +277,7 @@ def broker_read(root, relative):
     return request
 
 
-def authorized(root, target_name=None):
+def authorized(root, target_name=None, request=None):
     """Active SERVICE stage; without target_name any administrator-configured target qualifies."""
     database = root.parent.parent / "ai-team.db"
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as conn:
@@ -291,13 +293,31 @@ def authorized(root, target_name=None):
     name = target.get("name")
     return bool(node.get("gate") == "SERVICE" and isinstance(flow.get("node"),str)
                 and flow.get("activeNode") == flow.get("node") and isinstance(name,str) and name
-                and (target_name is None or name == target_name))
+                and (target_name is None or name == target_name)
+                and (request is None or stop_operation(flow, request) is not False))
+
+
+def stop_operation(flow, request):
+    """None for ordinary jobs, False for forbidden jobs, the pinned operation for stop."""
+    definition, node, _ = service_parts(flow)
+    operations = mapping(mapping(definition.get("project")).get("operations"))
+    nodes = mapping(definition.get("nodes"))
+    receipts = mapping(flow.get("receipts"))
+    stopping = node.get("next") == "end" and any(
+        mapping(n).get("gate") == "REQUIREMENTS" and mapping(receipts.get(key)).get("route") == "stop"
+        and mapping(n.get("routes")).get("stop") == flow.get("node") for key, n in nodes.items())
+    for key in ("service-stop", "service-stopped"):
+        op = mapping(operations.get(key))
+        if (op and request.get("action") == "exec"
+                and op.get("argv", [])[2:] == ["exec", request.get("script")]):
+            return op if stopping and op.get("nodes") == [flow.get("node")] and op.get("scriptSha256") else False
+    return False if stopping else None
 
 
 def launch_allowed(root, target_name, request):
     generation = request.get("deployment_generation")
     if not generation:
-        return authorized(root, target_name)
+        return authorized(root, target_name, request)
     database = root.parent.parent / "ai-team.db"
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as conn:
         row = conn.execute("select task.state,flow_run.data from task join flow_run on task.id=flow_run.task_id where task.id=?",

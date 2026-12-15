@@ -254,6 +254,8 @@ Claude Code 與 Codex 明確回報額度用盡時，任務會進入 `WAITING_QUO
 
 ## 維運指令（在服務主機上）
 
+已配置[停止路線](/docs/service-delivery#停止既有沙箱服務)時，在 Slack 用一般需求指定目標與要停止的服務。查核兩個 job ID 與 STOPPED，不能以 HTTP 連不上推斷成功。
+
 ### 唯讀監控頁（選用，預設關閉）
 
 實例的 `env.sh` 或 `team.env` 設 `AI_TEAM_MONITOR_ENABLED=true`（必要時加 `AI_TEAM_MONITOR_PORT`）後重啟服務，

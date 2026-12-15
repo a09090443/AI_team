@@ -163,13 +163,7 @@ final class SandboxE2e {
         var target = team.project().serviceTarget();
         TeamCatalog.require(team.version() >= 2 && target != null && target.checks() != null
                 && team.project().requirePlanApproval(), "沙箱 E2E 須有授權部署目標與測試計畫核准");
-        TeamCatalog.require(operation.nodes().size() == 1 && ".".equals(operation.directory())
-                && operation.argv().size() == 4 && "python3".equals(operation.argv().getFirst())
-                && operation.argv().get(1).endsWith("/skills/service-build/scripts/client.py")
-                && "exec".equals(operation.argv().get(2))
-                && operation.scriptSha256() != null && operation.scriptSha256().matches("[0-9a-f]{64}")
-                && operation.argv().get(3).matches("[a-zA-Z0-9_-]+(/[a-zA-Z0-9_.-]+)+\\.sh")
-                && java.util.Arrays.stream(operation.argv().get(3).split("/")).noneMatch(p -> p.startsWith(".")),
+        TeamCatalog.require(OperationContract.pinnedSandboxScript(operation),
                 "沙箱 E2E 操作須在工作區根目錄透過固定 client.py exec 執行已配置的可提交腳本");
         var nodes = team.nodes();
         var qaId = operation.nodes().getFirst();

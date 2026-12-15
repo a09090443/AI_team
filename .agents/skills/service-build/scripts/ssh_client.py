@@ -402,7 +402,15 @@ def execute_job(c, root, job, allow_launch=True, cancel=False):
             return None
         if client.source_head(root) != job["source_head"]:
             raise ValueError("source HEAD changed")
-        if job.get("deployment_generation"):
+        # A fixed maintenance check must run the approved blob, never a working-tree replacement.
+        maintenance = client.stop_operation(client.task_flow(root), job) if job["action"] == "exec" else None
+        if maintenance is False:
+            raise SourcePreflightError("operation does not match the authorized service goal")
+        if maintenance:
+            pin = maintenance["scriptSha256"]
+            data = qa_exec_payload(root, c, job["script"], job["source_head"], pin)
+            job["runner_sha256"] = pin
+        elif job.get("deployment_generation"):
             project = client.mapping(client.service_parts(client.task_flow(root))[0].get("project"))
             operation = client.mapping(client.mapping(project.get("operations")).get("sandbox-e2e"))
             data = qa_exec_payload(root, c, job["script"], job["source_head"], operation.get("scriptSha256"))

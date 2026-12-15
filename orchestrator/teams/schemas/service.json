@@ -21,6 +21,7 @@
       "type": "string",
       "enum": [
         "RUNNING",
+        "STOPPED",
         "NOT_RUNNING"
       ]
     },

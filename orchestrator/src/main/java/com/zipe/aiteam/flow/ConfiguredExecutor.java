@@ -216,8 +216,8 @@ public class ConfiguredExecutor {
         boolean focused = HandoffContext.enabled(flow);
         StringBuilder context = new StringBuilder("配置版本：" + flow.snapshot.revision() + "\n專案：" + flow.snapshot.definition().project().name()
                 + "\n指定角色：" + role.name() + "\n工作目錄：" + cwd + "\n本階段契約：" + node.gate() + "；權限：" + node.scope() + "\n使用者需求：\n" + task.requestText()
-                + "\n建置規範：" + (ServiceDelivery.serviceStage(flow, node) ? "依 serviceTarget 及本階段核准操作建置既有服務。" : flow.snapshot.definition().project().buildInstructions())
-                + "\n測試規範：" + (ServiceDelivery.serviceStage(flow, node) ? "建置後執行 serviceTarget.checks，失敗自修並重驗；不套用開發 QA 計畫。" : flow.snapshot.definition().project().testInstructions()));
+                + "\n建置規範：" + (ServiceDelivery.serviceStage(flow, node) ? "依需求基準與核准操作達成指定服務狀態。" : flow.snapshot.definition().project().buildInstructions())
+                + "\n測試規範：" + (ServiceDelivery.serviceStage(flow, node) ? "啟動用 serviceTarget.checks，停止用 stop、stopped，失敗自修並重驗；不套用開發 QA 計畫。" : flow.snapshot.definition().project().testInstructions()));
         if (focused) context.append(AgentDispatch.notice(flow, node));
         context.append("\n補充與已知阻礙：\n").append(focused ? FlowContext.withoutRepeatedFindings(flow.context) : flow.context);
         context.append(executionFacts(task, flow, node));

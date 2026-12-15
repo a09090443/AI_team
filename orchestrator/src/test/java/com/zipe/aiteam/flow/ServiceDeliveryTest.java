@@ -409,6 +409,46 @@ class ServiceDeliveryTest {
         ((ObjectNode)d.path("nodes").path("deploy")).put("next", "review").putObject("routes").put("human", "human");
         assertThatThrownBy(() -> TeamCatalog.validate(mapper.treeToValue(d, TeamDefinition.class))).hasMessageContaining("不自行分流");
     }
+    @Test void stoppingNeedsSeparateOrderedPinnedReceipts() throws Exception {
+        var run = flow(true);
+        var def = (ObjectNode) mapper.valueToTree(run.snapshot.definition());
+        var ops = (ObjectNode)def.at("/project/operations");
+        ((ObjectNode)def.at("/nodes/intake/routes")).put("stop", "service");
+        var tools = (com.fasterxml.jackson.databind.node.ArrayNode)def.at("/project/requiredTools");
+        if (!tools.toString().contains("python3")) tools.add("python3");
+        var report = report().put("service_status", "STOPPED");
+        var jobs = new java.util.ArrayList<OperationJobs.Job>();
+        int i = 0;
+        for (String action : java.util.List.of("stop", "stopped")) {
+            var op = ops.putObject("service-" + action);
+            String script = "ops/" + action + ".sh";
+            String pin = "a".repeat(64);
+            op.put("directory", ".").put("scriptSha256", pin).putArray("nodes").add("service");
+            op.putArray("writes");
+            op.putArray("argv").add("python3").add("/opt/skills/service-build/scripts/client.py").add("exec").add(script);
+            ((ObjectNode)report.path("checks").get(i)).put("name", action)
+                    .put("operation_id", "service-" + action).put("evidence", action);
+            jobs.add(new OperationJobs.Job(action,"exec","sit-host","SUCCEEDED","head",++i,0,null,
+                    mapper.createObjectNode().put("runner_sha256",pin),script,null));
+        }
+        var definition = mapper.treeToValue(def, TeamDefinition.class);
+        TeamCatalog.validate(definition);
+        run.snapshot = new TeamDefinition.Snapshot("rev",definition,"/repo",java.util.Map.of());
+        assertThat(ServiceDelivery.blockingReason(report, run)).isNotNull();
+        ((ObjectNode)run.receipts.get("intake")).put("route","stop");
+        assertThat(ServiceDelivery.blockingReason(report, run)).isNull();
+        assertThat(ServiceDelivery.blockingReason(report(), run)).isNotNull();
+        assertThat(ServiceDelivery.stopEvidence(run,report,new OperationJobs.Batch(jobs), j -> false)).isNull();
+        assertThat(ServiceDelivery.stopEvidence(run,report,new OperationJobs.Batch(jobs.subList(0,1)), j -> false)).isNotNull();
+        assertThat(ServiceDelivery.stopEvidence(run,report,new OperationJobs.Batch(jobs), j -> true)).isNotNull();
+        jobs.add(new OperationJobs.Job("retry","exec","sit-host","SUCCEEDED","head",3,0,null,
+                jobs.getLast().result(), "ops/stopped.sh", null));
+        ((ObjectNode)report.path("checks").get(1)).put("evidence","retry");
+        assertThat(ServiceDelivery.stopEvidence(run,report,new OperationJobs.Batch(jobs), j -> false)).isNull();
+        ((ObjectNode)jobs.getLast().result()).remove("runner_sha256");
+        assertThat(ServiceDelivery.stopEvidence(run,report,new OperationJobs.Batch(jobs), j -> false)).isNotNull();
+    }
+
     @Test void realSecretsCannotBeCommittedButTemplatesCan() {
         for (String p : java.util.List.of("docs/docker/sit/.env.sit", "docs/docker/sit/.secrets/db-password", "docs/server.key"))
             assertThat(ServiceDelivery.sensitivePath(p)).isTrue();

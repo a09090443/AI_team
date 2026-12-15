@@ -21,6 +21,18 @@ class AgentDispatchTest {
         report.putObject("handoff").put("role", role).put("reason", "需要容器環境專業").put("instruction", "設計 SIT 環境並列出可驗收成果");
         return report;
     }
+    @Test void blockedAssignmentRequiresChangedInstructionsOrEvidence() {
+        var source = flow.snapshot.definition().nodes().get("intake");
+        var request = report("infrastructure");
+        AgentDispatch.save(flow, AgentDispatch.choose(flow, source, "design", request));
+        flow.blockedFindings.put("design", mapper.createObjectNode());
+        assertThatThrownBy(() -> AgentDispatch.choose(flow, source, "design", request))
+                .isInstanceOf(AgentDispatch.HandoffFormat.class).hasMessageContaining("重複相同派工");
+        ((ObjectNode)request.path("handoff")).put("instruction", "先比對可寫目錄與上次操作收據");
+        assertThat(AgentDispatch.choose(flow, source, "design", request)).isNotNull();
+        assertThat(AgentDispatch.notice(flow, source)).contains("前次派工");
+    }
+
     @Test void choosesRoleFromCapabilitiesAndRestoresFromSnapshot() throws Exception {
         var source = flow.snapshot.definition().nodes().get("intake");
         var a = AgentDispatch.choose(flow, source, "design", report("infrastructure"));

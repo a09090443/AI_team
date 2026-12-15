@@ -8,6 +8,45 @@ import static com.zipe.aiteam.flow.TeamDefinition.*;
 public final class ServiceDelivery {
     private ServiceDelivery() {}
 
+    private static final String EXEC = "exec", SUCCESS = "SUCCEEDED";
+    static final String STOP = "stop";
+    static final Map<String,String> STOP_CHECKS = Map.of(STOP, "service-stop", "stopped", "service-stopped");
+
+    private record Goal(String status, Map<String,String> checks) {}
+
+    static boolean stopping(FlowRun flow, Node node) {
+        return node != null && !postDevelopment(node) && Optional.ofNullable(Traceability.baseline(flow))
+                .map(b -> b.path("route").asText()).filter(STOP::equals).isPresent();
+    }
+
+    // Only executor-owned, verified jobs for the current task, node and HEAD enter this batch.
+    static String stopEvidence(FlowRun flow, JsonNode report, OperationJobs.Batch batch,
+                               java.util.function.Predicate<OperationJobs.Job> superseded) {
+        var ops = OperationContract.forNode(flow.snapshot.definition(), flow.node);
+        var target = flow.snapshot.definition().project().serviceTarget();
+        var jobs = batch.jobs().stream().filter(j -> target.name().equals(j.target()))
+                .sorted(Comparator.comparingLong(OperationJobs.Job::updated).reversed()).toList();
+        String missing = "缺少本次停止與停止後查核的固定執行器收據，或後續作業使結果失效";
+        // A failed probe may be repeated without replaying the side effect. Never skip a different operation.
+        var pair = jobs.stream().limit(1).flatMap(probe -> java.util.stream.Stream.concat(
+                java.util.stream.Stream.of(probe), jobs.stream().skip(1)
+                    .dropWhile(j -> EXEC.equals(j.action()) && Objects.equals(j.script(), probe.script()))
+                    .limit(1))).toList();
+        if (pair.size() != 2 || pair.getFirst().updated() <= pair.getLast().updated()
+                || superseded.test(pair.getLast())) return missing;
+        int index = 0;
+        for (String name : List.of("stopped", STOP)) {
+            var job = pair.get(index++);
+            var op = ops.get(STOP_CHECKS.get(name));
+            if (job.pending() || job.result() == null || op == null || op.argv().size() != 4 || !op.argv().get(3).equals(job.script())
+                    || op.scriptSha256() == null || !op.scriptSha256().equals(job.result().path("runner_sha256").asText())
+                    || !EXEC.equals(job.action()) || !SUCCESS.equals(job.state())
+                    || !java.util.stream.StreamSupport.stream(report.path("checks").spliterator(), false)
+                        .anyMatch(c -> name.equals(c.path("name").asText()) && job.id().equals(c.path("evidence").asText()))) return missing;
+        }
+        return null;
+    }
+
     static void validate(TeamDefinition definition) {
         var nodes = definition.nodes().entrySet().stream().filter(e -> e.getValue().gate() == Gate.SERVICE).toList();
         for (var entry : nodes) {
@@ -41,6 +80,14 @@ public final class ServiceDelivery {
             TeamCatalog.require(check.getKey().matches("[a-z][a-z0-9_-]*")
                             && OperationContract.forNode(definition, template).containsKey(check.getValue()),
                     "服務範本缺少目標檢查操作：" + template + "／" + check.getKey());
+        definition.nodes().values().stream().filter(n -> n.gate() == Gate.REQUIREMENTS && n.routes() != null)
+                .map(n -> n.routes().get(STOP)).filter(Objects::nonNull).forEach(id -> {
+                    var ops = OperationContract.forNode(definition, id);
+                    TeamCatalog.require(nodes.stream().anyMatch(e -> e.getKey().equals(id) && !postDevelopment(e.getValue()))
+                            && STOP_CHECKS.values().stream().map(ops::get).filter(Objects::nonNull)
+                            .filter(OperationContract::pinnedSandboxScript)
+                            .map(op -> op.argv().get(3)).distinct().count() == 2, "停止路線須有獨立服務節點及兩個不同的 exec 操作");
+                });
         var unaffected = target.deployUnaffectedPaths();
         if (unaffected != null) {
             TeamCatalog.require(!unaffected.isEmpty() && unaffected.size() <= 20, "serviceTarget.deployUnaffectedPaths 若有設定須為 1～20 條");
@@ -75,8 +122,10 @@ public final class ServiceDelivery {
         String missing = readiness(flow);
         if (missing != null) return missing;
         var target = flow.snapshot.definition().project().serviceTarget();
-        if (!"RUNNING".equals(report.path("service_status").asText())
-                || !target.name().equals(report.path("target").asText())) return "服務尚未在核准目標啟動，或回報目標不符";
+        boolean stop = stopping(flow, node);
+        Goal goal = stop ? new Goal("STOPPED", STOP_CHECKS) : new Goal("RUNNING", target.checks());
+        if (!goal.status().equals(report.path("service_status").asText())
+                || !target.name().equals(report.path("target").asText())) return "服務尚未在核准目標啟動或停止，或回報目標不符";
         if (!report.path("product_code_changed").isBoolean() || report.path("product_code_changed").asBoolean(true)) return "修改產品程式須走開發流程，不能以服務建置略過驗收";
         JsonNode checks = report.path("checks");
         if (!checks.isArray()) return "缺少服務啟動與可用性證據";
@@ -88,8 +137,7 @@ public final class ServiceDelivery {
         Set<String> seen = new HashSet<>(), healthItems = new HashSet<>();
         for (JsonNode check : checks) {
             String name = check.path("name").asText();
-            if (!seen.add(name) || !target.checks().containsKey(name)
-                    || !target.checks().get(name).equals(check.path("operation_id").asText())) return "服務檢查未對應核准操作或重複";
+            if (!seen.add(name) || !check.path("operation_id").asText().equals(goal.checks().get(name))) return "服務檢查未對應核准操作或重複";
             if (!"PASS".equals(check.path("status").asText()) || !check.path("exit_code").isIntegralNumber()
                     || check.path("exit_code").asInt(-1) != 0
                     || !check.path("evidence").isTextual() || check.path("evidence").asText().isBlank()) return "服務檢查失敗或缺少執行證據：" + name;
@@ -106,7 +154,7 @@ public final class ServiceDelivery {
                 if ("health".equals(name)) healthItems.add(id.asText());
             }
         }
-        if (!seen.equals(target.checks().keySet())) return "服務檢查未涵蓋全部核准項目";
+        if (!seen.equals(goal.checks().keySet())) return "服務檢查未涵蓋全部核准項目";
         // 開發後部署只負責部署相關的驗收項目，其餘已由驗證節點涵蓋，全部是否完成由隨後的審查確認。
         if (node != null && postDevelopment(node)) {
             Set<String> deferred = IssueTracker.deploymentItems(flow, node);
@@ -148,14 +196,16 @@ public final class ServiceDelivery {
         if (standalone != null && node.gate() == Gate.REPORT && node.routes().containsKey("implementation"))
             text += "\n部署查出必須修改產品程式才能解決時，選 implementation 路線改走開發流程；修好並通過驗證、審查後，"
                     + "由部署階段重新部署並開 PR。不要交真人代改程式。";
+        if (node.gate() == Gate.SERVICE && stopping(flow, node))
+            return "\n【停止既有服務】核准目標 " + flow.snapshot.definition().project().serviceTarget().name() + "，僅執行 " + STOP_CHECKS + "，先 stop 再 stopped。禁止啟動或部署。每項 evidence 只填對應 job ID。";
         if (node.gate() == Gate.SERVICE) text += "\n依核准操作建置並啟動，再逐項執行檢查。失敗先在本階段修正後重驗；"
                 + "無法修正則 BLOCKED 交分流。checks 只填本次實際操作的結果與 log／呼叫 ID，不能引用舊任務成功報告。"
                 + "只產出設定檔不能填 RUNNING；不得修改產品程式、建立未核准外部資源、刪除既有資料或輸出憑證。"
                 + (postDevelopment(node)
                     ? "\n【開發後部署】部署對象是任務工作區目前已驗證、已審查的版本；部署腳本放在允許路徑，系統保存供下次沿用，"
                       + "但不提交、不進 PR，本階段結束後會從工作區移除。checks 的 acceptance_ids 只填部署相關的驗收項目；完成後回審查確認。"
-                    : "允許路徑內的檔案由系統核對後代為提交，不需要自行 commit。");
-        if (node.gate() == Gate.SERVICE) text += "\nchecks.operation_id只填配置中的原操作ID，不要附加冒號、job或請求ID；工作編號與收據ID放在evidence。"
+                    : "允許路徑內的檔案由系統核對後代為提交，不需要自行 commit。")
+                + "\nchecks.operation_id只填配置中的原操作ID，不要附加冒號、job或請求ID；工作編號與收據ID放在evidence。"
                 + "持久作業回OPERATION_PENDING且next=call_again時再執行同一指令接著等；next=handback才交回本輪模型，系統會等待後接續；不要把等待填成PASS，也不要重送已成功start。";
         if (postDevelopment(node)) {
             Set<String> deferred = IssueTracker.deploymentItems(flow, node);

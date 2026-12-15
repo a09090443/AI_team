@@ -477,6 +477,7 @@ TeamDefinition.Project 新增選填 serviceTarget：name（目標名稱）與 ch
 報告仍寫 stage_result 與 flow.receipts；沒有新增資料表或改寫舊需求。
 服務報告含 target、service_status、product_code_changed、checks（name、operation_id、acceptance_ids、status、exit_code、evidence）、uncertainties，
 共用 execution_status／failure_report／human_decision 仍由執行器補 schema。
+選用停機路線時，需求 route=stop 對應服務報告 STOPPED。固定執行器將已驗證的提交腳本雜湊寫在 operation-jobs 頂層 runner_sha256。OperationJobs 只從本機紀錄帶入該值，不採信遠端結果中的同名欄位。舊紀錄缺此值不可當作停機證據。
 新版本可讀舊資料；舊 binary 不認 SERVICE 與新欄位。新快照寫入後不能只回滾 JAR，必須使用相容程式或在維護期間還原相符備份，且不得覆蓋其後新任務進度。
 
 

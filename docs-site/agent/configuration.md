@@ -7,6 +7,8 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 
 # 設定參考
 
+選用 `AI_TEAM_PRIVATE_CONFIG=true` 時，ExecutionSandbox 把 XDG_CONFIG_HOME 指向每個 systemd 單元的私有 /tmp/agent-config。預設關閉，未放寬家目錄權限。重啟後生效。會影響依 XDG 尋找設定的 CLI，先驗證登入與建置，再於實例啟用。獨立驗證仍用私有 HOME，子程序清空環境時不保證保留此值。
+
 新 v2 配置載入時，系統將 `contracts/issue-tracking-v1` 共用問題追蹤契約納入快照與版本雜湊，
 不需逐專案新增欄位，也不以專案名稱分支；既有任務不因重啟自動啟用。
 此為系統生成的快照資產，不是要在 teams 下建立同名檔案。細節見[問題完整性](/docs/engineering-workflow#跨專案問題完整性2026-10-11)。

@@ -26,6 +26,15 @@
 服務建置 skill 的固定腳本不含任何產品路徑，產品差異全部來自管理者設定（見下方「產品配置」）。
 專案自己的部署參考（`skills/service-build/references/<project>.md`）放在實例 overlay，撰寫要求見 skill 的 `references/project-template.md`。
 
+## 停止既有沙箱服務
+
+這是選用的獨立維運路線。需求節點的 `routes.stop` 指向 `next=end` 的 SERVICE 節點。保留原本 serviceTarget 與啟動檢查，開發後部署仍須啟動。未配置時不可用啟動路線代替停機。既有快照不會自動增加操作。
+
+1. 在已授權的 sandbox 準備兩個不同的已提交腳本，納入 SSH 設定的 `source_paths`。停止腳本先核對服務身分、狀態，冪等停止指定服務並保留資料。查核腳本獨立確認相同服務已停止且未自動重啟。查無目標、權限不足、網路錯誤或狀態不明必須非零退出。
+2. 在 project.operations 宣告 `service-stop`、`service-stopped`。各自 nodes 只列該獨立節點、directory 為根目錄、writes 與既有服務請求目錄一致，scriptSha256 填各腳本的 SHA-256。argv 使用 `["python3","${teams}/skills/service-build/scripts/client.py","exec","ops/stop.sh"]` 與另一個查核腳本。角色須有相同固定入口權限。更新同機 SSH 執行器與團隊資產後，以新任務驗證。
+3. 需求基準選 `stop` 後，依序執行兩項，固定執行器只允許本路線兩支腳本，拒絕啟動與其他操作。checks.name 分別填 `stop` 和 `stopped`，各自 evidence 只填對應 job ID。執行器從同一 HEAD 封裝已核准腳本，將核對過的雜湊寫入本機工作紀錄。系統核對本任務、節點、版本、目標最後查核與先前停止作業的成功收據、腳本及先後順序。可只重試同一查核，期間若有其他任務操作同一目標或插入不同操作則不採用。時間相同無法判定時不放行。此路線不做啟動網址探測。
+4. 需要修改產品或交付既有開發成果時，仍須完成開發、審查與核准。腳本與操作缺口不得以模擬通過結案。
+
 ## 部署目標與操作
 
 `project.serviceTarget` 由管理者設定，模型不能自行增加主機。例子只示意欄位，操作須另外宣告與授權：
@@ -51,7 +60,7 @@
 操作的 argv、工具、腳本雜湊、沙箱寫入權限仍需核對；設定主機名稱本身不會安裝 Docker、建立 SSH 連線或新增系統權限。
 目標操作須明確綁定該主機，管理者提供安全的啟動、健康檢查及必要的登入／資料保留檢查；機密透過目標環境供應，不寫進 JSON。
 
-使用內附 `service-build` skill 時，檢查為 `prepare`、`start`、`health`，四個操作由實例安裝目錄下的
+使用內附 `service-build` skill 啟動時，檢查為 `prepare`、`start`、`health`，四個操作由實例安裝目錄下的
 `teams/skills/service-build/scripts/client.py` 接受固定參數，另外提供 `diagnose`。
 operations 與角色工具白名單裡的 client 路徑是各實例的部署設定，安裝位置不同時要調整。
 模型只在工作區的服務部署目錄寫入請求並等待收據，不直接取得管理者權限。
@@ -215,7 +224,7 @@ service 節點通過完成閘門時（`ServiceArtifacts`），系統把本任務
 
 `Gate.SERVICE` 要求：
 
-- `service_status=RUNNING`、`target` 與配置名稱完全一致，`product_code_changed=false`。
+- 啟動要求 `service_status=RUNNING`，獨立停機要求 `service_status=STOPPED`。`target` 與配置名稱完全一致，`product_code_changed=false`。
 - `checks` 完整涵蓋配置的檢查名稱與 operation_id，不重複、不捏造其他操作。
 - 每項 `status=PASS`、整數 `exit_code=0`、非空 `evidence`（本次 log 或工具呼叫 ID）。
 - 每項列 `acceptance_ids`；全部檢查合計涵蓋需求基準的所有原子驗收項目（開發後部署只需對應部署相關項目，見上節）。

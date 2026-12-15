@@ -78,14 +78,19 @@ public final class OperationJobs {
                         || !task.equals(record.path("task").asText()) || !node.equals(record.path("node").asText())
                         || !head.equals(record.path("source_head").asText()) || !STATES.contains(state)) continue;
                 JsonNode result=record.get("result");
-                if ("SUCCEEDED".equals(state) && !record.path("verified").asBoolean()) continue;
                 if (Set.of("SUCCEEDED","FAILED").contains(state)
-                        && (result==null || !id.equals(result.path("id").asText())
+                        && (("SUCCEEDED".equals(state) && !record.path("verified").asBoolean())
+                        || result==null || !id.equals(result.path("id").asText())
                         || !record.path("action").asText().equals(result.path("action").asText())
                         || !record.path("target").asText().equals(result.path("target").asText())
                         || (record.hasNonNull("source_sha256") && !record.path("source_sha256").equals(result.path("source_sha256")))
                         || !result.path("exit_code").isIntegralNumber()
                         || ("SUCCEEDED".equals(state) != (result.path("exit_code").asInt()==0)))) continue;
+                // Only the local executor can attest which pinned runner was packaged.
+                if (result instanceof com.fasterxml.jackson.databind.node.ObjectNode receipt) {
+                    receipt.remove("runner_sha256");
+                    Optional.ofNullable(record.get("runner_sha256")).ifPresent(pin -> receipt.set("runner_sha256", pin));
+                }
                 jobs.add(new Job(id,record.path("action").asText(),record.path("target").asText(),state,head,record.path("updated").asLong(),
                         record.path("deadline").asLong(),record.path("error_kind").isTextual()?record.path("error_kind").asText():null,result,
                         record.path("script").asText(),record.path("deployment_generation").asText()));
