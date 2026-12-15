@@ -302,6 +302,34 @@ class TraceabilityTest {
         assertThat(planCheck(plan)).isNull();
     }
 
+    @Test void replanRequiresAChangeOnlyForUnregisteredEssentialOperations() throws Exception {
+        enableDelivery();
+        bindDelivery();
+        var d = flow.snapshot.definition();
+        var pm = d.nodes().get("triage");
+        plan.put("execution_status", "COMPLETED").putNull("failure_report");
+        plan.put("issue_revision", IssueTracker.revision(flow));
+        plan.putArray("issue_updates");
+        plan.putArray("issue_checks");
+        flow.node = "triage";
+        var op = (ObjectNode) baseline.at("/delivery_checks/0/operations/0");
+        op.put("operation", "unregistered");
+        flow.baselineRevision = Traceability.digest(baseline);
+        plan.put("baseline_revision", flow.baselineRevision);
+        assertThat(AutonomousResolution.dispatchCorrection(flow, pm, "implementation")).isNull();
+        flow.blockedFindings.put("plan", plan.deepCopy());
+        assertThat(AutonomousResolution.dispatchCorrection(flow, pm, "implementation")).contains("verification/unregistered");
+        assertThat(AutonomousResolution.dispatchCorrection(flow, pm, "plan")).contains("未獲系統採納");
+        assertThat(AutonomousResolution.dispatchCorrection(flow, pm, "human")).isNull();
+        op.put("operation", "test");
+        bindDelivery();
+        flow.node = "triage";
+        assertThat(AutonomousResolution.dispatchCorrection(flow, pm, "plan")).isNull();
+        assertThat(FlowGates.blockingReason(d.nodes().get("plan"), plan, flow)).isNull();
+        flow.receipts.put("plan", plan);
+        assertThat(AutonomousResolution.dispatchCorrection(flow, pm, "implementation")).isNull();
+    }
+
     @Test void planningChecksRolePermissionsAndSharesTheOriginalGoalWithSupervision() throws Exception {
         assertThat(AutonomousResolution.supervisionContext(flow)).isEmpty();
         enableDelivery();

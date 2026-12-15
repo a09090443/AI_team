@@ -1368,6 +1368,22 @@ class FlowEngineTest {
         verifyNoInteractions(publisher);
     }
 
+    @Test void rejectedReadyPlanCannotBounceBetweenDispatchAndImplementation() throws Exception {
+        enableAgentDispatch();
+        enableCapabilityPlanning();
+        mode = "dispatchRejectedPlan";
+        engine.run(task);
+        var flow = store.flow(task.id()).orElseThrow();
+        assertThat(flow.blockedFindings.get("plan").path("status").asText()).isEqualTo("READY");
+        assertThat(flow.receipts).doesNotContainKeys("plan", "implementation");
+        assertThat(calls.stream().filter(c -> c.startsWith("plan:"))).hasSize(1);
+        assertThat(calls.stream().filter(c -> c.startsWith("triage:"))).hasSize(2);
+        assertThat(calls).noneMatch(c -> c.startsWith("implementation:"));
+        assertThat(flow.context).contains("計畫 plan 未獲系統採納", "deploy/service-stop");
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        verifyNoInteractions(publisher);
+    }
+
     @Test void pmReassignsAuthorizedRepairAndRechecksBeforeApproval() throws Exception {
         enableAgentDispatch();
         enableCapabilityPlanning();
@@ -2082,7 +2098,7 @@ class FlowEngineTest {
                                 : mode.equals("dispatchDisplayName") ? "Infrastructure Agent（環境）" : "infrastructure")
                         .put("reason", "環境建置需要此專業").put("instruction", "完成 Compose 與驗證");
             if (AutonomousResolution.capabilityPlanning(flow) && node.gate() == TeamDefinition.Gate.REQUIREMENTS) {
-                boolean missing = mode.equals("capabilityMissing");
+                boolean missing = mode.equals("capabilityMissing") || mode.equals("dispatchRejectedPlan");
                 var ops = ((ObjectNode) report).putArray("delivery_checks").addObject().put("acceptance_id", "R1-A1")
                         .put("owner", missing ? "builder" : "infrastructure").put("essential", true)
                         .put("repair", "修復入口").put("recheck", "重新核對收據").putArray("operations");
@@ -2090,6 +2106,10 @@ class FlowEngineTest {
                     ops.addObject().put("node", "deploy").put("operation", "service-stop");
                     ops.addObject().put("node", "deploy").put("operation", "service-stopped");
                 } else ops.addObject().put("node", "verification").put("operation", "test");
+            }
+            if (mode.equals("dispatchRejectedPlan") && flow.node.equals("triage")) {
+                ((ObjectNode) report).put("route", "implementation").putObject("handoff")
+                        .put("role", "infrastructure").put("reason", "退件說 READY").put("instruction", "先修復入口");
             }
             if (mode.equals("dispatchCapability")) {
                 if (flow.node.equals("verification") && calls.stream().filter(call -> call.startsWith("verification:")).count() == 1)

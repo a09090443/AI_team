@@ -137,6 +137,32 @@ final class AutonomousResolution {
         }
     }
 
+    /** 只攔已有退件的計畫。第一次補前置、可恢復的結果與執行前完整檢查仍走原流程。 */
+    static String dispatchCorrection(FlowRun flow, Node source, String destination) {
+        var team = flow.snapshot.definition();
+        return Stream.ofNullable(destination).filter(id -> source.gate() == Gate.REPORT
+                        && capabilityPlanning(flow) && team.nodes().containsKey(id))
+                .flatMap(id -> Stream.concat(WorkScheduler.inputs(flow, id, team.nodes().get(id)).required().stream(),
+                        Stream.of(id)))
+                .filter(key -> flow.blockedFindings.containsKey(key) && team.nodes().get(key).gate() == Gate.TEST_PLAN
+                        && FlowGates.blockingReason(team.nodes().get(key), flow.receipts.get(key), flow) != null)
+                .map(key -> rejectedPlan(flow, destination, key)).filter(Objects::nonNull).findFirst().orElse(null);
+    }
+
+    private static String rejectedPlan(FlowRun flow, String destination, String key) {
+        var plan = flow.snapshot.definition().nodes().get(key);
+        var reason = FlowGates.blockingReason(plan, flow.blockedFindings.get(key), flow);
+        var missing = needs(Traceability.baseline(flow)).filter(n -> n.registered(flow).isEmpty())
+                .map(n -> n.id() + " " + n.node() + "/" + n.operation()).distinct().limit(8).toList();
+        // 計畫本身可返工，但重寫報告無法補足快照沒有的授權。
+        return Optional.ofNullable(reason).filter(r -> !destination.equals(key) || !missing.isEmpty())
+                .map(r -> "不能派往 " + destination + "。計畫 " + key + " 未獲系統採納，退件中的狀態不等於有效收據。"
+                        + "重新核對結果：" + com.zipe.aiteam.runtime.Diagnostics.clip(r, 450)
+                        + "。基準缺少已登錄操作：" + missing
+                        + "。請改選可執行的路線，先核對既有替代入口與角色提案。缺口未解除不可原樣重排或延後必要驗收。"
+                        + "若需變更基準或授權，保留原目標並列明待決事項、可審閱草案與重驗條件。").orElse(null);
+    }
+
     private static Stream<Need> needs(JsonNode baseline) {
         return Optional.ofNullable(baseline).stream()
                 .flatMap(b -> StreamSupport.stream(b.path("delivery_checks").spliterator(), false)).filter(c -> c.path("essential").booleanValue())

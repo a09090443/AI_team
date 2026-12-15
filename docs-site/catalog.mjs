@@ -195,7 +195,7 @@ export const docs = [
     status: 'current',
     summary: '受阻分流、同討論串指令（處理／補充／中斷／狀態）、需求變更、中斷與中止差異、改用新任務繼續。',
     readWhen: '使用者問「任務停住了怎麼辦」或要在 Slack 下指令操作既有任務。',
-    code: ['orchestrator/src/main/java/com/zipe/aiteam/flow/AutonomousResolution.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/ReportRecovery.java', 'orchestrator/teams/prompts/triage.md', 'orchestrator/src/main/java/com/zipe/aiteam/task/TriageGate.java'],
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/flow/WorkScheduler.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/FlowReports.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/AutonomousResolution.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/ReportRecovery.java', 'orchestrator/teams/prompts/triage.md', 'orchestrator/src/main/java/com/zipe/aiteam/task/TriageGate.java'],
   },
 
   // Slack 操作與人工閘門

@@ -182,14 +182,16 @@ final class FlowReports {
             }
         }
         AgentDispatch.Assignment assignment = null;
-        String handoffCorrection = null;
         if (block == null && SandboxE2e.isQa(flow.snapshot.definition(), flow.node)) {
             block = SandboxE2e.attest(flow, report, props.homePath(), task.id(), workspaces.headSha(task.id()));
             if (block == null) flowNotices.shareSandboxMedia(task, report);
         }
         var route = block == null ? WorkScheduler.route(flow, node, report) : null;
-        String destination = route == null ? null : route.destination();
-        if (destination != null && route.deployment() == null) {
+        String destination = Optional.ofNullable(route).filter(r -> r.deployment() == null)
+                .map(WorkScheduler.Route::destination).orElse(null);
+        String handoffCorrection = AutonomousResolution.dispatchCorrection(flow, node, destination);
+        block = Optional.ofNullable(handoffCorrection).orElse(block);
+        if (block == null && destination != null) {
             try {
                 assignment = AgentDispatch.choose(flow, node, destination, report);
                 if (assignment != null) {

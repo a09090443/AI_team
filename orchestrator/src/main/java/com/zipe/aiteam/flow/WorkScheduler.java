@@ -12,11 +12,15 @@ public final class WorkScheduler {
     record Inputs(List<String> required, boolean planned) {}
 
     static Inputs inputs(FlowRun flow, Node node) {
+        return inputs(flow, flow.node, node);
+    }
+
+    static Inputs inputs(FlowRun flow, String id, Node node) {
         WorkGraph graph = flow.workGraphInstantiated && flow.workPlan != null
                 ? DynamicPlan.toWorkGraph(flow.workPlan) : null;
-        boolean planned = graph != null && graph.item(flow.node) != null;
+        boolean planned = graph != null && graph.item(id) != null;
         Set<String> required = new LinkedHashSet<>();
-        if (planned) required.addAll(graph.prerequisites(flow.node));
+        if (planned) required.addAll(graph.prerequisites(id));
         if (node.requires() != null) required.addAll(node.requires());
         return new Inputs(List.copyOf(required), planned);
     }
