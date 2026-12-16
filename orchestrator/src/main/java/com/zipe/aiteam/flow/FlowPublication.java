@@ -233,6 +233,17 @@ final class FlowPublication {
         if (!store.claimState(task.id(), Task.State.PR_CREATED, Task.State.COMPLETED)) return;
         task.state(Task.State.COMPLETED);
         audit.stateChange(task, Task.State.PR_CREATED, Task.State.COMPLETED, AuditLog.ACTOR_SYSTEM);
+        String pins = "";
+        if (!flow.taskPins.isEmpty()) {
+            try {
+                String reason = publicationReason(task, flow, flow.publishedHead);
+                TeamCatalog.require(reason == null, "發布證據無效 " + reason);
+                pins = PinnedConfigUpdater.promote(catalog, workspaces, props.homePath(), flow, pr, task.id());
+            } catch (Exception e) {
+                pins = "共用腳本未確認更新 " + flow.taskPins.keySet() + "。保留核准紀錄供查核。" + Diagnostics.safe(Diagnostics.describe(e));
+            }
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, pins);
+        }
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "PR 已合併，任務結案並刪除工作區：" + flow.prUrl);
         boolean removed = false;
         try { workspaces.discard(task.id()); removed = true; }
@@ -240,7 +251,7 @@ final class FlowPublication {
             org.slf4j.LoggerFactory.getLogger(getClass()).warn("任務 {} PR 已合併但刪除工作區失敗，留給下次清理：{}", task.id(), e.getMessage());
         }
         slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + " 的 PR 已合併，任務結案"
-                + (removed ? "，工作區已刪除。" : "；工作區下次清理時刪除。") + "\n" + flow.prUrl);
+                + (removed ? "，工作區已刪除。" : "；工作區下次清理時刪除。") + pins + "\n" + flow.prUrl);
         closeIssue(task, flow);
     }
 

@@ -671,6 +671,7 @@ class FlowEngineTest {
         assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.ABORTED);
         assertThat(jobs).isEmpty();
         verify(audit).record(eq("42"), eq("u"), eq(AuditLog.ACTION_OWNER_CLOSE), contains("自己開 PR，結案"));
+        verify(audit).record(eq("42"), eq("u"), eq(AuditLog.ACTION_OWNER_CLOSE), contains("未開 PR、未更新共用配置"));
         verify(slack).post(any(), eq("c"), eq("t"), contains("已由 <@u> 結案"));
         verify(executor, never()).execute(any(), any(), any());
     }
@@ -4186,6 +4187,46 @@ class FlowEngineTest {
         assertThat(store.find("42").orElseThrow().state()).isEqualTo(Task.State.PR_CREATED);
     }
 
+    @Test void mergedPullRequestRechecksPublicationAndOnlyThenPromotesPins() throws Exception {
+        var old = pinVerificationScript();
+        var shared = store.flow("42").orElseThrow().snapshot;
+        when(catalog.snapshot()).thenReturn(shared);
+        var sha = ScriptPinChange.sha256("updated");
+        when(workspace.readCommittedText(eq("42"), anyString(), eq("qa/check.sh"), anyInt())).thenReturn("updated");
+        when(props.allowedUsers()).thenReturn(Set.of("u"));
+        engine.run(task);
+        var waiting = store.flow("42").orElseThrow();
+        var jobs = new ArrayList<Runnable>();
+        engine.resume(store.find("42").orElseThrow(), ScriptPinChange.approveCommand(waiting.pendingScriptPin), "u", jobs::add);
+        jobs.removeFirst().run();
+        Task ready = store.find("42").orElseThrow();
+        assertThat(ready.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        var file = tmp.resolve("active.json");
+        var overlay = Files.createDirectories(tmp.resolve("overlay"));
+        Files.writeString(file, mapper.writeValueAsString(shared.definition()));
+        Files.copy(file, overlay.resolve("active.json"));
+        when(catalog.definitionFile()).thenReturn(file);
+        when(catalog.overlayDirectory()).thenReturn(overlay);
+        when(props.homePath()).thenReturn(tmp);
+        when(publisher.publish(eq("42"), any(), any(), eq("feature/task42"))).thenReturn(new PullRequestPublisher.Result("feature/task42", PR_URL, 1));
+        engine.approve(ready, "u", jobs::add);
+        jobs.removeFirst().run();
+        assertThat(Files.readString(file)).contains(old);
+        var published = store.flow("42").orElseThrow();
+        var repo = Path.of(shared.repository());
+        when(workspace.repositoryOrigin(repo)).thenReturn(published.origin);
+        when(workspace.fetchBaseHead(repo, "main")).thenReturn("base");
+        when(workspace.readCommittedText(repo, "base", "qa/check.sh", 1_048_576)).thenReturn("updated");
+        when(props.pullRequestTracking()).thenReturn(true);
+        when(publisher.status(PR_URL)).thenReturn(new PullRequestPublisher.PullRequestState(1, "closed", true, null, "",
+                published.branch, published.publishedHead, "main"));
+        engine.checkPullRequest(store.find("42").orElseThrow(), null, jobs::add);
+        verify(catalog).reload(published.snapshot.revision());
+        assertThat(Files.readString(file)).contains(sha);
+        assertThat(Files.readString(overlay.resolve("active.json"))).contains(sha);
+        verify(workspace).discard("42");
+    }
+
     @Test void mergedPullRequestStopsBeingPolledAndDisabledConfigurationNeverCallsGithub() throws Exception {
         publishedAndSyncEnabled(true);
         when(publisher.status(PR_URL)).thenReturn(new PullRequestPublisher.PullRequestState(1, "closed", true, null, "", "feature/task42", "head1", "main"));
@@ -4825,6 +4866,9 @@ class FlowEngineTest {
         var approved = store.flow(task.id()).orElseThrow();
         assertThat(approved.pendingScriptPin).isNull();
         assertThat(approved.snapshot.definition().project().operations().get("pinned-check").scriptSha256()).isEqualTo(next);
+        assertThat(approved.taskPins).containsEntry("pinned-check", stopped.pendingScriptPin);
+        verify(catalog, never()).definitionFile();
+        verify(catalog, never()).reload(anyString());
         assertThat(approved.migrationHistory).hasSize(1);
         verify(slack).post(any(), any(), any(), contains("已核准新版驗收腳本"));
         assertThat(jobs).hasSize(1);

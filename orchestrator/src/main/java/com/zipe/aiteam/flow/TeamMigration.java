@@ -87,6 +87,10 @@ public final class TeamMigration {
         if (!preview.token().equals(token) || preview.changes().isEmpty()) throw new IllegalArgumentException("遷移版本過期或沒有差異，請重新預覽");
         flow.migrationHistory.add(flow.snapshot); // 保留完整舊快照，不覆蓋歷史。
         flow.snapshot = target;
+        // 已明確改用其他版本的操作不得保留舊候選，歷史仍在舊快照與稽核。
+        flow.taskPins.entrySet().removeIf(e -> !Optional.ofNullable(target.definition().project().operations())
+                .map(ops -> ops.get(e.getKey())).map(TeamDefinition.Operation::scriptSha256)
+                .filter(e.getValue().actual()::equals).isPresent());
         flow.activeNode = null; // 不沿用舊權限／cwd session。
         flow.pendingScriptPin = null; // 釘選值隨新配置重新核對；仍不符時會再停一次。
         flow.independentEvidence = null; flow.approvalHead = null;

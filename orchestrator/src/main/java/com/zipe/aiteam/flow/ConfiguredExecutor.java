@@ -117,7 +117,7 @@ public class ConfiguredExecutor {
             actions.add("REPORT_STAGE_RESULT");
             facts.put("can_resume_parent",false);
             facts.set("operations",new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(
-                    OperationContract.forNode(flow.snapshot.definition(),flow.node).keySet()));
+                    OperationContract.forExecution(flow).keySet()));
         }
         if(flow.snapshot.definition().project().serviceTarget()!=null)
             facts.put("target",flow.snapshot.definition().project().serviceTarget().name());
@@ -470,7 +470,7 @@ public class ConfiguredExecutor {
         supervision.remove(task.id());
         systemOperationReceipts.remove(task.id());
         SystemOperationRunner runner = systemOperations ? SystemOperationRunner.start(task.id(), flow.node, props.unitPrefix(), cwd,
-                props.homePath(), grantedOperations(role, runtime, OperationContract.forNode(flow.snapshot.definition(), flow.node)),
+                props.homePath(), grantedOperations(role, runtime, OperationContract.forExecution(flow)),
                 op -> systemOperationPolicy(flow, cwd, selectedPolicy, op), launcher(), timeoutSeconds) : null;
         AgentRuntime.RuntimeResult result;
         try (watch) {
@@ -494,7 +494,7 @@ public class ConfiguredExecutor {
                     .ifPresent(reason -> supervision.put(task.id(), reason));
             commandRuns.put(task.id(), mergeRuns(runtime.commandRuns(request, result, started),
                     systemOperationReceipts.getOrDefault(task.id(), List.of()),
-                    OperationContract.forNode(flow.snapshot.definition(), flow.node)));
+                    OperationContract.forExecution(flow)));
         } catch (RuntimeException e) {
             // 指令紀錄只是交叉核對的證據；讀不到不能讓已完成的節點失敗。
         }
@@ -986,7 +986,7 @@ public class ConfiguredExecutor {
     static Map<String, Operation> availableOperations(FlowRun flow, Node node) {
         if (isDelegatedSegment(flow)) return Map.of();
         TeamDefinition definition = flow.snapshot.definition();
-        Map<String, Operation> available = new LinkedHashMap<>(OperationContract.forNode(definition, flow.node));
+        Map<String, Operation> available = OperationContract.forExecution(flow);
         if (node.gate() == Gate.TEST_PLAN) definition.nodes().forEach((id, target) -> {
             if (target.gate() == Gate.VERIFICATION && Objects.equals(target.plan(), flow.node))
                 available.putAll(OperationContract.forNode(definition, id));
@@ -1115,7 +1115,7 @@ public class ConfiguredExecutor {
         else { writable.addAll(PathRules.writableRoots(cwd, node.writablePaths())); writable.add(cwd.resolve(".git")); }
         addWritableCaches(flow,writable);
         List<Path> pins = new ArrayList<>(state.readOnlyPins());
-        pins.addAll(OperationContract.scriptPins(flow.snapshot.definition(), flow.node, cwd));
+        pins.addAll(OperationContract.sandboxPins(flow, cwd));
         pins.add(cwd.resolve(".git/config")); pins.add(cwd.resolve(".git/hooks"));
         // 不讓可寫測試目錄包含管理者宣告的產品檔案。
         if (node.scope() == Scope.LIMITED) {

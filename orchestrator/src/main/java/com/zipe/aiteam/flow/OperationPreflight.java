@@ -16,9 +16,9 @@ public class OperationPreflight {
     public OperationPreflight(AiTeamProperties props, ExecutionSandbox sandbox) { this.props = props; this.sandbox = sandbox; }
     public Evidence check(String taskId, FlowRun flow, TeamDefinition.Node node, Path cwd,
                           SandboxPolicy policy, AgentRuntime runtime) throws Exception {
-        Map<String, TeamDefinition.Operation> operations = flow.dialogue ? Map.of() : OperationContract.forNode(flow.snapshot.definition(), flow.node);
+        Map<String, TeamDefinition.Operation> operations = flow.dialogue ? Map.of() : OperationContract.forExecution(flow);
         var role = flow.snapshot.definition().roles().get(node.role());
-        for (Path script : OperationContract.scriptPins(flow.snapshot.definition(), flow.node, cwd)) {
+        for (Path script : OperationContract.scriptPins(operations, cwd)) {
             if (policy.readOnlyPins().stream().noneMatch(pin -> script.startsWith(pin.toAbsolutePath().normalize()))
                     && policy.writablePaths().stream().anyMatch(write -> script.startsWith(write.toAbsolutePath().normalize())))
                 throw new IllegalStateException("核准腳本未釘選唯讀：" + script);

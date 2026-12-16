@@ -49,6 +49,14 @@ class PinnedConfigUpdaterTest {
         assertThat(Files.readString(teams.resolve("p.json"))).isEqualTo(CONFIG.formatted(OLD));
     }
 
+    @Test void aSecondMissingOperationPreventsPartialPromotion() throws Exception {
+        var other = new ScriptPinChange.Pending("qa", "qa/other.sh", OLD, NEW, "h");
+        var result = PinnedConfigUpdater.update(teams.resolve("p.json"), overlay, home, java.util.List.of(pending, other));
+        assertThat(result.written()).isFalse();
+        assertThat(Files.readString(teams.resolve("p.json"))).isEqualTo(CONFIG.formatted(OLD));
+        assertThat(Files.readString(overlay.resolve("p.json"))).isEqualTo(CONFIG.formatted(OLD));
+    }
+
     @Test void writesNothingWhenAnyConditionDoesNotHold() throws Exception {
         assertThat(PinnedConfigUpdater.update(teams.resolve("p.json"), tmp.resolve("missing"), home, pending).written()).isFalse();
         assertThat(PinnedConfigUpdater.update(null, overlay, home, pending).written()).isFalse();

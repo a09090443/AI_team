@@ -111,14 +111,35 @@ final class FlowCommands {
         if (reply != null) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), reply); return; }
         if (!store.claimState(task.id(), from, Task.State.ABORTED)) return;
         task.state(Task.State.ABORTED);
+        String inventory = closureInventory(task, flow);
         audit.record(task.id(), user, AuditLog.ACTION_OWNER_CLOSE,
-                "負責人結案（工作區保留）" + (choice.isBlank() ? "" : "：" + Diagnostics.clip(choice, 600)));
+                "負責人結案（工作區保留）" + (choice.isBlank() ? "" : "：" + Diagnostics.clip(choice, 600)) + inventory);
         audit.stateChange(task, from, task.state(), user);
-        postOwnerClosed(task, flow);
+        postOwnerClosed(task, flow, inventory);
     }
 
-    private void postOwnerClosed(Task task, FlowRun flow) {
-        String text = "任務 #" + task.id() + " 已由 <@" + flow.acceptanceOwner + "> 結案。工作區保留。";
+    private String closureInventory(Task task, FlowRun flow) {
+        String note = "本次結案未開 PR、未更新共用配置。任務專屬腳本 " + flow.taskPins.keySet() + "。";
+        if (!flow.workspaceReady) return note + "尚未建立工作區。";
+        try {
+            String id = task.id();
+            var changed = new HashSet<>(workspaces.changedPathsSinceBase(id));
+            var dirty = workspaces.uncommittedPaths(id);
+            changed.addAll(dirty);
+            var affected = new TreeSet<String>();
+            var operations = flow.snapshot.definition().project().operations();
+            if (operations != null) operations.forEach((key, op) -> {
+                if (op.scriptSha256() != null && changed.contains(OperationContract.scriptRelative(op))) affected.add(key);
+            });
+            return note + "相對任務基準有 " + workspaces.commitsSinceBase(id).size() + " 筆提交，未提交檔案 "
+                    + dirty.size() + " 個，涉及釘選操作 " + affected + "。尚未核實遠端合併狀態。";
+        } catch (Exception e) {
+            return note + "工作區差異未查明。" + Diagnostics.safe(Diagnostics.describe(e));
+        }
+    }
+
+    private void postOwnerClosed(Task task, FlowRun flow, String inventory) {
+        String text = "任務 #" + task.id() + " 已由 <@" + flow.acceptanceOwner + "> 結案。工作區保留。" + inventory;
         Instant closedAt = store.updatedAt(task.id()).orElse(null);
         Instant deadline = closedAt == null ? null : closedAt.plus(OWNER_CLOSE_UNDO_WINDOW);
         if (deadline != null && Instant.now().isBefore(deadline)
@@ -155,7 +176,7 @@ final class FlowCommands {
 
     /**
      * 「看差異」與「核准新版驗收腳本」。核准綁定操作、新雜湊與 commit，只有任務負責人能按；
-     * 核准後更新任務快照與服務配置（{@link PinnedConfigUpdater}），並直接排回佇列接續，不必再按續跑。
+     * 核准後只更新任務快照，並直接排回佇列接續。合併後才核對共用配置。
      */
     private void approveScriptPin(Task task, FlowRun flow, String feedback, String user, Task.State from, Consumer<Runnable> enqueue) {
         ScriptPinChange.Pending pending = flow.pendingScriptPin;
@@ -206,25 +227,9 @@ final class FlowCommands {
         audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "核准新版釘選腳本 " + pending.script() + "（" + pending.operation() + "）"
                 + pending.expected() + " → " + pending.actual() + "，commit=" + pending.head()
                 + "；任務配置 " + before + " → " + flow.snapshot.revision() + "；計畫核准沿用、驗收與審查證據失效");
-        String service;
-        if (catalog.enabled()) {
-            var result = PinnedConfigUpdater.update(catalog.definitionFile(), catalog.overlayDirectory(), props.homePath(), pending);
-            service = result.message();
-            if (result.written()) {
-                try {
-                    var reloaded = catalog.reload();
-                    service += "新任務改用配置版本 " + reloaded.revision() + "。";
-                } catch (Exception e) {
-                    PinnedConfigUpdater.rollback(result);
-                    service = "服務配置寫入後重新載入失敗，已還原原檔；請管理者把 project.operations." + pending.operation()
-                            + ".scriptSha256 改成 " + pending.actual() + "。原因：" + Diagnostics.describe(e);
-                }
-            }
-        } else service = "服務未啟用配置流程，只更新了這個任務。";
-        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "服務配置：" + service);
         slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
                 "已核准新版驗收腳本 `" + pending.script() + "`，任務已排入佇列，接著部署與驗收（不必再按續跑）。核准驗收腳本不等於核准 PR。\n"
-                        + (service.startsWith("已更新") ? "之後的新任務也會使用新版。" : "注意：" + service));
+                        + "僅更新本任務。承接時重查腳本，PR 合併並核對基準後才更新共用配置。");
         FlowEngine.queue(enqueue, task, () -> engine.run(store.find(task.id()).orElseThrow()));
     }
 
@@ -259,7 +264,7 @@ final class FlowCommands {
             return;
         }
         if (command.equals(HumanOptions.STATUS_COMMAND) && task.state() == Task.State.ABORTED && engine.closedByOwner(task)) {
-            postOwnerClosed(task, flow);
+            postOwnerClosed(task, flow, closureInventory(task, flow));
             return;
         }
         Task.State from = task.state();

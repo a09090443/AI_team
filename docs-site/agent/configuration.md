@@ -31,7 +31,7 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 | `AI_TEAM_ALLOWED_USERS` | 允許觸發的 Slack user ID，逗號分隔（不是顯示名稱） |
 | `AI_TEAM_CHANNEL_ID` | 運作頻道 ID；preflight 視為必填 |
 | `AI_TEAM_DEFINITION` | 團隊配置 JSON 的絕對路徑；**留空＝legacy 五角色模式**。修改後重啟，只影響新任務 |
-| `AI_TEAM_TEAM_OVERLAY` | 實例 overlay 目錄（預設 `$AI_TEAM_HOME/team-overlay`），放專案自己的團隊配置；`deploy-orchestrator.sh` 合併部署時讀；服務在負責人核准新版釘選腳本時也會讀，用來同步改寫 overlay 與線上 teams 的 `scriptSha256`（見[釘選腳本改版的核准](/docs/browser-e2e#釘選腳本改版的核准)）。見 [內附範例與實例 overlay](/docs/configurable-team#內附範例與實例-overlay) |
+| `AI_TEAM_TEAM_OVERLAY` | 實例 overlay 目錄（預設 `$AI_TEAM_HOME/team-overlay`），放專案自己的團隊配置；`deploy-orchestrator.sh` 合併部署時讀；服務在 PR 合併且驗證新版釘選腳本後也會讀，用來同步改寫 overlay 與線上 teams 的 `scriptSha256`（見[釘選腳本改版的核准](/docs/browser-e2e#釘選腳本改版的核准)）。見 [內附範例與實例 overlay](/docs/configurable-team#內附範例與實例-overlay) |
 | `GRADLE_USER_HOME` | 只有 Gradle 專案需要：指向 `$HOME/.cache/gradle`，配置 `cachePaths` 宣告 `.cache/gradle`；沙箱白名單會帶入，系統獨立驗證不受影響 |
 | `AI_TEAM_INSTANCE` | 服務實例名稱（建議放 `team.env`）。單一服務留空；同一台 VM 多個專案服務時**必填且不可重複**，systemd unit 改名為 `ai-team-<實例>-…`。格式見 [多個服務實例](/docs/configurable-team#同一台-vm-多個服務實例) |
 | `AI_TEAM_HOME`、`AI_TEAM_REPO`、`AI_TEAM_WORKSPACES`、`AI_TEAM_LOGS` | 服務根目錄、目標 repo 鏡像、任務工作區、階段 log |
@@ -245,7 +245,7 @@ E2E 預設依授權環境選擇：已有 `serviceTarget` 時使用 `sandbox-e2e`
 
 沙箱 E2E 團隊可在骨架分流設定 `routes.plan` 指回 planner，搭配專用 `observerRole` 與正數 `observeDriftBudget` 啟用核准前收據分工的語意審閱。重生後 `plan` 路線改指測試計畫。部署操作只綁部署節點，`inspect-deployment-receipts` 由系統提供給測試計畫與 QA。見[沙箱 E2E](/docs/browser-e2e#使用已部署的沙箱驗收)。
 
-`project.operations.*.scriptSha256` 支援固定的 bash 相對腳本與 `sandbox-e2e` Runner，內容必須吻合且執行時唯讀。任務改到這些腳本時，由負責人在討論串核准新版，系統同步更新任務與服務配置。見 [跨專案契約](/docs/cross-project-execution)與[沙箱 E2E](/docs/browser-e2e#使用已部署的沙箱驗收)。
+`project.operations.*.scriptSha256` 支援固定的 bash 相對腳本、`sandbox-e2e` Runner 與獨立停機的兩支固定腳本，執行時核對內容並釘選唯讀。驗收腳本改版由負責人核准後先更新任務，PR 合併且核實基準版本後才更新共用配置。停機操作須由管理者登錄。見 [跨專案契約](/docs/cross-project-execution)與[沙箱 E2E](/docs/browser-e2e#使用已部署的沙箱驗收)。
 
 `project.operations.*.qaRehearsalOrder` 可選填，設為 1–8 的整數，且同一 QA 節點內不得重複。只適用 v2 有工作區、限寫的 `VERIFICATION` 節點與本機固定操作。`sandbox-e2e` 和遠端服務執行器不能加入。需要共用於實作及 QA 的操作可另外宣告 QA 專用的操作 ID。見 [QA 配置試跑](/docs/baseline-verification#接入部署後-qa-時的試跑)。
 

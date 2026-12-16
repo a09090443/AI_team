@@ -225,7 +225,7 @@ agent_team/
 │   │   │   ├── CentralDispatch.java  # 配置式單一協調角色、版本綁定工作單與派工權限核對
 │   │   │   ├── WorkBrief.java        # 將本輪目標、驗收條文、交付物與系統邊界固定注入提示
 │   │   │   ├── TeamDefinition.java   # 團隊配置 JSON 的型別與驗證
-│   │   │   ├── TeamCatalog.java      # 載入團隊配置與 prompt／schema 資產；核准新版釘選腳本後可重新載入
+│   │   │   ├── TeamCatalog.java      # 載入團隊配置與 prompt／schema 資產；共用腳本更新後核對預期版本並重新載入
 │   │   │   ├── TeamMigration.java    # 舊任務的受控配置遷移（僅執行能力設定）
 │   │   │   ├── AutomaticHandoff.java # 有證據的受阻事件自動交接與延長授權
 │   │   │   ├── AutonomousRecovery.java # project.autonomy：逾時自動接續、驗證續驗、需求變更按鈕與指令導回
@@ -268,7 +268,7 @@ agent_team/
 │   │   │   ├── SandboxE2e.java       # 部署後 QA 路線與同部署的瀏覽器驗收收據
 │   │   │   ├── ScriptPinChange.java  # 釘選驗收腳本改版時停下請負責人核准，核准後修補任務快照
 │   │   │   ├── ScriptPinReview.java  # 送負責人核准前由訂計畫的角色唯讀預審新版驗收腳本（autonomy.scriptPinReview）
-│   │   │   ├── PinnedConfigUpdater.java # 核准新版釘選腳本後同步改寫 overlay 與線上 teams（先備份）
+│   │   │   ├── PinnedConfigUpdater.java # PR 合併後核對腳本及遠端基準，備份並更新兩份共用配置
 │   │   │   ├── PullRequestSync.java  # 已開 PR 與基準衝突時回原任務解衝突、推回同一個 PR 的判斷與核對
 │   │   │   ├── BaseSync.java         # 實作節點每輪動手前併入最新基準：衝突交該輪角色解的紀錄與提示
 │   │   │   ├── NodeInput.java        # 節點輸入指紋（判斷是否為相同輸入重跑）
@@ -546,7 +546,7 @@ agent_team/
 │   │   ├── sandbox-onboard.sh        # 一個指令讓實例接上沙箱：快取目錄、overlay 沙箱區塊、大小檢查、登錄、重啟
 │   │   ├── sandbox-overlay.py        # 替團隊配置補上沙箱服務路線並設定 serviceTarget（可重複執行）
 │   │   ├── sandbox-target.sh         # Agent VM 端：產生沙箱金鑰、把共用沙箱 VM 登錄給實例並啟動部署執行器
-│   │   ├── stage-teams.sh            # 部署用 teams：來源配置疊上實例 team-overlay 並逐一靜態驗證
+│   │   ├── stage-teams.sh            # 部署用 teams：合併 overlay、靜態驗證，核對啟用配置的遠端基準腳本
 │   │   ├── test-stage-teams.sh       # stage-teams 合併與擋停規則測試
 │   │   ├── workspace-check.sh        # 部署前後逐工作區比對（容許啟動清理刪除已結束任務）
 │   │   ├── test-sandbox-overlay.sh   # sandbox-overlay 補區塊、冪等與保留既有路線測試

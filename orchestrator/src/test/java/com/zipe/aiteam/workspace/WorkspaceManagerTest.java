@@ -26,6 +26,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class WorkspaceManagerTest {
 
+    @Test void sharedPinCheckCannotFallBackToCachedRemoteOrWorkingTree() throws Exception {
+        manager.provision(task("1001"));
+        String branch = manager.baseBranch("1001");
+        Files.writeString(repo.resolve("README.md"), "uncommitted");
+        String sha = manager.fetchBaseHead(repo, branch);
+        assertThat(manager.readCommittedText(repo, sha, "README.md", 1024)).startsWith("初始內容");
+        run(repo, "git", "remote", "set-url", "origin", tmp.resolve("missing").toString());
+        assertThatThrownBy(() -> manager.fetchBaseHead(repo, branch)).isInstanceOf(WorkspaceManager.WorkspaceException.class);
+    }
+
     @Test void skillMirrorRequiresMatchingCommittedBlobsAndUncontestedBase() throws Exception {
         var policy = new com.zipe.aiteam.flow.TeamDefinition.SkillPolicy("docs/source", true, 1, true, "tools/copy");
         var link = new com.zipe.aiteam.flow.FlowRun.SkillProposalLink("99", "web-test");

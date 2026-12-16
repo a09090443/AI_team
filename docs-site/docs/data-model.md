@@ -183,7 +183,7 @@ Slack `event_id` 去重表。
 | `BRANCH_DECIDED`、`BRANCH_VERIFIED` | 同事件通過選路或新的指令重驗。依 task_id、detail 與事件順序比對。 |
 | `BRANCH_REVIEW` | [相容分支淘汰](configurable-team.md#相容分支淘汰)候選的統計快照，尚未代表核准刪除。 |
 | `DISPATCH` | 總控核發一張工作單（已核准佇列派發或協調者重新派工）。`actor`＝核發者，`detail`＝`節點=…；角色=…；原因=…；返工=…；目標=…`。`workOrders` 只留每節點最新一張，派工次數以此計（[唯讀監控頁](monitor-dashboard.md)）。2026-12-13 起；舊任務沒有 |
-| `OWNER_CLOSE` | 驗收負責人按了 agent 提出的結案選項（`action=close`）。任務狀態同樣是 `ABORTED`，啟動清理靠這筆紀錄保留工作區（2026-10-06 起；舊版 JAR 不認得，會照一般中止刪除） |
+| `OWNER_CLOSE` | 驗收負責人按了 agent 提出的結案選項（`action=close`）。任務狀態同樣是 `ABORTED`，記錄相對任務基準的變更與腳本影響，啟動清理靠這筆紀錄保留工作區（2026-10-06 起；舊版 JAR 不認得，會照一般中止刪除） |
 
 稽核寫入失敗不會讓任務失敗，但會留下 `log.error`。常用查詢：
 
@@ -352,6 +352,7 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `attemptHeads` | Map&lt;節點,commit&gt; | 各 workspace 節點最近一次真正開始執行時的 HEAD；人工修復重驗必須使用不同的新 commit |
 | `migrationHistory` | List&lt;Snapshot&gt; | 歷次配置遷移前的完整舊快照（含核准新版釘選腳本前的快照） |
 | `pendingScriptPin` | ScriptPinChange.Pending | 等負責人核准的釘選腳本改版：`operation`、`script`、`expected`（舊雜湊）、`actual`（新雜湊）、`head`；空值不寫入 JSON（2026-12-04） |
+| `taskPins` | Map&lt;操作,ScriptPinChange.Pending&gt; | 任務專屬的已核准腳本。保留首次共用雜湊 `expected`、最後核准雜湊 `actual`、操作、路徑與核准提交 `head`。回復原值時移除，配置遷移時移除不再相符的候選。僅作版本紀錄，共用發布結果看稽核。舊快照預設空，不從歷史推定核准。空集合不寫入，已有此欄位的快照不可交給不認得欄位的舊版讀取。 |
 | `approvedPinHeads` | Map&lt;操作,commit&gt; | 各釘選操作上次由負責人核准的 commit；核准卡與「看差異」從這裡算起。空值不寫入 JSON（2026-12-08） |
 | `pinReviewed` | Set&lt;String&gt; | 已預審過的釘選腳本版本（`操作@新雜湊`），同一版本不重審。空值不寫入 JSON（2026-12-08，`autonomy.scriptPinReview`） |
 | `pinReviewOutcome` | ScriptPinReview.Outcome | 最近一次預審結果（`ready`、`summary`、`gaps`、`coverage`），附在核准卡上；核准後清除。空值不寫入 JSON（2026-12-08） |

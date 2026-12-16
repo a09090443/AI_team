@@ -28,7 +28,7 @@ export AI_TEAM_DEFINITION="$AI_TEAM_HOME/teams/<project>.json"
 
 :::
 
-服務啟動時完整讀取配置與資產；修改配置後須重啟，新任務才採用新版本。
+服務啟動時完整讀取配置與資產。手動修改配置後須重啟，系統在 PR 合併後核對通過的釘選腳本更新會自行重新載入。
 專案自己的配置不放在 repo，而放在實例 overlay，見下一節。
 
 ## 內附範例與實例 overlay
@@ -70,6 +70,7 @@ node-web 的 `frontend` 角色 2026-11-08 起使用 UI/UX prompt `prompts/fronte
 - `deploy-orchestrator.sh` 以 `deploy/bootstrap/stage-teams.sh` 把來源 teams 的執行資產與 overlay 合併到暫存目錄，
   來源專用測試的排除清單見 [安裝步驟](INSTALL.md#5-安裝應用與目標-repo)。
   用候選 JAR 逐一 `--validate-team`，通過後才停服務並覆蓋線上 `teams/`。
+- 啟用中的配置若有 `scriptSha256`，升級時額外從 `AI_TEAM_REPO` 的 `origin` 取得 `project.baseBranch`。所有釘選操作都必須在同一個遠端提交找到一般檔案，且 SHA-256 相符。離線、版本不同、僅在任務分支上存在或是符號連結時中止。這是 `stage-teams.sh` 的檢查，單獨執行 `--validate-team` 只檢查配置結構。新操作仍由管理者登錄，不會因任務核准或合併而自動擴權。
 - **在停服務前中止**的情況：啟用中的配置不在來源也不在 overlay；任何合併後的配置驗證失敗；
   線上 `teams/` 裡的 overlay 檔與 overlay 內容不同（代表有人直接改了 `teams/`，覆蓋會遺失修改，須先把要保留的版本放回 overlay）。
 - 來源沒有的舊檔不刪；部署備份的 `teams.deployed/` 是本次實際套用的合併結果。
@@ -273,6 +274,8 @@ App-Level Token 留空**：發言與交接 tag 使用同一個角色身分，不
 ### 記憶分層
 
 因為各角色可能跑在不同 CLI（Claude Code／Codex／opencode），且各 CLI 的對話 session 互不相通，動態拆解的任務內交接沿用以下兩層。另可選擇啟用[專案長期經驗](#專案長期經驗)。
+
+角色對話、任務交接及長期經驗提供工作脈絡。執行權限與配置版本另由系統核對。未合併的程式留在任務工作區，已核准的腳本改版記在該任務的 `taskPins`，只有明確承接並核對同一份成果後才能沿用。其他新任務讀取共用配置。把經驗標記為已驗證不會修改配置，也不能代替本輪驗收或發布核准。詳見[腳本的核准與共用](browser-e2e.md#釘選腳本改版的核准)。
 
 | 層 | 載體 | 特性 |
 |---|---|---|
@@ -873,7 +876,7 @@ Runnable 交給 TaskOrchestrator，由真正的執行中工作與 FIFO 排隊清
   （原任務工作區必須乾淨，HEAD 變動則拒絕）；基準 commit 設為分岔點，PR 會包含原任務成果；
   建立後系統立即把基準分支的最新 commit 併入（`WorkspaceManager.syncSuccessorBase`，2026-10-30），沒有衝突就提交合併 commit；
   有衝突時放棄合併、維持原任務 commit，留給第一個實作節點動手前的 `BaseSync` 交由角色解（唯讀的 intake、設計、計畫解不了衝突）；
-  帶入原任務交接紀錄與未解除的受阻發現；次數重新計算；**不沿用任何核准**，需求、測試計畫與 PR
+  帶入原任務交接紀錄與未解除的受阻發現；次數重新計算。只有通過版本與來源核對的任務專屬腳本可沿用，需求、測試計畫與 PR
   皆需重新核准。只有驗收負責人可以承接，原任務之後不再接受操作，現場與歷史保留。
 - **`補充 #編號 狀態`**：唯讀，重新貼出目前狀態與真的可用的選項，不啟動 agent。
 - **部署**：`deploy/deploy-orchestrator.sh <隔離來源根目錄>` 不指名任何任務；前置條件是本實例沒有任務在跑

@@ -608,7 +608,7 @@ bash deploy/bootstrap/build-orchestrator.sh orchestrator
 
 開發期間可用 `mvn -Dtest=類別名稱 test` 先驗受影響的情境。流程測試從相同的空白 SQLite 結構逐例複製，工作區測試共用初始 Git 提交，各例仍使用自己的資料庫、遠端儲存庫及工作樹。局部測試紀錄不得用於發布。
 
-使用`deploy/deploy-orchestrator.sh <隔離來源根目錄>`，以AI_TEAM_HOME指定既有實例。候選JAR、src/main及teams必須來自隔離建置；orchestrator/full-build.log須是該候選來源的完整成功驗證紀錄。不得在執行中target做clean/build，也不打包env.sh或CLI登入檔。部署的teams是來源teams疊上實例team-overlay的合併結果（`deploy/bootstrap/stage-teams.sh`），停服務前以候選JAR逐一驗證；啟用中的配置不在來源也不在overlay、或線上teams的overlay檔被直接修改時中止，不動線上服務。既有任務仍保留原快照。部署後的工作區比對容許新版啟動清理刪除已結束任務的工作區（`deploy/bootstrap/workspace-check.sh`），其他工作區必須完全不變，否則自動回復。
+使用`deploy/deploy-orchestrator.sh <隔離來源根目錄>`，以AI_TEAM_HOME指定既有實例。候選JAR、src/main及teams必須來自隔離建置；orchestrator/full-build.log須是該候選來源的完整成功驗證紀錄。不得在執行中target做clean/build，也不打包env.sh或CLI登入檔。部署的teams是來源teams疊上實例team-overlay的合併結果（`deploy/bootstrap/stage-teams.sh`），停服務前以候選JAR逐一驗證。啟用配置含 `scriptSha256` 時，還須能從 `AI_TEAM_REPO` 的 `origin` 取得配置所指定的基準分支，並核對各腳本內容，詳見[共用配置檢查](configurable-team.md#內附範例與實例-overlay)。啟用中的配置不在來源也不在overlay、或線上teams的overlay檔被直接修改時中止，不動線上服務。既有任務仍保留原快照。部署後的工作區比對容許新版啟動清理刪除已結束任務的工作區（`deploy/bootstrap/workspace-check.sh`），其他工作區必須完全不變，否則自動回復。
 
 升級前確認無執行中或排隊任務，備份JAR、teams（含本次合併結果teams.deployed）與SQLite，核對全部任務工作區；切換後檢查Spring、沙箱、角色 Socket Mode 或 HTTP及資料一致性，失敗由腳本回復程式與資產。task/flow_run/task_checkpoint/direct_request/stage_result/quota_retry六表以唯讀交易逐列JSON編碼後雜湊，避免SQLite CLI輸出大型JSON時長時間占用CPU；快照只保存雜湊，不輸出任務或憑證內容。
 

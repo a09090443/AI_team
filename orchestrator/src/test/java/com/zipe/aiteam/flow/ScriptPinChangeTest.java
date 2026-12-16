@@ -17,6 +17,65 @@ class ScriptPinChangeTest {
     final ObjectMapper mapper = new ObjectMapper();
     @TempDir Path tmp;
 
+    @Test void onlyMatchingSuccessorInheritsAndReapprovalKeepsOriginalSharedHash() throws Exception {
+        var parent = flow();
+        var original = parent.snapshot;
+        assertThat(mapper.writeValueAsString(parent)).doesNotContain("taskPins");
+        var hash = ScriptPinChange.sha256("v2");
+        ScriptPinChange.apply(parent, new ScriptPinChange.Pending("pinned-check", "qa/check.sh", OLD, NEW, "a"));
+        ScriptPinChange.apply(parent, new ScriptPinChange.Pending("pinned-check", "qa/check.sh", NEW, hash, "b"));
+        var pin = parent.taskPins.get("pinned-check");
+        assertThat(pin.expected()).isEqualTo(OLD);
+        var ws = mock(WorkspaceManager.class);
+        when(ws.headSha("child")).thenReturn("c");
+        when(ws.clean("child")).thenReturn(true);
+        when(ws.readCommittedText("child", "c", "qa/check.sh", 1_048_576)).thenReturn("changed", "v2");
+        var child = new FlowRun(original);
+        parent.origin = child.origin = "repo";
+        assertThat(ScriptPinChange.inherit(parent, child, ws, "child", pin)).contains("未沿用");
+        assertThat(child.taskPins).isEmpty();
+        assertThat(child.snapshot).isSameAs(original);
+        assertThat(ScriptPinChange.inherit(parent, child, ws, "child", pin)).contains("沿用已核對");
+        assertThat(child.taskPins).containsEntry("pinned-check", pin);
+        assertThat(child.snapshot.definition().project().operations().get("pinned-check").scriptSha256()).isEqualTo(hash);
+        assertThat(child.planApprovals).isEmpty();
+        assertThat(original.definition().project().operations().get("pinned-check").scriptSha256()).isEqualTo(OLD);
+        assertThatThrownBy(() -> ScriptPinChange.requireScope(parent, child.snapshot, pin)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test void promotionRequiresMergedApprovedHeadAndFreshMatchingBase() throws Exception {
+        var f = flow();
+        Path file = tmp.resolve("teams-a/node-web.json");
+        Path overlay = Files.createDirectories(tmp.resolve("team-overlay"));
+        Files.copy(file, overlay.resolve("node-web.json"));
+        var env = new org.springframework.mock.env.MockEnvironment()
+                .withProperty("AI_TEAM_DEFINITION", file.toString()).withProperty("AI_TEAM_HOME", tmp.toString())
+                .withProperty("AI_TEAM_NODE_REPO", tmp.resolve("repo").toString());
+        var catalog = new TeamCatalog(env);
+        var hash = ScriptPinChange.sha256("approved");
+        ScriptPinChange.apply(f, new ScriptPinChange.Pending("pinned-check", "qa/check.sh", OLD, hash, "a"));
+        f.approvalHead = f.publishedHead = "b";
+        f.branch = "feature/task";
+        f.origin = "repo";
+        var ws = mock(WorkspaceManager.class);
+        var repo = Path.of(f.snapshot.repository());
+        when(ws.repositoryOrigin(repo)).thenReturn("repo");
+        when(ws.fetchBaseHead(repo, "main")).thenReturn("base");
+        when(ws.readCommittedText("task", "b", "qa/check.sh", 1_048_576)).thenReturn("approved");
+        when(ws.readCommittedText(repo, "base", "qa/check.sh", 1_048_576)).thenReturn("other", "approved");
+        var merged = new com.zipe.aiteam.publish.PullRequestPublisher.PullRequestState(1, "closed", true, null, null, f.branch, "b", "main");
+        var closed = new com.zipe.aiteam.publish.PullRequestPublisher.PullRequestState(1, "closed", false, null, null, f.branch, "b", "main");
+        assertThatThrownBy(() -> PinnedConfigUpdater.promote(catalog, ws, tmp, f, closed, "task")).hasMessageContaining("合併版本");
+        f.publishedHead = "other";
+        assertThatThrownBy(() -> PinnedConfigUpdater.promote(catalog, ws, tmp, f, merged, "task")).hasMessageContaining("合併版本");
+        f.publishedHead = "b";
+        assertThatThrownBy(() -> PinnedConfigUpdater.promote(catalog, ws, tmp, f, merged, "task")).hasMessageContaining("基準腳本不符");
+        assertThat(Files.readString(file)).contains(OLD);
+        assertThat(PinnedConfigUpdater.promote(catalog, ws, tmp, f, merged, "task")).contains("已更新共用腳本");
+        assertThat(catalog.snapshot().revision()).isEqualTo(f.snapshot.revision());
+        assertThat(Files.readString(overlay.resolve("node-web.json"))).contains(hash);
+    }
+
     /** 複製內附 teams，在 node-web 加一個釘選 bash 腳本操作，回傳配置檔路徑。 */
     Path teamsWithPin(String sha) throws Exception {
         Path teams = tmp.resolve("teams-" + sha.charAt(0));

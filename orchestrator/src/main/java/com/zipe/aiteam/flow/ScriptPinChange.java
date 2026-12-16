@@ -1,6 +1,7 @@
 package com.zipe.aiteam.flow;
 
 import com.zipe.aiteam.workspace.WorkspaceManager;
+import com.zipe.aiteam.runtime.Diagnostics;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -108,8 +109,8 @@ public final class ScriptPinChange {
                 + "這次的修改改到了驗收腳本 `" + pending.script() + "`，系統用它判定測試是否通過。"
                 + "為了避免 agent 改掉驗收標準讓自己過關，新版要由你確認後才會使用。\n"
                 + change
-                + "可以先按「看差異」檢查內容。按「核准新版驗收腳本」後，系統會更新這個任務與服務配置記錄的版本，"
-                + "接著自動部署與驗收；之後的新任務也會使用新版。核准驗收腳本不等於核准 PR。\n"
+                + "可以先按「看差異」檢查內容。按「核准新版驗收腳本」後，系統只更新任務版本並接著部署與驗收。"
+                + "承接時會重查腳本，其他任務要等 PR 合併並核對基準後才共用新版。核准驗收腳本不等於核准 PR。\n"
                 + "如果新版不對，按「告訴它還缺什麼」說明要怎麼改，或中止任務。";
     }
 
@@ -171,17 +172,54 @@ public final class ScriptPinChange {
         flow.planApprovals.clear(); flow.planApprovals.putAll(rebound);
         flow.independentEvidence = null; flow.approvalHead = null;
         flow.executionContexts.clear();
-        for (var entry : patched.nodes().entrySet())
-            if (entry.getValue().gate() == Gate.VERIFICATION || entry.getValue().gate() == Gate.REVIEW) {
-                flow.receipts.remove(entry.getKey()); flow.heads.remove(entry.getKey());
-            }
+        TeamMigration.invalidateVerification(flow);
         flow.pendingScriptPin = null;
         flow.pinReviewOutcome = null;
         flow.approvedPinHeads.put(pending.operation(), pending.head());
+        var first = flow.taskPins.getOrDefault(pending.operation(), pending);
+        flow.taskPins.put(pending.operation(), new Pending(pending.operation(), pending.script(),
+                first.expected(), pending.actual(), pending.head()));
+        flow.taskPins.values().removeIf(pin -> pin.expected().equals(pin.actual()));
         flow.activeNode = null;
         flow.context = FlowContext.append(flow.context, "系統：負責人已核准新版釘選腳本 " + pending.script()
                 + "（" + pending.operation() + "）" + pending.expected() + " → " + pending.actual() + "，commit=" + pending.head()
                 + "；驗收與審查須以新版重新執行。");
         return after;
+    }
+
+    /** 核准只適用於同專案、同操作、同腳本。不可將舊任務釘選覆蓋到已變更的共用配置。 */
+    static void requireScope(FlowRun source, Snapshot target, Pending pin) {
+        var original = source.snapshot;
+        var team = target.definition();
+        TeamCatalog.require(original.repository().equals(target.repository()) && original.definition().id().equals(team.id())
+                && Objects.equals(original.definition().project().baseBranch(), team.project().baseBranch()),
+                "專案或基準已改變");
+        TeamCatalog.require(team.project().operations() != null, "已移除操作配置");
+        var op = team.project().operations().get(pin.operation());
+        var approved = original.definition().project().operations().get(pin.operation());
+        TeamCatalog.require(pin.head().equals(source.approvedPinHeads.get(pin.operation()))
+                && pin.script().equals(script(pin.operation(), op)) && pin.expected().equals(op.scriptSha256())
+                && pin.script().equals(script(pin.operation(), approved)) && pin.actual().equals(approved.scriptSha256())
+                && op.argv().equals(approved.argv()) && op.writes().equals(approved.writes())
+                && (op.nodes().equals(approved.nodes()) || source.workGraphInstantiated
+                && approved.nodes().stream().allMatch(id -> op.nodes().contains(java.util.Optional
+                        .ofNullable(WorkBrief.item(source, id))
+                        .map(item -> OperationContract.TEMPLATE_PREFIX + item.path("template").asText()).orElse(id)))),
+                "操作、核准紀錄或共用版本已改變");
+    }
+
+    static String inherit(FlowRun parent, FlowRun child, WorkspaceManager workspaces, String id, Pending pin) {
+        try {
+            requireScope(parent, child.snapshot, pin);
+            TeamCatalog.require(parent.origin != null && parent.origin.equals(child.origin), "儲存庫來源已改變");
+            String head = workspaces.headSha(id);
+            workspaces.requireAncestor(id, pin.head(), head);
+            TeamCatalog.require(workspaces.clean(id) && pin.actual().equals(sha256(
+                    workspaces.readCommittedText(id, head, pin.script(), 1_048_576))), "承接後的腳本或工作區已改變");
+            apply(child, pin);
+            return "沿用已核對的任務腳本 " + pin.operation() + "，核准提交 " + pin.head() + "，承接提交 " + head;
+        } catch (Exception e) {
+            return "未沿用任務腳本 " + pin.operation() + "，維持現行配置並依流程重驗。" + Diagnostics.safe(Diagnostics.describe(e));
+        }
     }
 }

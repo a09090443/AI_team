@@ -184,16 +184,21 @@ final class FlowSuccessors {
             child.branch = workspaces.currentBranch(id);
             syncSuccessorBase(id, child, parentHead);
             dropInheritedDeploymentFiles(id, flow, child, parentHead);
+            for (var pin : flow.taskPins.values()) {
+                String result = ScriptPinChange.inherit(flow, child, workspaces, id, pin);
+                child.context = FlowContext.append(child.context, result);
+                audit.record(id, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, result);
+            }
         }
         store.saveFlow(id, child);
         store.save(successor);
         audit.record(id, user, AuditLog.ACTION_RECEIVED, "承接自任務 #" + task.id()
-                + (parentHead == null ? "" : "；工作區起點 commit=" + parentHead) + "；配置=" + next.revision());
+                + (parentHead == null ? "" : "；工作區起點 commit=" + parentHead) + "；配置=" + child.snapshot.revision());
 
         flow.successor = id;
         store.saveFlow(task.id(), flow);
         audit.record(task.id(), user, AuditLog.ACTION_RECOVERY, "已承接成新任務 #" + id
-                + "；原任務保留現場與歷史，不再接受操作；未沿用任何核准");
+                + "；原任務保留現場與歷史，不再接受操作；未沿用需求、計畫或 PR 核准。承接腳本 " + child.taskPins.keySet());
         slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
                 "已承接成 *任務 #" + id + "*，新任務在頻道裡另開討論串。這個任務保留原樣，之後不會再有任何動作。");
         FlowEngine.queue(enqueue, store.find(id).orElseThrow(), () -> engine.run(store.find(id).orElseThrow()));

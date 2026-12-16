@@ -32,13 +32,15 @@ public class TeamCatalog {
         String home = environment.getProperty("AI_TEAM_HOME", "");
         return home.isBlank() ? null : Path.of(home).resolve("team-overlay");
     }
-    /** 重新讀取配置檔；載入或驗證失敗時拋例外，保留原配置。 */
-    public synchronized Snapshot reload() throws Exception {
+    /** 僅在磁碟內容符合預期版本時切換，避免一併啟用未審閱的其他修改。 */
+    synchronized Snapshot reload(String expectedRevision) throws Exception {
         Path file = Objects.requireNonNull(definitionFile(), "未啟用配置流程");
         Snapshot loaded = load(file, environment::getProperty);
+        require(expectedRevision == null || expectedRevision.equals(loaded.revision()), "共用配置另有異動，保留原配置");
         snapshot = loaded;
         return loaded;
     }
+    public synchronized Snapshot reload() throws Exception { return reload(null); }
     public boolean enabled() { return snapshot != null; }
     public Snapshot snapshot() { return Objects.requireNonNull(snapshot, "未啟用配置流程"); }
     public String secret(String name) { return name == null || name.isBlank() ? "" : environment.getProperty(name, "").trim(); }

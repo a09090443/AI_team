@@ -12,9 +12,11 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import com.zipe.aiteam.workspace.WorkspaceManager;
+import com.zipe.aiteam.publish.PullRequestPublisher.PullRequestState;
 
 /**
- * 負責人核准新版釘選腳本後，把同一個 scriptSha256 寫回服務配置，讓之後的新任務也使用新版。
+ * 系統確認 PR 合併且基準分支包含經核准的內容後，才批次更新共用釘選。
  *
  * 實例配置的來源是 team-overlay（部署時疊到 teams/，兩邊不一致時 stage-teams.sh 會擋下部署），
  * 所以 overlay 與線上 teams 兩份一起改。為了不越權：
@@ -30,25 +32,67 @@ public final class PinnedConfigUpdater {
 
     private PinnedConfigUpdater() {}
 
+    static String promote(TeamCatalog catalog, WorkspaceManager workspaces, Path home, FlowRun flow,
+                          PullRequestState pr, String taskId) throws Exception {
+        var base = catalog.snapshot();
+        var project = base.definition().project();
+        TeamCatalog.require(pr.merged() && pr.headSha() != null && pr.headSha().equals(flow.publishedHead)
+                && pr.headSha().equals(flow.approvalHead) && flow.branch != null && flow.branch.equals(pr.headRef())
+                && pr.baseRef() != null && pr.baseRef().equals(project.baseBranch()), "合併版本或目標與已核准發布版本不符");
+        Path repo = Path.of(base.repository());
+        TeamCatalog.require(workspaces.repositoryOrigin(repo).equals(flow.origin), "Git 來源已變更");
+        String head = workspaces.fetchBaseHead(repo, project.baseBranch());
+        var patched = base.definition();
+        var pins = List.copyOf(flow.taskPins.values());
+        for (var pin : pins) {
+            ScriptPinChange.requireScope(flow, base, pin);
+            workspaces.requireAncestor(taskId, pin.head(), pr.headSha());
+            TeamCatalog.require(pin.actual().equals(ScriptPinChange.sha256(
+                    workspaces.readCommittedText(taskId, pr.headSha(), pin.script(), 1_048_576)))
+                    && pin.actual().equals(ScriptPinChange.sha256(
+                    workspaces.readCommittedText(repo, head, pin.script(), 1_048_576))),
+                    "發布或基準腳本不符 " + pin.operation() + "，基準 " + head);
+            patched = TeamCatalog.withScriptPin(patched, pin.operation(), pin.actual());
+        }
+        String revision = TeamCatalog.revision(patched, base.repository(), base.assets());
+        synchronized (catalog) {
+            TeamCatalog.require(catalog.snapshot().revision().equals(base.revision()), "配置已變更");
+            var result = update(catalog.definitionFile(), catalog.overlayDirectory(), home, pins);
+            TeamCatalog.require(result.written(), result.message());
+            try {
+                catalog.reload(revision);
+            } catch (Exception e) {
+                rollback(result);
+                throw e;
+            }
+            return result.message() + "基準 " + head + "，配置 " + revision;
+        }
+    }
+
     static Result update(Path definition, Path overlayDir, Path home, ScriptPinChange.Pending pending) {
-        String where = "project.operations." + pending.operation() + ".scriptSha256";
-        String manual = "請管理者把服務配置的 " + where + " 改成 " + pending.actual() + "（team-overlay 與線上 teams 都要改），否則之後的新任務仍會停在這裡。";
-        if (definition == null) return new Result(false, "服務未啟用配置檔，未更新服務配置。" + manual);
-        Path overlay = overlayDir == null ? null : overlayDir.resolve(definition.getFileName().toString());
-        if (overlay == null || !Files.isRegularFile(overlay))
-            return new Result(false, "啟用中的配置不在 team-overlay（只改線上 teams 會在下次部署被覆蓋），未更新服務配置。" + manual);
+        return update(definition, overlayDir, home, List.of(pending));
+    }
+
+    static Result update(Path definition, Path overlayDir, Path home, List<ScriptPinChange.Pending> pins) {
+        if (definition == null || overlayDir == null || !Files.isRegularFile(overlayDir.resolve(definition.getFileName())))
+            return new Result(false, "找不到已啟用的配置或 team-overlay，未更新共用配置。");
+        Path overlay = overlayDir.resolve(definition.getFileName());
         List<Path> targets = List.of(overlay, definition);
         List<String> updated = new ArrayList<>();
+        List<String> originals = new ArrayList<>();
         try {
             for (Path target : targets) {
-                String problem = problem(target, pending);
-                if (problem != null) return new Result(false, target.getFileName() + "：" + problem + "，未更新服務配置。" + manual);
-                updated.add(Files.readString(target, StandardCharsets.UTF_8).replace(pending.expected(), pending.actual()));
+                TeamCatalog.require(Files.isRegularFile(target, java.nio.file.LinkOption.NOFOLLOW_LINKS), "配置必須是一般檔案");
+                String content = Files.readString(target, StandardCharsets.UTF_8);
+                originals.add(content);
+                for (var pin : pins) content = replacePin(content, pin);
+                updated.add(content);
             }
+            TeamCatalog.require(originals.getFirst().equals(originals.getLast()), "兩份配置不一致");
         } catch (Exception e) {
-            return new Result(false, "讀取服務配置失敗，未更新：" + e.getMessage() + "。" + manual);
+            return new Result(false, "核對服務配置失敗，未更新。" + e.getMessage());
         }
-        Path backup = home.resolve("config-backups").resolve("pin-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")));
+        Path backup = home.resolve("config-backups").resolve("pin-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSSSSSSSS")));
         List<Path> written = new ArrayList<>();
         try {
             Files.createDirectories(backup.resolve("overlay"));
@@ -56,32 +100,32 @@ public final class PinnedConfigUpdater {
             Files.copy(overlay, backup.resolve("overlay").resolve(overlay.getFileName()), StandardCopyOption.COPY_ATTRIBUTES);
             Files.copy(definition, backup.resolve("teams").resolve(definition.getFileName()), StandardCopyOption.COPY_ATTRIBUTES);
             for (int i = 0; i < targets.size(); i++) {
+                TeamCatalog.require(originals.get(i).equals(Files.readString(targets.get(i))), "配置檔在核對後已變動");
                 replace(targets.get(i), updated.get(i));
                 written.add(targets.get(i));
             }
         } catch (Exception e) {
             restore(backup, overlay, definition, written);
-            return new Result(false, "寫入服務配置失敗，已還原：" + e.getMessage() + "。" + manual);
+            return new Result(false, "寫入共用配置失敗，已嘗試還原。備份在 " + backup + "。" + e.getMessage());
         }
-        return new Result(true, "已更新服務配置的 " + where + "（team-overlay 與線上 teams），原檔備份在 " + backup + "。", backup, overlay, definition);
+        return new Result(true, "已更新共用腳本 " + pins.stream().map(ScriptPinChange.Pending::operation).toList()
+                + "，原檔備份在 " + backup + "。", backup, overlay, definition);
     }
 
-    /** 寫入條件不符的原因；可以寫入時回 null。 */
-    static String problem(Path file, ScriptPinChange.Pending pending) throws Exception {
-        String text = Files.readString(file, StandardCharsets.UTF_8);
+    private static String replacePin(String text, ScriptPinChange.Pending pending) throws Exception {
         JsonNode tree = MAPPER.readTree(text);
         JsonNode op = tree.path("project").path("operations").path(pending.operation());
-        if (!(op instanceof ObjectNode opNode)) return "沒有操作 " + pending.operation();
-        if (!pending.expected().equals(opNode.path("scriptSha256").asText(null))) return "記錄的版本已不是任務核准前的版本";
+        TeamCatalog.require(op instanceof ObjectNode && pending.expected().equals(op.path("scriptSha256").asText(null)),
+                "操作或舊版本不符，未套用 " + pending.operation() + " " + pending.actual());
+        ObjectNode opNode = (ObjectNode) op;
         TeamDefinition.Operation operation = MAPPER.treeToValue(opNode, TeamDefinition.Operation.class);
-        if (!pending.script().equals(ScriptPinChange.script(pending.operation(), operation))) return "操作的腳本路徑不同";
-        int count = 0;
-        for (int at = text.indexOf(pending.expected()); at >= 0; at = text.indexOf(pending.expected(), at + 1)) count++;
-        if (count != 1) return "舊版本值出現 " + count + " 次，無法安全替換";
-        JsonNode after = MAPPER.readTree(text.replace(pending.expected(), pending.actual()));
+        TeamCatalog.require(pending.script().equals(ScriptPinChange.script(pending.operation(), operation))
+                && text.indexOf(pending.expected()) == text.lastIndexOf(pending.expected()), "腳本路徑不同或版本值不唯一");
+        String replacement = text.replace(pending.expected(), pending.actual());
+        JsonNode after = MAPPER.readTree(replacement);
         opNode.put("scriptSha256", pending.actual());
-        if (!tree.equals(after)) return "替換後不只改到這個欄位";
-        return null;
+        TeamCatalog.require(tree.equals(after), "替換後不只改到這個欄位");
+        return replacement;
     }
 
     private static void replace(Path target, String content) throws Exception {

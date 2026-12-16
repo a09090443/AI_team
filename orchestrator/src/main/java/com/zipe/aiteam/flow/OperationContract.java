@@ -22,6 +22,18 @@ public final class OperationContract {
         });
         return selected;
     }
+    /** 執行期沿用固定執行器的服務目標。規劃、配置驗證仍可檢視完整宣告。 */
+    static Map<String, Operation> forExecution(FlowRun flow) {
+        var team = flow.snapshot.definition();
+        var selected = forNode(team, flow.node);
+        var node = team.nodes().get(flow.node);
+        if (node != null && node.gate() == Gate.SERVICE) {
+            boolean stopping = ServiceDelivery.stopping(flow, node);
+            selected.entrySet().removeIf(e -> stopping != (ServiceDelivery.STOP_CHECKS.containsValue(e.getKey())
+                    && pinnedSandboxScript(e.getValue())));
+        }
+        return selected;
+    }
     /** 所有固定操作宣告的輸出目錄（writes）；舊快照沒有操作時為空。 */
     public static Set<String> outputDirs(TeamDefinition definition) {
         Set<String> dirs = new TreeSet<>();
@@ -103,9 +115,26 @@ public final class OperationContract {
                 && Arrays.stream(op.argv().get(1).split("/")).noneMatch(s -> s.equals("..") || s.equals("."));
     }
     static List<Path> scriptPins(TeamDefinition definition, String node, Path cwd) throws Exception {
+        return scriptPins(forNode(definition, node), cwd);
+    }
+    static List<Path> scriptPins(Map<String, Operation> operations, Path cwd) throws Exception {
         List<Path> pins = new ArrayList<>();
-        for (var entry : forNode(definition, node).entrySet()) if (entry.getValue().scriptSha256() != null) {
+        for (var entry : operations.entrySet()) if (entry.getValue().scriptSha256() != null) {
             pins.add(scriptPin(entry.getKey(), entry.getValue(), cwd));
+        }
+        return pins;
+    }
+    /** 非本輪的腳本仍釘選唯讀，避免擴大角色可寫範圍，但不以其內容作為另一條路線的門檻。 */
+    static List<Path> sandboxPins(FlowRun flow, Path cwd) throws Exception {
+        var active = forExecution(flow);
+        var pins = scriptPins(active, cwd);
+        var inactive = forNode(flow.snapshot.definition(), flow.node);
+        inactive.keySet().removeAll(active.keySet());
+        for (var entry : inactive.entrySet()) {
+            var op = entry.getValue();
+            if (op.scriptSha256() == null) continue;
+            Path file = scriptPath(entry.getKey(), op, cwd);
+            if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) pins.add(file);
         }
         return pins;
     }
@@ -121,11 +150,17 @@ public final class OperationContract {
     static boolean sandboxScript(String id) {
         return SandboxE2e.OPERATION.equals(id) || ServiceDelivery.STOP_CHECKS.containsValue(id);
     }
-    static Path scriptPin(String id, Operation op, Path cwd) throws Exception {
+    static String scriptRelative(Operation op) {
+        return Path.of(op.directory()).resolve(op.argv().getLast()).normalize().toString().replace('\\', '/');
+    }
+    private static Path scriptPath(String id, Operation op, Path cwd) throws Exception {
         boolean sandboxE2e = sandboxScript(id) && pinnedSandboxScript(op);
         if (!sandboxE2e && !pinnedScript(op)) throw new IllegalStateException("未核准的腳本操作");
         String relative = sandboxE2e ? op.argv().get(3) : op.argv().get(1);
-        Path script = resolve(resolve(cwd, op.directory()), relative);
+        return resolve(resolve(cwd, op.directory()), relative);
+    }
+    static Path scriptPin(String id, Operation op, Path cwd) throws Exception {
+        Path script = scriptPath(id, op, cwd);
         if (!Files.isRegularFile(script, LinkOption.NOFOLLOW_LINKS)
                 || !IndependentVerifier.hash(script).equals(op.scriptSha256()))
             throw new IllegalStateException("腳本內容與核准版本不符，禁止執行：" + script);

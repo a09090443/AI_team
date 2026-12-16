@@ -627,7 +627,16 @@ public class WorkspaceManager {
         return readCommittedText(repository, commit, path, maxBytes);
     }
 
-    private String readCommittedText(Path ws, String commit, String path, int maxBytes) throws WorkspaceException {
+    /** 更新共用配置時必須實際取得來源分支，不能沿用離線快取。 */
+    public String fetchBaseHead(Path repository, String branch) throws WorkspaceException {
+        if (branch == null || !branch.matches("[A-Za-z0-9._/-]{1,200}") || branch.contains(".."))
+            throw new WorkspaceException("無效的基準分支");
+        String ref = "refs/heads/" + branch;
+        git(repository, "fetch", "--quiet", "--no-tags", "origin", "+" + ref + ":refs/remotes/origin/" + branch);
+        return gitOutput(repository, "rev-parse", "--verify", "refs/remotes/origin/" + branch + "^{commit}");
+    }
+
+    public String readCommittedText(Path ws, String commit, String path, int maxBytes) throws WorkspaceException {
         if (!commit.matches("[0-9a-f]{40}|[0-9a-f]{64}") || !com.zipe.aiteam.flow.FileComparison.safePath(path))
             throw new WorkspaceException("無效的 Git commit 或檔案路徑");
         if (!"commit".equals(gitOutput(ws, "--no-replace-objects", "cat-file", "-t", commit)))

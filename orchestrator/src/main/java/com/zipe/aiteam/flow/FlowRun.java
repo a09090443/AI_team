@@ -212,6 +212,9 @@ public class FlowRun {
     /** 各釘選操作上次由負責人核准的 commit；核准卡的差異從這裡算起（{@link ScriptPinChange}）。空值不寫入 JSON。 */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     public Map<String, String> approvedPinHeads = new LinkedHashMap<>();
+    /** 任務專屬腳本。保留首次核准前的共用值及最後核准版本，舊快照不推定有待發布變更。 */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Map<String, ScriptPinChange.Pending> taskPins = new LinkedHashMap<>();
     /** 預審執行期間才有值，給執行器組提示；不保存。 */
     @com.fasterxml.jackson.annotation.JsonIgnore
     public ScriptPinReview.Request pinReview;

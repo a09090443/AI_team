@@ -43,9 +43,42 @@ done
 if [[ -n $definition ]]; then
   if [[ $(dirname "$(realpath -m "$definition")") == "$(realpath -m "$live_teams")" ]]; then
     name=$(basename "$definition")
+    definition="$out/$name"
     test -f "$out/$name" || { echo "啟用中的配置 $name 不在來源 teams，也不在 team-overlay；請先放進 $overlay 再部署"; exit 1; }
   else
     AI_TEAM_REPO="$repo" AI_TEAM_NODE_REPO="$repo" java -jar "$jar" --validate-team "$definition"
   fi
+  # 只核對啟用中的團隊，不執行候選腳本、不使用工作區或離線快取。
+  python3 - "$repo" "$definition" <<'PINS'
+import hashlib, json, os, subprocess, sys
+from pathlib import PurePosixPath
+repo, definition = sys.argv[1:]
+with open(definition, encoding="utf-8") as stream:
+    project = json.load(stream).get("project", {})
+pins = {k: v for k, v in (project.get("operations") or {}).items() if v.get("scriptSha256")}
+if not pins:
+    sys.exit(0)
+def git(*args):
+    return subprocess.run(["git", "--no-replace-objects", "-C", repo, *args], check=True,
+                          env=dict(os.environ, GIT_TERMINAL_PROMPT="0"), timeout=60,
+                          stderr=subprocess.DEVNULL, stdout=subprocess.PIPE).stdout
+try:
+    branch = project["baseBranch"]
+    ref = "refs/heads/" + branch
+    git("check-ref-format", ref)
+    git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin",
+        "+" + ref + ":refs/remotes/origin/" + branch)
+    head = git("rev-parse", "--verify", "refs/remotes/origin/" + branch + "^{commit}").decode().strip()
+    for key, op in pins.items():
+        path = str(PurePosixPath(op["directory"], op["argv"][-1]))
+        entry = git("--literal-pathspecs", "ls-tree", "-z", head, "--", path)
+        if (not entry.startswith((b"100644 blob ", b"100755 blob ")) or
+                entry.partition(b"\t")[2] != path.encode() + b"\0" or
+                hashlib.sha256(git("cat-file", "blob", head + ":" + path)).hexdigest() != op["scriptSha256"]):
+            sys.exit(f"操作 {key} 未通過基準 {head} 的腳本檢查，未發布配置")
+    print(f"PASS：已核對基準 {head} 的 {len(pins)} 個釘選操作")
+except (KeyError, subprocess.SubprocessError, OSError):
+    sys.exit("無法取得完整的遠端基準或腳本證據，未發布配置")
+PINS
 fi
 echo "PASS：teams 已合併並通過靜態驗證（overlay：$( [[ -d $overlay ]] && echo "$overlay" || echo 無)）→ $out"

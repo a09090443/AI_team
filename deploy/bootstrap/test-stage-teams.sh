@@ -77,3 +77,27 @@ pass '啟用中的配置在 teams 以外時原地驗證'
 fresh; mkdir -p "$tmp/case/out"; echo old > "$tmp/case/out/leftover"
 if AI_TEAM_DEFINITION= stage; then fail '輸出目錄非空仍通過'; fi
 pass '輸出目錄必須是空的'
+
+git init -q -b main "$tmp/product"
+git -C "$tmp/product" -c user.name=test -c user.email=test@example.invalid commit -qm base --allow-empty
+git clone -q "$tmp/product" "$tmp/check"
+export AI_TEAM_REPO="$tmp/check"
+git -C "$tmp/product" switch -q -c candidate
+mkdir "$tmp/product/qa"
+echo approved > "$tmp/product/qa/check.sh"
+git -C "$tmp/product" add qa/check.sh
+git -C "$tmp/product" -c user.name=test -c user.email=test@example.invalid commit -qm candidate
+pin=$(sha256sum "$tmp/product/qa/check.sh" | cut -d' ' -f1)
+candidate() {
+  fresh
+  printf '{"project":{"baseBranch":"main","operations":{"check":{"directory":"qa","argv":["bash","check.sh"],"scriptSha256":"%s"}}}}\n' "$1" > "$tmp/case/overlay/project.json"
+  AI_TEAM_DEFINITION="$tmp/case/live/project.json" stage
+}
+if candidate "$pin"; then fail '尚未合併的操作不能成為共用配置'; fi
+git -C "$tmp/product" switch -q main
+git -C "$tmp/product" merge -q --ff-only candidate
+candidate "$pin" || fail '主線內容相符應允許部署'
+if candidate "$(printf '%064d' 0)"; then fail '腳本雜湊不同仍通過'; fi
+git -C "$tmp/check" remote set-url origin "$tmp/offline"
+if candidate "$pin"; then fail '不得以離線快取作為發布證據'; fi
+pass '啟用配置只接受已進入遠端基準且內容相符的腳本'

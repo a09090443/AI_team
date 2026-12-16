@@ -45,7 +45,7 @@ Java＋文件網站與 Node 範例均已加入契約。新專案仍需管理者�
 靜態檢查拒絕 shell 表達式、越界路徑、未知節點、唯讀寫入及未宣告工具。
 直接執行固定腳本時用 `["bash", "scripts/example.sh"]`，必填小寫 64 位 `scriptSha256`，並於 requiredTools 宣告 bash。[停機與查核](service-delivery.md#停止既有沙箱服務)與沙箱 E2E 可經由既有 Python 執行器驗證指定的已提交 Runner，見[沙箱 E2E](browser-e2e.md#使用已部署的沙箱驗收)。
 不接受 `-c`、額外參數、絕對路徑或 `..`。派工前核對腳本實際 SHA256、禁止 symlink，並在可寫階段將檔案釘選唯讀。任務依需求修改了釘選腳本時，agent 不能自行更新雜湊；驗收前會停下請任務負責人核准新版，見[釘選腳本改版的核准](browser-e2e.md#釘選腳本改版的核准)。
-腳本內容更新必須重新審閱並更新配置雜湊；不自動信任新版本。仍由同一外層沙箱執行，不擴大權限。
+負責人核准的驗收腳本雜湊先保存在任務快照，其他新任務須等 PR 合併、發布證據與最新遠端基準核對通過後才使用新版。共用服務節點按[本輪服務目標](service-delivery.md#啟動時為何會檢查停止腳本)選取要核對的操作。仍由同一外層沙箱執行，不擴大權限。
 這不改變 project.verification.commands 禁止 shell 的獨立驗證政策。
 `project.verification.commands` 也支援 `${teams}` 展開為團隊配置目錄，可指向管理者隨 teams 部署的固定驗證程式；不是模型產生的指令。
 規劃與測試計畫先核對目標專案的既有建置或測試入口。情境可在 `operation_ids` 引用系統列出的 `project-verification:1` 等 ID，號碼對應本任務已固定的 `project.verification.commands` 順序。系統從 repo 根目錄依配置執行指令並產生收據，驗收依收據及輸出核對條件。這些 ID 只用於測試計畫引用，角色無法藉此取得執行權限。沙箱 E2E 配置已排除的本機 E2E 指令也不提供此引用。

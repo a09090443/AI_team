@@ -10,6 +10,39 @@ import static org.mockito.Mockito.*;
 class ServiceDeliveryTest {
     final ObjectMapper mapper = new ObjectMapper();
 
+    @Test void sharedServiceOnlyRequiresPinsForTheActiveGoal(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        var f = flow(true);
+        ObjectNode d = mapper.valueToTree(f.snapshot.definition());
+        d.withObject("/nodes/intake/routes").put("stop", "service");
+        d.withObject("/project").withArray("requiredTools").add("python3");
+        for (String action : java.util.List.of("stop", "stopped")) {
+            var op = d.withObject("/project/operations").putObject("service-" + action);
+            op.put("directory", ".").put("scriptSha256", ScriptPinChange.sha256(action)).putArray("nodes").add("service");
+            op.putArray("writes");
+            op.putArray("argv").add("python3").add("/opt/skills/service-build/scripts/client.py").add("exec").add("ops/" + action + ".sh");
+        }
+        var team = mapper.treeToValue(d, TeamDefinition.class);
+        TeamCatalog.validate(team);
+        f.snapshot = new TeamDefinition.Snapshot("old", team, "/repo", java.util.Map.of());
+        f = mapper.readValue(mapper.writeValueAsBytes(f), FlowRun.class);
+        final var run = f;
+        var intake = (ObjectNode) f.receipts.get("intake");
+        intake.put("route", "service");
+        assertThat(OperationContract.sandboxPins(f, dir)).isEmpty();
+        assertThat(ConfiguredExecutor.availableOperations(f, f.snapshot.definition().nodes().get("service")))
+                .containsKeys("service-start", "service-health").doesNotContainKeys("service-stop", "service-stopped");
+        var stop = Files.createDirectories(dir.resolve("ops")).resolve("stop.sh");
+        Files.writeString(stop, "changed");
+        assertThat(OperationContract.sandboxPins(f, dir)).containsExactly(stop.toRealPath());
+        intake.put("route", "stop");
+        assertThat(OperationContract.forExecution(f)).containsOnlyKeys("service-stop", "service-stopped");
+        assertThatThrownBy(() -> OperationContract.sandboxPins(run, dir)).hasMessageContaining("核准版本不符");
+        Files.writeString(stop, "stop");
+        assertThatThrownBy(() -> OperationContract.sandboxPins(run, dir)).hasMessageContaining("stopped.sh");
+        Files.writeString(dir.resolve("ops/stopped.sh"), "stopped");
+        assertThat(OperationContract.sandboxPins(f, dir)).hasSize(2);
+    }
+
     @Test void registeredStopOnRunningRouteRequiresPreparationBeforeRedispatch() throws Exception {
         FlowRun f = flow(true);
         ObjectNode d = mapper.valueToTree(f.snapshot.definition());
