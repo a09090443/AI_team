@@ -14,6 +14,7 @@ bash deploy/bootstrap/test-linux-platform.sh
 bash deploy/bootstrap/test-stage-teams.sh
 bash deploy/bootstrap/test-workspace-check.sh
 bash deploy/bootstrap/test-backup-rotation.sh
+bash deploy/bootstrap/test-deployment.sh
 bash deploy/bootstrap/test-sandbox-overlay.sh
 # 內附的通用範例配置；各專案實例自己的配置放在實例 team-overlay，不在 repo。
 for team in node-web maven-library gradle-fullstack; do test -s "orchestrator/teams/$team.json" || { echo "缺少範例配置 $team"; exit 1; }; done

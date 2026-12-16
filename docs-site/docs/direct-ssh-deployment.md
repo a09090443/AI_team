@@ -145,6 +145,12 @@ executor 的獨立 operation-executor-heartbeat 不依工作區佇列心跳判�
 - 再只在該次啟動設定 AI_TEAM_RESUME_OPERATION_TASK=&lt;單一task編號&gt;。入口要求配置流程、非角色對話、AWAIT_HUMAN、node=activeNode、乾淨工作區及同來源有效 journal，通過才排 RESUME_QUEUED。用後移除變數，不寫成每次啟動的常駐開關；它不核准新計畫或 PR。已成功的 start 不得因模型逾時或未接單的 health 而重建，只補缺少的 health 與交付驗證。
 - 真人明確「中斷這一輪」才產生本輪 operation-cancellations/&lt;task&gt;/&lt;id&gt;.json 取消要求；模型 timeout、OPERATION_PENDING、SSH 斷線不代表取消。executor 亦對 ABORTED／FAILED 終止任務收斂未完成作業。取消只作用於精確 job unit 與該 job 的 build，不清資料卷；無法確認停止則保留 UNCERTAIN／CANCEL_UNCONFIRMED，不偽造失敗或覆寫已成功結果。
 
+**取消先於目標受理**　固定入口在受理鎖內保留取消標記，阻擋同一 ID 的遲到請求。僅在沒有請求檔、執行標記或結果檔，且 systemd 確認該作業單元不存在、狀態為 inactive 時，才回傳 `CANCELLED_BEFORE_ACCEPTANCE`、`accepted=false` 與結束碼 130。已受理作業沿用原取消及清理流程，已完成的終態結果優先。
+
+Agent VM 只對已要求取消且目標與原 ID 相符的明確回覆結束等待。journal 以 `cancellation_receipt` 保留取消依據，作業記為 `FAILED / OPERATION_CANCELLED`、`remote_accepted=false`、`verified=false`。這代表作業未執行，不能當作服務狀態證據。原請求尚在工作區時，固定入口會先交回這筆取消結果。後續獲授權的唯讀查核可另行提出，取消本身不會自動建立新作業。
+
+舊版目標只回覆 `CANCELLATION_REQUESTED`、結束碼 75，或目標無法確認作業單元時，仍維持 `UNCERTAIN / CANCEL_UNCONFIRMED`。同一 ID 可能等到原本的兩小時期限，期間保留中央執行槽。逾時不表示查核成功。升級須同步更新共用目標的固定入口與所有會自動同步該入口的 SSH 執行器。
+
 ## 服務追問與使用者入口
 
 :::warning

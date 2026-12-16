@@ -61,6 +61,7 @@ public class SlackListener {
 
     private final SlackEvents events = new SlackEvents(this::enqueueMention);
     private SocketModeApp socketApp;
+    private final java.util.concurrent.CountDownLatch stopped = new java.util.concurrent.CountDownLatch(1);
     private final java.util.List<SocketModeApp> roleSockets = new java.util.ArrayList<>();
     private final java.util.concurrent.ExecutorService ingress = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
         Thread thread = new Thread(r, "slack-ingress"); thread.setDaemon(true); return thread;
@@ -152,7 +153,16 @@ public class SlackListener {
                 if (role != SlackNotifier.Identity.SYSTEM && !props.roleHttpEvents(role.name()).isEmpty())
                     log.info("{} 直接對話 HTTP 已啟動（仍需實測事件送達）", role);
             }
-            socketApp.start();   // 主連線阻塞
+            socketApp.startAsync();
+            // HTTP 入口已完成綁定。主 App 與每個已啟用的角色都要通過 SDK 連線檢查。
+            for (int attempt = 0; attempt < 3 && stopped.getCount() > 0; attempt++) {
+                if (socketsReady(socketApp, roleSockets)) {
+                    log.info("SLACK_INGRESS_READY sockets={}（仍需實測事件送達）", 1 + roleSockets.size());
+                    break;
+                }
+                stopped.await(1, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            stopped.await();
         } catch (Exception e) {
             stop();
             throw e;
@@ -160,6 +170,11 @@ public class SlackListener {
     }
 
     // ------------------------------------------------------------------
+
+    static boolean socketsReady(SocketModeApp main, java.util.List<SocketModeApp> roles) {
+        return java.util.stream.Stream.concat(java.util.stream.Stream.of(main), roles.stream())
+                .map(SocketModeApp::getClient).allMatch(client -> client != null && client.verifyConnection());
+    }
 
     private void handleMention(String eventId, AppMentionEvent e) {
         handleMention(eventId, e, SlackNotifier.Identity.SYSTEM);
@@ -590,6 +605,7 @@ public class SlackListener {
 
     @jakarta.annotation.PreDestroy
     public void stop() {
+        stopped.countDown();
         events.close();
         ingress.shutdown();
         for (SocketModeApp socket : roleSockets) {

@@ -303,7 +303,7 @@ git -C ~/ai-team/<repo 目錄> rev-parse origin/<基準分支>
 `check-source.sh` 會執行來源 `teams/` 內的 Python 測試。新安裝與完整升級複製來源 `teams/` 時，會排除
 `skills/service-build/scripts/` 下的 `test_*.py` 與 `service_fixture.py`，以及 `scripts/test_verify_gradle_jars.py`、`scripts/test_sync_project_skill.py` 和 Python 位元組碼快取。部署保留 `scripts/sync_project_skill.py` 供啟用鏡像的技能維護任務使用。
 實例 overlay 另行合併。既有服務目錄內的舊檔依升級規則保留。
-目前 `install-app.sh` 成功與失敗都會保留 `mktemp` 建立的建置目錄；成功時另將建置日誌複製到安裝目錄。
+目前 `install-app.sh` 成功與失敗都會保留 `mktemp` 建立的建置目錄與 `full-build.log`，成功時另複製為安裝目錄的 `build.log`。安裝和升級使用相同的[隔離建置程序](#升級既有-orchestrator)。
 這些目錄目前沒有自動保留期限，不應把安裝成功解讀為暫存資料已清除。
 repo 不可 shallow；基準分支在 env.sh 指定。演練記錄基準 SHA。
 新 VM 自行下載 Maven 相依並執行 repo verify，記錄冷快取耗時，不複製舊 ~/.m2。
@@ -597,9 +597,22 @@ Slack 相關問題見 [建立 Slack App](slack-agent-apps.md#疑難排解)。
 
 ## 升級既有 Orchestrator
 
+在 Linux **全新的隔離來源根目錄**執行以下指令。每個不同候選來源各建置一次，只有相同來源、相同 JAR 及其完整驗證紀錄才可共用。每個實例仍須分別核對 overlay、任務、工作區與啟動狀態。
+
+```bash
+bash deploy/bootstrap/check-source.sh
+bash deploy/bootstrap/build-orchestrator.sh orchestrator
+```
+
+建置腳本拒絕已有 `target` 或 `full-build.log` 的目錄。它執行完整 `mvn -B package`，將輸出保留在 `orchestrator/full-build.log`，以 `BUILD` 記錄測試暫存方式、總秒數及退出碼。僅在已備齊相依時可加第二參數 `--offline`。若 `/dev/shm` 為 tmpfs、至少剩 256 MiB 且可在私有目錄執行原生程式，測試 JVM 使用該目錄，腳本結束時清理。預檢不符使用 JVM 預設暫存位置。實際測試失敗會保留退出碼，不重跑或跳過測試。
+
+開發期間可用 `mvn -Dtest=類別名稱 test` 先驗受影響的情境。流程測試從相同的空白 SQLite 結構逐例複製，工作區測試共用初始 Git 提交，各例仍使用自己的資料庫、遠端儲存庫及工作樹。局部測試紀錄不得用於發布。
+
 使用`deploy/deploy-orchestrator.sh <隔離來源根目錄>`，以AI_TEAM_HOME指定既有實例。候選JAR、src/main及teams必須來自隔離建置；orchestrator/full-build.log須是該候選來源的完整成功驗證紀錄。不得在執行中target做clean/build，也不打包env.sh或CLI登入檔。部署的teams是來源teams疊上實例team-overlay的合併結果（`deploy/bootstrap/stage-teams.sh`），停服務前以候選JAR逐一驗證；啟用中的配置不在來源也不在overlay、或線上teams的overlay檔被直接修改時中止，不動線上服務。既有任務仍保留原快照。部署後的工作區比對容許新版啟動清理刪除已結束任務的工作區（`deploy/bootstrap/workspace-check.sh`），其他工作區必須完全不變，否則自動回復。
 
 升級前確認無執行中或排隊任務，備份JAR、teams（含本次合併結果teams.deployed）與SQLite，核對全部任務工作區；切換後檢查Spring、沙箱、角色 Socket Mode 或 HTTP及資料一致性，失敗由腳本回復程式與資產。task/flow_run/task_checkpoint/direct_request/stage_result/quota_retry六表以唯讀交易逐列JSON編碼後雜湊，避免SQLite CLI輸出大型JSON時長時間占用CPU；快照只保存雜湊，不輸出任務或憑證內容。
+
+`deploy-orchestrator.sh` 以 `DEPLOY` 記錄預檢、備份、停止、切換、啟動、比對與輪替的分段秒數及累計秒數。先等沙箱自檢（最多 60 秒）並核對 Spring 啟動，再等 `SLACK_INGRESS_READY`（最多 90 秒）與啟動清理完成（最多 300 秒）。啟動失敗、錯誤或新版缺少訊號會回復。只有候選 JAR 的 `SlackListener` 沒有就緒標記時沿用舊版 15 秒等待及清理逾時後比對，須另驗角色連線。這些計時與就緒檢查不適用於獨立的 `deploy-jar-safe.sh`。
 
 由Windows傳送shell腳本時，先把CRLF正規化為LF並執行bash -n。此流程只升級協調器，不重建目標產品、不續跑任務、不核准新計畫或PR。
 

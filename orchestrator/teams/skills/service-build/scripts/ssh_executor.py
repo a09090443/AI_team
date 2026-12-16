@@ -49,6 +49,20 @@ def cancellation_requested(home, job):
     return client.cancellation_requested(home,job)
 
 
+def finish_cancelled(home, queue, job, fence=None):
+    # The operation never ran. Keep the target's cancellation evidence separate from execution proof.
+    if fence is not None:
+        job["cancellation_receipt"] = fence
+    job.update(state="FAILED", error_kind="OPERATION_CANCELLED", verified=False,
+               remote_accepted=False, cancel_requested=True,
+               result=dict(id=job["id"], action=job["action"], target=job["target"],
+                           source_sha256=job.get("source_sha256"), exit_code=130, completed=int(time.time()),
+                           error_kind="OPERATION_CANCELLED",
+                           evidence=["Cancelled before remote acceptance; no operation executed"]))
+    save(home, job)
+    client.atomic_json(queue / (job["id"] + ".json"), job["result"])
+
+
 def poll(home, config):
     c = ssh_client.config(config)
     (home / "operation-executor-heartbeat").touch(mode=0o600)
@@ -135,12 +149,7 @@ def poll(home, config):
                             and client.launch_allowed(root,c["target"],job))
             if not job.get("launched") and (cancel or not allow_launch):
                 if cancel:
-                    job.update(state="FAILED",error_kind="OPERATION_CANCELLED",verified=False,
-                               cancel_requested=True,result=dict(id=job["id"],action=job["action"],target=job["target"],
-                               source_sha256=job.get("source_sha256"),exit_code=130,completed=int(time.time()),
-                               evidence=["Cancelled before remote launch; no remote operation created"]))
-                    save(home,job)
-                    client.atomic_json(queue/(job["id"]+".json"),job["result"])
+                    finish_cancelled(home, queue, job)
                 elif job.get("error_kind")!="TASK_NOT_ACTIVE":
                     job.update(state="UNCERTAIN",error_kind="TASK_NOT_ACTIVE",result=None)
                     save(home,job)
@@ -168,6 +177,9 @@ def poll(home, config):
                 elif expired or cancel or task_state!="STAGE_RUNNING":
                     job.update(state="UNCERTAIN",result=None,
                                error_kind="CANCEL_UNCONFIRMED" if cancel else ("OPERATION_DEADLINE" if expired else "TASK_PAUSED"))
+            except ssh_client.CancelledBeforeAcceptance as exc:
+                finish_cancelled(home, queue, job, exc.args[0])
+                continue
             except ssh_client.EntryUnavailable as exc:
                 # A broken entry never answers; without this the job waits for its full deadline.
                 # Only a job the target never accepted can be closed as FAILED: nothing ran remotely.

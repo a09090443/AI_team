@@ -34,7 +34,9 @@ export const docs = [
     status: 'current',
     summary: '新 VM 從系統前置、工具鏈、CLI 登入、沙箱、Slack 設定到分層驗收的唯一安裝程序；不是一鍵安裝。',
     readWhen: '要在新機安裝、升級既有服務，或確認某個安裝步驟的正確做法。',
-    code: ['deploy/bootstrap/', 'deploy/env.sh.template', 'deploy/deploy-orchestrator.sh', 'deploy/deploy-jar-safe.sh'],
+    code: ['deploy/bootstrap/', 'deploy/env.sh.template', 'deploy/deploy-orchestrator.sh', 'deploy/deploy-jar-safe.sh',
+      'orchestrator/src/main/java/com/zipe/aiteam/slack/SlackListener.java', 'orchestrator/src/test/java/com/zipe/aiteam/flow/FlowEngineTest.java',
+      'orchestrator/src/test/java/com/zipe/aiteam/workspace/WorkspaceManagerTest.java'],
   },
   {
     id: 'rebuild-verification',
@@ -81,7 +83,7 @@ export const docs = [
     status: 'current',
     summary: 'SQLite 每張表與欄位、Task.State 允許值、四張 JSON 快照表結構；沒有遷移機制。',
     readWhen: '查詢或修改資料庫、判斷任務狀態、改 schema.sql 或 FlowRun／Checkpoint 序列化型別。',
-    code: ['orchestrator/src/main/resources/schema.sql', 'orchestrator/src/main/java/com/zipe/aiteam/experience/', 'orchestrator/src/main/java/com/zipe/aiteam/experience/MemoryMaintenance.java', 'orchestrator/src/main/java/com/zipe/aiteam/store/TaskStore.java'],
+    code: ['orchestrator/src/main/resources/schema.sql', 'orchestrator/src/main/java/com/zipe/aiteam/task/QuotaAutoResume.java', 'orchestrator/src/main/java/com/zipe/aiteam/experience/', 'orchestrator/src/main/java/com/zipe/aiteam/experience/MemoryMaintenance.java', 'orchestrator/src/main/java/com/zipe/aiteam/store/TaskStore.java'],
   },
   {
     id: 'monitor-dashboard',
@@ -244,7 +246,8 @@ export const docs = [
     status: 'current',
     summary: 'execution_status 與八欄 failure_report、矛盾結果攔截、系統例外由 agent 白話說明。',
     readWhen: '處理角色回報 BLOCKED、階段失敗，或修改角色 schema。',
-    code: ['orchestrator/src/main/java/com/zipe/aiteam/task/FailureReport.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/ErrorExplainer.java', 'orchestrator/src/main/java/com/zipe/aiteam/store/AuditLog.java', 'orchestrator/src/main/java/com/zipe/aiteam/runtime/ProviderAccessDenied.java', 'orchestrator/src/main/java/com/zipe/aiteam/runtime/ProviderRefusal.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/SystemFailure.java', 'orchestrator/src/main/java/com/zipe/aiteam/sandbox/ArgumentListTooLong.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/AutonomousRecovery.java'],
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/runtime/Diagnostics.java', 'orchestrator/src/test/java/com/zipe/aiteam/runtime/DiagnosticsTest.java',
+      'orchestrator/src/main/java/com/zipe/aiteam/task/FailureReport.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/ErrorExplainer.java', 'orchestrator/src/main/java/com/zipe/aiteam/store/AuditLog.java', 'orchestrator/src/main/java/com/zipe/aiteam/runtime/ProviderAccessDenied.java', 'orchestrator/src/main/java/com/zipe/aiteam/runtime/ProviderRefusal.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/SystemFailure.java', 'orchestrator/src/main/java/com/zipe/aiteam/sandbox/ArgumentListTooLong.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/AutonomousRecovery.java'],
   },
   {
     id: 'review-gate',

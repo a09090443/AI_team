@@ -8,6 +8,15 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 
 class DiagnosticsTest {
+    @Test void longResponseStillMasksMixedCaseKeysAndEmbeddedAuthorization() {
+        String prefix = "x".repeat(32 * 1024);
+        String input = prefix + "_ToKeN='one two' 2PASSWORD=three myAuthorization:four "
+                + "\"API_KEY\":\"five\" PREFIX_SECRET=six";
+        assertThat(Diagnostics.safe(input, Map.of())).isEqualTo(prefix
+                + "_ToKeN=[REDACTED] 2PASSWORD=[REDACTED] myAuthorization:[REDACTED] "
+                + "\"API_KEY\":[REDACTED] PREFIX_SECRET=[REDACTED]");
+    }
+
     @Test void nestedSystemCauseRemainsVisible() {
         String text = Diagnostics.describe(new AgentRuntime.RuntimeExecutionException(
                 "無法執行 Codex", new IOException("error=2, No such file or directory")));

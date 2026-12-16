@@ -1,6 +1,9 @@
 package com.zipe.aiteam.slack;
 
 import org.junit.jupiter.api.Test;
+import com.slack.api.bolt.socket_mode.SocketModeApp;
+import com.slack.api.socket_mode.SocketModeClient;
+import static org.mockito.Mockito.*;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -14,6 +17,21 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.*;
 
 class SlackEventsTest {
+    @Test void readinessRequiresMainAndEveryEnabledRole() {
+        var main = mock(SocketModeApp.class);
+        var role = mock(SocketModeApp.class);
+        var client = mock(SocketModeClient.class);
+        var roleClient = mock(SocketModeClient.class);
+        when(main.getClient()).thenReturn(client);
+        when(role.getClient()).thenReturn(roleClient);
+        assertThat(SlackListener.socketsReady(main, java.util.List.of())).isFalse();
+        when(client.verifyConnection()).thenReturn(true);
+        assertThat(SlackListener.socketsReady(main, java.util.List.of())).isTrue();
+        assertThat(SlackListener.socketsReady(main, java.util.List.of(role))).isFalse();
+        when(roleClient.verifyConnection()).thenReturn(true);
+        assertThat(SlackListener.socketsReady(main, java.util.List.of(role))).isTrue();
+    }
+
     private static final String SECRET = "test-only-secret-123";
     private int port;
     private final HttpClient client = HttpClient.newHttpClient();

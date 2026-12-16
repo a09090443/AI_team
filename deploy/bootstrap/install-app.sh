@@ -24,7 +24,7 @@ export JAVA_HOME=${JAVA_HOME:-$HOME/.local/java}
 export PATH="$JAVA_HOME/bin:$HOME/.local/maven/bin:$PATH"
 build=$(mktemp -d)
 cp -a "$source_root/orchestrator/src" "$source_root/orchestrator/pom.xml" "$source_root/orchestrator/prompts" "$source_root/orchestrator/schemas" "$source_root/orchestrator/teams" "$build/"
-(cd "$build" && mvn -B package > build.log 2>&1) || { echo "建置失敗，見 $build/build.log；未安裝"; exit 1; }
+bash "$source_root/deploy/bootstrap/build-orchestrator.sh" "$build" || { echo "建置失敗，見 $build/full-build.log；未安裝"; exit 1; }
 mkdir -p "$destination/orchestrator/target" "$destination/workspaces" "$destination/logs"
 cp "$build/target/ai-team-orchestrator-0.1.0.jar" "$destination/orchestrator/target/"
 cp -a "$build/prompts" "$build/schemas" "$destination/"
@@ -37,6 +37,6 @@ cp "$source_root/deploy/env.sh.template" "$destination/env.sh"
 cp "$source_root/deploy/bootstrap/"{start,service,preflight,audit,backup,restore,check-linux,linux-platform}.sh "$destination/"
 cp "$source_root/deploy/bootstrap/register_slack_agent.py" "$destination/"
 cp -a "$source_root/deploy/agent-manifests" "$destination/"
-cp "$build/build.log" "$destination/build.log"
+cp "$build/full-build.log" "$destination/build.log"
 sha256sum "$destination/orchestrator/target/ai-team-orchestrator-0.1.0.jar" > "$destination/jar.sha256"
 echo "已安裝但未啟動：$destination；請填 env.sh（AI_TEAM_HOME 須指向此目錄）。建置證據：$build"

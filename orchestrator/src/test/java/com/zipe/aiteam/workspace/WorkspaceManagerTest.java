@@ -2,6 +2,7 @@ package com.zipe.aiteam.workspace;
 
 import com.zipe.aiteam.config.AiTeamProperties;
 import com.zipe.aiteam.task.Task;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -118,23 +119,26 @@ class WorkspaceManagerTest {
     private WorkspaceManager manager;
     private AiTeamProperties props;
 
-    @BeforeEach
-    void setUp() throws Exception {
-        origin = tmp.resolve("origin.git");
-        repo = tmp.resolve("repo");
-        workspaces = tmp.resolve("workspaces");
-        Files.createDirectories(workspaces);
+    @TempDir static Path seed;
 
-        // 建一個有內容的 bare origin，讓 clone 之後真的會有 origin/HEAD
-        Path seed = tmp.resolve("seed");
-        Files.createDirectories(seed);
+    @BeforeAll
+    static void createSeed() throws Exception {
         run(seed, "git", "init", "--quiet", "--initial-branch=master");
         run(seed, "git", "config", "user.email", "seed@test");
         run(seed, "git", "config", "user.name", "seed");
         Files.writeString(seed.resolve("README.md"), "初始內容\n", StandardCharsets.UTF_8);
         run(seed, "git", "add", ".");
         run(seed, "git", "commit", "--quiet", "-m", "初始 commit");
-        run(tmp, "git", "clone", "--quiet", "--bare", seed.toString(), origin.toString());
+    }
+
+    @BeforeEach
+    void setUp() throws Exception {
+        origin = tmp.resolve("origin.git");
+        repo = tmp.resolve("repo");
+        workspaces = tmp.resolve("workspaces");
+        Files.createDirectories(workspaces);
+        // 只共用初始提交。各測試有獨立的 bare origin、物件和可寫工作樹。
+        run(tmp, "git", "clone", "--quiet", "--bare", "--no-hardlinks", seed.toString(), origin.toString());
         run(tmp, "git", "clone", "--quiet", origin.toString(), repo.toString());
 
         props = new AiTeamProperties();

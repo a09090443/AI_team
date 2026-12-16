@@ -145,6 +145,7 @@ App ID 可直接開 `https://api.slack.com/apps/<App ID>`：Bot Token 在 **OAut
 - 分段改派段的 Codex 角色（例如 `builder_codex`）通常不另建 App，Bot Token 留空時由主 App 以原角色名稱代發。
 - 這組 App 都要 `/invite` 進該實例的頻道，`AI_TEAM_CHANNEL_ID` 填該頻道 ID；不要把其他實例的 App 留在這個頻道。
 - 建立後以 auth.test 確認身分，服務啟動 log 應顯示各角色為獨立帳號、選定的 Socket Mode 或 HTTP 皆啟動；直接 @ 與流程身分仍要以真實訊息驗證。
+- `SLACK_INGRESS_READY sockets=N` 表示已配置的 HTTP 入口完成本機綁定，且主 App 和所有已啟用的角色 Socket Mode 在同一輪通過 SDK 連線檢查（最多三輪）。N 包含主 App，不含 HTTP 角色。這個訊號無法證明公開 HTTPS 轉送或 Slack 事件已送達。
 - 經驗：從瀏覽器自動化帶入 manifest 時，對 CodeMirror 呼叫 `setValue` 不會更新表單狀態，建立出來的是預設 Demo App
   （Slack 會提示 app 沒有 scope）；要以貼上方式（`replaceSelection(..., 'paste')`）帶入，並在 Review 頁核對 scope 數。
   `?new_app=1&manifest_yaml=` 預填網址曾實測無法開啟建立視窗。

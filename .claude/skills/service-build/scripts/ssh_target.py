@@ -201,6 +201,16 @@ def cleanup_build(job):
     return proc.returncode == 0
 
 
+def cancellation_fence(job, target):
+    """Called under submission.lock after cancellation fenced any delayed same-ID launch."""
+    if not any((STATE / (job + ext)).exists() for ext in (".request", ".running", ".json")):
+        status = unit_status(job)
+        if status and status.get("LoadState") == "not-found" and status.get("ActiveState") == "inactive":
+            return dict(id=job, target=target, state="FAILED", exit_code=130,
+                        error_kind="CANCELLED_BEFORE_ACCEPTANCE", accepted=False)
+    return dict(id=job, target=target, state="UNCERTAIN", exit_code=75, error_kind="CANCELLATION_REQUESTED")
+
+
 def cancel_job(job, target):
     record = STATE / (job+".json")
     if record.exists():
@@ -211,7 +221,7 @@ def cancel_job(job, target):
     (STATE/(job+".cancel")).touch(mode=0o600)
     if not accepted.exists():
         # Fence a delayed same-ID SSH submission even when cancel arrived first.
-        return dict(id=job,target=target,state="UNCERTAIN",exit_code=75,error_kind="CANCELLATION_REQUESTED")
+        return cancellation_fence(job, target)
     action, _, digest = request(accepted.read_text(),target)
     status = None
     cleaned = False
@@ -268,7 +278,7 @@ def execute(text):
             return result
         if action in {"result","status"}:
             if not accepted.exists() and (STATE/(job+".cancel")).exists():
-                return dict(id=job,target=c["target"],state="UNCERTAIN",exit_code=75,error_kind="CANCELLATION_REQUESTED")
+                return cancellation_fence(job, c["target"])
             if not accepted.exists() and not (STATE/(job+".running")).exists():
                 return dict(id=job,target=c["target"],state="UNKNOWN",exit_code=75)
             status = unit_status(job)

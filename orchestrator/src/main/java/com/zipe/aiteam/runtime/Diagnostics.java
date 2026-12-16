@@ -25,7 +25,9 @@ public final class Diagnostics {
         }
         result = result.replaceAll("(?i)(Bearer\\s+)[^\\s\"']+", "$1[REDACTED]");
         result = result.replaceAll("(?:github_pat_|gh[pousr]_|xox[baprs]-|sk-)[A-Za-z0-9_-]+", "[REDACTED]");
-        result = result.replaceAll("(?i)((?:[A-Z_]*(?:TOKEN|PASSWORD|SECRET|API_KEY)|authorization)\\s*[\"']?\\s*[:=]\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s,;}]+)", "$1[REDACTED]");
+        // 同一段英文字母／底線只從開頭掃描一次，避免長回應在每個位置重掃整段。
+        // authorization 原先可接在其他字母後面，仍獨立匹配。
+        result = result.replaceAll("(?i)((?:(?<![A-Z_])[A-Z_]*(?:TOKEN|PASSWORD|SECRET|API_KEY)|authorization)\\s*[\"']?\\s*[:=]\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s,;}]+)", "$1[REDACTED]");
         result = result.replaceAll("(?i)(--(?:password|token|api-key|secret)\\s+)(?:\"[^\"]*\"|'[^']*'|[^\\s]+)", "$1[REDACTED]");
         result = result.replaceAll("(https?://)[^/\\s:@]+:[^@\\s/]+@", "$1[REDACTED]@");
         return result;

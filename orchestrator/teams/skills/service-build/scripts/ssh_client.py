@@ -376,24 +376,31 @@ def fetch_artifacts(c, home, job):
     return dict(state="FAILED" if errors else "DONE", files=kept, failed=errors)
 
 
+class CancelledBeforeAcceptance(Exception):
+    """The target confirms the job was fenced before it could start."""
+
+
 def execute_job(c, root, job, allow_launch=True, cancel=False):
     # UNKNOWN from a verified target is different from an unconfirmed SSH exchange.
     receipt = remote_result(c, job["id"])
     digest = job.get("source_sha256")
-    if receipt is not None and receipt.get("state") != "UNKNOWN":
-        job["remote_accepted"] = True
+    if cancel and receipt is not None and receipt["exit_code"] == 75:
+        receipt = remote_query(c, "cancel", job["id"])
     if receipt is None:
         if job.get("launched") or not allow_launch:
             return None
+    elif (cancel and receipt.get("accepted") is False and receipt.get("state") == "FAILED"
+          and receipt.get("error_kind") == "CANCELLED_BEFORE_ACCEPTANCE" and receipt["exit_code"] == 130):
+        # remote_query already checked target and ID. This is not a script execution receipt.
+        raise CancelledBeforeAcceptance(receipt)
     elif receipt["exit_code"] == 75:
-        if cancel:
-            receipt = remote_query(c,"cancel",job["id"])
-            if not receipt or receipt["exit_code"] == 75:
-                return None
-        elif receipt.get("state") != "UNKNOWN" or not allow_launch:
+        if receipt.get("state") == "RUNNING":
+            job["remote_accepted"] = True
+        elif receipt.get("state") != "UNKNOWN" and not job.get("remote_accepted"):
+            job["remote_accepted"] = None
+        if cancel or receipt.get("state") != "UNKNOWN" or not allow_launch:
             return None
-        else:
-            receipt = None
+        receipt = None
     if receipt is None:
         if cancel or not allow_launch or time.time() > job.get("deadline",float("inf")):
             return None
@@ -438,10 +445,11 @@ def execute_job(c, root, job, allow_launch=True, cancel=False):
         receipt = entry_reply(proc)
         if receipt is None:
             return None
-        job["remote_accepted"] = True
         if receipt.get("exit_code") == 75:
+            job["remote_accepted"] = True if receipt.get("state") == "RUNNING" else None
             return None
     validate_receipt(receipt, c, job["action"], job["id"], digest)
+    job["remote_accepted"] = True
     if job["action"] == "health" and receipt["exit_code"] == 0:
         jobs = root.parent.parent / "operation-jobs" / job["task"]
         starts = [json.loads(p.read_text()) for p in jobs.glob("*.json")]

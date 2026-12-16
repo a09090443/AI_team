@@ -332,10 +332,13 @@ sqlite3 -readonly ~/ai-team/ai-team.db \
 
 ```bash
 # 單元與整合測試
-cd orchestrator && mvn test
+(cd orchestrator && mvn test)
 
 # 來源一致性檢查：改角色、schema、團隊配置或設定後必跑
 bash deploy/bootstrap/check-source.sh
+
+# 發布前在 Linux 的全新隔離來源根目錄執行，保留完整測試與建置紀錄
+bash deploy/bootstrap/build-orchestrator.sh orchestrator
 
 # 文件網站
 cd docs-site && npm ci && npm run start      # http://localhost:3000
@@ -384,7 +387,7 @@ Agent VM 的 systemd 固定部署執行器以 SSH 公鑰直連目標 VM；網路
 
 服務回報的原 job ID 若已有同目標、同節點、同 HEAD 的可信終態收據，中央流程直接依收據接續或分流。查核進度時以執行器 journal 為準。
 
-模型 timeout 只有在本次 sandbox cgroup 已確認清理（RuntimeTimedOut、MODEL 或 codex 串流停滯的 STALLED、cleanup=CONFIRMED）後才可自動對帳；獨立部署 executor 和遠端 job 不會因此被殺。真人按「中斷這一輪」會要求取消原 pending job，任務仍保留；明確中斷不是暫時釋放模型。取消未確認不宣稱遠端停止。
+模型 timeout 只有在本次 sandbox cgroup 已確認清理（RuntimeTimedOut、MODEL 或 codex 串流停滯的 STALLED、cleanup=CONFIRMED）後才可自動對帳；獨立部署 executor 和遠端 job 不會因此被殺。真人按「中斷這一輪」會要求取消原 pending job，任務仍保留；明確中斷不是暫時釋放模型。取消未確認不宣稱遠端停止。若目標已確認取消先於受理，執行器會以 `OPERATION_CANCELLED`（130）結束等待，交由原流程處理。這筆結果不代表服務已停機。詳見[遠端作業取消](/docs/direct-ssh-deployment#重啟指定舊任務與取消)。
 
 服務本身重新啟動後，有同 HEAD 有效 journal 的原執行中／RESUME_QUEUED 任務可經中央佇列自動接回；沒有 journal 的任務仍依既有中斷規則等人。此為應用恢復邏輯，不表示 orchestrator 已設定開機自啟。
 

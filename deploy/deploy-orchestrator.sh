@@ -15,6 +15,45 @@ root=${AI_TEAM_HOME:-/home/vboxuser/ai-team}
 source_root=${1:?用法：deploy-orchestrator.sh <隔離來源根目錄>}
 build="$source_root/orchestrator"
 jar=ai-team-orchestrator-0.1.0.jar
+phase_start=$SECONDS
+timing() {
+  echo "DEPLOY phase=$1 seconds=$((SECONDS - phase_start)) total=$SECONDS"
+  phase_start=$SECONDS
+}
+
+# 由候選檔判斷版本。新版缺就緒訊號是失敗，不能因為未收到訊號就當成舊版。
+readiness_mode() {
+  python3 - "$1" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as jar:
+    listener = jar.read('BOOT-INF/classes/com/zipe/aiteam/slack/SlackListener.class')
+    print('verified' if b'SLACK_INGRESS_READY' in listener else 'legacy')
+PY
+}
+
+wait_for_signal() {
+  local log=$1 pattern=$2 limit=$3 attempt
+  for ((attempt=0; attempt < limit; attempt++)); do
+    if grep -qE 'Application run failed| ERROR ' "$log"; then return 2; fi
+    if grep -qE "$pattern" "$log"; then return 0; fi
+    sleep 1
+  done
+  echo "啟動逾時，缺少 $pattern" >&2
+  return 1
+}
+
+wait_for_startup() {
+  local log=$1 mode=$2
+  wait_for_signal "$log" '沙箱工具鏈自檢通過' 60 || return 1
+  grep -q 'Started AiTeamApplication' "$log" || return 1
+  if [[ $mode == legacy ]]; then
+    echo "舊版無 Slack 連線就緒訊號，沿用等待，需另驗連線"
+    sleep 15
+  else
+    wait_for_signal "$log" 'SLACK_INGRESS_READY sockets=[1-9][0-9]*' 90 || return 1
+  fi
+  wait_for_signal "$log" '啟動清理完成' 300 || [[ $? == 1 && $mode == legacy ]]
+}
 
 exec 8>"$root/deployment.lock"
 flock -n 8
@@ -27,6 +66,7 @@ expected=$(sha256sum "$build/target/$jar" | cut -d' ' -f1)
 previous=$(sha256sum "$root/orchestrator/target/$jar" | cut -d' ' -f1)
 test "$expected" != "$previous" || { echo "候選版本與線上相同，不需部署"; exit 0; }
 echo "候選 $expected（$summary）；線上 $previous"
+mode=$(readiness_mode "$build/target/$jar")
 
 instance_env() {
   bash -c 'set -a; . "$1/env.sh" >/dev/null 2>&1; [ -f "$1/team.env" ] && . "$1/team.env" >/dev/null 2>&1; printf %s "${!2:-}"' _ "$root" "$1"
@@ -92,6 +132,7 @@ SNAPSHOT
 # 逐工作區比對：新版啟動會依規則清掉已結束任務的工作區，這不算部署改動了任務（規則見 bootstrap/workspace-check.sh）。
 workspace_snapshot() { bash "$source_root/deploy/bootstrap/workspace-check.sh" snapshot "$root"; }
 
+timing preflight
 backup=$(mktemp -d "$root/orchestrator-backup.XXXXXX")
 cp -p "$root/orchestrator/target/$jar" "$backup/$jar"
 if [ -d "$root/orchestrator/src/main" ]; then cp -a "$root/orchestrator/src/main" "$backup/orchestrator-main"; fi
@@ -128,7 +169,9 @@ rollback() {
 }
 trap rollback ERR
 
+timing backup
 bash "$root/service.sh" stop
+timing stop
 cp -p "$build/target/$jar" "$root/orchestrator/target/$jar.next"
 mv "$root/orchestrator/target/$jar.next" "$root/orchestrator/target/$jar"
 # JAR-only 安裝沒有來源目錄；來源不是執行必要資產，不另外建立。
@@ -137,31 +180,27 @@ if [ -d "$root/orchestrator/src/main" ]; then cp -a "$build/src/main/." "$root/o
 cp -a "$staged/." "$root/teams/"
 bash "$root/service.sh" start 8>&-
 echo "BACKUP=$backup"
+timing switch
 
 # service.sh 啟動時會覆寫 orchestrator.log，所以這裡看到的只有本次啟動。
-for attempt in {1..60}; do
-  if grep -q 'Started AiTeamApplication' "$root/orchestrator.log" \
-      && grep -q '沙箱工具鏈自檢通過' "$root/orchestrator.log"; then
-    sleep 15   # 各角色的 Socket Mode 連線在啟動後陸續建立
-    # 啟動清理可能要刪 GB 級工作區；刪到一半就拍快照會被判成「工作區被改動」而誤回復。
-    # 舊版 JAR 不印這行，等滿 300 秒照常比對（舊版只刪小工作區）。
-    for wait in {1..300}; do grep -q '啟動清理完成' "$root/orchestrator.log" && break; sleep 1; done
-    snapshot > "$backup/tasks.after"
-    workspace_snapshot > "$backup/workspaces.after"
-    cmp "$backup/tasks.before" "$backup/tasks.after"
-    bash "$source_root/deploy/bootstrap/workspace-check.sh" compare \
-      "$backup/workspaces.before" "$backup/workspaces.after" "$root/ai-team.db"
-    test "$(sha256sum "$root/orchestrator/target/$jar" | cut -d' ' -f1)" = "$expected"
-    ! grep -q ' ERROR ' "$root/orchestrator.log"
-    echo 'PASS: 所有任務資料與仍在的任務工作區部署前後完全一致（已結束任務的工作區由啟動清理依規則刪除）'
-    echo "PASS: 未結束的任務（未續跑、未改核准）："
-    sed 's/^/  /' "$backup/open-tasks.before"
-    sha256sum "$root/orchestrator/target/$jar"
-    bash "$root/service.sh" status
-    trap - ERR
-    prune_backups || echo "備份輪替失敗，不影響本次部署"
-    exit 0
-  fi
-  sleep 1
-done
-false
+if ! wait_for_startup "$root/orchestrator.log" "$mode"; then
+  timing startup-failed
+  false
+fi
+timing startup
+snapshot > "$backup/tasks.after"
+workspace_snapshot > "$backup/workspaces.after"
+cmp "$backup/tasks.before" "$backup/tasks.after"
+bash "$source_root/deploy/bootstrap/workspace-check.sh" compare \
+  "$backup/workspaces.before" "$backup/workspaces.after" "$root/ai-team.db"
+test "$(sha256sum "$root/orchestrator/target/$jar" | cut -d' ' -f1)" = "$expected"
+if grep -q ' ERROR ' "$root/orchestrator.log"; then false; fi
+bash "$root/service.sh" status
+timing verify
+echo 'PASS: 所有任務資料與仍在的任務工作區部署前後完全一致（已結束任務的工作區由啟動清理依規則刪除）'
+echo "PASS: 未結束的任務（未續跑、未改核准）："
+sed 's/^/  /' "$backup/open-tasks.before"
+sha256sum "$root/orchestrator/target/$jar"
+trap - ERR
+prune_backups || echo "備份輪替失敗，不影響本次部署"
+timing rotation

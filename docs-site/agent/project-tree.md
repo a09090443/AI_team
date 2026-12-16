@@ -528,6 +528,8 @@ agent_team/
 │   │   ├── register_slack_agent.py   # 註冊角色 App、驗證 OAuth、HTTP 或 Socket Mode、自動邀請
 │   │   ├── test_register_slack_agent.py # 模擬授權、重試、身分與復原測試
 │   │   ├── install-app.sh            # 隔離建置、測試並安裝應用
+│   │   ├── build-orchestrator.sh     # 在全新隔離目錄完整建置，自動選測試暫存並記錄耗時
+│   │   ├── test-deployment.sh        # 建置回退、就緒訊號、舊版相容與逾時測試
 │   │   ├── model-catalog.json        # 範例模型分數、角色需求與專案辨識檔
 │   │   ├── recommend_models.py       # 預覽三種模型排序，可限次驗證並產生新團隊配置
 │   │   ├── test_recommend_models.py  # 跨團隊排序、CLI 契約、預算與輸出保護測試

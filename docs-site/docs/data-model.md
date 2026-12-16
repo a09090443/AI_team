@@ -1,11 +1,11 @@
 # 資料模型
 
-Orchestrator 的持久化結構。DDL 唯一來源是
+Orchestrator 的持久化結構。主要 DDL 來源是
 [`orchestrator/src/main/resources/schema.sql`](../../orchestrator/src/main/resources/schema.sql)，
 本文說明每張表的用途、每個欄位的意義與允許值，以及四個 JSON 欄位對應的 Java 型別。
 
 - **資料庫**：SQLite，正式機路徑 `~/ai-team/ai-team.db`。
-- **建立方式**：服務啟動時執行 `schema.sql`，全部 `IF NOT EXISTS`，可重複執行。
+- **建立方式**：服務啟動時執行 `schema.sql`，另由 `QuotaAutoResume.start()` 建立 `quota_retry`。只執行 SQL 檔的隔離部署演練須補上這張表才能比對六表快照。
 - **沒有遷移機制**：schema 改了不會自動升級既有資料庫；加欄位要自己補 `ALTER TABLE`，
   這也是流程狀態刻意存成 JSON 而非展開欄位的原因（見 [執行現場](#執行現場四張-json-快照表)）。
 - **沒有外鍵**：所有 `task_id` 都是邏輯關聯，刪除 `task` 不會連動刪除其他表。
@@ -29,6 +29,7 @@ Orchestrator 的持久化結構。DDL 唯一來源是
 | [`processed_event`](#processed_event) | 一個已處理的 Slack event_id | 保留 1 小時後清除 |
 | [`audit_log`](#audit_log) | 一次稽核事件 | 永久保留 |
 | [`task_checkpoint`](#task_checkpoint) | 一個任務的中斷現場 | 階段恢復後清空 |
+| [`quota_retry`](#quota_retry) | 一個任務的額度退避排程 | 跨重啟保留，只在符合續跑條件時使用 |
 | [`direct_request`](#direct_request) | 一次對角色的直接提問 | 永久保留 |
 | [`flow_run`](#flow_run) | 一個任務的 v2 流程快照 | 每次狀態變更整份覆寫 |
 | [`task_remediation`](#task_remediation) | 一個任務的 PM 派工狀態 | 收斂後整列刪除 |
@@ -39,6 +40,7 @@ Orchestrator 的持久化結構。DDL 唯一來源是
 
 ```
 task (1) ──┬── (0..1) task_checkpoint     中斷現場
+           ├── (0..1) quota_retry         額度退避排程
            ├── (0..1) flow_run            v2 流程快照
            ├── (0..1) task_remediation    PM 派工狀態
            ├── (0..1) direct_request      （子請求自己那一列）
@@ -48,6 +50,17 @@ task (1) ──┬── (0..1) task_checkpoint     中斷現場
 ```
 
 ---
+
+## quota_retry
+
+建表與更新邏輯見 [QuotaAutoResume.java](../../orchestrator/src/main/java/com/zipe/aiteam/task/QuotaAutoResume.java)，續跑條件見[用量與續跑](quota-continuation.md)。
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `task_id` | TEXT PRIMARY KEY | 對應任務 ID |
+| `observed` | TEXT NOT NULL | 排程時觀察到的 `task.updated_at`，用於判斷是否需重算 |
+| `next_at` | TEXT NOT NULL | 下次可嘗試時間，領取排程時先寫入下一次退避時間 |
+| `attempts` | INTEGER NOT NULL | 已領取的自動續跑嘗試次數 |
 
 ## task
 
@@ -514,7 +527,8 @@ stage_attempt 現在也供 TaskStore.serviceHistory 查詢同頻道、同目標 
 | updated／deadline | Unix epoch 秒，與 SQLite 的 ISO-8601 TEXT 時間不同；executor 建立作業時 deadline 為當下加 7200 秒 |
 | result／verified／error_kind | 固定執行器的驗證結果、可信標記與結構化原因；SUCCEEDED 必須 verified=true，結果 id／action／target／digest 與 journal 一致，exit_code 為整數且為 0 |
 | launched／next_poll_at／cancel_requested | Python 執行器使用的提交、輪詢及取消追蹤欄位；不是新的 FlowRun 欄位 |
-| remote_accepted／entry_unavailable_since | 目標是否曾回過此 job 的收據（新建為 false；舊 journal 沒有此欄位視為未知）、入口持續無法執行的起始時間；目標從未受理且入口失效滿 60 秒時改 FAILED、error_kind=TARGET_ENTRY_UNAVAILABLE，見 [SSH 直連部署](direct-ssh-deployment.md#持久長作業恢復) |
+| remote_accepted／entry_unavailable_since | 目標受理狀態。新建為 false，執行中或已驗證執行結果為 true，只有未確認回覆時可為 null，舊紀錄缺欄位視為未知。目標確認受理前已取消時為 false。後一欄記錄入口持續無法執行的起始時間。目標從未受理且入口失效滿 60 秒時改 FAILED、error_kind=TARGET_ENTRY_UNAVAILABLE，見 [SSH 直連部署](direct-ssh-deployment.md#持久長作業恢復) |
+| cancellation_receipt | 選用。目標確認受理前已取消的回覆，含 id、target、state、exit_code、error_kind 與 accepted。此時作業記為 FAILED、OPERATION_CANCELLED、exit 130、verified=false，不能當作腳本執行證據。 |
 
 OperationJobs 只讀取同 task／node／目前 HEAD 的有效記錄，拒絕 journal 基底／任務目錄 symlink、非一般檔案、非預期檔名、單檔超過 65536 bytes；每次最多讀取排序後 256 個檔案。無法讀取時保留現場並拋錯，不猜測部署結果。FAILED 終態也須有對應且非零的整數 exit_code；UNCERTAIN 不等於已失敗。
 

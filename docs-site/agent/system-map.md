@@ -228,7 +228,7 @@ agent 不能自行指定角色或跳到任意節點。
 | `orchestrator/prompts/`、`orchestrator/schemas/` | legacy 五角色的提示與 schema |
 | `orchestrator/src/main/resources/schema.sql` | SQLite DDL 唯一來源 |
 | `monitor-ui/` | 唯讀監控頁前端原始碼；建置產物提交在 `orchestrator/src/main/resources/static/monitor/`，見[唯讀監控頁](/docs/monitor-dashboard) |
-| `deploy/bootstrap/` | 從零建置工具（新機只用這裡） |
+| `deploy/bootstrap/` | 從零建置工具。新安裝與既有服務升級共用 `build-orchestrator.sh` 做隔離建置 |
 | `deploy/deploy-orchestrator.sh`、`deploy-jar-safe.sh` | 既有 VM 的受控部署（新機不用） |
 | `deploy/agent-manifests/` | 角色 Slack App manifest |
 | `.ai/` | 開發者本機的跨工具交接紀錄（不進版控、不是執行設定） |

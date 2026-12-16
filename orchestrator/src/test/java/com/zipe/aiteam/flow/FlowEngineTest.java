@@ -1891,10 +1891,20 @@ class FlowEngineTest {
     boolean editBaseline;
     String workspaceHead;
     String dirtyPath = "base-spring-boot-starter/src/test/java/com/example/MailTest.java";
+    private static byte[] emptyDatabase;
+
+    @BeforeAll static void prepareDatabase(@TempDir Path dir) throws Exception {
+        Path db = dir.resolve("schema.db");
+        var ds = new org.sqlite.SQLiteDataSource();
+        ds.setUrl("jdbc:sqlite:" + db);
+        new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(ds);
+        emptyDatabase = Files.readAllBytes(db);
+    }
+
     @BeforeEach void setup(TestInfo info) throws Exception {
         Files.createDirectories(tmp.resolve("repo/.git"));
+        Files.write(tmp.resolve("db"), emptyDatabase, StandardOpenOption.CREATE_NEW);
         var ds = new org.sqlite.SQLiteDataSource(); ds.setUrl("jdbc:sqlite:" + tmp.resolve("db"));
-        new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(ds);
         store = new TaskStore(new JdbcTemplate(ds));
         when(catalog.enabled()).thenReturn(true);
         boolean spring = info.getTestMethod().orElseThrow().getName().startsWith("spring");
