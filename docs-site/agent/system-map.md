@@ -8,7 +8,7 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 獨立 SERVICE 可依需求基準執行[停機與查核](/docs/service-delivery#停止既有沙箱服務)。ServiceDelivery 核對報告，FlowReports 從 OperationJobs 查核固定執行器的收據。
 
-`ConfiguredExecutor` 與舊版 `StageRunner` 在主角色執行期間啟動 [LiveSupervisor](/docs/configurable-team#執行中監督)。背景工作只讀工具事件與授權收據，在本輪專用檔案回饋並留下稽核。`FlowReports` 在節點報告檢查時核對偏離後的收訖及行動證據，缺證交原引擎處理，配置式派工另由 `ConfiguredExecutor` 依 runtime 與操作契約篩選候選、寫入前重驗，並和真人升級檢查共用唯讀監督額度。決策監督依類別傳回固定查證指引。重驗退件計畫時，`FlowGates` 將被檢查的計畫節點交給 `Traceability` 查操作資格，分流節點不會取代原計畫。動態工作圖的 `WorkObserver` 保留完工與草稿審閱。
+`ConfiguredExecutor` 與舊版 `StageRunner` 在主角色執行期間啟動 [LiveSupervisor](/docs/configurable-team#執行中監督)。背景工作只讀工具事件與授權收據，在本輪專用檔案回饋並留下稽核。`FlowReports` 在節點報告檢查時核對偏離後的收訖及行動證據，缺證交原引擎處理，配置式派工另由 `ConfiguredExecutor` 依 runtime 與操作契約篩選候選、寫入前重驗，並和真人升級檢查共用唯讀監督額度。決策監督依類別傳回固定查證指引。五問正式送審前，`FlowReports` 由 `RequirementReview.beforeSubmission` 檢查補件及最後一輪決策監督，兩者各限一次重送，正式審核仍獨立執行。重驗退件計畫時，`FlowGates` 將被檢查的計畫節點交給 `Traceability` 查操作資格，分流節點不會取代原計畫。動態工作圖的 `WorkObserver` 保留完工與草稿審閱。
 
 `FlowCommands` 收到負責人核准需求變更時會清除舊的待審腳本，優先回需求階段，不讓腳本退修改派覆蓋這次決策。
 已回覆的待決問題交需求階段確認時，已配置的需求路線與未配置的需求節點 ID 都由 `IssueTracker.systemRequirementsRoute` 判定；確認模式沿用原需求基準。舊版誤停的任務由原負責人續跑時，另核對保存的回報與回覆，不能藉此核准需求變更。

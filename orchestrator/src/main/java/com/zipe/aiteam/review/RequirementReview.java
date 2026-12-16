@@ -4,10 +4,12 @@ import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.*;
 import com.zipe.aiteam.flow.*;
 import com.zipe.aiteam.runtime.Diagnostics;
+import com.zipe.aiteam.runtime.LiveSupervisor;
 import com.zipe.aiteam.task.Task;
 import java.time.Instant;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import static com.zipe.aiteam.flow.TeamDefinition.*;
 
@@ -72,6 +74,25 @@ public final class RequirementReview {
         root.withArray("required").add(FIELD);
     }
 
+    private static long rejections(FlowRun f) {
+        return f.requirementReviews.stream().filter(e -> e.generation()==f.baselineHistory.size())
+                .filter(e -> Set.of("REJECT","NEEDS_EVIDENCE").contains(e.result)).count();
+    }
+
+    // 僅附加於角色專用輸入。共用的 context 和 EvidencePlan.progress 也會送交獨立審核。
+    private static String budget(FlowRun f) {
+        int limit=policy(f.snapshot.definition()).maxRevisions();
+        long rejected=rejections(f);
+        String stage=rejected==0 ? "初稿" : rejected>limit ? "修正額度已耗盡" : "第 "+rejected+" 次修正";
+        return "\n【五問修正額度】本代已退回 "+rejected+" 次，修正上限 "+limit+" 次。本輪為"+stage
+                +"，本輪送審後最多還可修正 "+Math.max(0,limit-rejected)+" 次。額度不必用完，勿將次數寫入報告或交接。";
+    }
+
+    public static String supervisionBudget(FlowRun f, Node node) {
+        if (f.snapshot==null || !intake(f,node)) return "";
+        return budget(f)+"依證據檢查是否重複無效方法、需要諮詢或改派。不得因額度降低驗收或要求真人介入。\n";
+    }
+
     public static String instructions(FlowRun f, Node node) {
         if (f.snapshot==null || !intake(f,node)) return "";
         return "\n在 five_questions.Q1 至 Q5 各填一段可核對的結論，含依據、實作與驗收的差別、替代途徑及推翻條件。"
@@ -80,7 +101,11 @@ public final class RequirementReview {
                 + "。只有內容驗收、無需修改腳本或產品的文件可走 light。技術選擇和必要操作要分開，"
                 + "逐項核對正式驗收與產出工具能否共用證據。"
                 + "退件後先看下方最近一輪理由，對照原要求查證和更正。不得照抄、降低標準或擴權。\n"
-                + (f.requirementReviews.isEmpty() ? "" : f.requirementReviews.getLast().message());
+                + f.requirementReviews.stream().filter(e -> e.generation()==f.baselineHistory.size())
+                    .reduce((a,b) -> b).map(Entry::message).orElse("")
+                + budget(f)
+                + "初稿即查清驗收入口、權限與替代方案。首次退回先補證據，反覆退回時重查假設、諮詢相關角色並比較替代方法。"
+                + "最後一次修正整合歷次原因與查證結果，逐項確認可獨立重驗。必要時提前採用上述做法，不得僅因額度要求真人介入。\n";
     }
 
     public static String imageNotice(FlowRun flow) {
@@ -94,6 +119,46 @@ public final class RequirementReview {
         if (!intake(f,n) || f.baselineRevision!=null || report==null) return false;
         String route=report.path("route").asText();
         return !Set.of("human","question").contains(route) && !"BLOCKED".equals(report.path("execution_status").asText());
+    }
+
+    public static boolean reserveFinal(FlowRun f, Node node) {
+        return f.snapshot!=null && intake(f,node) && f.baselineRevision==null;
+    }
+
+    private static String missingAnswers(Map<String,String> answers) {
+        return answers.size()==QUESTIONS.size() ? null :
+                "缺少必填分析 "+QUESTIONS.stream().filter(q->!answers.containsKey(q)).toList();
+    }
+
+    /** 同一需求代次各限一次。補件只回到唯讀需求入口，無法產生通過收據。 */
+    public static boolean beforeSubmission(FlowRun f, Node node, JsonNode report,
+            Function<String,Optional<LiveSupervisor.Concern>> supervisor, Consumer<String> persist) {
+        if (!needed(f,node,report)) return false;
+        String key=f.node+"#requirements-"+f.baselineHistory.size();
+        String gap=missingAnswers(answers(report));
+        if (gap==null) gap=EvidencePlan.problem(f,report);
+        String feedback;
+        if (gap!=null) {
+            if (f.systemRetries.putIfAbsent(key+"-complete",1)!=null) return false;
+            feedback="送審前補件："+gap+"。保留已有效的修正，依待重驗清單逐項查證並補齊完整草稿。";
+        } else {
+            if (rejections(f)!=policy(f.snapshot.definition()).maxRevisions()
+                    || f.systemRetries.containsKey(key+"-supervise")) return false;
+            String facts="最後一次送審前，核對本版是否回應歷次發現、重複無效方法、缺少權限或獨立重驗途徑。草稿 "
+                    +draft(report)+" 歷次退件 "+f.requirementReviews.stream()
+                    .filter(e -> e.generation()==f.baselineHistory.size()).map(Entry::message).toList()
+                    +" 待解 "+Diagnostics.clip(EvidencePlan.open(f).toString(),2200)
+                    +" 五問 "+answers(report)+" 本版修正 "+Diagnostics.clip(report.path("repairs").toString(),3200)
+                    +" 驗收 "+Diagnostics.clip(report.path("delivery_checks").toString(),2600)
+                    +" 諮詢 "+Diagnostics.clip(EvidencePlan.references(f),1000);
+            var concern=supervisor.apply(Diagnostics.safe(facts));
+            if (concern.isEmpty()) return false;
+            f.systemRetries.put(key+"-supervise",1);
+            feedback="送審前監督 "+concern.get()+"："+concern.get().guidance+" 請核對完整草稿後重送。";
+        }
+        f.context=FlowContext.append(f.context,feedback+" 不得擴權或降低驗收。");
+        persist.accept("需求代次 "+f.baselineHistory.size()+" 草稿 "+draft(report)+" "+feedback);
+        return true;
     }
 
     private static String hash(String value) { return Traceability.digest(TextNode.valueOf(value)); }
@@ -128,7 +193,8 @@ public final class RequirementReview {
         JsonNode repairs=Optional.of(report).filter(r -> EvidencePlan.enabled(f))
                 .map(r -> r.get("repairs")).<JsonNode>map(JsonNode::deepCopy).orElse(null);
         if (preflight==null) preflight=EvidencePlan.problem(f,report);
-        if (answers.size()!=5) preflight="缺少必填分析 "+QUESTIONS.stream().filter(q->!answers.containsKey(q)).toList();
+        String missing=missingAnswers(answers);
+        if (missing!=null) preflight=missing;
         if (preflight==null && !previous.isEmpty() && previous.getLast().result.equals("PASS")
                 && log.getLast().equals(previous.getLast())) return Outcome.ACCEPT;
         if (previous.stream().anyMatch(e -> Set.of("REJECT","NEEDS_EVIDENCE").contains(e.result)))
@@ -136,7 +202,7 @@ public final class RequirementReview {
         var role=f.snapshot.definition().roles().get(p.reviewer());
         String model=role.runtime()+"/"+Objects.toString(role.model(),"default");
         while (log.size()-offset < 1+p.maxRevisions()+p.maxReviewRetries()) {
-            long revisions=log.subList(offset,log.size()).stream().filter(e -> Set.of("REJECT","NEEDS_EVIDENCE").contains(e.result)).count();
+            long revisions=rejections(f);
             long errors=log.subList(offset,log.size()).stream().filter(e -> e.result.equals("ERROR")).count();
             if (revisions>p.maxRevisions() || errors>p.maxReviewRetries()) break;
             String at=Instant.now().toString();

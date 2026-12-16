@@ -157,11 +157,13 @@ public final class EvidencePlan {
         report.path("delivery_checks").forEach(c -> ids.add(c.path("acceptance_id").asText()));
         var sources=new HashSet<>(answers(f).keySet());
         sources.add(f.snapshot.revision());
+        int index=0;
         for (var r:report.path("repairs")) {
             if (!sources.contains(r.path("source").asText()) || !ids.contains(r.path("acceptance_id").asText())
                     || r.path("method").asText().isBlank() || r.path("recheck").asText().isBlank()
                     || findings.remove(r.path("finding").asText())==null)
-                return "修正需引用本輪發現、驗收 ID 和有效查證來源，逐項列出差異與重驗方法。";
+                return "repairs["+index+"] 需引用未重複的本輪發現、驗收 ID 和有效查證來源，逐項列出差異與重驗方法。";
+            index++;
         }
         return findings.isEmpty() ? null : "未回應先前退件："+findings.keySet();
     }

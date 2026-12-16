@@ -73,7 +73,8 @@ final class FlowReports {
         if (decision == AutonomousResolution.Decision.CONTINUE) return false;
         boolean retry = decision == AutonomousResolution.Decision.RECONSIDER;
         if (retry) {
-            flow.context = FlowContext.append(flow.context, feedback + EvidencePlan.evidenceHelp(flow,"") + "處理證據不足或監督判定仍可自主解決。請在本輪授權內查證、諮詢、改派或重規劃一次。"
+            flow.context = FlowContext.append(flow.context, feedback + EvidencePlan.evidenceHelp(flow,
+                    "resolution[0].evidence 只填單一有效引用。已答諮詢填 consult，權限拒絕填 tool，失敗操作填收據 ID。版本和說明另填 attempt。") + "處理證據不足或監督判定仍可自主解決。請在本輪授權內查證、諮詢、改派或重規劃一次。"
                     + "不可重做已完成的副作用、擴權或略過核准。仍須真人時補齊 resolution，無證據就如實說明。");
             store.saveFlow(task.id(), flow);
         }
@@ -106,7 +107,13 @@ final class FlowReports {
         if (consultation.action() != StepAction.PROCEED) return new StepResult<>(consultation.action(), null);
         String consultBlock = consultation.value();
         if (consultBlock == null && centralViolation == null && operation != OperationDisposition.FAILED
-                && reconsiderEscalation(task, flow, node, report, result.permissionDenials()))
+                && (reconsiderEscalation(task, flow, node, report, result.permissionDenials())
+                    || RequirementReview.beforeSubmission(flow,node,report,
+                        facts -> executor.reviewDecision(task,flow,node,LiveSupervisor.Priority.FINAL_DRAFT,facts),
+                        detail -> {
+                            store.saveFlow(task.id(),flow);
+                            audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,detail);
+                        })))
             return StepResult.recheck();
         if (consultBlock==null && centralViolation==null && operation!=OperationDisposition.FAILED
                 && RequirementReview.needed(flow,node,report)) {

@@ -187,6 +187,17 @@ class LiveSupervisorTest {
         assertThat(m.decision("32","triage",incident,"blocked", never)).isEmpty();
     }
 
+    @Test void intakeHoldsLastSlotAcrossRestartsAndSharesTheTaskLimit() throws Exception {
+        var m=monitor(true);
+        var incident=LiveSupervisor.Priority.INCIDENT;
+        LiveSupervisor.DecisionReview review=f -> new LiveSupervisor.Assessment("DRIFTING",LiveSupervisor.Concern.COVERAGE);
+        LiveSupervisor.DecisionReview never=f -> { throw new AssertionError("budget exceeded"); };
+        for (int i=0;i<2;i++) assertThat(m.decision("34","intake",incident,"attempt"+i,true,review)).isPresent();
+        assertThat(m.decision("34","intake",incident,"again",true,never)).isEmpty();
+        assertThat(monitor(true).decision("34","intake",LiveSupervisor.Priority.FINAL_DRAFT,"draft",true,review)).isPresent();
+        assertThat(m.decision("34","other",incident,"again",never)).isEmpty();
+    }
+
     @Test void threeDistinctSignalsShareTaskBudgetAcrossRestarts() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         for (int i=0; i<4; i++) try (var w = monitor(true).prepare("88","probe","codex")) {

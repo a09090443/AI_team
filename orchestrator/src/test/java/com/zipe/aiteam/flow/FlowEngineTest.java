@@ -2140,6 +2140,9 @@ class FlowEngineTest {
                 if (com.zipe.aiteam.review.RequirementReview.intake(flow,node)) {
                     var answers=((ObjectNode)report).putObject("five_questions");
                     for (var key:EvidencePlan.open(flow).keySet()) {
+                        if (mode.equals("omitFirst") && flow.requirementReviews.size()==3
+                                && flow.systemRetries.keySet().stream().noneMatch(k -> k.endsWith("-complete"))
+                                && key.startsWith(flow.requirementReviews.getFirst().draft())) continue;
                         ((ObjectNode)report).withArray("repairs").addObject().put("finding",key)
                                 .put("acceptance_id","R1-A1").put("method","核對合格候選與測試入口")
                                 .put("source",mode.equals("forgedSource") ? "unrelated" : flow.snapshot.revision())
@@ -3066,6 +3069,49 @@ class FlowEngineTest {
         return f;
     }
 
+    @Test void springRevisionBudgetUsesSnapshotLimit() throws Exception {
+        enableFiveQuestions();
+        var f=store.flow("42").orElseThrow();
+        ObjectNode d=mapper.valueToTree(f.snapshot.definition());
+        d.withObject("/project/autonomy/requirementReview").put("maxRevisions",1);
+        var team=mapper.treeToValue(d,TeamDefinition.class);
+        f.snapshot=new TeamDefinition.Snapshot("one-revision",team,f.snapshot.repository(),f.snapshot.assets());
+        var node=team.nodes().get(team.entry());
+        assertThat(RequirementReview.instructions(f,node)).contains("修正上限 1 次");
+        assertThat(RequirementReview.evaluate(task,f,mapper.createObjectNode(),"缺項","",
+                input -> fiveVerdicts("PASS"),()->{},e->{})).isEqualTo(RequirementReview.Outcome.REVISE);
+        assertThat(RequirementReview.supervisionBudget(f,node)).contains("第 1 次修正","最多還可修正 0 次");
+    }
+
+    @Test void revisionBudgetIsPrivateAndCountsOnlyCurrentGenerationRejections() throws Exception {
+        enableFiveQuestions();
+        var f=store.flow("42").orElseThrow();
+        var team=f.snapshot.definition();
+        var node=team.nodes().get(team.entry());
+        assertThat(RequirementReview.instructions(f,node)).contains("初稿","最多還可修正 3 次");
+        var draft=mapper.createObjectNode();
+        var answers=draft.putObject("five_questions");
+        for(int i=1;i<=5;i++) answers.put("Q"+i,"查核 "+i);
+        var attempts=new java.util.concurrent.atomic.AtomicInteger();
+        for(int i=1;i<=3;i++) {
+            draft.put("method",i);
+            assertThat(RequirementReview.evaluate(task,f,draft,i==2?"契約退件":null,"",input -> {
+                assertThat(input).doesNotContain("五問修正額度","最多還可修正");
+                if(attempts.getAndIncrement()==0) throw new IllegalStateException("offline");
+                return fiveVerdicts("NEEDS_EVIDENCE");
+            },()->{},e->{})).isEqualTo(RequirementReview.Outcome.REVISE);
+            store.saveFlow("42",f);
+            f=store.flow("42").orElseThrow();
+            for(String text:List.of(RequirementReview.instructions(f,node),RequirementReview.supervisionBudget(f,node)))
+                assertThat(text).contains("第 "+i+" 次修正","最多還可修正 "+(3-i)+" 次");
+        }
+        assertThat(attempts.get()).isEqualTo(3);
+        f.baselineHistory.add(draft);
+        assertThat(RequirementReview.instructions(f,node)).contains("已退回 0 次").doesNotContain("NEEDS_EVIDENCE");
+        f.dialogue=true;
+        assertThat(RequirementReview.supervisionBudget(f,node)).isEmpty();
+    }
+
     @Test void evidenceRepairSurvivesReloadAndRequiresIndependentReview() throws Exception {
         evidenceFixture();
         when(executor.reviewRequirements(any(),any(),any())).thenReturn(
@@ -3075,10 +3121,30 @@ class FlowEngineTest {
         assertThat(f.requirementReviews).extracting(RequirementReview.Entry::result)
                 .containsExactly("REJECT","NEEDS_EVIDENCE","PASS");
         assertThat(f.requirementReviews.getLast().repairs().size()).isEqualTo(2);
+        verify(executor,never()).reviewRequirements(any(),any(),contains("五問修正額度"));
         assertThat(EvidencePlan.open(f)).isEmpty();
         assertThat(f.requirementSeal).isNotNull();
         verify(executor).reviewDecision(any(),any(),any(),eq(LiveSupervisor.Priority.INCIDENT),contains("重送仍未通過"));
         assertThat(calls).anyMatch(s -> s.startsWith("implementation:"));
+    }
+
+    @Test void lastDraftCompletesMissingRepairsThenSupervisorIntervenesBeforeIndependentReview() throws Exception {
+        evidenceFixture();
+        mode="omitFirst";
+        when(executor.reviewRequirements(any(),any(),any())).thenReturn(
+                fiveVerdicts("REJECT"),fiveVerdicts("REJECT"),fiveVerdicts("NEEDS_EVIDENCE"),fiveVerdicts("PASS"));
+        when(executor.reviewDecision(any(),any(),any(),eq(LiveSupervisor.Priority.FINAL_DRAFT),any()))
+                .thenReturn(java.util.Optional.of(LiveSupervisor.Concern.COVERAGE));
+        engine.run(task);
+        var f=store.flow("42").orElseThrow();
+        assertThat(f.systemRetries).containsEntry("intake#requirements-0-complete",1)
+                .containsEntry("intake#requirements-0-supervise",1);
+        assertThat(f.requirementReviews).hasSize(4);
+        assertThat(f.requirementReviews.getLast().repairs().size()).isEqualTo(3);
+        assertThat(f.requirementSeal).isNotNull();
+        verify(executor).reviewDecision(any(),any(),any(),eq(LiveSupervisor.Priority.FINAL_DRAFT),
+                contains(f.requirementReviews.getFirst().draft()));
+        verify(executor,times(4)).reviewRequirements(any(),any(),any());
     }
 
     @Test void fabricatedSourceStopsBeforeIndependentApproval() throws Exception {
@@ -3088,6 +3154,7 @@ class FlowEngineTest {
         engine.run(task);
         var f=store.flow("42").orElseThrow();
         verify(executor,times(1)).reviewRequirements(any(),any(),any());
+        assertThat(f.systemRetries).containsEntry("intake#requirements-0-complete",1);
         assertThat(f.requirementSeal).isNull();
         assertThat(f.requirementReviews).hasSize(4);
         assertThat(EvidencePlan.open(f)).isNotEmpty();

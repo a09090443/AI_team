@@ -545,6 +545,7 @@ OperationJobs 只讀取同 task／node／目前 HEAD 的有效記錄，拒絕 jo
 FlowRun.systemRetries 沿用以下持久鍵。管理者單次沙箱預覽另記 `sandbox-preview:<完整 commit>`，用來拒絕同一任務、同一提交的重複派工；部署與審查使用既有 `owner-forward-*` 回路額度。
 開 PR 前每收到一筆有效的問題回報，就遞增 `pr-feedback-revision`，用來辨識過期核准卡與輸入視窗。舊快照無此鍵時從 0 開始。`pr-feedback-pending` 在重新進入 PR 核准前阻止以文字指令直接開 PR。
 
+- `<節點>#requirements-<需求代次>-complete` 和 `<節點>#requirements-<需求代次>-supervise` 分別記錄送審前補件及最後送審前監督偏離後重送。需求代次取 `baselineHistory` 長度，兩鍵各限一次、缺鍵代表尚未使用。兩者不寫入 `requirementReviews`，監督呼叫另受任務共用額度限制。
 - operation-checkpoint:&lt;fingerprint&gt;：同一結果只續一次。
 - operation-timeout:&lt;fingerprint&gt;：同一逾時觀察只恢復一次。
 - operation-timeout-total:&lt;node&gt;：同節點模型逾時恢復總數，上限 SystemFailure.RETRY_LIMIT（2）。

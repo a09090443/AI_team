@@ -138,23 +138,29 @@ public final class LiveSupervisor {
         return false;
     }
 
-    public enum Priority { ROUTINE, DISPATCH, INCIDENT }
+    public enum Priority { ROUTINE, DISPATCH, INCIDENT, FINAL_DRAFT }
 
     // 低額度優先保留事故處理。各類共享既有序號與重啟後的去重紀錄。
     private int ceiling(Priority priority) {
         return switch (priority) {
             case ROUTINE -> limit - 2;
             case DISPATCH -> limit - 1;
-            case INCIDENT -> limit;
+            case INCIDENT, FINAL_DRAFT -> limit;
         };
     }
 
     public Optional<Concern> decision(String task, String stage, Priority priority, String facts, DecisionReview reviewer) {
+        return decision(task,stage,priority,facts,false,reviewer);
+    }
+
+    public Optional<Concern> decision(String task, String stage, Priority priority, String facts,
+                                      boolean holdLast, DecisionReview reviewer) {
         if (!enabled || !review || limit == 0) return Optional.empty();
         String prefix = "決策監督 " + stage + " " + priority + " ";
         try {
             Files.createDirectories(props.logsPath().resolve(task));
-            if (!reserve(task, stage, Events.hash(stage + "|" + priority + "|" + facts), ceiling(priority))) {
+            int available = holdLast && priority != Priority.FINAL_DRAFT ? limit-1 : limit;
+            if (!reserve(task, stage, Events.hash(stage + "|" + priority + "|" + facts), Math.min(available,ceiling(priority)))) {
                 audit.record(task, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, prefix + "重複、額度保留或已用完，未複核");
                 return Optional.empty();
             }
@@ -211,6 +217,8 @@ public final class LiveSupervisor {
         private Path usageFile;
         private final Events usage = new Events();
         private boolean asked;
+        private boolean holdLast;
+        public void holdLastReview(boolean value) { holdLast = value; }
         private final Set<String> seen = new HashSet<>();
 
         public void receipts(java.util.function.Supplier<List<com.zipe.aiteam.flow.OperationJobs.Job>> source) {
@@ -337,7 +345,9 @@ public final class LiveSupervisor {
                     + "，執行秒數 " + seconds + "，不同成功操作 " + progress;
             String key = Events.hash(events.lastFailure + "|" + events.lastSuccess + "|" + receipt
                     + "|" + progress + "|" + tokenMark);
-            boolean call = evaluate && review && reviewer != null && !closed && reserve(task, stage, key, ceiling(incident ? Priority.INCIDENT : Priority.ROUTINE));
+            int slots = ceiling(incident ? Priority.INCIDENT : Priority.ROUTINE);
+            boolean call = evaluate && review && reviewer != null && !closed
+                    && reserve(task, stage, key, holdLast ? Math.min(slots,limit-1) : slots);
             if (evaluate && (call || !review)) alerts++;
             if (evaluate && review && !call && seconds < priorAlert) return;
             asked |= call;
