@@ -551,15 +551,7 @@ public class ConfiguredExecutor {
         try {
             List<Path> writable = new ArrayList<>();
             for (String write : op.writes()) writable.add(OperationContract.resolve(cwd, write));
-            var caches = flow.snapshot.definition().project().cachePaths();
-            if (caches != null) for (String cache : caches) {
-                validateCache(cache);
-                Path path = props.userHome().resolve(cache);
-                if (Files.exists(path)) {
-                    if (!path.toRealPath().equals(path.toAbsolutePath().normalize())) throw new IllegalStateException("快取含 symlink，拒絕扩大寫入權限");
-                    writable.add(path);
-                }
-            }
+            addWritableCaches(flow,writable);
             List<Path> pins = new ArrayList<>(agent.readOnlyPins());
             pins.add(cwd.resolve(".git"));
             return new SandboxPolicy(List.copyOf(writable), List.copyOf(pins), agent.memoryMaxMb(), agent.cpuQuotaPct(), agent.tasksMax(), false);
@@ -1097,6 +1089,18 @@ public class ConfiguredExecutor {
             throw new IllegalStateException("原工作區遺失或路徑不符，禁止退回主 repository 核實");
         return expected;
     }
+    private void addWritableCaches(FlowRun flow,List<Path> writable) throws Exception {
+        var caches = flow.snapshot.definition().project().cachePaths();
+        if (caches != null) for (String cache : caches) {
+            validateCache(cache);
+            Path path = props.userHome().resolve(cache);
+            if (Files.exists(path)) {
+                if (!path.toRealPath().equals(path.toAbsolutePath().normalize())) throw new IllegalStateException("快取含 symlink，拒絕扩大寫入權限");
+                writable.add(path);
+            }
+        }
+    }
+
     SandboxPolicy policy(FlowRun flow, Node node, AgentRuntime runtime, Path cwd) throws Exception {
         var state = new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()));
         if (isDelegatedSegment(flow)) {
@@ -1109,15 +1113,7 @@ public class ConfiguredExecutor {
         List<Path> writable = new ArrayList<>(state.writable());
         if (node.scope() == Scope.WORKSPACE) writable.add(cwd);
         else { writable.addAll(PathRules.writableRoots(cwd, node.writablePaths())); writable.add(cwd.resolve(".git")); }
-        var caches = flow.snapshot.definition().project().cachePaths();
-        if (caches != null) for (String cache : caches) {
-            validateCache(cache);
-            Path path = props.userHome().resolve(cache);
-            if (Files.exists(path)) {
-                if (!path.toRealPath().equals(path.toAbsolutePath().normalize())) throw new IllegalStateException("快取含 symlink，拒絕扩大寫入權限");
-                writable.add(path);
-            }
-        }
+        addWritableCaches(flow,writable);
         List<Path> pins = new ArrayList<>(state.readOnlyPins());
         pins.addAll(OperationContract.scriptPins(flow.snapshot.definition(), flow.node, cwd));
         pins.add(cwd.resolve(".git/config")); pins.add(cwd.resolve(".git/hooks"));

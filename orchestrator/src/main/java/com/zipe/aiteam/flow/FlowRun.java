@@ -10,6 +10,10 @@ public class FlowRun {
     @com.fasterxml.jackson.annotation.JsonIgnore public transient String metricExecution;
     public TeamDefinition.Snapshot snapshot;
     public String node;
+    /** 由引擎在準備工作驗收後綁定，舊快照無此欄位。 */
+    public record FinalDelivery(String node, String review, String head, String planRevision) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public FinalDelivery finalDelivery;
     public int transitions;
     public boolean workspaceReady;
     public String workspacePath;

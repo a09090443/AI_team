@@ -116,9 +116,7 @@ public final class IssueTracker {
     }
     private static void add(ObjectNode p, ArrayNode required, String key, JsonNode schema) {
         p.set(key, schema);
-        boolean present = false;
-        for (JsonNode field : required) if (key.equals(field.asText())) present = true;
-        if (!present) required.add(key);
+        Traceability.requireField(required, key);
     }
     private static boolean text(JsonNode n, String key) { return n.path(key).isTextual() && !n.path(key).asText().isBlank(); }
     private static boolean actionable(JsonNode n) { return Set.of("REPAIR", "DECISION").contains(n.path("scope").asText()); }

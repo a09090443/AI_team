@@ -472,7 +472,8 @@ final class FlowReports {
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
                     "節點 " + flow.node + " 通過；問題待部署確認，交開發後部署 " + next + "，部署後回審查");
         }
-        return next;
+        return Optional.ofNullable(flow.finalDelivery).filter(t -> t.node().equals(flow.node))
+                .map(FlowRun.FinalDelivery::review).orElse(next);
     }
 
     private BlockedRoute routeBlockedReport(Task task, FlowRun flow, Node node, ReportDecision decision,

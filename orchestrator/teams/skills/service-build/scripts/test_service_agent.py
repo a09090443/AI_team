@@ -86,6 +86,24 @@ class QueueTests(unittest.TestCase):
         self.assertIs(client.stop_operation(flow, request), op)
         self.assertIs(client.stop_operation(flow, {"action":"start"}), False)
         self.assertIs(client.stop_operation(flow, dict(request,script="ops/other.sh")), False)
+        flow["receipts"]["input"]["route"] = "implementation"
+        flow.update(activeNode="service", baselineRevision="b", acceptanceOwner="owner",
+                    heads={"qa":"head"}, finalDelivery={"head":"head","planRevision":"digest",
+                                                       "node":"service","review":"review"})
+        flow["snapshot"]["revision"] = "rev"
+        definition["nodes"].update(plan={"gate":"TEST_PLAN"}, qa={"gate":"VERIFICATION","plan":"plan","next":"review"},
+                                   review={"gate":"REVIEW"})
+        flow["receipts"].update(plan={"remaining_delivery":["A"]},
+                                qa={"verdict":"PASS","plan_revision":"digest","baseline_revision":"b"})
+        flow["planApprovals"] = {"plan":{"plan":"plan","planRevision":"digest","user":"owner",
+                                         "baseline":"b","configuration":"rev"}}
+        request["source_head"] = "head"
+        self.assertIs(client.stop_operation(flow, request), op)
+        self.assertIs(client.stop_operation(flow, dict(request,source_head="old")), False)
+        self.assertIs(client.stop_operation(flow, dict(request,action="start")), False)
+        flow["planApprovals"]["plan"]["configuration"] = "old"
+        self.assertIs(client.stop_operation(flow, request), False)
+        flow["planApprovals"]["plan"]["configuration"] = "rev"
         op.pop("scriptSha256")
         self.assertIs(client.stop_operation(flow, request), False)
 

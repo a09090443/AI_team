@@ -256,7 +256,8 @@ final class FlowSuccessors {
                 SpinoffButtons.blocks(task.id(), text.toString(), titles));
     }
     void finish(Task task, FlowRun flow) {
-        String missing = IssueTracker.completionReason(flow);
+        String missing = StagedDelivery.plan(flow).map(p -> "分階段交付須經審查及發布閘門，不可從獨立路線直接結案。")
+                .orElseGet(() -> IssueTracker.completionReason(flow));
         if (missing != null) {
             flowNotices.waitHumanExplained(task, flow, missing + IssueTracker.summary(flow));
             return;

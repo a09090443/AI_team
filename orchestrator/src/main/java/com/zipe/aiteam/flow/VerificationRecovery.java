@@ -32,7 +32,13 @@ public final class VerificationRecovery {
             return "恢復負責人、配置版本或等待狀態不符";
         if(flow.migrationHistory.isEmpty() || flow.recoveryRevisions.contains(revision))
             return "此配置尚未核准遷移，或一次恢復授權已使用";
-        var preview=TeamMigration.preview(flow.migrationHistory.getLast(),flow.snapshot);
+        TeamMigration.Preview preview;
+        try {
+            preview = TeamMigration.preview(flow.migrationHistory.getLast(), flow.snapshot);
+        } catch (IllegalArgumentException incompatible) {
+            // 已核准的路線遷移可正常續跑，但不因此取得額外重試。
+            return "此遷移不屬於一般能力更新，無法授予額外重試";
+        }
         if(preview.changes().isEmpty()) return "配置未修正任何能力";
         Node node=flow.snapshot.definition().nodes().get(nodeId);
         if(node==null || node.kind()!=Kind.AGENT) return "只允許恢復流程中的 agent 節點";

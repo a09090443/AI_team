@@ -538,6 +538,8 @@ final class FlowPublication {
     private String publicationReason(Task task, FlowRun flow, String head) throws WorkspaceManager.WorkspaceException {
         workspaces.verifySkillMirror(task.id(), head, ProjectSkills.policy(flow), flow.skillProposal);
         String reason = FlowGates.publicationReason(flow, head);
+        if (reason == null && flow.finalDelivery != null)
+            reason = StagedDelivery.journalReason(flow, head, new OperationJobs(props.homePath()),task.id());
         return reason == null && IndependentVerifier.required(flow) ? verifier.blockingReason(flow, head) : reason;
     }
 

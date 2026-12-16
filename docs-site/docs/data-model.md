@@ -319,6 +319,7 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `comparisonBase` | String | 工作區建立／承接當下的 Git commit，返工不更換；內建指定檔案比對的基準。舊任務為 null，不允許以目前 HEAD 補造。例外：PR 衝突同步開始時，以及實作節點動手前同步最新基準（`BaseSync`）且原值等於工作區記錄的基準時，改為新併入的基準 commit（實際差異從這裡算） |
 | `changeTarget` / `changeAuthorized` | String / boolean | 待核准的需求變更目標節點；核准後才允許回頭改需求 |
 | `pendingPlanRevision` | String | 待核准的測試計畫節點 |
+| `finalDelivery` | 可省略的物件 | 準備驗收後由引擎寫入。含獨立服務節點 `node`、返回的審查節點 `review`、準備工作提交 `head`、計畫摘要 `planRevision`。舊快照缺值代表未派發。計畫收據的 `remaining_delivery` 保存待驗收 ID；派工紀錄本身不能當作完成證據。 |
 | `planApprovals` | Map&lt;節點,`PlanApproval`&gt; | 真人核准收據：`plan`、`planRevision`、`baseline`、`configuration`、`user`、`at`。**只由已授權真人指令建立**，不接受 agent 報告裡的 `approved` 欄位 |
 | `workGraphApproval` | `GraphApproval` | 工作圖真人核准收據（`project.dynamicPlan` 啟用時）：綁 planner 計畫 digest／基準／配置／負責人。空值不寫入 JSON，舊 JAR 可讀（2026-12-10） |
 | `workGraphInstantiated` | boolean | 動態工作圖已核准並重生快照（重生後 `dynamicPlan` 已清空，`enabled` 轉 false）；防重入與稽核用。預設 false 不寫入 JSON |

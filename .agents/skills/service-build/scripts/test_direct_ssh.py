@@ -218,6 +218,72 @@ class ExecutionTests(unittest.TestCase):
 
 
 class ReliabilityTests(unittest.TestCase):
+    def test_single_effect_replays_receipt_and_executor_blocks_a_fresh_queue_id(self):
+        import client
+        import ssh_executor as executor
+        flow = fx.flow("example-dev")
+        definition = flow["snapshot"]["definition"]
+        definition["nodes"]["service"]["next"] = "end"
+        definition["nodes"]["input"] = {"gate":"REQUIREMENTS","routes":{"stop":"service"}}
+        flow["receipts"] = {"input":{"route":"stop"}}
+        for name, script in (("service-stop", "pause.sh"), ("service-stopped", "inspect.sh")):
+            definition["project"]["operations"][name] = {
+                "nodes":["service"], "argv":["python3","/opt/client.py","exec",script], "scriptSha256":"a"*64}
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            root = fx.workspace(tmp, data=flow)
+            queue = fx.queue(root)
+            pending = queue / "request.json"
+            for script in ("pause.sh", "inspect.sh"):
+                (root / script).write_text("exit 0")
+            def remote(args, **kwargs):
+                receipt = dict(id=args[1], action="exec", target="example-dev", source_sha256=args[2],
+                               exit_code=0, completed=1, evidence=["EXEC_PASS: fixture"])
+                return SimpleNamespace(stdout=json.dumps(receipt).encode(), returncode=0)
+            def submit(script):
+                with patch("sys.stdout", new_callable=io.StringIO) as out:
+                    self.assertEqual(0, client.submit("exec", timeout=0, script=script))
+                    return json.loads(out.getvalue())
+            with (patch.object(client, "workspace", return_value=root),
+                  patch.object(client, "source_head", return_value="head"),
+                  patch.object(direct, "config", return_value={"target":"example-dev"}),
+                  patch.object(direct, "remote_result", return_value=None),
+                  patch.object(direct, "qa_exec_payload", return_value=b"fixture"),
+                  patch.object(direct, "command", side_effect=lambda c,*args: args),
+                  patch.object(direct.subprocess, "run", side_effect=remote) as launch):
+                executor.poll(home, None)
+                original = submit("pause.sh")
+                executor.poll(home, None)
+                first = submit("pause.sh")
+                self.assertEqual(original["id"], first["id"])
+                self.assertEqual(0, first["exit_code"])
+                for _ in range(2):
+                    self.assertEqual(first, submit("pause.sh"))
+                    self.assertFalse(pending.exists())
+                forged = dict(id="f"*32, task="123", action="exec", script="pause.sh", source_head="head")
+                client.atomic_json(pending, forged)
+                executor.poll(home, None)
+                refusal = json.loads((queue / (forged["id"] + ".json")).read_text())
+                self.assertNotEqual(0, refusal["exit_code"])
+                self.assertIn(first["id"], refusal["evidence"][0])
+                self.assertEqual(1, launch.call_count)
+                for _ in range(2):
+                    probe = submit("inspect.sh")
+                    executor.poll(home, None)
+                    self.assertEqual(probe["id"], submit("inspect.sh")["id"])
+                self.assertEqual(3, launch.call_count)
+                path = home / "operation-jobs" / "123" / (first["id"] + ".json")
+                job = json.loads(path.read_text())
+                for changes in (dict(verified=False), dict(runner_sha256="b"*64), dict(source_head="other"),
+                                dict(result=dict(first, id="0"*32)), dict(state="FAILED")):
+                    client.atomic_json(path, dict(job, **changes))
+                    with self.assertRaises(ValueError):
+                        submit("pause.sh")
+                    self.assertFalse(pending.exists())
+                client.atomic_json(path, dict(job, state="UNCERTAIN", result=None, verified=False))
+                self.assertEqual(original["id"], submit("pause.sh")["id"])
+                self.assertFalse(pending.exists())
+
     def test_executor_closes_connections_on_every_poll(self):
         import ssh_executor as executor
         import sqlite3

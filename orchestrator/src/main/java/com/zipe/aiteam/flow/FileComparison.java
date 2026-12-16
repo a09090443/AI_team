@@ -19,9 +19,7 @@ public final class FileComparison {
         if (!(item instanceof ObjectNode scenario)) throw new IllegalArgumentException("測試計畫 schema 缺少 scenarios");
         ((ObjectNode) scenario.path("properties")).set(FIELD, mapper.readTree(
                 "{\"type\":\"array\",\"items\":{\"type\":\"string\"}}"));
-        boolean required = false;
-        for (JsonNode key : scenario.withArray("required")) if (FIELD.equals(key.asText())) required = true;
-        if (!required) scenario.withArray("required").add(FIELD);
+        Traceability.requireField(scenario.withArray("required"), FIELD);
         return root.toString();
     }
     public static boolean selected(JsonNode scenario) {

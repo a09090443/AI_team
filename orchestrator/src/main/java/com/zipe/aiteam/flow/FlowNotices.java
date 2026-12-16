@@ -174,7 +174,7 @@ final class FlowNotices {
             if (flow.dialogue || flow.changeTarget != null || !catalog.enabled()) return false;
             var target = catalog.snapshot();
             return !target.revision().equals(flow.snapshot.revision())
-                    && !TeamMigration.preview(flow.snapshot, target).changes().isEmpty();
+                    && !TeamMigration.preview(flow, target).changes().isEmpty();
         } catch (Exception e) {
             return false;
         }
@@ -224,7 +224,8 @@ final class FlowNotices {
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
                 "測試計畫通過系統機械檢查，依配置自動核准：" + plan + "／" + digest
                         + "；未降低驗收標準，PR 仍需真人核准");
-        String text = "測試計畫已通過系統檢查（涵蓋全部驗收項目、每條情境都有反例、操作可執行），依設定自動核准。"
+        String text = StagedDelivery.plan(flow).map(p -> "準備計畫依設定通過系統檢查並自動核准。尚待獨立驗收：" + StagedDelivery.ids(flow))
+                .orElse("測試計畫已通過系統檢查（涵蓋全部驗收項目、每條情境都有反例、操作可執行），依設定自動核准。")
                 + "\n要看內容請按「檢視測試計畫」。發布仍然需要你核准。";
         postCard(task, text, HumanGate.single(task.id(), text, "檢視測試計畫", "檢視測試計畫"), "檢視測試計畫");
     }

@@ -2130,6 +2130,34 @@ class FlowEngineTest {
                     ops.addObject().put("node", "deploy").put("operation", "service-stopped");
                 } else ops.addObject().put("node", "verification").put("operation", "test");
             }
+            if (mode.equals("staged")) {
+                ObjectNode r = (ObjectNode)report;
+                if (node.gate() == TeamDefinition.Gate.REQUIREMENTS) {
+                    ((ObjectNode)r.at("/requirements/0")).withArray("acceptance_items").addObject()
+                            .put("id","A2").put("criterion","停止郵件服務並獨立查核").put("dimension","運作");
+                    var ops = r.withArray("delivery_checks").addObject().put("acceptance_id","A2").put("owner","builder")
+                            .put("essential",true).put("repair","供應兩支腳本").put("recheck","執行後獨立查核").putArray("operations");
+                    for (var name : List.of("stop","stopped"))
+                        ops.addObject().put("node","service").put("operation","service-"+name);
+                }
+                if (node.gate() == TeamDefinition.Gate.TEST_PLAN) r.putArray(StagedDelivery.FIELD).add("A2");
+                if (node.gate() == TeamDefinition.Gate.SERVICE) {
+                    r.put("service_status","STOPPED");
+                    var jobs = Files.createDirectories(tmp.resolve("operation-jobs/42"));
+                    var checks = r.putArray("checks");
+                    for (String name:List.of("stop","stopped")) {
+                        var id = UUID.randomUUID().toString().replace("-","");
+                        var job = mapper.createObjectNode().put("version",1).put("task","42").put("node","service")
+                                .put("action","exec").put("id",id).put("verified",true).put("target","test-host")
+                                .put("state","SUCCEEDED").put("source_head",workspaceHead).put("script","ops/"+name+".sh")
+                                .put("runner_sha256","c".repeat(64)).put("updated",100+checks.size());
+                        job.putObject("result").put("id",id).put("target","test-host").put("action","exec").put("exit_code",0);
+                        Files.writeString(jobs.resolve(id+".json"),job.toString());
+                        checks.addObject().put("name",name).put("operation_id","service-"+name).put("status","PASS")
+                                .put("exit_code",0).put("evidence",id).putArray("acceptance_ids").add("A2");
+                    }
+                }
+            }
             if (mode.equals("dispatchRejectedPlan") && flow.node.equals("triage")) {
                 ((ObjectNode) report).put("route", "implementation").putObject("handoff")
                         .put("role", "infrastructure").put("reason", "退件說 READY").put("instruction", "先修復入口");
@@ -2556,6 +2584,114 @@ class FlowEngineTest {
         var flow = store.flow("42").orElseThrow();
         assertThat(flow.systemRetries).doesNotContainKey(OwnerIssueDecision.FORWARD_CAP);
         assertThat(flow.automaticHandoffs).isEqualTo(1);
+        verifyNoInteractions(publisher);
+    }
+
+    private void stagedTeam(boolean configured) throws Exception {
+        enableService(true);
+        enableCapabilityPlanning();
+        mode = "staged";
+        when(executor.eligibility(any())).thenReturn((node, role) -> List.of());
+        when(props.homePath()).thenReturn(tmp);
+        var flow = store.flow("42").orElseThrow();
+        ObjectNode d = mapper.valueToTree(flow.snapshot.definition());
+        d.withObject("/project").put("requirePlanApproval",true).put("autoApprovePlanWhenValid",true);
+        if (configured) {
+            d.withObject("/nodes/intake/routes").put("stop","service");
+            var tools = (com.fasterxml.jackson.databind.node.ArrayNode)d.at("/project/requiredTools");
+            if (!tools.toString().contains("python3")) tools.add("python3");
+            for (String action : List.of("stop","stopped")) {
+                var op = d.withObject("/project/operations").putObject("service-"+action);
+                op.put("directory",".").put("scriptSha256","c".repeat(64)).putArray("nodes").add("service");
+                op.putArray("writes");
+                op.putArray("argv").add("python3").add("/opt/skills/service-build/scripts/client.py").add("exec").add("ops/"+action+".sh");
+            }
+        }
+        var def = mapper.treeToValue(d,TeamDefinition.class);
+        TeamCatalog.validate(def);
+        flow.snapshot = new TeamDefinition.Snapshot("staged",def,flow.snapshot.repository(),flow.snapshot.assets());
+        store.saveFlow("42",flow);
+    }
+
+    @Test void stagedPreparationRetainsFinalObligationWhenRouteIsAbsent() throws Exception {
+        stagedTeam(false);
+        engine.run(task);
+        var f = store.flow("42").orElseThrow();
+        assertThat(task.state()).as("%s %s",calls,f.lastBlockReason).isEqualTo(Task.State.AWAIT_HUMAN);
+        assertThat(f.receipts.keySet()).as("%s %s",calls,f.lastBlockReason).contains("implementation","verification").doesNotContain("service","review");
+        assertThat(PlanApproval.blockingReason(f,"plan")).isNull();
+        assertThat(StagedDelivery.missing(f,workspaceHead)).contains("A2");
+        f.node = "plan";
+        ObjectNode plan = f.receipts.get("plan").deepCopy();
+        plan.remove(StagedDelivery.FIELD);
+        assertThat(Traceability.planReason(plan,f)).contains("remaining_delivery");
+        plan.putArray(StagedDelivery.FIELD).add("A2");
+        plan.putArray("deferred_acceptance").addObject().put("acceptance_id","A2").put("reason","no").put("needs","external");
+        assertThat(Traceability.planReason(plan,f)).isNotNull();
+        assertThat(VerificationPlan.forVerification(f.snapshot.definition(),"verification"))
+                .contains(OperationContract.INSPECT_CONTENT,FileComparison.OPERATION);
+        assertThat(VerificationPlan.forVerification(f.snapshot.definition(),"implementation"))
+                .doesNotContain(OperationContract.INSPECT_CONTENT,FileComparison.OPERATION);
+        verifyNoInteractions(publisher);
+    }
+
+    @Test void onlyPreparedTaskMayAddTheIndependentRouteWithExplicitMigration() throws Exception {
+        stagedTeam(false);
+        engine.run(task);
+        var waiting = store.flow("42").orElseThrow();
+        stagedTeam(true);
+        var registered = store.flow("42").orElseThrow().snapshot;
+        var next = new TeamDefinition.Snapshot("registered",registered.definition(),registered.repository(),registered.assets());
+        assertThatThrownBy(() -> TeamMigration.preview(waiting.snapshot,next)).isInstanceOf(IllegalArgumentException.class);
+        var preview = TeamMigration.preview(waiting,next);
+        assertThat(preview.changes()).anyMatch(v -> v.contains("routes.stop"));
+        assertThatThrownBy(() -> TeamMigration.apply(waiting,next,"old")).isInstanceOf(IllegalArgumentException.class);
+        TeamMigration.apply(waiting,next,preview.token());
+        assertThat(waiting.planApprovals).isEmpty();
+        assertThat(waiting.receipts).containsKeys("plan","implementation").doesNotContainKeys("verification","service");
+        assertThat(StagedDelivery.route(waiting)).contains("service");
+        assertThat(VerificationRecovery.blockingReason(waiting, waiting.node, next.revision(), waiting.acceptanceOwner))
+                .contains("一般能力");
+        assertThat(waiting.recoveryGrants).isEmpty();
+        assertThat(StagedDelivery.missing(waiting,workspaceHead)).isNotNull();
+        verifyNoInteractions(publisher);
+    }
+
+    @Test void stagedRecoveryOnlyRequeuesTheRejectedPlanOnce() throws Exception {
+        stagedTeam(false);
+        engine.run(task);
+        var f=store.flow("42").orElseThrow();
+        f.node="triage";
+        f.activeNode=null;
+        f.receipts.keySet().retainAll(Set.of("intake"));
+        f.planApprovals.clear();
+        f.blockedFindings.put("plan",mapper.createObjectNode().put("status","BLOCKED"));
+        String baseline=f.baselineRevision;
+        store.saveFlow("42",f);
+        int before=f.transitions;
+        var jobs=new ArrayList<Runnable>();
+        engine.resumePreparation(task,jobs::add);
+        var queued=store.flow("42").orElseThrow();
+        assertThat(queued.node).isEqualTo("plan");
+        assertThat(queued.baselineRevision).isEqualTo(baseline);
+        assertThat(queued.transitions).isEqualTo(before);
+        assertThat(queued.planApprovals).isEmpty();
+        assertThat(queued.blockedFindings).containsKey("plan");
+        assertThatThrownBy(() -> engine.resumePreparation(task,jobs::add)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(jobs).hasSize(1);
+    }
+
+    @Test void stagedServiceRequiresCurrentReceiptsAndReturnsToReview() throws Exception {
+        stagedTeam(true);
+        engine.run(task);
+        var f = store.flow("42").orElseThrow();
+        assertThat(task.state()).as("%s %s %s",calls,f.lastBlockReason,f.context).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(f.receipts).containsKeys("implementation","verification","service","review");
+        assertThat(StagedDelivery.missing(f,"another")).isNotNull();
+        assertThat(StagedDelivery.missing(f,workspaceHead)).isNull();
+        assertThat(StagedDelivery.journalReason(f,workspaceHead,new OperationJobs(tmp),"43")).isNotNull();
+        f.planApprovals.clear();
+        assertThat(StagedDelivery.missing(f,workspaceHead)).isNotNull();
         verifyNoInteractions(publisher);
     }
 
@@ -4530,6 +4666,30 @@ class FlowEngineTest {
         assertThat(calls).noneMatch(c -> c.startsWith("verification:"));
         assertThat(store.flow("42").orElseThrow().independentEvidence).isNotNull();
     }
+    @Test void requirementChangeSupersedesPendingScriptReviewWithoutReassigningImplementation() throws Exception {
+        task.state(Task.State.AWAIT_HUMAN); store.save(task);
+        var flow = store.flow(task.id()).orElseThrow();
+        ObjectNode definition = mapper.valueToTree(flow.snapshot.definition());
+        definition.withObject("/nodes/implementation").put("scope", "WORKSPACE").put("workspace", true).put("gate", "IMPLEMENTATION").put("kind", "AGENT");
+        definition.withObject("/nodes/intake").put("blocked","triage");
+        definition.withObject("/nodes/triage/routes").put("implementation","implementation");
+        flow.snapshot = new TeamDefinition.Snapshot("with-owner", mapper.treeToValue(definition, TeamDefinition.class),
+                flow.snapshot.repository(), flow.snapshot.assets());
+        assertThat(FlowEngine.implementationOwner(flow, flow.snapshot.definition().nodes().get("intake"))).isEqualTo("implementation");
+        flow.node = "implementation"; flow.activeNode = null; flow.baselineRevision = "baseline-1";
+        flow.pendingScriptPin = new ScriptPinChange.Pending("check", "qa/check.sh", "old", "new", workspaceHead);
+        store.saveFlow(task.id(), flow);
+        List<Runnable> jobs = new ArrayList<>();
+        engine.resume(task, "核准需求變更 改用獨立查核", "u", jobs::add);
+        var changed = store.flow(task.id()).orElseThrow();
+        assertThat(jobs).hasSize(1);
+        assertThat(changed.node).isEqualTo("intake");
+        assertThat(changed.changeAuthorized).isTrue();
+        assertThat(changed.pendingScriptPin).isNull();
+        assertThat(changed.context).doesNotContain("未核准新版驗收腳本");
+        verifyNoInteractions(publisher);
+    }
+
     @Test void requirementOwnerCanStartARequirementChangeWhileStoppedAtThePlan() {
         // #1019：需求裡有一條測不了的流程要求（REQ-016），計畫受阻直接停給人；沒有 PM 提議時舊版沒有任何路可以改需求。
         task.state(Task.State.AWAIT_HUMAN); store.save(task);

@@ -351,6 +351,8 @@ final class FlowCommands {
                 audit.record(task.id(), user, AuditLog.ACTION_RECOVERY, "恢復已回覆的待決問題確認，沿用原需求基準=" + flow.baselineRevision);
             } else {
                 flow.changeAuthorized = true; flow.issueScopeChangeAuthorized = true;
+                // 重訂需求會重驗下游，取消過期的待審卡，避免同一命令又被當作腳本退修。
+                flow.pendingScriptPin = null;
                 audit.record(task.id(), user, AuditLog.ACTION_STATE, "核准需求變更，原基準=" + flow.baselineRevision + "；內容=" + feedback);
             }
         }
@@ -407,7 +409,7 @@ final class FlowCommands {
                     flow.pendingPlanRevision = null;
                 };
                 approval = approved.toString();
-                notice = "已保存測試計畫核准，QA 已排入中央佇列，無需再輸入續跑。這不代表 QA 已通過或核准 PR。";
+                notice = "已保存測試計畫核准，後續階段已排入中央佇列，無需再輸入續跑。這不代表 QA 已通過或核准 PR。";
             }
             if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return true;
             task.state(Task.State.RESUME_QUEUED);
@@ -581,7 +583,7 @@ final class FlowCommands {
         }
         try {
             var target = catalog.snapshot();
-            var preview = TeamMigration.preview(flow.snapshot, target);
+            var preview = TeamMigration.preview(flow, target);
             if (preview.changes().isEmpty()) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "沒有可套用的配置差異。"); return true; }
             if (feedback.equals("檢視配置更新")) {
                 String detail = String.join("\n", preview.changes());
@@ -621,8 +623,7 @@ final class FlowCommands {
     }
     private void requirePlanQueueTarget(FlowRun flow, String plan) {
         Node current = flow.snapshot.definition().nodes().get(flow.node);
-        if (flow.dialogue || flow.changeTarget != null || current == null || current.gate() != Gate.VERIFICATION
-                || !Objects.equals(current.plan(), plan))
+        if (flow.dialogue || flow.changeTarget != null || current == null || !Objects.equals(StagedDelivery.approvalPlan(flow,current),plan) || plan == null)
             throw new IllegalArgumentException("目前不是此計畫的 QA 等待節點，請先確認流程；未核准或派工。");
     }
     /** 管理者明確指定的既有核准任務；不批次恢復、不建立新核准紀錄。 */

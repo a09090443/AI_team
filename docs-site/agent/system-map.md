@@ -10,6 +10,7 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 `ConfiguredExecutor` 與舊版 `StageRunner` 在主角色執行期間啟動 [LiveSupervisor](/docs/configurable-team#執行中監督)。背景工作只讀工具事件與授權收據，在本輪專用檔案回饋並留下稽核。`FlowReports` 在節點報告檢查時核對偏離後的收訖及行動證據，缺證交原引擎處理，配置式派工另由 `ConfiguredExecutor` 依 runtime 與操作契約篩選候選、寫入前重驗，並和真人升級檢查共用唯讀監督額度。動態工作圖的 `WorkObserver` 保留完工與草稿審閱。
 
+`FlowCommands` 收到負責人核准需求變更時會清除舊的待審腳本，優先回需求階段，不讓腳本退修改派覆蓋這次決策。
 已回覆的待決問題交需求階段確認時，已配置的需求路線與未配置的需求節點 ID 都由 `IssueTracker.systemRequirementsRoute` 判定；確認模式沿用原需求基準。舊版誤停的任務由原負責人續跑時，另核對保存的回報與回覆，不能藉此核准需求變更。
 
 啟用 `capabilityPlanning` 時，`AutonomousResolution` 擴充需求 schema，`Traceability` 核對需求基準及測試計畫。`FlowReports` 在需求定版前比對操作提案，分流派工前透過 `WorkScheduler.inputs` 核對目的節點的前置計畫退件。缺口送回配置的受阻路線，擬訂需求及分流升級前可經 `Consultation` 詢問負責角色。
@@ -279,6 +280,8 @@ client → Agent VM 固定 executor → SSH root 固定入口 → 獨立 systemd
 OperationJobs 驗證 task／node／HEAD 與結果綁定；ConfiguredExecutor 注入系統檢查點。client 每次最多等待 100 秒後交回 OPERATION_PENDING（附 next），同一 job 300 秒內模型再呼叫接著等，之後才 BLOCKED；FlowEngine 在一般受阻路由之前等待 journal，沒有模型程序但保留中央執行槽，續同 activeNode 不新計次。RuntimeTimedOut 的 MODEL 階段須 cleanup=CONFIRMED 才可走逾時對帳；精確模型 unit 的 cgroup 清理不波及獨立 executor／遠端 job。
 
 重啟恢復由 TaskOrchestrator.recoverOnStartup → FlowEngine.recover 經中央佇列排原 task；只涵蓋原執行中／RESUME_QUEUED、node=activeNode 且有有效同 HEAD journal 的配置任務。舊 AWAIT_HUMAN 另需管理者先核實收據，再以一次 AI_TEAM_RESUME_OPERATION_TASK 指定。真人中斷產生精確 job 取消要求，模型 timeout／SSH 斷線本身不取消。
+
+靜態團隊啟用交付能力核對時，`StagedDelivery` 比對計畫內仍待獨立驗收的 ID。準備驗收有效後，`FlowEngine` 在審查前銜接獨立服務節點並回到原審查。缺少路線時保留準備工作；`FlowPublication` 再查本次作業紀錄。
 
 原範圍內補驗的負責人確認由 `FlowEngine` 銜接 `ContractRecovery` 與 `IndependentVerifier`。系統核對已確認的問題版本、原 QA 報告及獨立驗證紀錄，直接排既有審查節點。舊版停在需求問答路由時，可用一次性的 `AI_TEAM_RESUME_CONFIRMED_REVIEW_TASK` 重新核對並排原任務。
 

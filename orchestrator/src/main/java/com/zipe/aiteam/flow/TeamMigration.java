@@ -4,11 +4,21 @@ import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.*;
 
-/** 僅遷移執行能力設定與同一 runtime 內的角色模型；runtime、路由、角色、資產與需求政策變更須另建任務。 */
+/** 能力遷移不改既有路由。分階段任務可明確核准新增通往原獨立服務節點的終態入口。 */
 public final class TeamMigration {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     public record Preview(String token, String from, String to, List<String> changes) {}
     public static Preview preview(TeamDefinition.Snapshot before, TeamDefinition.Snapshot after) {
+        return preview(before,after,Optional.empty());
+    }
+
+    static Preview preview(FlowRun flow, TeamDefinition.Snapshot after) {
+        var eligible = StagedDelivery.plan(flow).filter(p -> flow.finalDelivery == null && StagedDelivery.route(flow).isEmpty())
+                .flatMap(p -> StagedDelivery.unique(flow,TeamDefinition.Gate.REQUIREMENTS));
+        return preview(flow.snapshot,after,eligible);
+    }
+
+    private static Preview preview(TeamDefinition.Snapshot before, TeamDefinition.Snapshot after, Optional<String> eligible) {
         TeamCatalog.validate(after.definition());
         if (!before.repository().equals(after.repository()) || !before.assets().equals(after.assets()))
             throw new IllegalArgumentException("repository 或提示／schema 資產已變更，不能原地遷移；請另建任務");
@@ -18,6 +28,15 @@ public final class TeamMigration {
                         == right.at("/project/autonomy/capabilityPlanning").asBoolean(),
                 "capabilityPlanning 改變需求基準，請承接成新任務");
         List<String> changes = new ArrayList<>();
+        eligible.filter(id -> after.definition().nodes().containsKey(id)).ifPresent(id -> {
+            var original = before.definition().nodes().get(id);
+            String service = ServiceDelivery.standaloneRoute(new FlowRun(before),original);
+            Optional.ofNullable(after.definition().nodes().get(id).routes()).map(routes -> routes.get(ServiceDelivery.STOP))
+                    .filter(Objects::nonNull).filter(target -> target.equals(service)).ifPresent(target -> {
+                        ((ObjectNode)right.path("nodes").path(id).path("routes")).remove(ServiceDelivery.STOP);
+                        changes.add("nodes." + id + ".routes." + ServiceDelivery.STOP + "：新增獨立終態入口 → " + target);
+                    });
+        });
         // autonomy 是管理者授權的恢復政策（次數有上限、不擴權），與能力設定一樣可原地套用（2026-10-22，#1053）。
         for (String field : List.of("requiredTools", "cachePaths", "buildInstructions", "testInstructions",
                 "serviceTarget", "autonomy", "jsonAdditionsComparison")) {
@@ -64,7 +83,7 @@ public final class TeamMigration {
             changes.add("project.operations：" + before + " → " + after);
     }
     public static void apply(FlowRun flow, TeamDefinition.Snapshot target, String token) {
-        Preview preview = preview(flow.snapshot, target);
+        Preview preview = preview(flow, target);
         if (!preview.token().equals(token) || preview.changes().isEmpty()) throw new IllegalArgumentException("遷移版本過期或沒有差異，請重新預覽");
         flow.migrationHistory.add(flow.snapshot); // 保留完整舊快照，不覆蓋歷史。
         flow.snapshot = target;
@@ -76,12 +95,16 @@ public final class TeamMigration {
         // 延長授權綁定舊配置與當時 blocker；不可跨配置沿用，但永久 key／事件歷史仍保留。
         flow.automaticHandoffExtraBudget = 0;
         AutomaticHandoff.clear(flow);
-        for (var entry : target.definition().nodes().entrySet()) {
+        invalidateVerification(flow);
+        flow.context += "\n管理者核准執行能力配置遷移 " + preview.from() + " → " + preview.to()
+                + "；既有工作區／需求／計畫保留，先重新派工前檢查；舊執行與核准證據不套用新版本。";
+    }
+
+    static void invalidateVerification(FlowRun flow) {
+        for (var entry : flow.snapshot.definition().nodes().entrySet()) {
             if (entry.getValue().gate() == TeamDefinition.Gate.VERIFICATION || entry.getValue().gate() == TeamDefinition.Gate.REVIEW) {
                 flow.receipts.remove(entry.getKey()); flow.heads.remove(entry.getKey());
             }
         }
-        flow.context += "\n管理者核准執行能力配置遷移 " + preview.from() + " → " + preview.to()
-                + "；既有工作區／需求／計畫保留，先重新派工前檢查；舊執行與核准證據不套用新版本。";
     }
 }

@@ -30,7 +30,7 @@ class ServiceDeliveryTest {
         f.blockedFindings.put("plan", mapper.createObjectNode().put("status", "READY"));
         assertThat(AutonomousResolution.preparation(f)).contains("服務終態不符", "deploy/service-stop");
         assertThatIllegalArgumentException().isThrownBy(() -> AutonomousResolution.requireDelivery(
-                f, mapper.createObjectNode(), java.util.Set.of())).withMessageContaining("服務終態");
+                f, mapper.createObjectNode(), java.util.Set.of(), java.util.Set.of())).withMessageContaining("服務終態");
         var ask = AutonomousResolution.repairConsultation(f, pm, draft);
         assertThat(Consultation.parse(f, pm, ask)).hasSize(1);
         assertThat(ask.at("/consult/0/role").asText()).isEqualTo("infrastructure");
@@ -438,6 +438,64 @@ class ServiceDeliveryTest {
         ((ObjectNode)d.path("nodes").path("deploy")).put("next", "review").putObject("routes").put("human", "human");
         assertThatThrownBy(() -> TeamCatalog.validate(mapper.treeToValue(d, TeamDefinition.class))).hasMessageContaining("不自行分流");
     }
+    @Test void preparationDeploysBeforeQaAndNeverTakesOverTheIndependentGoal(@org.junit.jupiter.api.io.TempDir Path home) throws Exception {
+        var f = sandboxFlow(home, "#!/bin/bash\nexit 0\n", null);
+        ObjectNode d = mapper.valueToTree(f.snapshot.definition());
+        d.withObject("/project/autonomy").put("autonomousResolution",true).put("capabilityPlanning",true);
+        d.withObject("/nodes/implementation").put("next","deploy");
+        d.withObject("/nodes/intake/routes").put("stop","service");
+        for (String action : java.util.List.of("stop","stopped")) {
+            var op = d.withObject("/project/operations").putObject("service-"+action);
+            op.put("directory",".").put("scriptSha256","a".repeat(64)).putArray("nodes").add("service");
+            op.putArray("writes");
+            op.putArray("argv").add("python3").add("/opt/skills/service-build/scripts/client.py").add("exec").add("ops/"+action+".sh");
+        }
+        var team = mapper.treeToValue(d,TeamDefinition.class);
+        TeamCatalog.validate(team);
+        f.snapshot = new TeamDefinition.Snapshot("sandbox",team,"/repo",java.util.Map.of());
+        var intake = (ObjectNode)f.receipts.get("intake");
+        intake.put("route","implementation");
+        ((ObjectNode)intake.at("/requirements/0")).withArray("acceptance_items").addObject().put("id","A2");
+        var checks = intake.putArray("delivery_checks");
+        checks.addObject().put("acceptance_id","A1").put("essential",true).putArray("operations")
+                .addObject().put("node","verification").put("operation","sandbox-e2e");
+        var ops = checks.addObject().put("acceptance_id","A2").put("owner","infrastructure")
+                .put("essential",true).putArray("operations");
+        for (var action : java.util.List.of("stop","stopped"))
+            ops.addObject().put("node","service").put("operation","service-"+action);
+        f.receipts.put("plan",mapper.readTree("{\"remaining_delivery\":[\"A2\"]}"));
+        var nodes = team.nodes();
+        assertThat(StagedDelivery.plan(f)).contains("plan");
+        f.node = nodes.get("implementation").next();
+        var deploy = nodes.get(f.node);
+        assertThat(SandboxE2e.isQa(team,deploy.next())).isTrue();
+        assertThat(ServiceDelivery.notice(f,deploy)).contains("verification","service-start")
+                .doesNotContain("已驗證、已審查","service-stop");
+        assertThat(AutonomousResolution.instructions(f,deploy)).contains("A2","獨立節點")
+                .doesNotContain("服務終態不符","delivery_checks","service-stop");
+        assertThat(ServiceDelivery.blockingReason(report(),f)).isNull();
+        var wrong = report();
+        ((ObjectNode)wrong.at("/checks/1")).putArray("acceptance_ids").add("A2");
+        assertThat(ServiceDelivery.blockingReason(wrong,f)).contains("未知驗收項目");
+        f.node = "triage";
+        var pm = nodes.get(f.node);
+        assertThat(ServiceDelivery.notice(f,pm)).contains("service → deploy → verification","service-health").doesNotContain("service-stop");
+        assertThat(AutonomousResolution.instructions(f,pm)).contains("service-stopped","ops/stopped.sh");
+        assertThat(AutonomousResolution.supervisionContext(f)).doesNotContain("服務終態不符");
+        f.blockedFindings.put("plan",mapper.createObjectNode());
+        var draft = mapper.createObjectNode().put("route","service");
+        assertThat(AutonomousResolution.repairConsultation(f,pm,draft)).isSameAs(draft);
+        assertThat(StagedDelivery.missing(f,"head")).isNotNull();
+        ((ObjectNode)ops.get(0)).put("node","deploy");
+        assertThat(AutonomousResolution.preparation(f)).contains("未登錄","deploy/service-stop");
+        assertThat(StagedDelivery.missing(f,"head")).isNotNull();
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                StagedDelivery.validate(f,f.receipts.get("plan"),java.util.Set.of("A1"))).withMessageContaining("同屬節點 service");
+        ((ObjectNode)ops.get(1)).put("node","deploy");
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                StagedDelivery.validate(f,f.receipts.get("plan"),java.util.Set.of("A1"))).withMessageContaining("同屬節點 service");
+    }
+
     @Test void stoppingNeedsSeparateOrderedPinnedReceipts() throws Exception {
         var run = flow(true);
         var def = (ObjectNode) mapper.valueToTree(run.snapshot.definition());
@@ -474,6 +532,12 @@ class ServiceDeliveryTest {
                 jobs.getLast().result(), "ops/stopped.sh", null));
         ((ObjectNode)report.path("checks").get(1)).put("evidence","retry");
         assertThat(ServiceDelivery.stopEvidence(run,report,new OperationJobs.Batch(jobs), j -> false)).isNull();
+        var earlier = new OperationJobs.Job("first","exec","sit-host","SUCCEEDED","head",0,0,null,
+                jobs.getFirst().result(), "ops/stop.sh", null);
+        jobs.addFirst(earlier);
+        assertThat(ServiceDelivery.stopEvidence(run,report,new OperationJobs.Batch(jobs), j -> false))
+                .contains("多筆成功停止收據");
+        jobs.removeFirst();
         ((ObjectNode)jobs.getLast().result()).remove("runner_sha256");
         assertThat(ServiceDelivery.stopEvidence(run,report,new OperationJobs.Batch(jobs), j -> false)).isNotNull();
     }

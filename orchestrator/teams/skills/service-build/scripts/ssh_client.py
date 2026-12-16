@@ -403,10 +403,15 @@ def execute_job(c, root, job, allow_launch=True, cancel=False):
         if client.source_head(root) != job["source_head"]:
             raise ValueError("source HEAD changed")
         # A fixed maintenance check must run the approved blob, never a working-tree replacement.
-        maintenance = client.stop_operation(client.task_flow(root), job) if job["action"] == "exec" else None
+        flow = client.task_flow(root) if job["action"] == "exec" else None
+        maintenance = client.stop_operation(flow, job) if flow else None
         if maintenance is False:
             raise SourcePreflightError("operation does not match the authorized service goal")
         if maintenance:
+            # The workspace queue is writable by the role. Never rely on client-side deduplication alone.
+            previous = client.prior_effect(root, flow, maintenance, job["source_head"], job["id"])
+            if previous:
+                raise SourcePreflightError("OPERATION_ALREADY_SUBMITTED: reconcile job " + previous["id"])
             pin = maintenance["scriptSha256"]
             data = qa_exec_payload(root, c, job["script"], job["source_head"], pin)
             job["runner_sha256"] = pin

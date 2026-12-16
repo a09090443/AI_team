@@ -234,6 +234,7 @@ agent_team/
 │   │   │   ├── ProtectedPathFallback.java # 受保護路徑改派實作者：判定、禁止清單與事後核對
 │   │   │   ├── RulesProposal.java        # 已授權 rules 的原文雜湊、提案驗證與安全目錄相對套用
 │   │   │   ├── VerificationRecovery.java # 配置核准後授予一次驗收重跑
+│   │   │   ├── StagedDelivery.java   # 準備計畫、獨立終態驗收與發布前的收據核對
 │   │   │   ├── Traceability.java     # 需求基準、原子驗收項目與覆蓋對照
 │   │   │   ├── IssueTracker.java     # 跨專案問題清單、需求對應、逐項驗證與承接完整性
 │   │   │   ├── GitHubIssueFlow.java  # GitHub issue 接單：需求文字、intake 提示與 github_issue_request、提問留言、回覆判定與承接連結

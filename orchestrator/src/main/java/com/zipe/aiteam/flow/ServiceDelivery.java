@@ -14,15 +14,30 @@ public final class ServiceDelivery {
 
     private record Goal(String status, Map<String,String> checks) {}
 
+    static boolean independentGoal(FlowRun flow, JsonNode ops) {
+        var names = new HashSet<String>();
+        for (var op : ops) {
+            var target = flow.snapshot.definition().nodes().get(op.path("node").asText());
+            if (target == null || target.gate() != Gate.SERVICE || !names.add(op.path("operation").asText())) return false;
+        }
+        return names.equals(Set.copyOf(STOP_CHECKS.values()));
+    }
+
+    static boolean finalStage(FlowRun flow, Node node) {
+        return flow.finalDelivery != null && Objects.equals(node,flow.snapshot.definition().nodes().get(flow.finalDelivery.node()))
+                && StagedDelivery.active(flow,flow.finalDelivery.head());
+    }
+
     static boolean stopping(FlowRun flow, Node node) {
-        return node != null && !postDevelopment(node) && Optional.ofNullable(Traceability.baseline(flow))
-                .map(b -> b.path("route").asText()).filter(STOP::equals).isPresent();
+        return node != null && !postDevelopment(node) && (finalStage(flow,node) || Optional.ofNullable(Traceability.baseline(flow))
+                .map(b -> b.path("route").asText()).filter(STOP::equals).isPresent());
     }
 
     // Only executor-owned, verified jobs for the current task, node and HEAD enter this batch.
     static String stopEvidence(FlowRun flow, JsonNode report, OperationJobs.Batch batch,
                                java.util.function.Predicate<OperationJobs.Job> superseded) {
-        var ops = OperationContract.forNode(flow.snapshot.definition(), flow.node);
+        var ops = OperationContract.forNode(flow.snapshot.definition(), Optional.ofNullable(flow.finalDelivery)
+                .map(FlowRun.FinalDelivery::node).orElse(flow.node));
         var target = flow.snapshot.definition().project().serviceTarget();
         var jobs = batch.jobs().stream().filter(j -> target.name().equals(j.target()))
                 .sorted(Comparator.comparingLong(OperationJobs.Job::updated).reversed()).toList();
@@ -34,6 +49,10 @@ public final class ServiceDelivery {
                     .limit(1))).toList();
         if (pair.size() != 2 || pair.getFirst().updated() <= pair.getLast().updated()
                 || superseded.test(pair.getLast())) return missing;
+        // A later valid pair cannot erase an earlier successful side effect in this batch.
+        if (jobs.stream().filter(j -> EXEC.equals(j.action()) && SUCCESS.equals(j.state())
+                && Objects.equals(j.script(), pair.getLast().script())).count() > 1)
+            return "同一操作已有多筆成功停止收據，無法證明只執行一次，請勿重送";
         int index = 0;
         for (String name : List.of("stopped", STOP)) {
             var job = pair.get(index++);
@@ -54,7 +73,7 @@ public final class ServiceDelivery {
             TeamCatalog.require(definition.version() >= 2 && node.scope() == Scope.LIMITED && node.workspace()
                     && node.plan() == null && (node.routes() == null || node.routes().isEmpty()),
                     "服務建置須限寫工作區、無 QA 計畫且不自行分流：" + entry.getKey());
-            // 開發後部署：部署完一定回審查確認證據，不能跳過審查直接進 PR 核准。
+            // 開發後部署可能先進沙箱 QA，也可能回審查，兩者都不能直接進 PR 核准。
             Node after = definition.nodes().get(node.next());
             TeamCatalog.require("end".equals(node.next()) || SandboxE2e.isQa(definition, node.next())
                     || (after != null && after.gate() == Gate.REVIEW),
@@ -133,32 +152,34 @@ public final class ServiceDelivery {
         if (baseline == null) return "服務建置缺少需求基準";
         Set<String> expected = new HashSet<>(), covered = new HashSet<>();
         baseline.path("requirements").forEach(r -> r.path("acceptance_items").forEach(a -> expected.add(a.path("id").asText())));
+        boolean postDev = node != null && postDevelopment(node);
+        var remaining = StagedDelivery.ids(flow);
+        if (finalStage(flow,node)) expected.retainAll(remaining);
         if (expected.isEmpty()) return "服務需求缺少可核對的驗收項目";
-        Set<String> seen = new HashSet<>(), healthItems = new HashSet<>();
+        Set<String> seen = new HashSet<>();
         for (JsonNode check : checks) {
             String name = check.path("name").asText();
             if (!seen.add(name) || !check.path("operation_id").asText().equals(goal.checks().get(name))) return "服務檢查未對應核准操作或重複";
             if (!"PASS".equals(check.path("status").asText()) || !check.path("exit_code").isIntegralNumber()
                     || check.path("exit_code").asInt(-1) != 0
                     || !check.path("evidence").isTextual() || check.path("evidence").asText().isBlank()) return "服務檢查失敗或缺少執行證據：" + name;
-            // 開發後部署：需求已由驗證節點涵蓋，沒有延後到部署的項目時檢查本來就沒有可對應的編號，允許空陣列。
+            // 開發後部署可以在 QA 前或後。沒有交給部署的項目時允許空陣列。
             // 嚴格結構化輸出的 runtime 在舊快照的 schema（minItems 1）下只能填空字串，空字串視同沒有對應（#1071）；
             // 延後項目是否由 health 涵蓋仍在下方核對。單獨服務建置仍須每項對應、合計涵蓋全部驗收項目。
-            boolean postDev = node != null && postDevelopment(node);
             if (!check.path("acceptance_ids").isArray() || (!postDev && check.path("acceptance_ids").isEmpty()))
                 return "服務檢查缺少驗收項目對應：" + name;
             for (JsonNode id : check.path("acceptance_ids")) {
                 if (postDev && id.isTextual() && id.asText().isBlank()) continue;
-                if (!id.isTextual() || !expected.contains(id.asText())) return "服務檢查引用未知驗收項目";
-                covered.add(id.asText());
-                if ("health".equals(name)) healthItems.add(id.asText());
+                if (!id.isTextual() || !expected.contains(id.asText()) || postDev && remaining.contains(id.asText()))
+                    return "服務檢查引用未知驗收項目或不屬於本階段的項目：" + id;
+                if (!postDev || "health".equals(name)) covered.add(id.asText());
             }
         }
         if (!seen.equals(goal.checks().keySet())) return "服務檢查未涵蓋全部核准項目";
-        // 開發後部署只負責部署相關的驗收項目，其餘已由驗證節點涵蓋，全部是否完成由隨後的審查確認。
-        if (node != null && postDevelopment(node)) {
+        // 開發後部署只負責部署項目，不能代替 QA 或獨立驗收。
+        if (postDev) {
             Set<String> deferred = IssueTracker.deploymentItems(flow, node);
-            deferred.removeAll(healthItems);
+            deferred.removeAll(covered);
             if (!deferred.isEmpty()) return "部署 health 未涵蓋延後的驗收項目：" + deferred;
         } else if (!covered.equals(expected)) return "服務檢查未涵蓋全部需求驗收項目";
         if (!report.path("uncertainties").isArray() || !report.path("uncertainties").isEmpty()) return "服務仍有未核實事項";
@@ -173,49 +194,49 @@ public final class ServiceDelivery {
     static String notice(FlowRun flow, Node node, List<String> pendingCommits) {
         if (flow.snapshot.definition().nodes().values().stream().noneMatch(n -> n.gate() == Gate.SERVICE)) return "";
         // 範本內附 service 節點但預設不開；未設定目標時先講清楚，任務才不會走進 service 再被擋停。
-        if (flow.snapshot.definition().project().serviceTarget() == null && node.gate() != Gate.SERVICE)
+        if (flow.snapshot.definition().project().serviceTarget() == null)
             return "\n【服務建置】本配置的 service 路線尚未由管理者設定部署目標（serviceTarget），目前無法啟動服務，不要選 service 路線。"
                     + "使用者要求建立或部署服務時，如實說明需由管理者啟用服務目標；不要改成只交付設定檔或文件，也不要求使用者自行安裝主機軟體。";
-        String text = "\n【服務建置與開發分流】建立／部署既有服務的目標是服務啟動並可用，走配置的 service 路線，"
+        if (node.gate() == Gate.SERVICE) return serviceNotice(flow, node);
+        String text = "\n【服務建置與開發分流】只要求啟動既有服務時，走配置的啟動路線，"
                 + "由 Infrastructure 角色建置、檢查、修復與重驗，不要求先寫 QA 計畫或跑無關的完整前後端回歸。"
-                + "需要修改產品程式或新增功能則維持開發流程；不可把使用者要的啟動排除在 out_of_scope。"
+                + "需要修改產品程式或交付既有修改則維持開發流程，依節點分工保留必要的驗收。"
                 + "缺主機／權限時只詢問實際缺少的資訊，不自行改成交付文件。"
                 + "\n管理者配置的服務目標與檢查操作：" + flow.snapshot.definition().project().serviceTarget();
-        if (node.gate() != Gate.SERVICE && routesToPostDevelopment(flow, node))
-            text += "\n開發、驗證已完成，但使用者要求的部署還沒執行時，選 service 路線交部署階段；部署工具只在該階段可用，派到實作階段會被拒。";
-        String standalone = node.gate() == Gate.SERVICE ? null : standaloneRoute(flow, node);
+        text += deploymentRoutes(flow, node);
+        String standalone = standaloneRoute(flow, node);
         if (standalone != null && pendingCommits != null && !pendingCommits.isEmpty()) {
             // #1007：intake 只看到「開發已做完」就選只部署路線，承接來的 commit 因此不會進 PR。
             text += "\n【未交付的修改】任務工作區已有 " + pendingCommits.size() + " 個尚未合併到基準的 commit："
                     + String.join("；", pendingCommits.subList(0, Math.min(5, pendingCommits.size())))
                     + (pendingCommits.size() > 5 ? "…" : "")
                     + "。只部署路線（" + standalone + "）結束後不開 PR，這些修改不會交付。";
-            String deploy = postDevelopmentNode(flow);
-            if (deploy != null) text += "需求要交付這些修改時走開發流程，部署由開發流程後段的部署階段（" + deploy + "）處理。";
+            text += "需求要交付這些修改時走開發流程。" + flow.snapshot.definition().nodes().entrySet().stream()
+                    .filter(e -> postDevelopment(e.getValue())).map(e -> "部署階段（" + e.getKey() + "）")
+                    .sorted().collect(java.util.stream.Collectors.joining("、"));
         }
         if (standalone != null && node.gate() == Gate.REPORT && node.routes().containsKey("implementation"))
-            text += "\n部署查出必須修改產品程式才能解決時，選 implementation 路線改走開發流程；修好並通過驗證、審查後，"
-                    + "由部署階段重新部署並開 PR。不要交真人代改程式。";
-        if (node.gate() == Gate.SERVICE && stopping(flow, node))
-            return "\n【停止既有服務】核准目標 " + flow.snapshot.definition().project().serviceTarget().name() + "，僅執行 " + STOP_CHECKS + "，先 stop 再 stopped。禁止啟動或部署。每項 evidence 只填對應 job ID。";
-        if (node.gate() == Gate.SERVICE) text += "\n依核准操作建置並啟動，再逐項執行檢查。失敗先在本階段修正後重驗；"
-                + "無法修正則 BLOCKED 交分流。checks 只填本次實際操作的結果與 log／呼叫 ID，不能引用舊任務成功報告。"
-                + "只產出設定檔不能填 RUNNING；不得修改產品程式、建立未核准外部資源、刪除既有資料或輸出憑證。"
-                + (postDevelopment(node)
-                    ? "\n【開發後部署】部署對象是任務工作區目前已驗證、已審查的版本；部署腳本放在允許路徑，系統保存供下次沿用，"
-                      + "但不提交、不進 PR，本階段結束後會從工作區移除。checks 的 acceptance_ids 只填部署相關的驗收項目；完成後回審查確認。"
-                    : "允許路徑內的檔案由系統核對後代為提交，不需要自行 commit。")
-                + "\nchecks.operation_id只填配置中的原操作ID，不要附加冒號、job或請求ID；工作編號與收據ID放在evidence。"
-                + "持久作業回OPERATION_PENDING且next=call_again時再執行同一指令接著等；next=handback才交回本輪模型，系統會等待後接續；不要把等待填成PASS，也不要重送已成功start。";
-        if (postDevelopment(node)) {
-            Set<String> deferred = IssueTracker.deploymentItems(flow, node);
-            if (!deferred.isEmpty())
-                text += "\n本次 health 必須實測並列出延後驗收項目：" + deferred;
-        }
+            text += "\n部署查出必須修改產品程式才能解決時，選 implementation 路線改走開發流程；依配置驗證與審查，不要交真人代改程式。";
         return text;
     }
 
-    /** 開發後部署：SERVICE 節點成功後回審查、再進 PR 核准；只部署的 service 路線 next=end。 */
+    private static String serviceNotice(FlowRun flow, Node node) {
+        var target = flow.snapshot.definition().project().serviceTarget();
+        if (stopping(flow, node))
+            return "\n【停止既有服務】核准目標 " + target.name() + "，僅執行 " + STOP_CHECKS + "，先 stop 再 stopped。禁止啟動或部署。每項 evidence 只填對應 job ID。"+ (finalStage(flow,node) ? "本輪為系統派入的獨立停止階段，即使原需求走開發流程也適用停止規則。checks.acceptance_ids 只填 " + StagedDelivery.ids(flow) : "");
+        String text = "\n依核准操作建置並啟動，逐項執行檢查 " + target + "。失敗先在本階段修正後重驗；"
+                + "無法修正則 BLOCKED 交分流。checks 只填本次實際操作的結果與 log／呼叫 ID，不能引用舊任務成功報告。"
+                + "只產出設定檔不能填 RUNNING；不得修改產品程式、建立未核准外部資源、刪除既有資料或輸出憑證。"
+                + "\nchecks.operation_id只填配置中的原操作ID，不要附加冒號、job或請求ID；工作編號與收據ID放在evidence。"
+                + "持久作業回OPERATION_PENDING且next=call_again時再執行同一指令接著等；next=handback才交回本輪模型，系統會等待後接續；不要把等待填成PASS，也不要重送已成功start。";
+        if (!postDevelopment(node)) return text + "允許路徑內的檔案由系統核對後代為提交，不需要自行 commit。";
+        return text + "\n【開發後部署】本輪只負責目前提交的部署及可用性，成功後交給 " + node.next()
+                + "。不能把後續獨立驗收當成本輪操作。部署腳本限允許路徑，系統保存後移出工作區，不提交、不進 PR。"
+                + "本次 health 必須實測的延後項目 " + IssueTracker.deploymentItems(flow, node)
+                + "。checks 的 acceptance_ids 只填本輪部署項目，無項目填 []。";
+    }
+
+    /** 開發後部署接沙箱 QA 或審查，獨立服務節點的靜態出口為 end。 */
     static boolean postDevelopment(Node node) {
         return node.gate() == Gate.SERVICE && !"end".equals(node.next());
     }
@@ -270,15 +291,17 @@ public final class ServiceDelivery {
                 .findFirst().orElse(null);
     }
 
-    private static String postDevelopmentNode(FlowRun flow) {
-        return flow.snapshot.definition().nodes().entrySet().stream()
-                .filter(e -> postDevelopment(e.getValue())).map(Map.Entry::getKey).findFirst().orElse(null);
-    }
-
-    private static boolean routesToPostDevelopment(FlowRun flow, Node node) {
-        var nodes = flow.snapshot.definition().nodes();
-        return node.routes() != null && node.routes().values().stream()
-                .anyMatch(id -> nodes.containsKey(id) && postDevelopment(nodes.get(id)));
+    private static String deploymentRoutes(FlowRun flow, Node node) {
+        var team = flow.snapshot.definition();
+        var text = new StringBuilder();
+        Optional.ofNullable(node.routes()).orElse(Map.of()).forEach((route, id) -> {
+            var target = team.nodes().get(id);
+            if (target != null && postDevelopment(target))
+                text.append("\n需要部署時選 ").append(route).append(" 路線交部署階段（").append(route)
+                        .append(" → ").append(id).append(" → ").append(target.next()).append("）。只能指派該節點已授權的操作 ")
+                        .append(OperationContract.forNode(team, id).keySet()).append("，不能用它執行獨立驗收。");
+        });
+        return text.toString();
     }
 
     static boolean serviceStage(FlowRun flow, Node node) {

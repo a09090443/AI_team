@@ -44,9 +44,7 @@ public final class DeferredAcceptance {
                             "needs":{"type":"string","minLength":1}},
               "required":["acceptance_id","reason","needs"]}}
             """));
-        var required = root.withArray("required");
-        if (java.util.stream.StreamSupport.stream(required.spliterator(), false)
-                .noneMatch(key -> FIELD.equals(key.asText()))) required.add(FIELD);
+        Traceability.requireField(root.withArray("required"), FIELD);
         return root.toString();
     }
 

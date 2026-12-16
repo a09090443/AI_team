@@ -126,7 +126,11 @@ Linux 精確 cgroup 清理、獨立 SSH health 與原收據對帳已實測；所
 
 目標 root 固定入口把請求與來源保存於 /var/lib/ai-team-service/，以獨立 systemd system unit ai-team-service-job-&lt;id&gt;.service 執行 worker，結果原子寫入 &lt;id&gt;.json；SSH 斷線不等於 worker 失敗。固定執行器以 result/status 查原 ID，結果須核對 id、target、action、source SHA256、整數 exit code 與完成標記。只有目標明確回 UNKNOWN、授權仍有效且來源一致，才允許用同一 ID 補送；未確認的傳輸中斷不能換新 ID 重建。
 
-只有 journal 中 verified=true、SUCCEEDED、exit 0，且 task、activeNode、target、目前 HEAD 一致的 prepare/start 可以重用；HEAD 改變不沿用舊成功。health 必須重新核實，並綁定同 HEAD／target 已驗證 start 的 release，收據附 start_id、start_source_sha256。成功 start 不等於完整交付。
+journal 中 verified=true、SUCCEEDED、exit 0，且 task、activeNode、target、目前 HEAD 一致的 prepare/start 可以重用；HEAD 改變不沿用舊成功。health 必須重新核實，並綁定同 HEAD／target 已驗證 start 的 release，收據附 start_id、start_source_sha256。成功 start 不等於完整交付。
+
+**固定停止操作的去重**　`client.py` 先核對授權及受信 journal。對同一任務、執行節點、目標及腳本，`service-stop` 已成功時須核對 HEAD、釘選雜湊、作業與結果身分、來源摘要及成功狀態，直接回傳原收據。尚待對帳時回報原 ID。版本或收據衝突、有多筆不相容紀錄或遠端嘗試失敗時，保留現場，不自動再送。純本機前置檢查失敗可修正後重試。
+
+工作區佇列可由角色寫入。`ssh_client.py` 在固定執行器內另查受信紀錄，拒絕以新 ID 再次送出同一副作用。同一 ID 的既有遠端對帳流程不變。獨立查核 `service-stopped` 及一般 `exec` 不套用這項重用規則。升級須一併更新角色入口、同機執行器及協調器。舊快照的入口可能仍會建立新 ID，更新後的執行器會攔截並提示核對原作業。
 
 **部署後沙箱 QA 的啟動收據**：部署報告的 `checks` 中，`start` 的 `evidence` 須引用固定執行器的成功 job ID。
 協調器採納報告、沿用部署結果或檢查前置結果時，會比對同一任務、部署節點、目標、目前 HEAD、配置的操作與腳本，以及已驗證的成功狀態與來源摘要。

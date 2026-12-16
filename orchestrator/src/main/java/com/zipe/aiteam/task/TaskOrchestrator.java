@@ -1415,6 +1415,11 @@ public class TaskOrchestrator {
         if (flowEngine == null || !flowEngine.owns(id)) throw new IllegalArgumentException("指定任務不是配置流程");
         flowEngine.resumeApprovedPlan(task, this::enqueue);
     }
+    public void resumePreparationTask(String id) {
+        Task task = store.find(id).orElseThrow(() -> new IllegalArgumentException("指定任務不存在"));
+        if (flowEngine == null || !flowEngine.owns(id)) throw new IllegalArgumentException("指定任務不是配置流程");
+        flowEngine.resumePreparation(task, this::enqueue);
+    }
     public void resumeConfirmedReviewTask(String id) {
         Task task = store.find(id).orElseThrow(() -> new IllegalArgumentException("指定任務不存在"));
         if (flowEngine == null || !flowEngine.owns(id)) throw new IllegalArgumentException("指定任務不是配置流程");

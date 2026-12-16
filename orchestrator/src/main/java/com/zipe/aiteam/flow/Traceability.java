@@ -10,6 +10,11 @@ import static com.zipe.aiteam.flow.TeamDefinition.*;
 /** 對照已保存基準，不讓角色自行宣稱覆蓋完整。 */
 public final class Traceability {
     private Traceability() {}
+
+    static void requireField(com.fasterxml.jackson.databind.node.ArrayNode required, String name) {
+        if (java.util.stream.StreamSupport.stream(required.spliterator(), false)
+                .noneMatch(key -> name.equals(key.asText()))) required.add(name);
+    }
     /** 需求與驗收項目 ID。teams/schemas/requirements.json 的 pattern 必須一致，模型輸出時就受限（#1005 寫 AC-1.1 被退回重寫）。 */
     static final String ID = "[A-Za-z][A-Za-z0-9_-]{0,63}";
     public static String requirementsReason(JsonNode report) {
@@ -144,7 +149,12 @@ public final class Traceability {
         Set<String> deferred;
         try {
             deferred = DeferredAcceptance.deferred(plan, flow, acceptanceOwners);
-            AutonomousResolution.requireDelivery(flow, plan, deferred);
+            var accounted = new HashSet<>(coveredAcceptance);
+            accounted.addAll(deferred);
+            var remaining = StagedDelivery.validate(flow,plan,accounted);
+            AutonomousResolution.requireDelivery(flow, plan, deferred, remaining);
+            coveredAcceptance.addAll(remaining);
+            remaining.forEach(id -> covered.add(acceptanceOwners.get(id)));
         }
         catch (IllegalArgumentException e) { return e.getMessage(); }
         coveredAcceptance.addAll(deferred);

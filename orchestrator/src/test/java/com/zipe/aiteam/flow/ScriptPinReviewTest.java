@@ -37,6 +37,13 @@ class ScriptPinReviewTest {
         return r;
     }
 
+    @Test void preReviewDistinguishesDeclaredEvidenceFromOutputTail() {
+        assertThat(ScriptPinReview.INSTRUCTIONS)
+                .contains("AI_TEAM_EVIDENCE:", "整份輸出", "EXEC_EVIDENCE", "EXEC_OUTPUT", "EXEC_EVIDENCE_OMITTED",
+                        "不可只因標記在前段", "300 字", "120 筆", "56 KB", "舊 broker")
+                .doesNotContain("收據只保留尾段");
+    }
+
     @Test void onlyEnabledTeamsReviewAndTheUniquePlanNodeReviewsReadOnly() throws Exception {
         assertThat(ScriptPinReview.enabled(flow(false))).isFalse();
         FlowRun f = flow(true);

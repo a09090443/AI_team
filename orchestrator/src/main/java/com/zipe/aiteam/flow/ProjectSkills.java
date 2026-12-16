@@ -189,9 +189,7 @@ public final class ProjectSkills {
                             "content":{"type":"string","minLength":1},"evidence":{"type":"string","minLength":1}},
               "required":["name","description","content","evidence"]}
             """));
-        boolean required = false;
-        for (JsonNode key : root.withArray("required")) if (FIELD.equals(key.asText())) required = true;
-        if (!required) root.withArray("required").add(FIELD);
+        Traceability.requireField(root.withArray("required"), FIELD);
         return root.toString();
     }
 

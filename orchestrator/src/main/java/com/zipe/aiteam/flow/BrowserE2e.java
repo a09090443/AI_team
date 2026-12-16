@@ -380,9 +380,7 @@ public final class BrowserE2e {
             {"type":["object","null"],"additionalProperties":false,
               "properties":{"reason":{"type":"string","minLength":1}},"required":["reason"]}
             """));
-        boolean required = false;
-        for (JsonNode key : root.withArray("required")) if (FIELD.equals(key.asText())) required = true;
-        if (!required) root.withArray("required").add(FIELD);
+        Traceability.requireField(root.withArray("required"), FIELD);
         return root.toString();
     }
 

@@ -65,7 +65,14 @@ public final class VerificationPlan {
         Set<String> ids = new TreeSet<>();
         definition.nodes().forEach((id, node) -> {
             if (node.gate() != Gate.VERIFICATION || node.plan() == null || !plans.contains(node.plan())) return;
-            ids.addAll(OperationContract.forNode(definition, id).keySet());
+            ids.addAll(forVerification(definition,id));
+        });
+        return ids;
+    }
+
+    static Set<String> forVerification(TeamDefinition definition, String id) {
+        Set<String> ids = new TreeSet<>(OperationContract.forNode(definition,id).keySet());
+        if (definition.nodes().get(id).gate() == Gate.VERIFICATION) {
             ids.addAll(projectCommands(definition).keySet());
             if (SandboxE2e.isQa(definition, id)) ids.add(SandboxE2e.DEPLOYMENT_RECEIPTS);
             if (OperationContract.inspectAvailable(definition)) {
@@ -73,7 +80,7 @@ public final class VerificationPlan {
                 ids.add(FileComparison.OPERATION);
             }
             if (JsonAdditionsComparison.enabled(definition)) ids.add(JsonAdditionsComparison.OPERATION);
-        });
+        }
         return ids;
     }
 

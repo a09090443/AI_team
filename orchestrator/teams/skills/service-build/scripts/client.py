@@ -168,6 +168,39 @@ def cancellation_requested(home, job):
         return False
 
 
+def prior_effect(root, flow, operation, head, current_id=None):
+    """Only the fixed side effect is single-use. Its independent probe stays repeatable."""
+    definition, _, target = service_parts(flow)
+    operations = mapping(mapping(definition.get("project")).get("operations"))
+    if not operation or operation is not operations.get("service-stop"):
+        return None
+    task = root.name[5:]
+    prior = None
+    for path in (root.parent.parent / "operation-jobs" / task).glob("*.json"):
+        job = json.loads(path.read_text())
+        if (job.get("task") != task or job.get("node") != flow.get("activeNode")
+                or job.get("target") != target.get("name") or job.get("action") != "exec"
+                or job.get("script") != operation["argv"][3] or path.stem == current_id):
+            continue
+        if job.get("state") == "FAILED" and not job.get("launched"):
+            continue  # Local preflight failure, no remote attempt.
+        if current_id and not job.get("launched") and job.get("state") == "QUEUED":
+            continue  # Single executor serializes launch. Other queued jobs have not run yet.
+        if (prior or job.get("source_head") != head or job.get("id") != path.stem
+                or not re.fullmatch(r"[0-9a-f]{32}", path.stem) or job.get("version") != 1):
+            raise ValueError("Conflicting operation history; reconcile before continuing")
+        if job.get("state") == "SUCCEEDED":
+            result = mapping(job.get("result"))
+            if (job.get("verified") is not True or job.get("runner_sha256") != operation["scriptSha256"]
+                    or not job.get("source_sha256") or result.get("exit_code") != 0
+                    or any(result.get(k) != job[k] for k in ("id", "action", "target", "source_sha256"))):
+                raise ValueError("Unverified operation receipt; reconcile before continuing")
+        elif job.get("state") not in {"RUNNING", "QUEUED", "UNCERTAIN"}:
+            raise ValueError("Operation already attempted; reconcile job " + path.stem)
+        prior = job
+    return prior
+
+
 def submit(action, timeout=WAIT_PER_CALL, script=None):
     if action not in ACTIONS | SANDBOX_ACTIONS or (action in SANDBOX_ACTIONS) != (script is not None):
         raise ValueError("unsupported service action")
@@ -175,7 +208,11 @@ def submit(action, timeout=WAIT_PER_CALL, script=None):
     if script is not None:
         script = sandbox_script(root, script)
     flow = task_flow(root)
-    if stop_operation(flow, {"action": action, "script": script}) is False:
+    attempt = {"action": action, "script": script}
+    if flow.get("finalDelivery"):
+        attempt["source_head"] = source_head(root)
+    operation = stop_operation(flow, attempt)
+    if operation is False:
         raise ValueError("operation does not match the authorized service goal")
     generation = sandbox_e2e(flow, action, script)
     if service_parts(flow)[1].get("gate") == "VERIFICATION" and not generation:
@@ -204,6 +241,15 @@ def submit(action, timeout=WAIT_PER_CALL, script=None):
             pending.unlink()
     if not pending.exists():
         head = source_head(root)
+        if operation:
+            if not authorized(root, request=attempt):
+                print("TASK_NOT_ACTIVE: no service request created")
+                return 75
+            previous = prior_effect(root, flow, operation, head)
+            if previous:
+                print(json.dumps(previous["result"] if previous["state"] == "SUCCEEDED"
+                                 else pending_view(previous), ensure_ascii=False))
+                return 0
         # Only trusted executor receipts can be reused as checkpoints.
         jobs = root.parent.parent / "operation-jobs" / root.name[5:]
         if action in {"prepare", "start"}:
@@ -297,15 +343,47 @@ def authorized(root, target_name=None, request=None):
                 and (request is None or stop_operation(flow, request) is not False))
 
 
+def staged_stop(flow, request, nodes, receipts):
+    """Recheck the orchestrator's grant against the approved plan and QA for this commit."""
+    ticket = mapping(flow.get("finalDelivery"))
+    head, revision = ticket.get("head"), ticket.get("planRevision")
+    if (not head or not revision or request.get("source_head") != head
+            or ticket.get("node") != flow.get("node") or flow.get("activeNode") != flow.get("node")
+            or mapping(nodes.get(ticket.get("review"))).get("gate") != "REVIEW"):
+        return False
+    for key, spec in nodes.items():
+        if mapping(spec).get("gate") != "VERIFICATION" or spec.get("next") != ticket["review"]:
+            continue
+        plan = spec.get("plan")
+        approval = mapping(mapping(flow.get("planApprovals")).get(plan))
+        qa = mapping(receipts.get(key))
+        if (mapping(nodes.get(plan)).get("gate") == "TEST_PLAN"
+                and mapping(receipts.get(plan)).get("remaining_delivery")
+                and approval.get("plan") == plan and approval.get("planRevision") == revision
+                and approval.get("baseline") == qa.get("baseline_revision") == flow.get("baselineRevision")
+                and flow.get("baselineRevision") and flow.get("acceptanceOwner")
+                and approval.get("user") == flow["acceptanceOwner"]
+                and approval.get("configuration") == mapping(flow.get("snapshot")).get("revision")
+                and approval.get("configuration") and qa.get("plan_revision") == revision
+                and qa.get("verdict") == "PASS" and mapping(flow.get("heads")).get(key) == head):
+            return True
+    return False
+
+
 def stop_operation(flow, request):
     """None for ordinary jobs, False for forbidden jobs, the pinned operation for stop."""
     definition, node, _ = service_parts(flow)
     operations = mapping(mapping(definition.get("project")).get("operations"))
     nodes = mapping(definition.get("nodes"))
     receipts = mapping(flow.get("receipts"))
+    staged = mapping(flow.get("finalDelivery")).get("node") == flow.get("node") and bool(flow.get("node"))
+    if staged and not staged_stop(flow, request, nodes, receipts):
+        return False
     stopping = node.get("next") == "end" and any(
-        mapping(n).get("gate") == "REQUIREMENTS" and mapping(receipts.get(key)).get("route") == "stop"
+        mapping(n).get("gate") == "REQUIREMENTS" and (staged or mapping(receipts.get(key)).get("route") == "stop")
         and mapping(n.get("routes")).get("stop") == flow.get("node") for key, n in nodes.items())
+    if staged and not stopping:
+        return False
     for key in ("service-stop", "service-stopped"):
         op = mapping(operations.get(key))
         if (op and request.get("action") == "exec"

@@ -213,6 +213,10 @@ public class FlowEngine {
         if (flow.workGraphInstantiated) flowNotices.postWorkGraphProgress(task, flow);
     }
 
+    private static void requireRuntimeResult(AgentRuntime.RuntimeResult result,String label) {
+        if (result.isError()) throw new IllegalStateException(label + "runtime 回報 isError；診斷：" + result.diagnosticsLog());
+    }
+
     /** 把本輪 runtime 的工具權限拒絕與指令失敗紀錄寫入稽核；指令失敗另附入 context（是否解除須後續查核）。 */
     private void auditToolActivity(Task task, FlowRun flow, Node node, AgentRuntime.RuntimeResult result) {
         if (result.permissionDenials() == null || !result.permissionDenials().isArray()) return;
@@ -396,21 +400,59 @@ public class FlowEngine {
             flowNotices.waitHumanExplained(task, flow, readiness);
             return StepAction.STOP;
         }
-        if (node.gate() == Gate.VERIFICATION) {
-            flowNotices.autoApprovePlan(task, flow, node.plan());
-            String approvalBlock = PlanApproval.blockingReason(flow, node.plan());
+        String approvalPlan = StagedDelivery.approvalPlan(flow,node);
+        if (approvalPlan != null) {
+            flowNotices.autoApprovePlan(task, flow, approvalPlan);
+            String approvalBlock = PlanApproval.blockingReason(flow, approvalPlan);
             if (approvalBlock != null) {
                 flowNotices.waitHuman(task, flow, approvalBlock);
-                flowNotices.presentPlan(task, flow, node.plan());
+                flowNotices.presentPlan(task, flow, approvalPlan);
                 return StepAction.STOP;
             }
         }
+        var deliveryPlan = StagedDelivery.plan(flow);
+        if (deliveryPlan.isPresent() && (node.gate() == Gate.REVIEW
+                || node.gate() == Gate.SERVICE && !ServiceDelivery.postDevelopment(node)))
+            return finalDelivery(task, flow, node, deliveryPlan.get());
         if (node.kind() == Kind.END) {
             flowSuccessors.finish(task, flow);
             return StepAction.STOP;
         }
         if (node.kind() != Kind.APPROVAL) return StepAction.PROCEED;
         flowPublication.enterPublicationGate(task, flow);
+        return StepAction.STOP;
+    }
+
+    private StepAction finalDelivery(Task task, FlowRun flow, Node node, String plan) throws Exception {
+        String head = workspaces.headSha(task.id());
+        var qa = StagedDelivery.unique(flow,Gate.VERIFICATION).orElseThrow();
+        var check = flow.snapshot.definition().nodes().get(qa);
+        TeamCatalog.require(workspaces.clean(task.id()) && head.equals(flow.heads.get(qa))
+                        && Objects.equals(check.plan(),plan) && PlanApproval.blockingReason(flow,plan) == null
+                        && FlowGates.blockingReason(check,flow.receipts.get(qa),flow) == null
+                        && (!IndependentVerifier.required(flow) || verifier.blockingReason(flow,head) == null),
+                "獨立交付需要同一提交已核准且驗收通過的準備工作。");
+        if (node.gate() == Gate.SERVICE) {
+            TeamCatalog.require(StagedDelivery.active(flow,head) && flow.node.equals(flow.finalDelivery.node())
+                    && !flow.receipts.containsKey(flow.node), "獨立驗收未派工、已完成或版本不符，禁止重送");
+            return StepAction.PROCEED;
+        }
+        String reason = StagedDelivery.missing(flow,head);
+        if (reason == null) {
+            reason = StagedDelivery.journalReason(flow,head,new OperationJobs(props.homePath()),task.id());
+            if (reason == null) return StepAction.PROCEED;
+        } else if (flow.finalDelivery == null && StagedDelivery.route(flow).isPresent()) {
+            String target = StagedDelivery.route(flow).orElseThrow();
+            TeamCatalog.require(!flow.receipts.containsKey(target) && !flow.blockedFindings.containsKey(target)
+                    && Objects.equals(check.next(),flow.node), "已有獨立作業或驗收順序不符，拒絕重送");
+            flow.finalDelivery = new FlowRun.FinalDelivery(target,flow.node,head,Traceability.digest(flow.receipts.get(plan)));
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "準備驗收通過，獨立交付 " + flow.finalDelivery);
+            HandoffContext.recordTransition(flow,target);
+            flow.node = target;
+            store.saveFlow(task.id(),flow);
+            return StepAction.RECHECK;
+        }
+        flowNotices.waitHuman(task,flow,reason + " 準備驗收版本 " + head + "，須由管理者核對腳本、授權和配置。");
         return StepAction.STOP;
     }
 
@@ -620,7 +662,7 @@ public class FlowEngine {
                 flow.workspacePath = workspaces.pathFor(task.id()).toAbsolutePath().normalize().toString();
                 flow.origin = workspaces.origin(task.id()); flow.branch = workspaces.currentBranch(task.id());
             }
-            if (!workspaces.exists(task.id())) throw new IllegalStateException("原工作區遺失，拒絕重新 clone");
+            requireWorkspace(task,flow);
             flowWorkspace.excludeOperationOutputs(task, flow);
             // 剛建好的工作區已是最新基準，不重做。
             if (!provisioned) flowWorkspace.syncBase(task, flow, node);
@@ -646,13 +688,7 @@ public class FlowEngine {
         // 以 activeNode=null 重新進入時，會被 ReceiptReuse 判成「輸入沒變」而原樣沿用剛被取代的舊結果
         // （#1072：分流退回計畫補反例操作，計畫格式重送時沿用了舊計畫，多跑一整輪且同因再失敗）。
         flow.priorReceipts.remove(flow.node);
-        if (node.scope() == Scope.WORKSPACE) {
-            for (var entry : flow.snapshot.definition().nodes().entrySet()) {
-                if (entry.getValue().gate() == Gate.VERIFICATION || entry.getValue().gate() == Gate.REVIEW) {
-                    flow.receipts.remove(entry.getKey()); flow.heads.remove(entry.getKey());
-                }
-            }
-        }
+        if (node.scope() == Scope.WORKSPACE) TeamMigration.invalidateVerification(flow);
         task.continuation(null); store.saveFlow(task.id(), flow);
         return true;
     }
@@ -697,7 +733,7 @@ public class FlowEngine {
         flow.systemRetries.remove(flow.node);
         flow.systemRetries.remove(flow.node + REFUSAL_RETRY);
         flowWorkspace.auditScope(task, flow, node);
-        if (result.isError()) throw new IllegalStateException("runtime 回報 isError；診斷：" + result.diagnosticsLog());
+        requireRuntimeResult(result,"");
         JsonNode report = result.structuredOutput();
         store.saveStage(task.id(), new StageOutcome(flow.node, result.sessionId(), report, result.costEstimate(), (System.nanoTime() - started) / 1_000_000_000));
         audit.record(task.id(), node.role(), AuditLog.ACTION_RUNTIME, "節點=" + flow.node + "；配置=" + flow.snapshot.revision()
@@ -750,7 +786,7 @@ public class FlowEngine {
                 result = executor.consult(task, flow, pending, index);
             }
             if (flowNotices.aborted(task)) return false;
-            if (result.isError()) throw new IllegalStateException("諮詢回答 runtime 回報 isError；診斷：" + result.diagnosticsLog());
+            requireRuntimeResult(result,"諮詢回答 ");
             Consultation.Answer answer = Consultation.record(flow, pending, index, result.structuredOutput());
             store.saveStage(task.id(), new StageOutcome(Consultation.stage(pending, index), result.sessionId(), result.structuredOutput(),
                     result.costEstimate(), (System.nanoTime() - started) / 1_000_000_000));
@@ -990,6 +1026,35 @@ public class FlowEngine {
 
     public void recover(Task task) {
         flowRecovery.recover(task);
+    }
+
+    public void resumePreparation(Task task, Consumer<Runnable> enqueue) {
+        var flow = store.flow(task.id()).orElseThrow();
+        var current = flow.snapshot.definition().nodes().get(flow.node);
+        var plan = StagedDelivery.unique(flow,Gate.TEST_PLAN).orElseThrow();
+        var baseline = Traceability.baseline(flow);
+        TeamCatalog.require(task.state() == Task.State.AWAIT_HUMAN && props.allowedUsers().contains(flow.acceptanceOwner)
+                && flow.activeNode == null && flow.pendingConsult == null && flow.changeTarget == null && flow.pinReview == null
+                && flow.pendingPlanRevision == null && flow.pendingDispatch == null && flow.finalDelivery == null
+                && current.gate() == Gate.REPORT && current.routes().containsValue(plan)
+                && flow.blockedFindings.containsKey(plan) && !flow.receipts.containsKey(plan)
+                && flow.receipts.keySet().stream().map(flow.snapshot.definition().nodes()::get)
+                    .allMatch(n -> n != null && (n.gate() == Gate.REQUIREMENTS || n.gate() == Gate.REPORT))
+                && flow.pendingScriptPin == null && flow.ownerPublishBy == null && flow.prUrl == null
+                && !flow.planApprovals.containsKey(plan) && !FlowLimits.transitionsExhausted(flow)
+                && !StagedDelivery.ids(flow).isEmpty() && Traceability.digest(baseline).equals(flow.baselineRevision)
+                && Traceability.requirementsReason(baseline,flow) == null
+                && AutonomousResolution.dispatchCorrection(flow,current,plan) == null,
+                "不是可接續的分階段規劃，未變更任務");
+        if (!store.claimState(task.id(),Task.State.AWAIT_HUMAN,Task.State.RESUME_QUEUED)) return;
+        task.state(Task.State.RESUME_QUEUED);
+        var message = "保留原需求與驗收，先規劃可驗證的準備工作；未授權終態仍須獨立查核 " + StagedDelivery.ids(flow);
+        flow.context = FlowContext.append(flow.context,message);
+        HandoffContext.recordTransition(flow,plan);
+        flow.node = plan;
+        store.saveFlow(task.id(),flow);
+        audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,message);
+        queue(enqueue,task,() -> run(store.find(task.id()).orElseThrow()));
     }
 
     public void resumeConfirmedReview(Task task, Consumer<Runnable> enqueue) {
