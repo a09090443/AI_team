@@ -84,6 +84,13 @@ public final class Traceability {
                 .map(Map.Entry::getKey).map(flow.receipts::get).filter(Objects::nonNull).findFirst().orElse(null);
     }
     public static String planReason(JsonNode plan, FlowRun flow) {
+        return planReason(plan, flow, flow.snapshot.definition().nodes().entrySet().stream()
+                .filter(e -> e.getValue().gate() == Gate.TEST_PLAN)
+                .filter(e -> e.getKey().equals(flow.node) || Objects.equals(flow.receipts.get(e.getKey()), plan))
+                .map(Map.Entry::getKey).toList());
+    }
+
+    static String planReason(JsonNode plan, FlowRun flow, Collection<String> matchingPlans) {
         String invalid = java.util.stream.Stream.<java.util.function.Supplier<String>>of(
                 () -> QaGate.planReason(plan), () -> requirementsReason(baseline(flow), flow),
                 () -> FileComparison.planReason(plan), () -> JsonAdditionsComparison.planReason(plan, flow.snapshot.definition()),
@@ -102,13 +109,6 @@ public final class Traceability {
                 .filter(n -> n.gate() == Gate.TEST_PLAN)
                 .map(Node::schema).map(flow.snapshot.assets()::get).filter(Objects::nonNull)
                 .anyMatch(schema -> schema.contains("\"operation_ids\""));
-        Set<String> matchingPlans = new HashSet<>();
-        Node active = flow.snapshot.definition().nodes().get(flow.node);
-        if (active != null && active.gate() == Gate.TEST_PLAN) matchingPlans.add(flow.node);
-        if (active != null && active.gate() == Gate.VERIFICATION && active.plan() != null) matchingPlans.add(active.plan());
-        flow.snapshot.definition().nodes().forEach((id, node) -> {
-            if (node.gate() == Gate.TEST_PLAN && Objects.equals(flow.receipts.get(id), plan)) matchingPlans.add(id);
-        });
         Set<String> allowedOperations = VerificationPlan.operationIds(flow.snapshot.definition(), matchingPlans);
         for (JsonNode scenario : plan.path("scenarios")) {
             JsonNode refs = scenario.path("requirement_ids");
@@ -170,7 +170,7 @@ public final class Traceability {
     }
     public static String executionReason(Node node, JsonNode report, FlowRun flow) {
         JsonNode plan = flow.receipts.get(node.plan());
-        String invalid = planReason(plan, flow);
+        String invalid = planReason(plan, flow, Collections.singleton(node.plan()));
         if (invalid != null) return invalid;
         if (!Objects.equals(flow.baselineRevision, report.path("baseline_revision").asText())
                 || !digest(plan).equals(report.path("plan_revision").asText())) return "驗收引用舊需求或舊測試計畫";

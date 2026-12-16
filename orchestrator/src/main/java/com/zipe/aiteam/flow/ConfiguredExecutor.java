@@ -140,25 +140,31 @@ public class ConfiguredExecutor {
         return (node, role) -> missingOperations(flow, role, OperationContract.forNode(flow.snapshot.definition(), node).entrySet());
     }
 
-    void reviewAssignment(Task task, FlowRun flow, Node source, AgentDispatch.Assignment assignment) {
+    void reviewAssignment(Task task, FlowRun flow, Node source, AgentDispatch.Assignment assignment, JsonNode report) {
         var d = flow.snapshot.definition();
         String id = assignment.node();
         Node target = d.nodes().get(id);
         boolean incident = flow.blockedFindings.containsKey(id) || flow.lastBlockReason != null;
         if (!incident && target.scope() == Scope.READ_ONLY) return;
         var eligible = eligibility(flow).eligible(id, target);
-        String facts = "目標 " + id + "／" + target.gate() + "，必要操作 " + OperationContract.forNode(d, id).keySet()
+        String facts = "本輪已通過節點檢查，尚未採納。報告摘要碼 " + Traceability.digest(report)
+                + "，本輪情境操作 " + Diagnostics.clip(report.path("scenarios").findValues("operation_ids").toString(), 1400)
+                + "，本輪摘要 " + Diagnostics.clip(report.path("summary").asText(), 600)
+                + "，目標 " + id + "／" + target.gate() + "，角色預檢操作（不代表本輪全要執行）" + OperationContract.forNode(d, id).keySet()
                 + "，通過工具預檢者 " + eligible.stream().map(role -> role + " " +
                     Diagnostics.clip(d.roles().get(role).capabilities(), 180)).toList()
                 + "，擬派工 " + Diagnostics.clip(assignment.toString(), 1000)
                 + "，前次 " + Diagnostics.clip(Objects.toString(flow.assignments.get(id)), 400);
-        if (reviewDecision(task, flow, source, incident ? LiveSupervisor.Priority.INCIDENT : LiveSupervisor.Priority.DISPATCH, facts))
-            throw new AgentDispatch.HandoffFormat("監督判定派工偏離，請依交付物、職責與受阻證據重選或調整方法，不得重做成功操作");
+        reviewDecision(task, flow, source, incident ? LiveSupervisor.Priority.INCIDENT : LiveSupervisor.Priority.DISPATCH, facts)
+                .ifPresent(reason -> {
+                    throw new AgentDispatch.HandoffFormat("監督判定派工偏離 " + reason + "：" + reason.guidance
+                            + " 目標 " + id + "，擬派 " + assignment.role() + "，合格候選 " + eligible + "。不得重做成功操作。");
+                });
     }
 
-    boolean reviewDecision(Task task, FlowRun flow, Node node, LiveSupervisor.Priority priority, String facts) {
+    Optional<LiveSupervisor.Concern> reviewDecision(Task task, FlowRun flow, Node node, LiveSupervisor.Priority priority, String facts) {
         var role = node.executionRole(flow.snapshot.definition());
-        String evidence = facts + AutonomousResolution.supervisionContext(flow) + "，當前角色 " + node.role() + "，最近阻礙 " + Diagnostics.clip(flow.lastBlockReason, 500)
+        String evidence = facts + AutonomousResolution.supervisionContext(flow) + "，當前角色 " + node.role() + "，歷史阻礙（非本輪結果） " + Diagnostics.clip(flow.lastBlockReason, 500)
                 + "，系統收據 " + lastSystemOperations(task.id()).stream().limit(10)
                     .map(r -> r.operation() + "=" + r.exitCode()).toList();
         return supervisor.decision(task.id(), flow.node, priority, evidence, input -> {
@@ -166,7 +172,7 @@ public class ConfiguredExecutor {
             Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
             var subject = new LiveSupervisor.Subject(task.id(), flow.node, workingDirectory(task, flow, node),
                     Objects.toString(role.model(), ""), role.reasoningEffort());
-            return supervisor.assess(runtime, subject, Diagnostics.safe(task.requestText()), input, review ->
+            return supervisor.assessDecision(runtime, subject, Diagnostics.safe(task.requestText()), input, review ->
                     invoke(task, flow, "LIVE_REVIEW", node.role(), runtime,
                             DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {}));
         });

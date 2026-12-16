@@ -56,7 +56,9 @@ public final class AgentDispatch {
                 .collect(java.util.stream.Collectors.joining("、"));
         return "系統修正要求：上一份回報的 handoff 未通過（" + problem + "）。下一階段 " + next
                 + " 的 handoff.role 必須逐字填角色 ID，可填：" + ids
-                + "；括號內是顯示名稱，不要填進 role。無適任者則如實回報受阻。否則只修正 handoff，route、summary 與其他判斷照原本內容重送一次。";
+                + "；括號內是顯示名稱，不要填進 role。無適任者則如實回報受阻。"
+                + "若僅角色格式錯誤，只修正 handoff，其餘判斷照原本內容重送一次。若監督判定偏離，核對本輪證據，"
+                + "修正受影響的內容，在 handoff 說明做法或新證據，禁止原樣重送或省略必要驗收。";
     }
 
     static boolean enabled(Node node) { return node != null && node.candidateRoles() != null && !node.candidateRoles().isEmpty(); }

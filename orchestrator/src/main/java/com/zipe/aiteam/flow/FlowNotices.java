@@ -216,7 +216,7 @@ final class FlowNotices {
         if (plan == null || !flow.snapshot.definition().project().autoApprovePlanWhenValid()) return;
         if (PlanApproval.blockingReason(flow, plan) == null) return;
         var report = flow.receipts.get(plan);
-        if (report == null || Traceability.planReason(report, flow) != null) return;
+        if (report == null || Traceability.planReason(report, flow, java.util.Set.of(plan)) != null) return;
         String digest = Traceability.digest(report);
         flow.planApprovals.put(plan, new PlanApproval(plan, digest, flow.baselineRevision,
                 flow.snapshot.revision(), flow.acceptanceOwner, java.time.Instant.now().toString()));

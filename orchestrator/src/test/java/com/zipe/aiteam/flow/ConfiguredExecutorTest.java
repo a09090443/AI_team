@@ -27,14 +27,18 @@ class ConfiguredExecutorTest {
         org.springframework.test.util.ReflectionTestUtils.setField(executor,"supervisor",monitor);
         var assignment = new AgentDispatch.Assignment("plan","implementation","builder","修改頁面","token=private-value");
         var verdict = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
-                .put("verdict","DRIFTING").put("evidence","不應把觀察者原文變成指令");
+                .put("verdict","DRIFTING").put("concern","CONTRACT").put("evidence","不應把觀察者原文變成指令");
         when(runtime.execute(any(),any())).thenReturn(new AgentRuntime.RuntimeResult("fresh","",verdict,null,false,null,null,null));
         executor.validateAssignment(flow,assignment);
-        assertThatThrownBy(() -> executor.reviewAssignment(task,flow,source,assignment))
-                .isInstanceOf(AgentDispatch.HandoffFormat.class).hasMessageContaining("監督判定").hasMessageNotContaining("觀察者原文");
+        flow.lastBlockReason = "舊版缺少驗收";
+        var current = new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+                {"summary":"補齊驗收","scenarios":[{"operation_ids":["test"]}]}
+                """);
+        assertThatThrownBy(() -> executor.reviewAssignment(task,flow,source,assignment,current))
+                .isInstanceOf(AgentDispatch.HandoffFormat.class).hasMessageContaining("監督判定").hasMessageContaining("CONTRACT").hasMessageContaining("同版計畫").hasMessageNotContaining("觀察者原文");
         var captured = org.mockito.ArgumentCaptor.forClass(AgentRuntime.RuntimeRequest.class);
         verify(runtime).execute(captured.capture(),any());
-        assertThat(captured.getValue().prompt()).contains("建立測試環境","builder","修改頁面").doesNotContain("private-value");
+        assertThat(captured.getValue().prompt()).contains("建立測試環境","builder","修改頁面","本輪情境操作","補齊驗收","歷史阻礙","舊版缺少驗收",Traceability.digest(current)).doesNotContain("private-value");
         assertThat(captured.getValue().allowedTools()).containsExactly("Read","Grep","Glob");
         assertThat(captured.getValue().resumeSessionId()).isNull();
         assertThat(flow.assignments).isEmpty();

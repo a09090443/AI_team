@@ -62,14 +62,16 @@ final class FlowReports {
     }
 
     private boolean reconsiderEscalation(Task task, FlowRun flow, Node node, JsonNode report, JsonNode failures) {
+        var feedback = new StringBuilder();
         var decision = AutonomousResolution.assess(flow, node, report, failures, executor.lastSystemOperations(task.id()),
                 () -> executor.reviewDecision(task, flow, node, LiveSupervisor.Priority.INCIDENT,
                         "擬交真人，諮詢次數 " + Consultation.roundsUsed(flow) + "，權限拒絕數 " + Optional.ofNullable(failures).map(JsonNode::size).orElse(0)
-                                + "，處理紀錄 " + Diagnostics.clip(report.path("resolution").toString(), 1200)));
+                                + "，處理紀錄 " + Diagnostics.clip(report.path("resolution").toString(), 1200))
+                        .map(reason -> feedback.append(reason.guidance)).isPresent());
         if (decision == AutonomousResolution.Decision.CONTINUE) return false;
         boolean retry = decision == AutonomousResolution.Decision.RECONSIDER;
         if (retry) {
-            flow.context = FlowContext.append(flow.context, "處理證據不足或監督判定仍可自主解決。請在本輪授權內查證、諮詢、改派或重規劃一次。"
+            flow.context = FlowContext.append(flow.context, feedback + "處理證據不足或監督判定仍可自主解決。請在本輪授權內查證、諮詢、改派或重規劃一次。"
                     + "不可重做已完成的副作用、擴權或略過核准。仍須真人時補齊 resolution，無證據就如實說明。");
             store.saveFlow(task.id(), flow);
         }
@@ -209,7 +211,7 @@ final class FlowReports {
                                 "節點 " + flow.node + " 的 " + selector + ".role 填「" + Diagnostics.clip(written, 200)
                                         + "」，系統對應為唯一合格角色 " + assignment.role());
                     executor.validateAssignment(flow, assignment);
-                    executor.reviewAssignment(task, flow, node, assignment);
+                    executor.reviewAssignment(task, flow, node, assignment, report);
                 }
             } catch (IllegalArgumentException e) {
                 block = "自主派工未通過：" + e.getMessage();

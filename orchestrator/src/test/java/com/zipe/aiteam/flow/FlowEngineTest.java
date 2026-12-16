@@ -2131,6 +2131,8 @@ class FlowEngineTest {
                                 || (mode.equals("dispatchFormatOnce") && calls.stream().filter(s -> s.startsWith("plan:")).count() == 1) ? "security_auditor"
                                 : mode.equals("dispatchDisplayName") ? "Infrastructure Agent（環境）" : "infrastructure")
                         .put("reason", "環境建置需要此專業").put("instruction", "完成 Compose 與驗證");
+            if (mode.equals("dispatchSupervised") && flow.node.equals("plan") && flow.context.contains("同版計畫"))
+                ((ObjectNode)report.path("handoff")).put("reason","已核對同版計畫，附上本輪合格候選與驗收依據");
             if (AutonomousResolution.capabilityPlanning(flow) && node.gate() == TeamDefinition.Gate.REQUIREMENTS) {
                 boolean missing = mode.equals("capabilityMissing") || mode.equals("dispatchRejectedPlan");
                 var ops = ((ObjectNode) report).putArray("delivery_checks").addObject().put("acceptance_id", "R1-A1")
@@ -3202,15 +3204,27 @@ class FlowEngineTest {
         assertThat(calls.getFirst()).isEqualTo("implementation:infrastructure");
         assertThat(store.find("42").orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
     }
+    @Test void supervisorFeedbackCanCorrectDispatchWithinOriginalBudget() throws Exception {
+        enableAgentDispatch(); mode = "dispatchSupervised";
+        doThrow(new AgentDispatch.HandoffFormat(com.zipe.aiteam.runtime.LiveSupervisor.Concern.CONTRACT.guidance)).doNothing()
+                .when(executor).reviewAssignment(any(), any(), any(), any(), any());
+        engine.run(task);
+        var f = store.flow("42").orElseThrow();
+        assertThat(f.assignments.get("implementation").reason()).contains("已核對同版計畫");
+        assertThat(f.visits.get("plan")).isEqualTo(1);
+        verify(executor, times(2)).reviewAssignment(any(), any(), any(), any(), any());
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+    }
+
     @Test void rejectedDecisionCannotBeReplayedWhenReviewBudgetRunsOut() throws Exception {
         enableAgentDispatch(); mode = "dispatch";
         doThrow(new AgentDispatch.HandoffFormat("監督判定派工偏離")).doNothing()
-                .when(executor).reviewAssignment(any(), any(), any(), any());
+                .when(executor).reviewAssignment(any(), any(), any(), any(), any());
         engine.run(task);
         assertThat(calls.stream().filter(s -> s.startsWith("plan:")).count()).isEqualTo(2);
         assertThat(calls).noneMatch(c -> c.startsWith("implementation:"));
         assertThat(store.flow("42").orElseThrow().assignments).isEmpty();
-        verify(executor, times(1)).reviewAssignment(any(), any(), any(), any());
+        verify(executor, times(1)).reviewAssignment(any(), any(), any(), any(), any());
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
     }
 

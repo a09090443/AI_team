@@ -21,7 +21,10 @@ public final class FlowGates {
             case SERVICE -> ServiceDelivery.blockingReason(result, flow, node);
             case REQUIREMENTS -> java.util.Set.of("question", "human").contains(result.path("route").asText()) ? null : Traceability.requirementsReason(result, flow);
             case IMPLEMENTATION -> FailureReport.implementationIncomplete(result) ? "實作品質契約未通過或有範圍衝突" : null;
-            case TEST_PLAN -> flow.snapshot.definition().version() >= 2 ? Traceability.planReason(result, flow) : QaGate.planReason(result);
+            case TEST_PLAN -> flow.snapshot.definition().version() >= 2 ? Traceability.planReason(result, flow,
+                    // 派工會產生帶執行角色的節點副本。當輪有明確 ID，跨節點重驗則綁快照原節點。
+                    current ? java.util.Set.of(flow.node) : flow.snapshot.definition().nodes().entrySet().stream()
+                            .filter(e -> e.getValue() == node).map(java.util.Map.Entry::getKey).toList()) : QaGate.planReason(result);
             case VERIFICATION -> {
                 String approval = PlanApproval.blockingReason(flow, node.plan());
                 if (approval != null) yield approval;

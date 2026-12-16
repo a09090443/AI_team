@@ -49,6 +49,26 @@ class TraceabilityTest {
         result.put("baseline_revision", flow.baselineRevision); result.put("plan_revision", Traceability.digest(plan));
     }
     ObjectNode json(String text) throws Exception { return (ObjectNode)mapper.readTree(text); }
+    @Test void recheckUsesRejectedPlanNodeWithoutGrantingAReceipt() {
+        var node = flow.snapshot.definition().nodes().get("plan");
+        flow.receipts.remove("plan");
+        plan.put("execution_status", "COMPLETED").putNull("failure_report");
+        plan.put("issue_revision", IssueTracker.revision(flow));
+        plan.putArray("issue_updates");
+        plan.putArray("issue_checks");
+        flow.blockedFindings.put("plan", plan);
+        var ops = ((ObjectNode)plan.at("/scenarios/0")).putArray("operation_ids").add("inspect-content");
+        for (String current : java.util.List.of("triage", "plan", "triage")) {
+            flow.node = current;
+            assertThat(FlowGates.blockingReason(node, plan, flow)).isNull();
+        }
+        ops.add("inspect-content");
+        assertThat(FlowGates.blockingReason(node, plan, flow)).contains("operation_id");
+        ops.removeAll().add("not-authorized");
+        assertThat(FlowGates.blockingReason(node, plan, flow)).contains("operation_id");
+        assertThat(flow.receipts).doesNotContainKey("plan");
+    }
+
     @Test void completeTraceabilityPasses() {
         assertThat(Traceability.requirementsReason(baseline)).isNull();
         assertThat(Traceability.planReason(plan, flow)).isNull();
