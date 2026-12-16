@@ -191,6 +191,9 @@ class ConfiguredExecutorTest {
         when(runtime.execute(any(), any())).thenAnswer(c -> { captured.set(c.getArgument(0)); return null; });
         executor.execute(new Task("42", "c", "t", "u", "原始需求"), flow, flow.snapshot.definition().nodes().get(flow.node));
         var request = captured.get();
+        assertThat(Files.readString(request.systemPromptFile())).containsSubsequence(
+                "遇到反證", "使用者真正要達成什麼結果", "哪些對象", "最有效率", "什麼證據才能確認完成",
+                "哪些新證據會推翻", "問答直接回答");
         assertThat(Files.readString(request.systemPromptFile().resolveSibling("prompt.md"))).isEqualTo(request.prompt());
         assertThat(Files.readString(request.systemPromptFile().resolveSibling("schema.json"))).isEqualTo(request.jsonSchema());
         var checkpoint = org.mockito.ArgumentCaptor.forClass(com.zipe.aiteam.task.Checkpoint.class);

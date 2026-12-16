@@ -160,7 +160,8 @@ flowchart TD
 
 典型配置中，design、plan、implementation、verification、review 節點受阻（`blocked`）時交給 **triage**（PM 分流）；
 intake 與 triage 受阻則交真人。實際依任務保存的配置快照，舊快照的 design 可能直接交真人。
-設定 `sharedInstructions` 的團隊，所有角色共用同一份任務理解、工作分類、任務效率與協作規則（內附配置都指向 `prompts/shared.md`）。正式工作角色以既有報告提出有證據的專案規則修正要求，分流依原授權決定合併派工或保留建議。分流只能回傳配置中既有的 route：
+`prompts/intake.md` 以目標、工作性質、做法、證據與重估條件引導需求分析。使用 `prompts/shared.md` 的正式角色遇到反證時回報影響與重驗方式，`prompts/planner.md` 將必要條件帶入工作項，`prompts/triage.md` 依證據調整派工。各提示依快照設定載入，不依工作類型新增流程分支。
+正式工作角色依共用規則以既有報告提出有證據的專案規則修正要求，分流依原授權決定合併派工或保留建議。分流只能回傳配置中既有的 route：
 `implementation`、`verification`、`plan`、`design`、`requirements`（回到 intake 改需求）或 `human`。
 agent 不能自行指定角色或跳到任意節點。
 

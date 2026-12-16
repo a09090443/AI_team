@@ -279,8 +279,8 @@ snapshot.definition.project.operations 的 `isolatedBuild` 為選填布林值，
 | `serviceCommittedPaths` | 只部署的 service 由系統提交的部署檔路徑（2026-10-31）；service_triage 改派開發時據此移出，空值不寫入 |
 | `snapshot.definition.collaboration`、`nodes.*.consultRoles` | 對應的配置欄位 |
 
-`snapshot.definition.sharedInstructions`（2026-10-23）與上述欄位一樣在 null 時不寫入；目前三份內附配置都有設定，
-所以部署後新建的任務快照一律帶這個欄位，舊 JAR 讀不了，回滾需搭配部署前的 DB 備份。
+`snapshot.definition.sharedInstructions`（2026-10-23）在 null 時不寫入。內附的 `node-web`、`gradle-fullstack`、`maven-library` 有設定，動態工作圖與唯讀範例未設定。
+不支援此欄位的舊 JAR 讀不了帶有此欄位的快照，回滾需搭配部署前的 DB 備份。
 
 `snapshot.definition.nodes.<節點>.protectedPathFallback.programRules`（2026-11-06）為選填 Boolean；null 時省略，不改舊快照版本。
 true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出現在快照後舊 JAR 不認得，回滾需與資料備份成套處理。
