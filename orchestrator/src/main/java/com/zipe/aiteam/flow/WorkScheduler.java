@@ -31,7 +31,9 @@ public final class WorkScheduler {
         String choice = report.path("route").asText("");
         if (choice.isBlank()) {
             String deploy = IssueTracker.deferredDeploy(flow, node, report);
-            return new Route(deploy == null ? node.next() : deploy, false, false, deploy);
+            String next = SandboxE2e.documentRoute(flow).filter(id -> id.equals(node.next()) && node.gate() == Gate.IMPLEMENTATION)
+                    .map(id -> flow.snapshot.definition().nodes().get(id).next()).orElse(node.next());
+            return new Route(deploy == null ? next : deploy, false, false, deploy);
         }
         String confirmation = IssueTracker.systemRequirementsRoute(flow, node, choice);
         if (confirmation != null) return new Route(confirmation, false, true, null);

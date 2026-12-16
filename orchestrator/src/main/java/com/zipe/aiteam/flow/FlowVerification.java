@@ -149,7 +149,7 @@ final class FlowVerification {
             ScriptPinChange.requireCommitted(flow, flow.node, workspaces, task.id());
         String rehearsalNode = node.gate() == Gate.VERIFICATION ? flow.node
                 : ServiceDelivery.postDevelopment(node) ? node.next() : null;
-        if (rehearsalNode != null) {
+        if (rehearsalNode != null && SandboxE2e.documentRoute(flow).isEmpty()) {
             var operations = OperationContract.rehearsal(flow.snapshot.definition(), rehearsalNode);
             if (!operations.isEmpty()) {
                 Node qa = AgentDispatch.effective(flow, rehearsalNode);
@@ -207,6 +207,8 @@ final class FlowVerification {
             }
             String invalid = verifier.blockingReason(flow, workspaces.headSha(task.id()));
             if (invalid != null) { flow.independentEvidence = null; throw new IllegalStateException(invalid + "；續跑時將重新執行系統驗證"); }
+            TeamCatalog.require(SandboxE2e.documentRoute(flow).isEmpty() || flow.independentEvidence.docOnly(),
+                    "文件驗收前變更範圍已改變，須重新規劃完整驗收");
             if (fresh) BranchRetirement.verified(audit, task, flow);
         }
         return StepAction.PROCEED;

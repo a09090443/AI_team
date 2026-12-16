@@ -58,6 +58,8 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 設定了 `project.browserE2e` 的團隊，`TeamCatalog.load` 以 `BrowserE2e.expand` 展開固定操作；`IndependentVerifier.effectiveSpec`
 只有沒有授權部署目標時，才在 HEAD 已有 Playwright 設定時追加本機 E2E 指令；測試計畫未就緒時可填 `browser_e2e_offer`，`FlowReports.offerBrowserE2e` 貼詢問按鈕，
 負責人按下由 `enableBrowserE2e` 經 `openSystemTask` 另開安裝任務。詳見[瀏覽器 E2E 驗收](/docs/browser-e2e)。
+`WorkScheduler` 依 `SandboxE2e.documentRoute` 將符合條件的純文件實作直接交 QA，`FlowEngine` 查核實際變更，發布時另核對系統收據。`ContractRecovery` 在分流重派前核對同一閘門的退件次數。
+
 有授權 `serviceTarget` 時由 `SandboxE2e` 優先要求部署後真實 E2E 與同次部署收據，缺 Runner 不降成本機；開啟 `autonomy.reviewCoverage` 時由 `ReviewCoverage` 要求審查逐項交代所有驗收項目並帶入上一輪判定；釘選驗收腳本改版時 `ScriptPinChange` 停給負責人核准，開啟 `autonomy.scriptPinReview` 時先由 `ScriptPinReview` 請訂計畫的角色唯讀預審，有缺口交回實作（`#pin-review`）；新提交只改 `serviceTarget.deployUnaffectedPaths` 時由 `SandboxE2e.carryDeployment` 沿用前次部署，QA 沒對目前部署跑 E2E 時系統請它補跑一次（`#sandbox-e2e-missing`）；獨立驗證只保留非本機 E2E 指令。
 `FlowEngine` 在這條路線啟動部署前核對已提交 Runner 與工作區檔案；已提交內容改版時由 `ScriptPinChange` 停下請負責人核准，核准後只修改 `FlowRun.taskPins` 與任務快照。`FlowSuccessors` 對承接版本重新查證，`FlowPublication` 收到 PR 合併證據後重查發布條件，再由 `PinnedConfigUpdater` 比對遠端基準、同步寫回 overlay 與線上 teams，`TeamCatalog.reload` 確認版本後才提供給新任務（見[釘選腳本改版的核准](/docs/browser-e2e#釘選腳本改版的核准)）。QA 選用的本機固定操作由 `IndependentVerifier` 在隔離副本試跑，成功證據可按配置重用。詳見 [QA 配置試跑](/docs/baseline-verification#接入部署後-qa-時的試跑)。
 由 `SlackNotifier.uploadConfigured` 以角色身分上傳到討論串，失敗不影響流程。詳見[附件上傳到討論串](/docs/configurable-team#附件上傳到討論串2026-11-03)。

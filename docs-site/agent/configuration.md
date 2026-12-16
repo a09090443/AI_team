@@ -229,6 +229,8 @@ bash deploy/bootstrap/check-source.sh
 claude-code 角色要有 `Bash(npm --prefix <directory> *)` 之類的權限；快取目錄由系統在派工前建立。專案有 `playwright.config.*` 與 `test:e2e` script 才生效；
 `offer` 開啟且未就緒時，測試計畫可詢問負責人是否另開安裝任務。詳見[瀏覽器 E2E 驗收](/docs/browser-e2e)。
 
+靜態團隊可設定 `project.verification.allowDocumentPlan: true`，讓符合 `docOnlyPaths` 且只需讀檔的需求走[純文件計畫](/docs/browser-e2e#純文件計畫)。預設關閉，只有系統核實變更範圍後才能免除部署與沙箱驗收。
+
 E2E 預設依授權環境選擇：已有 `serviceTarget` 時使用 `sandbox-e2e` 驗收部署後的真實系統，停止本機安裝詢問，
 獨立驗證不追加本機 E2E，並排除與本機 E2E 操作相同的指令；沒有部署目標才沿用上述本機路線。
 手寫 `e2e` 操作同樣適用。沙箱故障、版本不符或缺少已釘選 Runner 不會降成本機；操作未配置時計畫與發布拒絕放行。

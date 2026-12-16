@@ -90,7 +90,7 @@ final class SandboxE2e {
 
     static String receiptNotice(FlowRun flow, Path home, String task) {
         var route = receiptRoute(flow.snapshot.definition());
-        if (route == null || !List.of(route.plan(), route.reviewer()).contains(flow.node)) return "";
+        if (route == null || documentRoute(flow).isPresent() || !List.of(route.plan(), route.reviewer()).contains(flow.node)) return "";
         String notice = "\n內建唯讀驗收 " + DEPLOYMENT_RECEIPTS + "："
                 + route.producer() + " 在 " + route.target() + " 執行 " + route.checks()
                 + " 並產生收據；" + route.reviewer() + " 只核對收據。涉及部署目標、順序、結束碼或提交的情境，"
@@ -190,11 +190,56 @@ final class SandboxE2e {
                 "沙箱 E2E 須由獨立 QA 執行，且部署、QA 與審查必須列為發布前置");
     }
 
+    // 只接受無服務操作且有固定獨立 QA 的靜態文件路線，工作圖仍依原核准契約執行。
+    static java.util.Optional<String> documentDeployment(FlowRun f) {
+        var team = f.snapshot.definition();
+        return java.util.Optional.ofNullable(team.project().verification())
+                .filter(v -> v.allowDocumentPlan() && v.docOnlyPaths() != null && !v.docOnlyPaths().isEmpty())
+                .filter(v -> !f.systemRetries.containsKey(REPLAN) && !f.workGraphInstantiated && !DynamicPlan.enabled(team) && team.project().requirePlanApproval())
+                .map(v -> Traceability.baseline(f))
+                .filter(b -> b.path("route").asText().equals(LIGHT_ROUTE) && b.path("delivery_checks").isArray()
+                        && !b.path("delivery_checks").isEmpty()
+                        && items(b.path("delivery_checks")).allMatch(c -> c.path("operations").isArray()
+                            && c.path("operations").isEmpty()))
+                .flatMap(b -> StagedDelivery.unique(f, Gate.VERIFICATION))
+                .filter(qa -> isQa(team, qa) && !AgentDispatch.enabled(team.nodes().get(qa)))
+                .flatMap(qa -> deployments(team, qa).stream().findFirst())
+                .filter(id -> team.nodes().get(id).requires().stream().map(team.nodes()::get)
+                        .filter(n -> n.gate() == Gate.IMPLEMENTATION).allMatch(n -> id.equals(n.next())));
+    }
+
+    static final String REPLAN = "#document-plan-expanded";
+    private static final String LIGHT_ROUTE = "light";
+    private static java.util.stream.Stream<JsonNode> items(JsonNode array) {
+        return java.util.stream.StreamSupport.stream(array.spliterator(), false);
+    }
+
+    static boolean contentPlan(JsonNode plan) {
+        var allowed = java.util.Set.of(OperationContract.INSPECT_CONTENT, FileComparison.OPERATION);
+        return plan != null && plan.path("scenarios").isArray() && !plan.path("scenarios").isEmpty()
+                && plan.path("deferred_acceptance").isEmpty() && plan.path(StagedDelivery.FIELD).isEmpty()
+                && items(plan.path("scenarios")).allMatch(s -> s.path("operation_ids").isArray()
+                    && !s.path("operation_ids").isEmpty()
+                    && items(s.path("operation_ids")).allMatch(op -> allowed.contains(op.asText())));
+    }
+
+    static java.util.Optional<String> documentRoute(FlowRun f) {
+        var nodes = f.snapshot.definition().nodes();
+        return documentDeployment(f).filter(id ->
+                contentPlan(f.receipts.get(nodes.get(nodes.get(id).next()).plan())));
+    }
+
+    static boolean documentEvidence(FlowRun f, String head) {
+        var r = f.independentEvidence;
+        return r != null && head != null && head.equals(r.head()) && Objects.equals(f.baselineRevision, r.baseline())
+                && f.snapshot.revision().equals(r.configuration()) && r.docOnly()
+                && DocOnlyChanges.qualifies(f.snapshot.definition().project().verification().docOnlyPaths(), r.docOnlyChanges());
+    }
+
     static String planReason(FlowRun flow, JsonNode plan) {
         var team = flow.snapshot.definition();
         String configuration = configurationReason(team);
-        if (configuration != null) return configuration;
-        if (operation(team) == null) return null;
+        if (operation(team) == null || contentPlan(plan) && documentDeployment(flow).isPresent()) return configuration;
         for (JsonNode scenario : plan.path("scenarios"))
             for (JsonNode id : scenario.path("operation_ids"))
                 if (BrowserE2e.OP_E2E.equals(id.asText()))
@@ -236,23 +281,31 @@ final class SandboxE2e {
                     + "交後續 QA 驗證的 REPAIR 問題可如實留 OPEN；部署本身成功時回 COMPLETED。"
                     + "後續 QA 尚未執行寫在摘要及 issue_checks，不列為部署本身的 uncertainties；"
                     + "部署或健康檢查確有未核實事項仍須 BLOCKED，不得填 PASS。";
+        if (node.gate() == Gate.TEST_PLAN && documentDeployment(flow).isPresent())
+            return "\n純文件需求若只需讀檔核對，全部情境只引用 inspect-content 或 compare-unchanged-files。從通過預檢的候選人挑能處理文件、寫入範圍最小的角色，別為了部署選人。"
+                    + "涉及服務、程式行為或非文件變更時，計畫必須包含 sandbox-e2e。";
+        if (node.gate() == Gate.VERIFICATION && documentRoute(flow).isPresent())
+            return "\n純文件計畫，依已核准的情境逐項讀檔驗收並附證據，不部署或執行沙箱操作。";
         if (preferred(team) && (node.gate() == Gate.TEST_PLAN || node.gate() == Gate.VERIFICATION)) {
             String configuration = configurationReason(team);
             return "\nE2E 環境（系統查得）：已有授權部署目標 " + team.project().serviceTarget().name()
                     + "，優先使用沙箱系統。先部署本次 commit，再由 QA 使用 sandbox-e2e 測試真實前後端；"
                     + "本機預覽、Mock API 與本機獨立驗證收據不能取代沙箱驗收。沙箱故障或版本不符時交既有部署／分流路線修復，不得降成本機通過。"
-                    + (configuration == null ? "計畫至少包含一個 sandbox-e2e 情境，列測試資料、預期及反例。"
+                    + (configuration == null ? "計畫至少包含一個 sandbox-e2e 情境，列測試資料、預期及反例。" + MEDIA
                     : "配置缺口：" + configuration + "；回報缺口，由既有配置維護流程補齊，不自行新增目標或擴權。");
         }
-        if (operation(team) == null) return "";
-        String media = "Runner 放進環境變數 AI_TEAM_E2E_ARTIFACTS 目錄的 .png／.webm，會在通過後由系統取回並貼到討論串，"
+        return "";
+    }
+
+    private static final String MEDIA = "Runner 放進環境變數 AI_TEAM_E2E_ARTIFACTS 目錄的 .png／.webm，會在通過後由系統取回並貼到討論串，"
                 + "系統核對收據時會在 QA 報告補上 _sandbox_e2e_receipt.screenshots／videos（取回的張數與支數）；需求要求留下截圖或錄影時，說明由系統取回即可，不需要另外的檢查操作。"
                 + "截圖與影片只給人看，判定仍以斷言與執行器收據為準。";
-        if (node.gate() == Gate.TEST_PLAN)
-            return "\n計畫須在實作前定義至少一個 sandbox-e2e 情境，列真實前後端的測試資料、操作、預期及反例。授權沙箱先部署後才由 QA 執行。" + media;
-        if (isQa(team, flow.node))
-            return "\n本輪是部署後的沙箱 QA。使用已配置的 sandbox-e2e 操作對已部署服務執行計畫。依實際斷言與執行器收據回報，不能把本機預覽或 mock 結果當沙箱驗收。" + media;
-        return "";
+
+    private static String startEvidence(JsonNode report) {
+        String evidence = "";
+        for (JsonNode check : report.path("checks"))
+            if ("start".equals(check.path("name").asText())) evidence = check.path("evidence").asText();
+        return evidence;
     }
 
     static String deploymentReason(FlowRun flow, String nodeId, JsonNode report, Path home, String task, String head) {
@@ -267,9 +320,7 @@ final class SandboxE2e {
                 || !(argv.size() == 3 ? "start" : "exec").equals(argv.get(2)))
             return "沙箱 QA 前的啟動操作須使用可核對收據的固定服務執行器";
         String script = argv.size() == 4 ? argv.get(3) : "";
-        String evidence = "";
-        for (JsonNode check : report.path("checks"))
-            if ("start".equals(check.path("name").asText())) evidence = check.path("evidence").asText();
+        String evidence = startEvidence(report);
         // 沿用的部署（carryDeployment）：啟動收據在服務實際部署時的 HEAD 底下。
         String deployed = report.path(CARRIED).path("head").asText("");
         if (!deployed.isBlank()) head = deployed;
@@ -322,9 +373,7 @@ final class SandboxE2e {
         // 前次啟動作業之後，任何其他作業（含其他任務）動過同一目標，就不能確定沙箱上還是這次的服務。
         Operation start = team.project().operations().get(target.checks().get("start"));
         String script = start.argv().size() == 4 ? start.argv().get(3) : "";
-        String evidence = "";
-        for (JsonNode check : report.path("checks"))
-            if ("start".equals(check.path("name").asText())) evidence = check.path("evidence").asText();
+        String evidence = startEvidence(report);
         var jobs = new OperationJobs(home);
         var started = OperationJobs.reported(jobs.read(task, nodeId, deployed).jobs().stream()
                 .filter(j -> "SUCCEEDED".equals(j.state()) && start.argv().get(2).equals(j.action()) && script.equals(j.script()))
@@ -340,8 +389,7 @@ final class SandboxE2e {
     static String attest(FlowRun flow, JsonNode report, Path home, String task, String head) {
         var team = flow.snapshot.definition();
         String configuration = configurationReason(team);
-        if (configuration != null) return configuration;
-        if (!isQa(team, flow.node)) return null;
+        if (configuration != null || !isQa(team, flow.node)) return configuration;
         var output = (ObjectNode) report;
         output.remove(EVIDENCE);
         String deploy = deployments(team, flow.node).getFirst();
@@ -418,9 +466,8 @@ final class SandboxE2e {
 
     static String publicationReason(FlowRun flow, String head) {
         String configuration = configurationReason(flow.snapshot.definition());
-        if (configuration != null) return configuration;
         Operation operation = operation(flow.snapshot.definition());
-        if (operation == null) return null;
+        if (operation == null || documentRoute(flow).isPresent() && documentEvidence(flow, head)) return configuration;
         String qa = operation.nodes().getFirst();
         if (qa.startsWith("template:")) return "工作圖核准後才能驗證沙箱部署與 E2E 收據";
         List<String> deploymentNodes = deployments(flow.snapshot.definition(), qa);

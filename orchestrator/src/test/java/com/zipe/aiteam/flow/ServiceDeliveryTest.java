@@ -316,6 +316,62 @@ class ServiceDeliveryTest {
         assertThat(SandboxE2e.carryDeployment(off, "deploy", deploy, next, true, workspace, home, "42")).isNull();
     }
 
+    @Test void documentRouteRequiresOptInAndIndependentEvidence(@org.junit.jupiter.api.io.TempDir Path home) throws Exception {
+        var f = sandboxFlow(home, "exit 0", null);
+        var plan = mapper.readTree("""
+                {"scenarios":[{"id":"read","operation_ids":["inspect-content"]}]}
+                """);
+        f.receipts.put("intake", mapper.readTree("""
+                {"route":"light","delivery_checks":[{"operations":[]}]}
+                """));
+        f.receipts.put("plan",plan);
+        assertThat(SandboxE2e.planReason(f,plan)).isNotNull();
+        ObjectNode d = mapper.valueToTree(f.snapshot.definition());
+        d.withObject("/project/verification").put("allowDocumentPlan",true).putArray("docOnlyPaths").add("docs/**");
+        d.withObject("/nodes/verification").remove("candidateRoles");
+        d.withObject("/nodes/implementation").put("next","deploy");
+        var team = mapper.treeToValue(d, TeamDefinition.class);
+        f.snapshot = new TeamDefinition.Snapshot("docs",team,"/repo",java.util.Map.of());
+        assertThat(StagedDelivery.approvalPlan(f,team.nodes().get("implementation"))).isEqualTo("plan");
+        assertThat(StagedDelivery.approvalPlan(f,team.nodes().get("deploy"))).isEqualTo("plan");
+        assertThat(SandboxE2e.planReason(f,plan)).isNull();
+        assertThat(WorkScheduler.route(f,team.nodes().get("implementation"),mapper.createObjectNode()).destination())
+                .isEqualTo("verification");
+        assertThat(SandboxE2e.publicationReason(f,"head")).isNotNull();
+        f.baselineRevision = "baseline";
+        f.independentEvidence = new IndependentVerifier.Receipt("head","baseline","docs","","",java.util.List.of(),java.util.List.of("docs/setup.md"));
+        assertThat(SandboxE2e.publicationReason(f,"head")).isNull();
+        assertThat(SandboxE2e.publicationReason(f,"other")).isNotNull();
+        assertThat(FlowGates.blockingReason(team.nodes().get("verification"),mapper.createObjectNode(),f)).isNotNull();
+        f.independentEvidence = new IndependentVerifier.Receipt("head","baseline","docs","","",java.util.List.of(),java.util.List.of("docs/run.sh"));
+        assertThat(SandboxE2e.publicationReason(f,"head")).isNotNull();
+        ((ObjectNode)f.receipts.get("intake").at("/delivery_checks/0")).withArray("operations").addObject();
+        assertThat(SandboxE2e.planReason(f,plan)).isNotNull();
+    }
+
+    @Test void repeatedGateRejectsUnchangedRedispatchButNotNewEvidence() throws Exception {
+        var f = flow(true);
+        var node = f.snapshot.definition().nodes().get("deploy");
+        f.node = node.blocked();
+        f.attemptHeads.put("deploy","head");
+        var blocked = mapper.createObjectNode().put("execution_status","BLOCKED");
+        f.blockedFindings.put("deploy", blocked);
+        f.systemRetries.put("deploy" + ContractRecovery.GATE_ONLY,1);
+        String reason = FlowGates.blockingReason(node,blocked,f);
+        assertThat(reason).isNotNull();
+        String key = ContractRecovery.failureKey(f,"deploy",reason);
+        f.systemRetries.put(key,1);
+        assertThat(ContractRecovery.repeatedFailure(f,"deploy","head")).isNull();
+        f.systemRetries.put(key,2);
+        assertThat(ContractRecovery.repeatedFailure(f,"deploy","head")).contains("派工監督");
+        assertThat(ContractRecovery.repeatedFailure(f,"deploy","changed")).isNull();
+        f.receipts.put("plan", mapper.createObjectNode().put("revision","next"));
+        assertThat(ContractRecovery.repeatedFailure(f,"deploy","head")).isNull();
+        f.receipts.remove("plan");
+        f.supplements++;
+        assertThat(ContractRecovery.repeatedFailure(f,"deploy","head")).isNull();
+    }
+
     FlowRun sandboxFlow(Path home, String runnerText, java.util.List<String> unaffected) throws Exception {
         FlowRun flow = flow(true);
         Path runner = Files.createDirectories(home.resolve("qa")).resolve("sandbox-e2e.sh");

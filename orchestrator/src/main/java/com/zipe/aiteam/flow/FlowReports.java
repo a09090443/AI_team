@@ -182,14 +182,17 @@ final class FlowReports {
             }
         }
         AgentDispatch.Assignment assignment = null;
-        if (block == null && SandboxE2e.isQa(flow.snapshot.definition(), flow.node)) {
+        if (block == null && SandboxE2e.isQa(flow.snapshot.definition(), flow.node)
+                && SandboxE2e.documentRoute(flow).isEmpty()) {
             block = SandboxE2e.attest(flow, report, props.homePath(), task.id(), workspaces.headSha(task.id()));
             if (block == null) flowNotices.shareSandboxMedia(task, report);
         }
         var route = block == null ? WorkScheduler.route(flow, node, report) : null;
         String destination = Optional.ofNullable(route).filter(r -> r.deployment() == null)
                 .map(WorkScheduler.Route::destination).orElse(null);
-        String handoffCorrection = AutonomousResolution.dispatchCorrection(flow, node, destination);
+        String handoffCorrection = AutonomousResolution.dispatchCorrection(flow, node, destination,
+                flow.workspaceReady && destination != null && flow.blockedFindings.containsKey(destination)
+                        ? workspaces.headSha(task.id()) : null);
         block = Optional.ofNullable(handoffCorrection).orElse(block);
         if (block == null && destination != null) {
             try {
@@ -487,7 +490,10 @@ final class FlowReports {
         flow.lastBlockReason = Diagnostics.clip("節點 " + flow.node + "：" + block
                 + "\n" + SlackReport.render(report), 4500);
         flow.blockedFindings.put(flow.node, report);
-        if (gateReason != null && gateReason.equals(block)) flow.systemRetries.put(flow.node + ContractRecovery.GATE_ONLY, 1);
+        if (gateReason != null && gateReason.equals(block)) {
+            flow.systemRetries.put(flow.node + ContractRecovery.GATE_ONLY, 1);
+            flow.systemRetries.merge(ContractRecovery.failureKey(flow, flow.node, block), 1, Integer::sum);
+        }
         else flow.systemRetries.remove(flow.node + ContractRecovery.GATE_ONLY);
         flow.context = FlowContext.append(flow.context, "節點 " + flow.node + " 受阻：\n" + block + "\n報告：" + report);
         // 受阻原因要進稽核：#1071 部署報告兩次被同一規則退回，稽核只有狀態轉換，停止說明看不出「同一原因已退回兩次」。

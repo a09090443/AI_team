@@ -78,7 +78,8 @@ public final class FlowGates {
             if (!Traceability.digest(Traceability.baseline(flow)).equals(flow.baselineRevision)) return "需求基準版本不一致";
         }
         for (String id : approval.requires()) {
-            if (pending.contains(id) || bypassed(flow, id)) continue;
+            if (pending.contains(id) || bypassed(flow, id)
+                    || SandboxE2e.documentRoute(flow).filter(id::equals).isPresent() && SandboxE2e.documentEvidence(flow, head)) continue;
             Node node = flow.snapshot.definition().nodes().get(id);
             String block = blockingReason(node, flow.receipts.get(id), flow);
             if (block != null) return id + "：" + block;

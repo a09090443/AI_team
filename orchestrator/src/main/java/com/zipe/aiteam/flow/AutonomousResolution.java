@@ -180,16 +180,21 @@ final class AutonomousResolution {
                         + "。先核對可用替代、準備工作及獨立驗收。退件不得取代有效計畫。\n").orElse("");
     }
 
-    /** 只攔已有退件的計畫。第一次補前置、可恢復的結果與執行前完整檢查仍走原流程。 */
+    /** 攔截同一閘門反覆退件的派工及已退件的前置計畫。第一次補前置、可恢復的結果與執行前完整檢查仍走原流程。 */
     static String dispatchCorrection(FlowRun flow, Node source, String destination) {
+        return dispatchCorrection(flow, source, destination, null);
+    }
+
+    static String dispatchCorrection(FlowRun flow, Node source, String destination, String head) {
         var team = flow.snapshot.definition();
         return Stream.ofNullable(destination).filter(id -> source.gate() == Gate.REPORT
                         && capabilityPlanning(flow) && team.nodes().containsKey(id))
-                .flatMap(id -> Stream.concat(WorkScheduler.inputs(flow, id, team.nodes().get(id)).required().stream(),
-                        Stream.of(id)))
-                .filter(key -> flow.blockedFindings.containsKey(key) && team.nodes().get(key).gate() == Gate.TEST_PLAN
-                        && FlowGates.blockingReason(team.nodes().get(key), flow.receipts.get(key), flow) != null)
-                .map(key -> rejectedPlan(flow, destination, key)).filter(Objects::nonNull).findFirst().orElse(null);
+                .flatMap(id -> Stream.concat(Stream.ofNullable(ContractRecovery.repeatedFailure(flow, id, head)),
+                        Stream.concat(WorkScheduler.inputs(flow, id, team.nodes().get(id)).required().stream(), Stream.of(id))
+                                .filter(key -> flow.blockedFindings.containsKey(key) && team.nodes().get(key).gate() == Gate.TEST_PLAN
+                                        && FlowGates.blockingReason(team.nodes().get(key), flow.receipts.get(key), flow) != null)
+                                .map(key -> rejectedPlan(flow, destination, key)).filter(Objects::nonNull)))
+                .findFirst().orElse(null);
     }
 
     private static String rejectedPlan(FlowRun flow, String destination, String key) {

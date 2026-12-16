@@ -478,6 +478,18 @@ public class FlowEngine {
         var inputs = WorkScheduler.inputs(flow, node);
         for (String dependency : inputs.required()) {
             Node needed = flow.snapshot.definition().nodes().get(dependency);
+            if (node.gate() == Gate.VERIFICATION && SandboxE2e.documentRoute(flow).filter(dependency::equals).isPresent()) {
+                var spec = flow.snapshot.definition().project().verification();
+                if (workspaces.clean(task.id()) && DocOnlyChanges.qualifies(spec.docOnlyPaths(), workspaces.changedPathsSinceBase(task.id()))) {
+                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
+                            "純文件計畫與 Git 變更範圍相符，免除 " + dependency + "，保留獨立驗證、QA、審查及發布核准");
+                    continue;
+                }
+                flow.systemRetries.put(SandboxE2e.REPLAN, 1);
+                Traceability.invalidate(flow, node.plan());
+                return scheduleRepair(task, flow, node, node.plan(), flow.snapshot.definition().nodes().get(node.plan()),
+                        "實際變更超出純文件驗收範圍，重訂含沙箱驗收的完整計畫");
+            }
             String invalid = FlowGates.blockingReason(needed, flow.receipts.get(dependency), flow);
             String deployment = invalid == null && needed != null && needed.gate() == Gate.SERVICE
                     ? SandboxE2e.deploymentReason(flow, dependency, flow.receipts.get(dependency),

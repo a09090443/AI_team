@@ -537,6 +537,8 @@ OperationJobs 只讀取同 task／node／目前 HEAD 的有效記錄，拒絕 jo
 
 2026-12-08 起，系統沿用前次沙箱部署時（`serviceTarget.deployUnaffectedPaths`，見[工程流程](engineering-workflow.md#延後驗收與沿用前次結果2026-10-23)），部署收據保留原 `_sandbox_e2e_deployment`，另加 `_sandbox_e2e_carried`：`head`（服務實際部署時的 commit，啟動收據以它查 journal）、`start_job`、`changed`（之後變更的檔案，最多 50 個）；`FlowRun.heads` 中部署節點記目前 commit。部署節點真的執行完成時系統移除此欄位，agent 自行寫入的不算。舊收據沒有此欄位。
 
+流程也用 `systemRetries` 的 `<節點>#rejected:<摘要>` 記錄相同輸入及閘門退件次數，`#document-plan-expanded` 表示實際變更超出純文件範圍，本任務須採完整計畫。團隊快照的 `project.verification.allowDocumentPlan` 未填為 false，預設不序列化。
+
 FlowRun.systemRetries 沿用以下持久鍵。管理者單次沙箱預覽另記 `sandbox-preview:<完整 commit>`，用來拒絕同一任務、同一提交的重複派工；部署與審查使用既有 `owner-forward-*` 回路額度。
 開 PR 前每收到一筆有效的問題回報，就遞增 `pr-feedback-revision`，用來辨識過期核准卡與輸入視窗。舊快照無此鍵時從 0 開始。`pr-feedback-pending` 在重新進入 PR 核准前阻止以文字指令直接開 PR。
 

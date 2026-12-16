@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import com.zipe.aiteam.runtime.Diagnostics;
 import static com.zipe.aiteam.flow.TeamDefinition.*;
 
 /**
@@ -29,6 +30,29 @@ import static com.zipe.aiteam.flow.TeamDefinition.*;
  */
 final class ContractRecovery {
     private ContractRecovery() {}
+    // 同一個系統閘門的退回按輸入計數。換人或改寫摘要不會產生新證據。
+    static String failureKey(FlowRun f, String id, String reason) {
+        var key = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode()
+                .add(id).add(f.snapshot.revision()).add(f.baselineRevision).add(f.attemptHeads.get(id))
+                .add(f.supplements).add(IssueTracker.revision(f)).add(reason);
+        StagedDelivery.unique(f, TeamDefinition.Gate.TEST_PLAN).map(f.receipts::get).ifPresent(key::add);
+        return id + "#rejected:" + Traceability.digest(key);
+    }
+
+    static String repeatedFailure(FlowRun f, String id, String head) {
+        var target = f.snapshot.definition().nodes().get(id);
+        return java.util.Optional.ofNullable(f.blockedFindings.get(id))
+                .filter(report -> f.systemRetries.containsKey(id + GATE_ONLY) && target.workspace()
+                        && target.gate() != TeamDefinition.Gate.REPORT && f.node.equals(target.blocked())
+                        && Objects.equals(f.attemptHeads.get(id), head)
+                        && f.attemptHeads.get(id) != null)
+                .map(report -> FlowGates.blockingReason(target, report, f))
+                .filter(reason -> f.systemRetries.getOrDefault(failureKey(f,id,reason), 0) >= 2)
+                .map(reason -> "派工監督：同版本、計畫與問題清單下「" + id + "」已重複受阻：" + Diagnostics.clip(reason, 300)
+                        + "。請改派修正前置條件或重訂計畫，不能原樣派回或重做已成功操作。")
+                .orElse(null);
+    }
+
     /** systemRetries 鍵尾碼：節點最近一次受阻只因節點閘門（FlowGates）不通過。 */
     static final String GATE_ONLY = "#gate-block";
     static final String DEPLOY_RETRY_STOP = "分流後仍無法交部署，系統已停止重跑相同的驗收。";

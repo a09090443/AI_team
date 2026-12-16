@@ -286,7 +286,12 @@ public record TeamDefinition(int version, String id, Project project, Map<String
      * @param qaOnlyPaths   選填，需與 commandScopes 一起設定：系統沒有對應指令、由 QA 固定操作或內容檢視驗證的路徑。
      */
     public record Verification(List<List<String>> commands, int timeoutSeconds, List<String> docOnlyPaths,
-                               List<List<String>> commandScopes, List<String> qaOnlyPaths) {
+                               List<List<String>> commandScopes, List<String> qaOnlyPaths,
+                               @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean allowDocumentPlan) {
+        public Verification(List<List<String>> commands, int timeoutSeconds, List<String> docOnlyPaths,
+                            List<List<String>> commandScopes, List<String> qaOnlyPaths) {
+            this(commands, timeoutSeconds, docOnlyPaths, commandScopes, qaOnlyPaths, false);
+        }
         public Verification(List<List<String>> commands, int timeoutSeconds, List<String> docOnlyPaths) {
             this(commands, timeoutSeconds, docOnlyPaths, null, null);
         }

@@ -101,8 +101,15 @@ final class StagedDelivery {
 
     static String approvalPlan(FlowRun f,Node node) {
         if (node.gate() == Gate.VERIFICATION) return node.plan();
+        var team = f.snapshot.definition();
+        if (ServiceDelivery.postDevelopment(node) && SandboxE2e.isQa(team, node.next()))
+            return team.nodes().get(node.next()).plan();
         return Optional.of(node).filter(n -> n.gate() == Gate.IMPLEMENTATION)
-                .flatMap(n -> plan(f).filter(n.requires()::contains)).orElse(null);
+                .flatMap(n -> plan(f).or(() -> Optional.ofNullable(n.next()).map(team.nodes()::get)
+                        .filter(ServiceDelivery::postDevelopment)
+                        .filter(deploy -> SandboxE2e.isQa(team, deploy.next()))
+                        .map(deploy -> team.nodes().get(deploy.next()).plan()))
+                        .filter(id -> n.requires() != null && n.requires().contains(id))).orElse(null);
     }
 
     static String journalReason(FlowRun f,String head,OperationJobs journal,String task) {
