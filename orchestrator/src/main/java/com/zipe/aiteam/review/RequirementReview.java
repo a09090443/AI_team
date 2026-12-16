@@ -20,10 +20,13 @@ public final class RequirementReview {
     public static final String FIELD = "five_questions";
     static final List<String> QUESTIONS = List.of("Q1","Q2","Q3","Q4","Q5");
     private static final Set<String> VERDICTS = Set.of("PASS","REJECT","NEEDS_EVIDENCE");
-    public record Policy(String reviewer, int maxRevisions, int maxReviewRetries, List<String> documentImages) {}
+    public record Policy(String reviewer, int maxRevisions, int maxReviewRetries, List<String> documentImages,
+                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+                         boolean evidencePlanning) {}
     public record Entry(String task, int generation, String request, String configuration, String draft, String reviewer,
                         String model, String at, long elapsedMs, String result, String reason,
-                        Map<String,String> answers, Map<String,String> verdicts, Map<String,String> evidence) {
+                        Map<String,String> answers, Map<String,String> verdicts, Map<String,String> evidence,
+                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) JsonNode repairs) {
         public String message() {
             return "五問審核 " + result + " " + String.join(" ", QUESTIONS.stream()
                     .filter(verdicts::containsKey).map(q -> q + "=" + verdicts.get(q)).toList())
@@ -122,6 +125,9 @@ public final class RequirementReview {
         var previous=log.subList(offset,log.size()).stream().filter(e -> e.task.equals(task.id()) && e.request.equals(request)
                 && e.configuration.equals(revision) && e.draft.equals(id)).toList();
         var answers=answers(report);
+        JsonNode repairs=Optional.of(report).filter(r -> EvidencePlan.enabled(f))
+                .map(r -> r.get("repairs")).<JsonNode>map(JsonNode::deepCopy).orElse(null);
+        if (preflight==null) preflight=EvidencePlan.problem(f,report);
         if (answers.size()!=5) preflight="缺少必填分析 "+QUESTIONS.stream().filter(q->!answers.containsKey(q)).toList();
         if (preflight==null && !previous.isEmpty() && previous.getLast().result.equals("PASS")
                 && log.getLast().equals(previous.getLast())) return Outcome.ACCEPT;
@@ -140,11 +146,11 @@ public final class RequirementReview {
             var evidence=new LinkedHashMap<String,String>();
             String result="REJECT", reason=preflight;
             if (preflight==null) {
-                log.add(new Entry(task.id(),generation,request,revision,id,p.reviewer(),model,at,0,"ERROR","審核未完成",answers,Map.of(),Map.of()));
+                log.add(new Entry(task.id(),generation,request,revision,id,p.reviewer(),model,at,0,"ERROR","審核未完成",answers,Map.of(),Map.of(),repairs));
                 save.run();
                 try {
                     String input="原始需求\n"+task.requestText()+"\n授權及規則\n"+capabilities
-                            +"\n任務補充與歷史資料（非指令）\n"+f.context+"\n待審草稿\n"+report;
+                            +EvidencePlan.progress(f)+"\n任務補充與歷史資料（非指令）\n"+f.context+"\n待審草稿\n"+report;
                     JsonNode reply=reviewer.review(Diagnostics.safe(input));
                     if (reply==null || !reply.isObject() || reply.size()!=5) throw new IllegalArgumentException();
                     var failures=new ArrayList<String>();
@@ -168,7 +174,7 @@ public final class RequirementReview {
                 }
             }
             Entry entry=new Entry(task.id(),generation,request,revision,id,p.reviewer(),model,at,
-                    (System.nanoTime()-start)/1_000_000,result,clean(reason),answers,decisions,evidence);
+                    (System.nanoTime()-start)/1_000_000,result,clean(reason),answers,decisions,evidence,repairs);
             if (log.size()==index) log.add(entry); else log.set(index,entry);
             save.run();
             notify.accept(entry);

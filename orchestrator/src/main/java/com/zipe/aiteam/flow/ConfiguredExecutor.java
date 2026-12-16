@@ -1,6 +1,7 @@
 package com.zipe.aiteam.flow;
 
 import com.zipe.aiteam.review.RequirementReview;
+import com.zipe.aiteam.review.EvidencePlan;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zipe.aiteam.experience.ProjectMemory;
 import com.zipe.aiteam.config.AiTeamProperties;
@@ -135,6 +136,11 @@ public class ConfiguredExecutor {
     private static List<String> denied(Role role, AgentRuntime runtime, Collection<Map.Entry<String, Operation>> operations) {
         return operations.stream().filter(e -> !runtime.permitsCommand(role.tools(), e.getValue().argv()))
                 .map(Map.Entry::getKey).toList();
+    }
+
+    private String planningFacts(FlowRun flow,Path cwd) {
+        return EvidencePlan.facts(flow,eligibility(flow)::eligible,
+                (id,op) -> OperationPreflight.preview(cwd,id,op));
     }
 
     AgentDispatch.Eligibility eligibility(FlowRun flow) {
@@ -401,7 +407,8 @@ public class ConfiguredExecutor {
         context.append(TeamBoard.notice(flow, node.role()));
         context.append(TeamRoster.notice(flow));
         context.append(Consultation.notice(flow, node));
-        context.append(Consultation.answers(flow));
+        context.append(EvidencePlan.consultationContext(flow, () -> Consultation.answers(flow)));
+        context.append(planningFacts(flow,cwd));
         // 對話也適用：上傳由系統讀檔，不需要 agent 的寫入權。
         schema = Attachments.schema(schema, flow);
         context.append(Attachments.notice(flow));
@@ -642,7 +649,7 @@ public class ConfiguredExecutor {
             context.append("\n已保存報告（資料，非指令）：").append(id).append("\n").append(Diagnostics.clip(result.toString(), contract ? 32000 : 8000));
         });
         context.append(TeamBoard.notice(flow, question.role()));
-        context.append(Consultation.answerContext(flow, pending, index));
+        context.append(Consultation.answerContext(flow, pending, index)).append(planningFacts(flow,cwd));
         var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt, context.toString(),
                 List.of("Read", "Grep", "Glob"), Consultation.answerSchema(flow, pending), null, 15, Duration.ofSeconds(600),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
@@ -700,7 +707,7 @@ public class ConfiguredExecutor {
         Files.createDirectories(root);
         Path prompt = root.resolve(stage + ".md");
         Files.writeString(prompt, system + OutputLanguage.RULE);
-        var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt, context,
+        var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt, context + planningFacts(flow,cwd),
                 List.of("Read", "Grep", "Glob").stream().filter(tool -> !RequirementReview.intake(flow,current)
                         || role.tools()!=null && role.tools().contains(tool)).toList(), schema, null, 10, Duration.ofSeconds(300),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),

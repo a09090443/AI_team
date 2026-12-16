@@ -1,6 +1,7 @@
 package com.zipe.aiteam.flow;
 
 import com.zipe.aiteam.review.RequirementReview;
+import com.zipe.aiteam.review.EvidencePlan;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.*;
@@ -11,8 +12,8 @@ import static com.zipe.aiteam.flow.TeamDefinition.*;
 final class AutonomousResolution {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final List<String> CHECK = List.of("acceptance_id", "item", "operation", "method", "fallback");
-    private static final List<String> RESOLUTION = List.of("problem", "attempt", "alternative", "collaboration",
-            "evidence", "owner_reason", "recommendation");
+    private static final List<String> RESOLUTION_TEXT = List.of("problem", "attempt", "alternative", "collaboration",
+            "owner_reason", "recommendation");
 
     static boolean enabled(TeamDefinition d) {
         return d != null && d.project() != null && d.project().autonomy() != null
@@ -51,6 +52,7 @@ final class AutonomousResolution {
         if (!remaining.isEmpty()) StagedDelivery.schema(root,remaining);
         if (intake(flow, node)) {
             if (RequirementReview.intake(flow, node)) RequirementReview.extend(props,root);
+            EvidencePlan.extend(flow,props,root);
             ObjectNode check = fields(List.of("acceptance_id", "owner", "repair", "recheck"));
             var properties = check.withObject("/properties");
             properties.putObject("essential").put("type", "boolean");
@@ -68,7 +70,8 @@ final class AutonomousResolution {
         if (humanExit(node)) {
             root.withArray("required").add("resolution");
             props.putObject("resolution").put("type", "array").put("maxItems", 1)
-                    .set("items", fields(RESOLUTION));
+                    .set("items", fields(Stream.concat(RESOLUTION_TEXT.stream(),Stream.of("evidence")).toList()));
+            EvidencePlan.schema(flow,(ObjectNode)props.at("/resolution/items"));
         }
         return JSON.writeValueAsString(root);
     }
@@ -242,7 +245,7 @@ final class AutonomousResolution {
         var source = Optional.of(report).filter(r -> node.gate() == Gate.REQUIREMENTS)
                 .orElseGet(() -> Traceability.baseline(flow));
         var gaps = needs(source).filter(n -> node.consultRoles().contains(n.owner()) && !asked.contains(n.owner())
-                && !n.operation().isBlank() && (n.missing(flow) || node.gate() == Gate.REPORT && n.incompatible(flow)))
+                && !n.operation().isBlank() && (n.missing(flow) || (node.gate() == Gate.REPORT || EvidencePlan.enabled(flow)) && n.incompatible(flow)))
                 .collect(Collectors.groupingBy(Need::owner,
                 LinkedHashMap::new, Collectors.mapping(n -> n.id() + " " + n.node() + "/" + n.operation(),
                         Collectors.joining("、"))));
@@ -287,9 +290,9 @@ final class AutonomousResolution {
             appendOperations(flow, out);
         }
         if (humanExit(node)) out.append("交真人時 resolution 放一筆，其他情形填 []。交代 problem、attempt、alternative、collaboration、")
-                .append("evidence（本輪失敗操作收據 ID，或 consult 表示已諮詢、tool 表示工具失敗；無紀錄說明原因）、")
+                .append(EvidencePlan.evidenceHelp(flow,"evidence（本輪失敗操作收據 ID，或 consult 表示已諮詢、tool 表示工具失敗；無紀錄說明原因）、"))
                 .append("owner_reason、recommendation。不得為取得證據故意觸發失敗或無關諮詢。\n");
-        return out.toString();
+        return out.append(EvidencePlan.progress(flow)).toString();
     }
 
     private static void appendOperations(FlowRun flow, StringBuilder out) {
@@ -429,10 +432,13 @@ final class AutonomousResolution {
         JsonNode resolution = report.path("resolution");
         var entry = resolution.path(0);
         String ref = entry.path("evidence").asText("");
-        if (resolution.isArray() && resolution.size() == 1 && complete(entry, RESOLUTION)
-                && (("consult".equals(ref) && Consultation.roundsUsed(flow) > 0)
+        if (resolution.isArray() && resolution.size() == 1 && complete(entry, RESOLUTION_TEXT)
+                && (EvidencePlan.enabled(flow) && EvidencePlan.verified(flow,entry.path("evidence"),failures,
+                        operations.stream().filter(r -> r.exitCode()!=0).map(SystemOperationRunner.Receipt::id).collect(Collectors.toSet()))
+                    || !EvidencePlan.enabled(flow) && entry.path("evidence").isTextual() && !ref.isBlank()
+                    && (("consult".equals(ref) && Consultation.roundsUsed(flow) > 0)
                 || ("tool".equals(ref) && failures != null && failures.isArray() && !failures.isEmpty())
-                || operations.stream().anyMatch(r -> r.exitCode() != 0 && ref.equals(r.id()))) && !drift.getAsBoolean())
+                || operations.stream().anyMatch(r -> r.exitCode() != 0 && ref.equals(r.id())))) && !drift.getAsBoolean())
             return Decision.EVIDENCED;
         return flow.systemRetries.putIfAbsent(flow.node + "#resolution", 1) == null
                 ? Decision.RECONSIDER : Decision.EXHAUSTED;

@@ -281,6 +281,7 @@ agent_team/
 │   │   │   ├── GitHubRepo.java       # 由 origin 位址解析 GitHub owner/repo
 │   │   │   └── PullRequestPublisher.java # 推分支與開 PR、查詢 PR 狀態、推回既有 PR
 │   │   ├── review/                   # 需求審核契約與文件附圖核驗
+│   │   │   ├── EvidencePlan.java      # 規劃查證來源、退件追蹤及重評證據
 │   │   │   ├── RequirementReview.java # 五問審核、重送額度與版本收據
 │   │   │   └── DocumentImages.java   # 文件附圖的路徑、Git 物件與 PNG 查核
 │   │   ├── runtime/                  # 各 agent CLI 的 adapter

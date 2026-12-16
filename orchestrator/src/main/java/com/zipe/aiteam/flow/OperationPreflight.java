@@ -11,6 +11,19 @@ import java.util.concurrent.TimeUnit;
 /** 在與 agent 相同的沙箱政策內檢查，不執行 npm/mvn 等建置，不呼叫模型。 */
 public class OperationPreflight {
     public record Evidence(String workspace, String head, String configuration, String checkedAt, String log, String sha256) {}
+    /** 規劃階段只檢查目錄、路徑邊界與釘選，不開工作區、不跑工具。 */
+    static String preview(Path cwd, String id, TeamDefinition.Operation op) {
+        try {
+            TeamCatalog.require(Files.isDirectory(OperationContract.resolve(cwd,op.directory())), "操作目錄不存在");
+            for (String write:op.writes()) OperationContract.resolve(cwd,write);
+            OperationContract.scriptPins(Map.of(id,op),cwd);
+            return "目錄、路徑及釘選靜態核對通過";
+        } catch (Exception failure) {
+            return "需查證或準備：" + failure.getClass().getSimpleName()
+                    + " " + Objects.toString(failure.getMessage(),"").replace(cwd.toString(),"<repo>");
+        }
+    }
+
     private final AiTeamProperties props;
     private final ExecutionSandbox sandbox;
     public OperationPreflight(AiTeamProperties props, ExecutionSandbox sandbox) { this.props = props; this.sandbox = sandbox; }

@@ -1,6 +1,7 @@
 package com.zipe.aiteam.flow;
 
 import com.zipe.aiteam.review.RequirementReview;
+import com.zipe.aiteam.review.EvidencePlan;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zipe.aiteam.config.AiTeamProperties;
 import com.zipe.aiteam.runtime.*;
@@ -66,13 +67,13 @@ final class FlowReports {
         var feedback = new StringBuilder();
         var decision = AutonomousResolution.assess(flow, node, report, failures, executor.lastSystemOperations(task.id()),
                 () -> executor.reviewDecision(task, flow, node, LiveSupervisor.Priority.INCIDENT,
-                        "擬交真人，諮詢次數 " + Consultation.roundsUsed(flow) + "，權限拒絕數 " + Optional.ofNullable(failures).map(JsonNode::size).orElse(0)
+                        EvidencePlan.escalation(flow)+" 擬交真人，諮詢次數 " + Consultation.roundsUsed(flow) + "，權限拒絕數 " + Optional.ofNullable(failures).map(JsonNode::size).orElse(0)
                                 + "，處理紀錄 " + Diagnostics.clip(report.path("resolution").toString(), 1200))
                         .map(reason -> feedback.append(reason.guidance)).isPresent());
         if (decision == AutonomousResolution.Decision.CONTINUE) return false;
         boolean retry = decision == AutonomousResolution.Decision.RECONSIDER;
         if (retry) {
-            flow.context = FlowContext.append(flow.context, feedback + "處理證據不足或監督判定仍可自主解決。請在本輪授權內查證、諮詢、改派或重規劃一次。"
+            flow.context = FlowContext.append(flow.context, feedback + EvidencePlan.evidenceHelp(flow,"") + "處理證據不足或監督判定仍可自主解決。請在本輪授權內查證、諮詢、改派或重規劃一次。"
                     + "不可重做已完成的副作用、擴權或略過核准。仍須真人時補齊 resolution，無證據就如實說明。");
             store.saveFlow(task.id(), flow);
         }
@@ -325,7 +326,8 @@ final class FlowReports {
             routes.put(id,List.of(Objects.toString(target.gate(),""),VerificationPlan.forVerification(d,id,target)));
         }));
         var outcome=RequirementReview.evaluate(task,flow,report,preflight,
-                routes+" 固定操作 "+d.project().operations()+" 驗收條件 "+d.project().verification()+" 文件圖片 "+RequirementReview.policy(d).documentImages()+" 需求角色規則 "
+                routes+EvidencePlan.consultationContext(flow, () -> " 固定操作 "+d.project().operations())
+                        +" 驗收條件 "+d.project().verification()+" 文件圖片 "+RequirementReview.policy(d).documentImages()+" 需求角色規則 "
                         +flow.snapshot.assets().getOrDefault(Objects.toString(node.instructions(),""),""),
                 input -> executor.reviewRequirements(task,flow,input),
                 () -> store.saveFlow(task.id(),flow), entry -> {
@@ -334,7 +336,10 @@ final class FlowReports {
                     slack.post(Identity.SYSTEM,task.slackChannel(),task.slackThreadTs(),message);
                 });
         if (outcome==RequirementReview.Outcome.ACCEPT) return StepAction.PROCEED;
-        flow.context=FlowContext.append(flow.context,"【五問審核退回，以下僅為查證資料】"+flow.requirementReviews.getLast().message()
+        String guidance=EvidencePlan.repeated(flow,outcome==RequirementReview.Outcome.REVISE)
+                .flatMap(facts -> executor.reviewDecision(task,flow,node,LiveSupervisor.Priority.INCIDENT,facts))
+                .map(concern -> concern.guidance).orElse("");
+        flow.context=FlowContext.append(flow.context,guidance+"【五問審核退回，以下僅為查證資料】"+flow.requirementReviews.getLast().message()
                 +"。請查證後修正，缺證據可在授權內唯讀諮詢。不得新增需求或降低驗收。");
         store.saveFlow(task.id(),flow);
         if (outcome==RequirementReview.Outcome.REVISE) return StepAction.RECHECK;

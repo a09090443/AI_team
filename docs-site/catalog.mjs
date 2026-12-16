@@ -106,6 +106,7 @@ export const docs = [
     code: ['orchestrator/src/main/java/com/zipe/aiteam/experience/SkillReads.java', 'orchestrator/teams/scripts/sync_project_skill.py', 'orchestrator/teams/scripts/test_sync_project_skill.py', 'orchestrator/src/main/java/com/zipe/aiteam/experience/SkillLearning.java', 'orchestrator/src/test/java/com/zipe/aiteam/experience/SkillLearningTest.java', 'orchestrator/teams/', 'orchestrator/src/main/java/com/zipe/aiteam/runtime/LiveSupervisor.java', 'orchestrator/src/test/java/com/zipe/aiteam/runtime/LiveSupervisorTest.java', 'orchestrator/src/main/java/com/zipe/aiteam/experience/', 'orchestrator/src/main/java/com/zipe/aiteam/experience/InlineLearning.java', 'deploy/bootstrap/stage-teams.sh', 'orchestrator/src/main/java/com/zipe/aiteam/flow/',
       'deploy/bootstrap/recommend_models.py', 'deploy/bootstrap/model-catalog.json', 'deploy/bootstrap/test_recommend_models.py', 'deploy/bootstrap/install-app.sh', 'deploy/bootstrap/check-source.sh',
       'orchestrator/src/main/java/com/zipe/aiteam/review/RequirementReview.java',
+      'orchestrator/src/main/java/com/zipe/aiteam/review/EvidencePlan.java',
       'orchestrator/src/main/java/com/zipe/aiteam/review/DocumentImages.java',
       'orchestrator/teams/prompts/requirement-review.md', 'orchestrator/teams/schemas/requirement-review.json',
       'orchestrator/src/main/java/com/zipe/aiteam/flow/BranchRetirement.java', 'orchestrator/src/test/java/com/zipe/aiteam/flow/FlowBranchBudgetTest.java', '.github/workflows/flow-guard.yml',

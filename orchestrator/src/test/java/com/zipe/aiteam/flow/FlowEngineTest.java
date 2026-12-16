@@ -1,6 +1,7 @@
 package com.zipe.aiteam.flow;
 
 import com.zipe.aiteam.review.RequirementReview;
+import com.zipe.aiteam.review.EvidencePlan;
 import com.zipe.aiteam.review.DocumentImages;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -2138,6 +2139,12 @@ class FlowEngineTest {
             if (AutonomousResolution.capabilityPlanning(flow) && node.gate() == TeamDefinition.Gate.REQUIREMENTS) {
                 if (com.zipe.aiteam.review.RequirementReview.intake(flow,node)) {
                     var answers=((ObjectNode)report).putObject("five_questions");
+                    for (var key:EvidencePlan.open(flow).keySet()) {
+                        ((ObjectNode)report).withArray("repairs").addObject().put("finding",key)
+                                .put("acceptance_id","R1-A1").put("method","核對合格候選與測試入口")
+                                .put("source",mode.equals("forgedSource") ? "unrelated" : flow.snapshot.revision())
+                                .put("recheck","由驗收角色核對同版操作結果");
+                    }
                     for(int i=1;i<=5;i++) answers.put("Q"+i,"原始要求與測試根據 "+i);
                     if (!mode.equals("duplicateQuestions")) answers.put("Q4","查核新證據 "+calls.size());
                 }
@@ -3046,6 +3053,66 @@ class FlowEngineTest {
         ObjectNode result=mapper.createObjectNode();
         for(int i=1;i<=5;i++) result.putObject("Q"+i).put("verdict",i==4?q4:"PASS").put("evidence","R1 的驗收入口 "+i);
         return result;
+    }
+
+    private FlowRun evidenceFixture() throws Exception {
+        enableFiveQuestions();
+        var f=store.flow("42").orElseThrow();
+        ObjectNode d=mapper.valueToTree(f.snapshot.definition());
+        d.withObject("/project/autonomy/requirementReview").put("evidencePlanning",true);
+        f.snapshot=new TeamDefinition.Snapshot("evidence-test",mapper.treeToValue(d,TeamDefinition.class),
+                f.snapshot.repository(),f.snapshot.assets());
+        store.saveFlow("42",f);
+        return f;
+    }
+
+    @Test void evidenceRepairSurvivesReloadAndRequiresIndependentReview() throws Exception {
+        evidenceFixture();
+        when(executor.reviewRequirements(any(),any(),any())).thenReturn(
+                fiveVerdicts("REJECT"),fiveVerdicts("NEEDS_EVIDENCE"),fiveVerdicts("PASS"));
+        engine.run(task);
+        var f=store.flow("42").orElseThrow();
+        assertThat(f.requirementReviews).extracting(RequirementReview.Entry::result)
+                .containsExactly("REJECT","NEEDS_EVIDENCE","PASS");
+        assertThat(f.requirementReviews.getLast().repairs().size()).isEqualTo(2);
+        assertThat(EvidencePlan.open(f)).isEmpty();
+        assertThat(f.requirementSeal).isNotNull();
+        verify(executor).reviewDecision(any(),any(),any(),eq(LiveSupervisor.Priority.INCIDENT),contains("重送仍未通過"));
+        assertThat(calls).anyMatch(s -> s.startsWith("implementation:"));
+    }
+
+    @Test void fabricatedSourceStopsBeforeIndependentApproval() throws Exception {
+        evidenceFixture();
+        mode="forgedSource";
+        when(executor.reviewRequirements(any(),any(),any())).thenReturn(fiveVerdicts("REJECT"),fiveVerdicts("PASS"));
+        engine.run(task);
+        var f=store.flow("42").orElseThrow();
+        verify(executor,times(1)).reviewRequirements(any(),any(),any());
+        assertThat(f.requirementSeal).isNull();
+        assertThat(f.requirementReviews).hasSize(4);
+        assertThat(EvidencePlan.open(f)).isNotEmpty();
+    }
+
+    @Test void currentVisitOnlyAndNoAuthorityFromAdvice() throws Exception {
+        var f=evidenceFixture();
+        f.consultations.add(new Consultation.Answer(f.node,0,1,0,"asker","tester","question","why","answer","high","source"));
+        String id=EvidencePlan.references(f).split("CONSULTATION ")[1].split(" ")[0];
+        var refs=mapper.createArrayNode();
+        refs.addObject().put("type","CONSULTATION").put("ref",id);
+        assertThat(EvidencePlan.verified(f,refs,null,Set.of())).isTrue();
+        assertThat(EvidencePlan.verified(f,mapper.valueToTree("consult extra"),null,Set.of())).isFalse();
+        f.visits.put(f.node,1);
+        assertThat(EvidencePlan.verified(f,refs,null,Set.of())).isFalse();
+        assertThat(EvidencePlan.references(f)).doesNotContain(id);
+        assertThat(f.receipts).isEmpty();
+    }
+
+    @Test void previewDoesNotExecuteOrWrite(@TempDir Path dir) throws Exception {
+        var op=new TeamDefinition.Operation(List.of("test"),".",List.of("touch","marker"),List.of("out"),null,null);
+        assertThat(OperationPreflight.preview(dir,"test",op)).contains("靜態核對通過");
+        Files.createSymbolicLink(dir.resolve("out"),dir);
+        assertThat(OperationPreflight.preview(dir,"test",op)).contains("需查證");
+        assertThat(dir.resolve("marker")).doesNotExist();
     }
 
     @Test void fiveQuestionsRejectBeforeFreezingThenIndependentlyApprove() throws Exception {
