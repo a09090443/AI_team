@@ -503,8 +503,16 @@ class MockProtocolTests(unittest.TestCase):
     def test_cancel_before_delayed_submission_fences_same_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             stack,state=self.target_context(tmp)
-            with stack,patch.object(target,"spawn_worker") as spawn:
+            with stack,patch.object(target,"spawn_worker") as spawn,patch.object(target,"unit_status",return_value=None) as status:
                 self.assertEqual("UNCERTAIN",target.execute("ai-team-service sit cancel "+"a"*32)["state"])
+                self.assertEqual("UNCERTAIN",target.execute("ai-team-service sit prepare "+"a"*32)["state"])
+                status.return_value = {"LoadState":"not-found","ActiveState":"inactive"}
+                cancelled = target.execute("ai-team-service sit cancel "+"a"*32)
+                self.assertEqual("FAILED",cancelled["state"])
+                self.assertEqual(130,cancelled["exit_code"])
+                self.assertEqual("CANCELLED_BEFORE_ACCEPTANCE",cancelled["error_kind"])
+                self.assertIs(False,cancelled["accepted"])
+                self.assertEqual(cancelled,target.execute("ai-team-service sit result "+"a"*32))
                 self.assertEqual("UNCERTAIN",target.execute("ai-team-service sit prepare "+"a"*32)["state"])
                 spawn.assert_not_called()
 
