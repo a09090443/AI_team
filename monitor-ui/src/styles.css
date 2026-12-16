@@ -236,3 +236,9 @@ ol.sequence li.switch { border-color: var(--running); background: var(--running-
 .m-evidence{max-width:300px;overflow-wrap:anywhere;white-space:normal;text-align:left;line-height:1.8}
 .metrics summary{cursor:pointer;color:var(--accent)}
 @media(max-width:650px){.topbar{flex-wrap:wrap}.m-cards article{min-width:112px}.m-cards strong{font-size:18px}}
+.questions details { padding: .75rem 0; overflow-wrap: anywhere; }
+.questions summary { cursor:pointer; font-weight:600; }
+.question { display:grid; grid-template-columns:minmax(12rem, 22%) 1fr; gap:.5rem; padding:.8rem 0; border-top:1px solid #8993a744; }
+.question small,.question del { display:block; margin:.25rem 0; opacity:.83; }
+.question .warn { color:#c45a16; }
+@media(max-width:700px) { .question {grid-template-columns:1fr;} }

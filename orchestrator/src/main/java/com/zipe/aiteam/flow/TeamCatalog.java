@@ -1,5 +1,6 @@
 package com.zipe.aiteam.flow;
 
+import com.zipe.aiteam.review.RequirementReview;
 import com.fasterxml.jackson.databind.*;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -64,24 +65,26 @@ public class TeamCatalog {
         Map<String,String> assets = new TreeMap<>();
         for (Role role : definition.roles().values()) readAsset(root, role.prompt(), assets);
         if (definition.sharedInstructions() != null) readAsset(root, definition.sharedInstructions(), assets);
-        for (Node node : definition.nodes().values()) if (node.kind() == Kind.AGENT) {
+        var agents = new ArrayList<>(definition.nodes().values());
+        if (definition.project().dynamicPlan() != null)
+            agents.addAll(definition.project().dynamicPlan().templates().values());
+        for (Node node : agents) if (node.kind() == Kind.AGENT) {
             if (node.instructions() != null) readAsset(root, node.instructions(), assets);
             if (node.skills() != null) for (String skill : node.skills()) readAsset(root, skill, assets);
             readAsset(root, node.schema(), assets);
             JsonNode schema = mapper.readTree(assets.get(node.schema()));
             require(schema.isObject() && schema.path("properties").isObject(), "schema 必須是具 properties 的 object：" + node.schema());
         }
-        // 動態拆解的範本不在 nodes 內，但實例化後會成為節點：載入時就把它們的 schema／instructions／skills 讀進資產，供重生快照使用。
-        if (definition.project().dynamicPlan() != null)
-            for (Node template : definition.project().dynamicPlan().templates().values()) {
-                if (template.instructions() != null) readAsset(root, template.instructions(), assets);
-                if (template.skills() != null) for (String skill : template.skills()) readAsset(root, skill, assets);
-                readAsset(root, template.schema(), assets);
-            }
-        // Freeze the shared contract in new v2 snapshots; existing persisted snapshots remain unchanged.
-        if (definition.version() >= 2) assets.put(IssueTracker.CONTRACT, IssueTracker.INSTRUCTIONS);
-        if (definition.version() >= 2) assets.put(DispatchInput.CONTRACT, DispatchInput.VERSION);
-        if (definition.version() >= 2) assets.put(WorkBrief.CONTRACT, "v1");
+        if (definition.version() >= 2) {
+            assets.put(IssueTracker.CONTRACT, IssueTracker.INSTRUCTIONS);
+            assets.put(DispatchInput.CONTRACT, DispatchInput.VERSION);
+            assets.put(WorkBrief.CONTRACT, "v1");
+        }
+        if (RequirementReview.policy(definition) != null) {
+            readAsset(root, RequirementReview.PROMPT, assets);
+            readAsset(root, RequirementReview.SCHEMA, assets);
+            mapper.readTree(assets.get(RequirementReview.SCHEMA));
+        }
         String repository = env.apply(definition.project().repositoryEnv());
         require(repository != null && !repository.isBlank(), "未設定專案 repositoryEnv");
         Path repo = Path.of(repository).toRealPath();
@@ -171,6 +174,7 @@ public class TeamCatalog {
         require(d.roles() != null && !d.roles().isEmpty() && d.nodes() != null && !d.nodes().isEmpty(), "角色與節點不能為空");
         require(d.maxTransitions() >= 1 && d.maxTransitions() <= 64, "流程上限必須為 1..64");
         require(d.nodes().containsKey(d.entry()), "入口不存在");
+        RequirementReview.validate(d);
         Set<String> tokenRefs = new HashSet<>();
         d.roles().forEach((id, r) -> {
             require(id.matches("[a-z][a-z0-9_]*") && !id.equals("system"), "無效角色 ID：" + id);
@@ -192,8 +196,8 @@ public class TeamCatalog {
         });
         d.nodes().forEach((id, n) -> {
             require(id.matches("[a-z][a-z0-9_]*") && !Set.of("human", "end").contains(id), "無效節點 ID：" + id);
-            if (n != null) ProtectedPathFallback.validate(d, id, n);
             require(n != null && n.kind() != null, "節點缺 kind：" + id);
+            ProtectedPathFallback.validate(d, id, n);
             if (n.kind() == Kind.AGENT) {
                 if (n.skills() != null) {
                     require(n.skills().size() <= 8 && new HashSet<>(n.skills()).size() == n.skills().size(), "skills 最多八份且不得重複：" + id);

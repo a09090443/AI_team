@@ -317,6 +317,9 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `acceptanceOwner` | String | 需求／驗收負責人，來自 `task.requester_user_id`。所有核准都比對這個值 |
 | `ownerPublishBy` | String | 負責人以「開 PR」命令發布、但審查還沒跑時記下指令者；走到發布核准節點且檢查全過就直接發布。停下等人時清除。2026-10-08 起。null 也會寫出，所以新版存過的任務舊 JAR 都讀不了（回滾要注意） |
 | `baselineRevision` | String | 需求基準摘要。需求節點產出後建立；需求變更會清空並連帶清掉 `receipts`／`heads` |
+| `requirementReviews` | List | 五問歷程，含任務、需求代次、原文摘要碼、配置與草稿版本、審核角色與模型、時間、耗時、結果、原因及逐題回答、裁定和證據。呼叫前先存未完成的 ERROR，回報後更新該筆。空清單省略 |
+| `requirementSeal` | Object | 通過後綁定任務、原文、配置、基準、草稿及動態工作圖版本。需求重建時清空 |
+| `documentReviewTrace` | String | 文件選路的觀察識別，連結同一任務的決策與新文件收據。舊快照無此欄位 |
 | `baselineHistory` | List | 歷次需求基準報告的深拷貝，不覆蓋 |
 | `receipts` | Map&lt;節點,報告&gt; | 各節點**通過**時的結構化報告；受阻報告不寫進來。例外：驗收負責人以「開 PR」放行的審查報告會寫進來，帶 `owner_waiver`（放行者、時間、原因），被放行的 finding 改列 `LOW` 並帶 `waived_from` 原等級（2026-10-06 起，見 [review-gate](review-gate.md#負責人命令開-pr-與放行提醒等級2026-10-06)）；放行未核實事項的驗收報告也會寫進來，`uncertainties` 清空、原項目移到 `waived_uncertainties`，帶 `owner_waiver`（2026-10-08 起） |
 | `blockedFindings` | Map&lt;節點,報告&gt; | 尚未解除的受阻發現，以來源節點為鍵。受阻時寫入，該節點自己通過時移除。**不受 `context` 長度上限影響**，必定注入下游節點提示（每筆注入時截至 8000 字元，快照內原文完整）；節點受阻證據與 issueInventory 問題清單分別保存。需求變更不清除，採 fail closed |

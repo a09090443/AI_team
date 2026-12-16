@@ -1,5 +1,6 @@
 package com.zipe.aiteam.flow;
 
+import com.zipe.aiteam.review.RequirementReview;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.*;
@@ -110,6 +111,12 @@ public class FlowRun {
      */
     public String ownerPublishBy;
     public String baselineRevision;
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public List<RequirementReview.Entry> requirementReviews = new ArrayList<>();
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public RequirementReview.Seal requirementSeal;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public String documentReviewTrace;
     public String changeTarget;
     public String pendingPlanRevision;
     public boolean changeAuthorized;

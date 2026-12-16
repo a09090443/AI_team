@@ -280,6 +280,9 @@ agent_team/
 │   │   │   ├── GitHubIssues.java     # 讀取 GitHub issue／留言、系統留言與關閉 issue（不給 agent）
 │   │   │   ├── GitHubRepo.java       # 由 origin 位址解析 GitHub owner/repo
 │   │   │   └── PullRequestPublisher.java # 推分支與開 PR、查詢 PR 狀態、推回既有 PR
+│   │   ├── review/                   # 需求審核契約與文件附圖核驗
+│   │   │   ├── RequirementReview.java # 五問審核、重送額度與版本收據
+│   │   │   └── DocumentImages.java   # 文件附圖的路徑、Git 物件與 PNG 查核
 │   │   ├── runtime/                  # 各 agent CLI 的 adapter
 │   │   │   ├── ExecutionMetrics.java # 選用的逐次呼叫統計與歷史回補
 │   │   │   ├── ModelUsage.java       # CLI 分項用量，不保存模型輸出
@@ -453,6 +456,7 @@ agent_team/
 │   │   ├── prompts/                  # 節點提示
 │   │   │   ├── shared.md             # 所有角色共用的工作分類、任務效率與協作規則（sharedInstructions）
 │   │   │   ├── coordinator.md        # PM 協調角色的共用提示（需求、分流與直接對話共用）
+│   │   │   ├── requirement-review.md # 唯讀需求審核指示
 │   │   │   ├── intake.md             # 需求整理的階段指示（只掛在需求節點）
 │   │   │   ├── design.md             # 設計（Architecture）
 │   │   │   ├── plan.md               # 測試計畫（QA）
@@ -468,6 +472,7 @@ agent_team/
 │   │   │   └── planner.md            # 任務導向動態拆解 planner 的規劃提示（dynamicPlan）
 │   │   └── schemas/                  # 節點輸出 JSON schema
 │   │       ├── service.json          # 服務目標與逐項可用性證據
+│   │       ├── requirement-review.json # 五問逐題判定與查證依據
 │   │       ├── requirements.json
 │   │       ├── analysis.json
 │   │       ├── plan.json

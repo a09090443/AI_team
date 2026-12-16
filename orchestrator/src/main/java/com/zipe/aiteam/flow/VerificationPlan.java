@@ -71,8 +71,12 @@ public final class VerificationPlan {
     }
 
     static Set<String> forVerification(TeamDefinition definition, String id) {
+        return forVerification(definition,id,definition.nodes().get(id));
+    }
+
+    static Set<String> forVerification(TeamDefinition definition,String id,TeamDefinition.Node node) {
         Set<String> ids = new TreeSet<>(OperationContract.forNode(definition,id).keySet());
-        if (definition.nodes().get(id).gate() == Gate.VERIFICATION) {
+        if (node.gate() == Gate.VERIFICATION) {
             ids.addAll(projectCommands(definition).keySet());
             if (SandboxE2e.isQa(definition, id)) ids.add(SandboxE2e.DEPLOYMENT_RECEIPTS);
             if (OperationContract.inspectAvailable(definition)) {

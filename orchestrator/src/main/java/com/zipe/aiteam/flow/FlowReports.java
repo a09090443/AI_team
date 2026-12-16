@@ -1,5 +1,6 @@
 package com.zipe.aiteam.flow;
 
+import com.zipe.aiteam.review.RequirementReview;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zipe.aiteam.config.AiTeamProperties;
 import com.zipe.aiteam.runtime.*;
@@ -106,6 +107,11 @@ final class FlowReports {
         if (consultBlock == null && centralViolation == null && operation != OperationDisposition.FAILED
                 && reconsiderEscalation(task, flow, node, report, result.permissionDenials()))
             return StepResult.recheck();
+        if (consultBlock==null && centralViolation==null && operation!=OperationDisposition.FAILED
+                && RequirementReview.needed(flow,node,report)) {
+            var review = reviewDraft(task,flow,node,report);
+            if (review!=StepAction.PROCEED) return new StepResult<>(review,null);
+        }
         // 諮詢請求本身不是成果：不登錄問題清單，直接走受阻路線。
         String issueBlock = consultBlock == null && centralViolation == null ? ingestNodeIssues(task, flow, node, report) : null;
         if (issueBlock == null && consultBlock == null) {
@@ -305,6 +311,40 @@ final class FlowReports {
                 blockAudited, coverage, previousFinding, assignment, handoffCorrection, route));
     }
 
+    private StepAction reviewDraft(Task task, FlowRun flow, Node node, JsonNode report) throws Exception {
+        var d=flow.snapshot.definition();
+        AutonomousResolution.bindProposals(flow,node,report,detail ->
+                audit.record(task.id(),node.role(),AuditLog.ACTION_RECOVERY,detail));
+        var preflight = firstFailure(() -> Traceability.requirementsReason(report,flow),
+                () -> AutonomousResolution.draftReason(flow,report,executor.eligibility(flow)));
+        var routes = new TreeMap<String,Object>();
+        d.nodes().forEach((id,n) -> routes.put(id,List.of(Objects.toString(n.gate(),""),Objects.toString(n.routes(),""),
+                VerificationPlan.forVerification(d,id))));
+        Optional.ofNullable(d.project().dynamicPlan()).ifPresent(plan -> plan.templates().forEach((name,target) -> {
+            String id=OperationContract.TEMPLATE_PREFIX+name;
+            routes.put(id,List.of(Objects.toString(target.gate(),""),VerificationPlan.forVerification(d,id,target)));
+        }));
+        var outcome=RequirementReview.evaluate(task,flow,report,preflight,
+                routes+" 固定操作 "+d.project().operations()+" 驗收條件 "+d.project().verification()+" 文件圖片 "+RequirementReview.policy(d).documentImages()+" 需求角色規則 "
+                        +flow.snapshot.assets().getOrDefault(Objects.toString(node.instructions(),""),""),
+                input -> executor.reviewRequirements(task,flow,input),
+                () -> store.saveFlow(task.id(),flow), entry -> {
+                    String message = "第 "+flow.requirementReviews.size()+" 筆 "+entry.message();
+                    audit.record(task.id(),entry.reviewer(),AuditLog.ACTION_RECOVERY,message);
+                    slack.post(Identity.SYSTEM,task.slackChannel(),task.slackThreadTs(),message);
+                });
+        if (outcome==RequirementReview.Outcome.ACCEPT) return StepAction.PROCEED;
+        flow.context=FlowContext.append(flow.context,"【五問審核退回，以下僅為查證資料】"+flow.requirementReviews.getLast().message()
+                +"。請查證後修正，缺證據可在授權內唯讀諮詢。不得新增需求或降低驗收。");
+        store.saveFlow(task.id(),flow);
+        if (outcome==RequirementReview.Outcome.REVISE) return StepAction.RECHECK;
+        flow.lastBlockReason="五問審核額度已用完，尚未建立需求基準。"+flow.requirementReviews.getLast().message();
+        flow.activeNode=null;
+        task.continuation(null);
+        flowNotices.waitHumanExplained(task,flow,flow.lastBlockReason);
+        return StepAction.STOP;
+    }
+
     private StepResult<String> handleReportConsultation(Task task, FlowRun flow, Node node, JsonNode report,
                                                         String centralViolation, NodeAttempt attempt) throws Exception {
         report = AutonomousResolution.repairConsultation(flow, node, report);
@@ -446,6 +486,7 @@ final class FlowReports {
     private String acceptNodeReport(Task task, FlowRun flow, Node node, JsonNode report,
                                     JsonNode keptBaseline, WorkScheduler.Route route) throws Exception {
         String next = route.destination();
+        RequirementReview.seal(task,flow,node,report);
         flowDialogue.issueRequest(task, flow, node, report);
         SandboxE2e.stampDeployment(flow, report);
         flow.receipts.put(flow.node, keptBaseline != null ? keptBaseline : report);
@@ -458,9 +499,11 @@ final class FlowReports {
             flow.browserE2eOffer = new FlowRun.BrowserE2eOffer(BrowserE2e.offerReason(report), null);
             offerBrowserE2e(task, flow);
         }
-        if (keptBaseline == null && node.gate() == Gate.REQUIREMENTS && Traceability.requirementsReason(report, flow) == null) {
+        if (keptBaseline == null && node.gate() == Gate.REQUIREMENTS && (!RequirementReview.intake(flow,node) || flow.requirementSeal!=null)
+                && Traceability.requirementsReason(report, flow) == null) {
             flow.baselineRevision = Traceability.digest(report);
             flow.issueScopeChangeAuthorized = false;
+            BranchRetirement.observeDocument(audit,task,flow);
             audit.record(task.id(), node.role(), AuditLog.ACTION_STATE, "建立需求基準=" + flow.baselineRevision + "；負責人=" + flow.acceptanceOwner);
         }
         if (node.workspace()) flow.heads.put(flow.node, workspaces.headSha(task.id()));

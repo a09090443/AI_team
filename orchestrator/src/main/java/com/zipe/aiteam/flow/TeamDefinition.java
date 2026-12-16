@@ -1,5 +1,6 @@
 package com.zipe.aiteam.flow;
 
+import com.zipe.aiteam.review.RequirementReview;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 import java.util.Map;
@@ -230,7 +231,16 @@ public record TeamDefinition(int version, String id, Project project, Map<String
                            int pullRequestSyncRounds, boolean pullRequestSyncAutoPush, boolean reviewCoverage,
                            boolean scriptPinReview,
                            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean autonomousResolution,
-                           @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean capabilityPlanning) {
+                           @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean capabilityPlanning,
+                           @JsonInclude(JsonInclude.Include.NON_NULL) RequirementReview.Policy requirementReview) {
+        public Autonomy(int modelTimeoutRecoveries, int maxTimeoutSeconds, int verificationContinuations,
+                        boolean requirementChangeOptions, boolean channelCommandRouting, boolean deferUnverifiable,
+                        int pullRequestSyncRounds, boolean pullRequestSyncAutoPush, boolean reviewCoverage,
+                        boolean scriptPinReview, boolean autonomousResolution, boolean capabilityPlanning) {
+            this(modelTimeoutRecoveries, maxTimeoutSeconds, verificationContinuations, requirementChangeOptions,
+                    channelCommandRouting, deferUnverifiable, pullRequestSyncRounds, pullRequestSyncAutoPush,
+                    reviewCoverage, scriptPinReview, autonomousResolution, capabilityPlanning, null);
+        }
         public Autonomy(int modelTimeoutRecoveries, int maxTimeoutSeconds, int verificationContinuations,
                         boolean requirementChangeOptions, boolean channelCommandRouting, boolean deferUnverifiable,
                         int pullRequestSyncRounds, boolean pullRequestSyncAutoPush, boolean reviewCoverage,

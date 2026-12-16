@@ -137,7 +137,8 @@ public class MonitorController {
         JsonNode tree = tree(id);
         if (tree != null) {
             for (String key : List.of("lastBlockReason", "blockedFindings", "issueInventory", "issueEvidence",
-                    "automaticHandoffs", "assignmentHistory", "workOrders", "visits", "heads", "consultations"))
+                    "automaticHandoffs", "assignmentHistory", "workOrders", "visits", "heads", "consultations",
+                    "requirementReviews", "requirementSeal"))
                 result.set(key, tree.get(key));
             var reports = result.putObject("reports");
             tree.path("receipts").fields().forEachRemaining(e -> {

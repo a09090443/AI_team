@@ -229,7 +229,7 @@ Node 範例依序 `npm ci`、`npm test`、`npm run build`；需依實際 repo �
 
 **純文件變更略過建置測試（2026-10-03 起，逐專案啟用）**：`project.verification.docOnlyPaths` 有設定時，系統以
 `git diff --name-only --no-renames <工作區基準>..HEAD`（`WorkspaceManager.changedPathsSinceBase`）自行列出變更，**不採信 agent 自陳**。
-以下全部成立才略過（`DocOnlyChanges.qualifies`），否則照常全跑：
+一般純文字路線由 `DocOnlyChanges.qualifies` 核對下列條件。另有[五問強制審核](configurable-team.md#五問強制審核)搭配核准純文件計畫的指定 PNG 路線，由 `DocumentImages` 重驗。計畫指定的必要指令仍須執行。
 - 變更清單非空，且每個檔都符合 `docOnlyPaths`；2026-10-12 起來源另外只接受 .md、.mdx、.txt、.rst、.adoc，SQL／腳本／設定／網站程式等即使在 docs 目錄也全跑；
 - 沒有任何檔落在程式強制的全跑名單（配置無法覆蓋）：路徑任一段是 `src`；`pom.xml`、`build.gradle(.kts)`、`settings.gradle(.kts)`、
   `gradle.properties`、`gradlew(.bat)`、`mvnw(.cmd)`、`package.json`、`package-lock.json`、`yarn.lock`、`pnpm-lock.yaml`、`Dockerfile*`；

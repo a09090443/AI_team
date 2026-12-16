@@ -1,5 +1,7 @@
 package com.zipe.aiteam.flow;
 
+import com.zipe.aiteam.review.DocumentImages;
+import com.zipe.aiteam.review.RequirementReview;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zipe.aiteam.config.AiTeamProperties;
 import com.zipe.aiteam.publish.PullRequestPublisher;
@@ -246,6 +248,7 @@ public class FlowEngine {
         var newSnapshot = DynamicPlan.regenerate(flow.snapshot.definition(), plan, Traceability.baseline(flow),
                 flow.snapshot.repository(), flow.snapshot.assets(), intakeId);
         // 重生不是 TeamMigration（節點整組換成工作項）：不寫入 migrationHistory，否則受控遷移恢復會以為是配置漂移而比對失敗。
+        RequirementReview.bindGraph(flow,newSnapshot.revision());
         flow.snapshot = newSnapshot;
         flow.workGraphInstantiated = true;
         String first = newSnapshot.definition().nodes().get(intakeId).next();
@@ -338,6 +341,7 @@ public class FlowEngine {
             flowDialogue.runDialogue(task, flow);
             return StepAction.STOP;
         }
+        RequirementReview.verify(task,flow);
         // 任務導向動態拆解：planner 產出工作計畫後，核准才實例化並重生快照驅動（路線 1）。
         // 重生時 dynamicPlan 已清空，enabled 轉 false，此後不再進入本分支，走一般靜態驅動。
         if (DynamicPlan.enabled(flow.snapshot.definition()) && !flow.workGraphInstantiated) {
@@ -480,7 +484,8 @@ public class FlowEngine {
             Node needed = flow.snapshot.definition().nodes().get(dependency);
             if (node.gate() == Gate.VERIFICATION && SandboxE2e.documentRoute(flow).filter(dependency::equals).isPresent()) {
                 var spec = flow.snapshot.definition().project().verification();
-                if (workspaces.clean(task.id()) && DocOnlyChanges.qualifies(spec.docOnlyPaths(), workspaces.changedPathsSinceBase(task.id()))) {
+                if (workspaces.clean(task.id()) && DocumentImages.verified(flow,spec.docOnlyPaths(),workspaces.changedPathsSinceBase(task.id()),
+                        workspaces,task.id(),workspaces.headSha(task.id()))) {
                     audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
                             "純文件計畫與 Git 變更範圍相符，免除 " + dependency + "，保留獨立驗證、QA、審查及發布核准");
                     continue;
@@ -691,7 +696,7 @@ public class FlowEngine {
             if (previous != null) flow.baselineHistory.add(previous.deepCopy());
             // 先存下來：需求只刪減或沒變時，設計、計畫、實作可原樣沿用（ReceiptReuse）。
             for (String id : List.copyOf(flow.receipts.keySet())) ReceiptReuse.retire(flow, id);
-            flow.baselineRevision = null; flow.changeAuthorized = false;
+            flow.baselineRevision = null; flow.requirementSeal = null; flow.changeAuthorized = false;
             flow.receipts.clear(); flow.heads.clear();
         }
         // 只確認待決問題時需求不變：保留基準與下游收據，由回報後的路線決定誰重跑。

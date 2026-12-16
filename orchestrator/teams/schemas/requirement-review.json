@@ -1,0 +1,118 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "Q1",
+    "Q2",
+    "Q3",
+    "Q4",
+    "Q5"
+  ],
+  "properties": {
+    "Q1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "evidence"
+      ],
+      "properties": {
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "PASS",
+            "REJECT",
+            "NEEDS_EVIDENCE"
+          ]
+        },
+        "evidence": {
+          "type": "string"
+        }
+      }
+    },
+    "Q2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "evidence"
+      ],
+      "properties": {
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "PASS",
+            "REJECT",
+            "NEEDS_EVIDENCE"
+          ]
+        },
+        "evidence": {
+          "type": "string"
+        }
+      }
+    },
+    "Q3": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "evidence"
+      ],
+      "properties": {
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "PASS",
+            "REJECT",
+            "NEEDS_EVIDENCE"
+          ]
+        },
+        "evidence": {
+          "type": "string"
+        }
+      }
+    },
+    "Q4": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "evidence"
+      ],
+      "properties": {
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "PASS",
+            "REJECT",
+            "NEEDS_EVIDENCE"
+          ]
+        },
+        "evidence": {
+          "type": "string"
+        }
+      }
+    },
+    "Q5": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "evidence"
+      ],
+      "properties": {
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "PASS",
+            "REJECT",
+            "NEEDS_EVIDENCE"
+          ]
+        },
+        "evidence": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

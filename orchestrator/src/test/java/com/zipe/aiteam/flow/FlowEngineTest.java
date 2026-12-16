@@ -1,5 +1,7 @@
 package com.zipe.aiteam.flow;
 
+import com.zipe.aiteam.review.RequirementReview;
+import com.zipe.aiteam.review.DocumentImages;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.zipe.aiteam.config.AiTeamProperties;
@@ -2134,6 +2136,11 @@ class FlowEngineTest {
             if (mode.equals("dispatchSupervised") && flow.node.equals("plan") && flow.context.contains("同版計畫"))
                 ((ObjectNode)report.path("handoff")).put("reason","已核對同版計畫，附上本輪合格候選與驗收依據");
             if (AutonomousResolution.capabilityPlanning(flow) && node.gate() == TeamDefinition.Gate.REQUIREMENTS) {
+                if (com.zipe.aiteam.review.RequirementReview.intake(flow,node)) {
+                    var answers=((ObjectNode)report).putObject("five_questions");
+                    for(int i=1;i<=5;i++) answers.put("Q"+i,"原始要求與測試根據 "+i);
+                    if (!mode.equals("duplicateQuestions")) answers.put("Q4","查核新證據 "+calls.size());
+                }
                 boolean missing = mode.equals("capabilityMissing") || mode.equals("dispatchRejectedPlan");
                 var ops = ((ObjectNode) report).putArray("delivery_checks").addObject().put("acceptance_id", "R1-A1")
                         .put("owner", missing ? "builder" : "infrastructure").put("essential", true)
@@ -3022,6 +3029,123 @@ class FlowEngineTest {
         assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_HUMAN);
         assertThat(store.flow(task.id()).orElseThrow().receipts).doesNotContainKey("service");
     }
+    private void enableFiveQuestions() throws Exception {
+        when(executor.eligibility(any())).thenReturn((node, role) -> List.of());
+        enableCapabilityPlanning();
+        var f=store.flow("42").orElseThrow();
+        ObjectNode d=mapper.valueToTree(f.snapshot.definition());
+        d.withObject("/project/autonomy").putObject("requirementReview").put("reviewer","tester")
+                .put("maxRevisions",3).put("maxReviewRetries",1);
+        var team=mapper.treeToValue(d,TeamDefinition.class);
+        TeamCatalog.validate(team);
+        f.snapshot=new TeamDefinition.Snapshot("review-test",team,f.snapshot.repository(),f.snapshot.assets());
+        store.saveFlow("42",f);
+    }
+
+    private ObjectNode fiveVerdicts(String q4) {
+        ObjectNode result=mapper.createObjectNode();
+        for(int i=1;i<=5;i++) result.putObject("Q"+i).put("verdict",i==4?q4:"PASS").put("evidence","R1 的驗收入口 "+i);
+        return result;
+    }
+
+    @Test void fiveQuestionsRejectBeforeFreezingThenIndependentlyApprove() throws Exception {
+        enableFiveQuestions();
+        when(executor.reviewRequirements(any(),any(),any())).thenReturn(fiveVerdicts("REJECT"),fiveVerdicts("PASS"));
+        engine.run(task);
+        var f=store.flow("42").orElseThrow();
+        assertThat(f.requirementReviews).extracting(e -> e.result()).containsExactly("REJECT","PASS");
+        assertThat(f.requirementSeal).isNotNull();
+        assertThat(f.requirementSeal.baseline()).isEqualTo(f.baselineRevision);
+        assertThat(calls.get(1)).startsWith("intake:");
+        assertThat(calls).anyMatch(s -> s.startsWith("implementation:"));
+        ((ObjectNode)Traceability.baseline(f)).put("summary","changed");
+        assertThatThrownBy(() -> com.zipe.aiteam.review.RequirementReview.verify(task,f)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test void fiveQuestionsCheckImageContentsAndRejectMixedChanges() throws Exception {
+        enableFiveQuestions();
+        var f=store.flow("42").orElseThrow();
+        ObjectNode d=mapper.valueToTree(f.snapshot.definition());
+        String image="images/guide.png";
+        d.withObject("/project/autonomy/requirementReview").putArray("documentImages").add(image);
+        d.withObject("/project/verification").put("allowDocumentPlan",true);
+        var team=mapper.treeToValue(d,TeamDefinition.class);
+        RequirementReview.validate(team);
+        f.snapshot=new TeamDefinition.Snapshot("img",team,f.snapshot.repository(),f.snapshot.assets());
+        var draft=mapper.createObjectNode().put("route","light");
+        draft.putArray("delivery_checks").addObject().putArray("operations");
+        var answers=draft.putObject("five_questions");
+        for(int i=1;i<=5;i++) answers.put("Q"+i,"查核 "+i);
+        assertThat(RequirementReview.evaluate(task,f,draft,null,"",input->fiveVerdicts("PASS"),()->{},e->{}))
+                .isEqualTo(RequirementReview.Outcome.ACCEPT);
+        RequirementReview.seal(task,f,team.nodes().get(team.entry()),draft);
+        f.receipts.put(team.entry(),draft);
+        f.baselineRevision=Traceability.digest(draft);
+        var changed=List.of("README.md",image);
+        var text=List.of("*.md");
+        Path png=Files.createDirectories(tmp.resolve("images")).resolve("guide.png");
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(3,2,1),"png",png.toFile());
+        byte[] bytes=Files.readAllBytes(png);
+        var digest=java.security.MessageDigest.getInstance("SHA-1");
+        digest.update(("blob "+bytes.length+"\0").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        String blob=HexFormat.of().formatHex(digest.digest(bytes));
+        when(workspace.headSha("42")).thenReturn("HEAD");
+        when(workspace.clean("42")).thenReturn(true);
+        when(workspace.changedPathsSinceBase("42")).thenReturn(changed);
+        when(workspace.pathFor("42")).thenReturn(tmp);
+        when(workspace.treeEntries("42","HEAD")).thenReturn(List.of("100644 "+blob+"\t"+image));
+        assertThat(DocumentImages.verified(f,text,changed,workspace,"42","HEAD")).isTrue();
+        assertThat(DocumentImages.allowed(f,text,List.of(image,"app.js"))).isFalse();
+        assertThat(DocumentImages.allowed(f,text,List.of("images/other.png"))).isFalse();
+        Files.write(png,new byte[]{0},StandardOpenOption.APPEND);
+        assertThat(DocumentImages.verified(f,text,changed,workspace,"42","HEAD")).isFalse();
+        Files.writeString(png,"echo x");
+        assertThat(DocumentImages.verified(f,text,changed,workspace,"42","HEAD")).isFalse();
+        Files.write(png,bytes);
+        when(workspace.treeEntries("42","HEAD")).thenReturn(List.of("100755 "+blob+"\t"+image));
+        assertThat(DocumentImages.verified(f,text,changed,workspace,"42","HEAD")).isFalse();
+        d.withObject("/project/autonomy/requirementReview").putArray("documentImages").add("src/logo.png");
+        assertThatThrownBy(()->RequirementReview.validate(mapper.treeToValue(d,TeamDefinition.class)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test void fiveQuestionsRejectUnknownTemplateAndSelfReview() throws Exception {
+        enableFiveQuestions();
+        var f=store.flow("42").orElseThrow();
+        var report=mapper.createObjectNode();
+        report.putArray("delivery_checks").addObject().put("essential",true).put("acceptance_id","R1-A1")
+                .putArray("operations").addObject().put("node","template:unknown").put("operation","test");
+        assertThat(AutonomousResolution.draftReason(f,report,(a,b)->List.of())).contains("Q4");
+        ObjectNode d=mapper.valueToTree(f.snapshot.definition());
+        d.withObject("/project/autonomy/requirementReview").put("reviewer",f.snapshot.definition().nodes().get("intake").role());
+        assertThatThrownBy(()->TeamCatalog.validate(mapper.treeToValue(d,TeamDefinition.class)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test void fiveQuestionsNeverTreatReviewFailureAsApproval() throws Exception {
+        enableFiveQuestions();
+        when(executor.reviewRequirements(any(),any(),any())).thenThrow(new IllegalStateException("offline"));
+        engine.run(task);
+        var f=store.flow("42").orElseThrow();
+        assertThat(f.requirementReviews).extracting(e -> e.result()).containsExactly("ERROR","ERROR");
+        assertThat(f.baselineRevision).isNull();
+        assertThat(f.requirementSeal).isNull();
+        assertThat(f.receipts).isEmpty();
+        assertThat(calls).hasSize(1);
+    }
+
+    @Test void fiveQuestionsDuplicateCannotSpendMoreModelCalls() throws Exception {
+        enableFiveQuestions();
+        mode="duplicateQuestions";
+        when(executor.reviewRequirements(any(),any(),any())).thenReturn(fiveVerdicts("NEEDS_EVIDENCE"));
+        engine.run(task);
+        var f=store.flow("42").orElseThrow();
+        verify(executor,times(1)).reviewRequirements(any(),any(),any());
+        assertThat(f.requirementReviews).hasSize(4);
+        assertThat(f.baselineRevision).isNull();
+        assertThat(f.receipts).isEmpty();
+    }
+
     @Test void invalidRequirementDraftIsAutomaticallyRepairedBeforeBaseline() throws Exception {
         mode = "draftRepair"; engine.run(task);
         assertThat(calls.stream().filter(s -> s.startsWith("intake:")).count()).isEqualTo(2);
@@ -3839,6 +3963,7 @@ class FlowEngineTest {
         String scope = BranchRetirement.scope(repo);
         assertThat(policy.evaluate(repo, now).candidate()).isFalse();
         history(db, repo, now);
+        assertThat(policy.evaluate(BranchRetirement.DOCUMENT,repo,now).candidate()).isFalse();
         assertThat(policy.evaluate("other", now).ready()).isFalse();
         assertThat(policy.evaluate(repo, now).ready()).isTrue();
         db.update("UPDATE audit_log SET task_id='sample1' WHERE task_id='sample0'");

@@ -1,5 +1,6 @@
 package com.zipe.aiteam.flow;
 
+import com.zipe.aiteam.review.RequirementReview;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.*;
@@ -49,6 +50,7 @@ final class AutonomousResolution {
         ObjectNode props = (ObjectNode) root.get("properties");
         if (!remaining.isEmpty()) StagedDelivery.schema(root,remaining);
         if (intake(flow, node)) {
+            if (RequirementReview.intake(flow, node)) RequirementReview.extend(props,root);
             ObjectNode check = fields(List.of("acceptance_id", "owner", "repair", "recheck"));
             var properties = check.withObject("/properties");
             properties.putObject("essential").put("type", "boolean");
@@ -316,6 +318,18 @@ final class AutonomousResolution {
     }
 
     /** 只在計畫送出時查實際 runtime，不把當時的權限拒絕視為可直接恢復的靜態閘門。 */
+    static String draftReason(FlowRun f, JsonNode report, AgentDispatch.Eligibility roles) {
+        var d = f.snapshot.definition();
+        return needs(report).filter(n -> n.pending(f)
+                ? Optional.ofNullable(d.project().dynamicPlan())
+                        .map(plan -> plan.templates().get(n.node().substring(OperationContract.TEMPLATE_PREFIX.length())))
+                        .filter(target -> VerificationPlan.forVerification(d,n.node(),target).contains(n.operation())).isEmpty()
+                : n.incompatible(f) || n.registered(f).stream().noneMatch(id ->
+                        !roles.eligible(id,d.nodes().get(id)).isEmpty() && SandboxE2e.compatible(d,id,n.operation())))
+                .findFirst().map(n -> "Q4 必要操作與驗收路線或角色權限不相容 "+n.label()
+                        +"。區分交付成果與工具，核對正式驗收及替代途徑，保留原始要求。").orElse(null);
+    }
+
     static String permissionReason(FlowRun flow, Node node, AgentDispatch.Eligibility eligibility) {
         if (node.gate() != Gate.TEST_PLAN || !capabilityPlanning(flow)) return null;
         var d = flow.snapshot.definition();

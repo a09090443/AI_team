@@ -11,7 +11,13 @@ type Shared = {
   workOrders?: Record<string, Order>;
   heads?: Record<string, string>;
 };
+type Review = {
+  draft: string; at: string; model: string; reviewer: string; result: string; reason: string; elapsedMs: number;
+  answers: Record<string,string>; verdicts: Record<string,string>; evidence: Record<string,string>;
+};
 type RecoveryData = Shared & {
+  requirementReviews?: Review[];
+  requirementSeal?: {baseline: string; draft: string};
   attempts: {id: number; node: string; at: string; report?: {summary?: string; status?: string; verdict?: string;
     findings?: Json[]; resolution?: Record<string, string>[]}}[];
   events: AuditRow[];
@@ -44,6 +50,25 @@ export function Recovery({ taskId, refresh }: Props) {
       <Stat label="自動交接" value={data.automaticHandoffs ?? '—'} />
       <Stat label="派工紀錄" value={data.assignmentHistory?.length ?? 0} />
     </div> : <Empty>沒有流程快照，僅列出可用的歷史紀錄。</Empty>}
+    {!!data.requirementReviews?.length && <section className="card questions">
+      <h2>五問審核 · {data.requirementReviews.length} 筆</h2>
+      <p className="muted">{data.requirementSeal ? '已採納基準 ' + data.requirementSeal.baseline.slice(0,12) : '尚無採納收據'} · 最近的審核列在上方</p>
+      {data.requirementReviews.map((r,i,all) => <details key={r.at + i} open={i === all.length-1}>
+        <summary>第 {i+1} 筆 · {r.result} · {r.draft.slice(0,12)}　{formatTime(r.at)}</summary>
+        <p className="muted">{r.reviewer} · {r.model} · {(r.elapsedMs/1000).toFixed(1)} 秒</p>
+        {r.reason && <p>{r.reason}</p>}
+        {['目標','範圍','執行方式','驗收證據','重估條件'].map((title,n) => {
+          const q='Q'+(n+1), old=all[i-1]?.answers[q];
+          return <div className="question" key={q}>
+            <strong>{q} {title}　<span className={r.verdicts[q]==='PASS'?'':'warn'}>{r.verdicts[q] ?? '未審'}</span></strong>
+            <div>{old && old!==r.answers[q] && <del>{old}</del>}
+              <div>{r.answers[q] || '未提供'}</div>
+              {r.evidence[q] && <small>審核依據　{r.evidence[q]}</small>}
+            </div>
+          </div>;
+        })}
+      </details>).reverse()}
+    </section>}
     {data.lastBlockReason && <section className="card"><h2>最近一次受阻原因</h2>{data.lastBlockReason}</section>}
     {blocks.length > 0 && <section className="card"><h2>受阻發現</h2>
       {blocks.map(([node, finding]) => <JsonBlock key={node} value={finding} summary={node} />)}

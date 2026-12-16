@@ -1,5 +1,6 @@
 package com.zipe.aiteam.flow;
 
+import com.zipe.aiteam.review.RequirementReview;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zipe.aiteam.experience.ProjectMemory;
 import com.zipe.aiteam.config.AiTeamProperties;
@@ -218,8 +219,7 @@ public class ConfiguredExecutor {
         Role role = flow.dialogue ? flow.snapshot.definition().roles().get(node.role())
                 : node.executionRole(flow.snapshot.definition());
         AgentRuntime runtime = runtimes.require(role.runtime());
-        Path cwd = workingDirectory(task, flow, node);
-        if (!flow.dialogue && !Files.isDirectory(cwd.resolve(".git"))) throw new IllegalStateException("快照的工作目錄不存在或不是 repository：" + cwd);
+        Path cwd = checkedDirectory(task,flow,node,!flow.dialogue);
         String remoteNotice = remoteFreshness(flow, cwd);
         SandboxPolicy selectedPolicy = policy(flow, node, runtime, cwd);
         // 新契約專案才啟用；舊快照不因更新程式被暗中加上新派工條件。
@@ -333,7 +333,8 @@ public class ConfiguredExecutor {
             }
         }
         if (!flow.dialogue && node.gate() == Gate.IMPLEMENTATION && flow.snapshot.definition().project().verification() != null)
-            context.append(DocOnlyChanges.implementationNotice(flow.snapshot.definition().project().verification().docOnlyPaths()));
+            context.append(DocOnlyChanges.implementationNotice(flow.snapshot.definition().project().verification().docOnlyPaths()))
+                    .append(RequirementReview.imageNotice(flow));
         if (!flow.dialogue && node.gate() == Gate.VERIFICATION) context.append(changedFiles(task, flow));
         boolean systemOperations = !flow.dialogue && !delegated && node.runsSystemOperations();
         if (!flow.dialogue) context.append(commandPatterns(role, runtime, availableOperations(flow, node),
@@ -412,7 +413,7 @@ public class ConfiguredExecutor {
         }
         schema = CentralDispatch.schema(schema, flow, node);
         schema = AutonomousResolution.schema(schema, flow, node);
-        context.append(AutonomousResolution.instructions(flow, node));
+        context.append(AutonomousResolution.instructions(flow, node)).append(RequirementReview.instructions(flow,node));
         if (!flow.dialogue && AgentDispatch.enabled(node) && node.scope() == Scope.WORKSPACE && "codex".equals(role.runtime()))
             context.append("\n本次由系統核對變更後代為 commit；完成修改與品質檢查即可，不要因無法 commit 回報受阻。")
                     .append("禁止修改 .git、角色權限與工具行為設定；summary 列出實際變更與檢查證據。");
@@ -626,8 +627,7 @@ public class ConfiguredExecutor {
         Role role = flow.snapshot.definition().roles().get(question.role());
         AgentRuntime runtime = runtimes.require(role.runtime());
         Node asker = AgentDispatch.effective(flow, pending.node());
-        Path cwd = workingDirectory(task, flow, asker);
-        if (!Files.isDirectory(cwd.resolve(".git"))) throw new IllegalStateException("快照的工作目錄不存在或不是 repository：" + cwd);
+        Path cwd = checkedDirectory(task,flow,asker,true);
         String stage = Consultation.stage(pending, index);
         Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
         Files.createDirectories(root);
@@ -668,24 +668,44 @@ public class ConfiguredExecutor {
                 WorkObserver.draftContext(draft, route, Traceability.baseline(flow)));
     }
 
+    private Path checkedDirectory(Task task,FlowRun flow,Node node,boolean repository) throws Exception {
+        Path cwd=workingDirectory(task,flow,node);
+        if (repository && !Files.isDirectory(cwd.resolve(".git"))) throw new IllegalStateException("快照的工作目錄不存在或不是 repository：" + cwd);
+        return cwd;
+    }
+
+    JsonNode reviewRequirements(Task task, FlowRun flow, String context) throws Exception {
+        var config=RequirementReview.policy(flow.snapshot.definition());
+        var result=observeReadOnly(task,flow,config.reviewer(),".requirement-review",
+                flow.snapshot.assets().get(RequirementReview.PROMPT),context,
+                flow.snapshot.assets().get(RequirementReview.SCHEMA),"LIVE_REVIEW");
+        TeamCatalog.require(!result.isError() && (result.permissionDenials()==null || result.permissionDenials().isEmpty()),
+                "獨立需求審核執行失敗");
+        return result.structuredOutput();
+    }
+
     private AgentRuntime.RuntimeResult observeReadOnly(Task task, FlowRun flow, String roleId, String suffix,
                                                     String system, String context) throws Exception {
+        return observeReadOnly(task,flow,roleId,suffix,system,context,WorkObserver.OBSERVER_SCHEMA,"OBSERVER");
+    }
+    private AgentRuntime.RuntimeResult observeReadOnly(Task task, FlowRun flow, String roleId, String suffix,
+            String system, String context, String schema, String kind) throws Exception {
         sandbox.requireReadyForCodeChanges();
         Role role = flow.snapshot.definition().roles().get(roleId);
         AgentRuntime runtime = runtimes.require(role.runtime());
         Node current = flow.snapshot.definition().nodes().get(flow.node);
-        Path cwd = workingDirectory(task, flow, current);
-        if (!Files.isDirectory(cwd.resolve(".git"))) throw new IllegalStateException("快照的工作目錄不存在或不是 repository：" + cwd);
+        Path cwd = checkedDirectory(task,flow,current,true);
         String stage = flow.node + suffix;
         Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
         Files.createDirectories(root);
         Path prompt = root.resolve(stage + ".md");
         Files.writeString(prompt, system + OutputLanguage.RULE);
         var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt, context,
-                List.of("Read", "Grep", "Glob"), WorkObserver.OBSERVER_SCHEMA, null, 10, Duration.ofSeconds(300),
+                List.of("Read", "Grep", "Glob").stream().filter(tool -> !RequirementReview.intake(flow,current)
+                        || role.tools()!=null && role.tools().contains(tool)).toList(), schema, null, 10, Duration.ofSeconds(300),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());
-        return invoke(task, flow, "OBSERVER", roleId, runtime, DispatchInput.readOnly(task, flow, roleId, request, root), session -> {});
+        return invoke(task, flow, kind, roleId, runtime, DispatchInput.readOnly(task, flow, roleId, request, root), session -> {});
     }
     /**
      * 明講這個角色能執行哪些指令樣式。

@@ -13,6 +13,8 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 `FlowCommands` 收到負責人核准需求變更時會清除舊的待審腳本，優先回需求階段，不讓腳本退修改派覆蓋這次決策。
 已回覆的待決問題交需求階段確認時，已配置的需求路線與未配置的需求節點 ID 都由 `IssueTracker.systemRequirementsRoute` 判定；確認模式沿用原需求基準。舊版誤停的任務由原負責人續跑時，另核對保存的回報與回覆，不能藉此核准需求變更。
 
+啟用 `requirementReview` 時，`FlowReports` 在採納草稿前透過 `ConfiguredExecutor` 做唯讀獨立審核，`RequirementReview` 綁定版本，`FlowEngine` 核對後才派工。
+
 啟用 `capabilityPlanning` 時，`AutonomousResolution` 擴充需求 schema，`Traceability` 核對需求基準及測試計畫。`FlowReports` 在需求定版前比對操作提案，分流派工前透過 `WorkScheduler.inputs` 核對目的節點的前置計畫退件。缺口送回配置的受阻路線，擬訂需求及分流升級前可經 `Consultation` 詢問負責角色。
 
 效率機制：`FlowEngine` 對測試計畫的延後／情境重複提供一次原節點自修；受保護路徑改派以相關契約指紋與 Git 物件內容核對後沿用。

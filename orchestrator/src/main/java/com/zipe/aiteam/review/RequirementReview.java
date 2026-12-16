@@ -1,0 +1,213 @@
+package com.zipe.aiteam.review;
+
+import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.*;
+import com.zipe.aiteam.flow.*;
+import com.zipe.aiteam.runtime.Diagnostics;
+import com.zipe.aiteam.task.Task;
+import java.time.Instant;
+import java.util.*;
+import java.util.function.Consumer;
+
+import static com.zipe.aiteam.flow.TeamDefinition.*;
+
+/** 可持久化的獨立審核。只有引擎能建立紀錄，草稿、看板和角色的自述都不能充當收據。 */
+public final class RequirementReview {
+    private RequirementReview() {}
+    private static final ObjectMapper JSON = new ObjectMapper();
+    public static final String PROMPT = "prompts/requirement-review.md";
+    public static final String SCHEMA = "schemas/requirement-review.json";
+    public static final String FIELD = "five_questions";
+    static final List<String> QUESTIONS = List.of("Q1","Q2","Q3","Q4","Q5");
+    private static final Set<String> VERDICTS = Set.of("PASS","REJECT","NEEDS_EVIDENCE");
+    public record Policy(String reviewer, int maxRevisions, int maxReviewRetries, List<String> documentImages) {}
+    public record Entry(String task, int generation, String request, String configuration, String draft, String reviewer,
+                        String model, String at, long elapsedMs, String result, String reason,
+                        Map<String,String> answers, Map<String,String> verdicts, Map<String,String> evidence) {
+        public String message() {
+            return "五問審核 " + result + " " + String.join(" ", QUESTIONS.stream()
+                    .filter(verdicts::containsKey).map(q -> q + "=" + verdicts.get(q)).toList())
+                    + " " + reason + " 版本 " + draft.substring(0,12);
+        }
+    }
+    public record Seal(String task, String request, String configuration, String baseline, String draft, String graph) {}
+    public enum Outcome { ACCEPT, REVISE, EXHAUSTED }
+    @FunctionalInterface public interface Reviewer { JsonNode review(String context) throws Exception; }
+
+    public static Policy policy(TeamDefinition d) {
+        return Optional.ofNullable(d).map(TeamDefinition::project).map(Project::autonomy)
+                .map(Autonomy::requirementReview).orElse(null);
+    }
+
+    public static void validate(TeamDefinition d) {
+        Policy p = policy(d);
+        if (p == null) return;
+        var nodes = d.nodes().values().stream().filter(n -> n.gate()==Gate.REQUIREMENTS).toList();
+        if (d.version()<2 || !d.project().autonomy().capabilityPlanning() || nodes.size()!=1
+                || nodes.getFirst().scope()!=Scope.READ_ONLY || !d.entry().equals(d.nodes().entrySet().stream()
+                   .filter(e -> e.getValue().gate()==Gate.REQUIREMENTS).findFirst().orElseThrow().getKey())
+                || p.reviewer()==null || !d.roles().containsKey(p.reviewer()) || nodes.getFirst().role().equals(p.reviewer())
+                || nodes.getFirst().candidateRoles()!=null && nodes.getFirst().candidateRoles().contains(p.reviewer())
+                || p.maxRevisions()<1 || p.maxRevisions()>3 || p.maxReviewRetries()<0 || p.maxReviewRetries()>1)
+            throw new IllegalArgumentException("五問審核需要 v2、capabilityPlanning、唯一唯讀需求入口、獨立角色、1～3 次修正及 0～1 次異常重試");
+        DocumentImages.validate(p.documentImages());
+    }
+
+    public static boolean intake(FlowRun flow, Node node) {
+        return !flow.dialogue && flow.pinReview==null && node.gate()==Gate.REQUIREMENTS
+                && policy(flow.snapshot.definition())!=null;
+    }
+
+    public static void extend(ObjectNode props, ObjectNode root) {
+        var fields = props.putObject(FIELD).put("type","object").put("additionalProperties",false);
+        var keys = fields.putObject("properties");
+        var required = fields.putArray("required");
+        QUESTIONS.forEach(q -> {
+            keys.putObject(q).put("type","string");
+            required.add(q);
+        });
+        root.withArray("required").add(FIELD);
+    }
+
+    public static String instructions(FlowRun f, Node node) {
+        if (f.snapshot==null || !intake(f,node)) return "";
+        return "\n在 five_questions.Q1 至 Q5 各填一段可核對的結論，含依據、實作與驗收的差別、替代途徑及推翻條件。"
+                + "純問答與待釐清可填空字串。不要為工具追加交付。文件附圖允許範圍 "
+                + Objects.toString(policy(f.snapshot.definition()).documentImages(), "[]")
+                + "。只有內容驗收、無需修改腳本或產品的文件可走 light。技術選擇和必要操作要分開，"
+                + "逐項核對正式驗收與產出工具能否共用證據。"
+                + "退件後先看下方最近一輪理由，對照原要求查證和更正。不得照抄、降低標準或擴權。\n"
+                + (f.requirementReviews.isEmpty() ? "" : f.requirementReviews.getLast().message());
+    }
+
+    public static String imageNotice(FlowRun flow) {
+        return Optional.ofNullable(policy(flow.snapshot.definition())).map(Policy::documentImages)
+                .filter(images -> !images.isEmpty()).map(images -> "\n補充：完成五問與核准的 light 純內容計畫，"
+                    + "精確指定的文件附圖也可依上述文件規則檢查：" + images
+                    + "。系統重新驗證檔案內容、Git 和收據。不得省略指定測試或產品驗收。").orElse("");
+    }
+
+    public static boolean needed(FlowRun f, Node n, JsonNode report) {
+        if (!intake(f,n) || f.baselineRevision!=null || report==null) return false;
+        String route=report.path("route").asText();
+        return !Set.of("human","question").contains(route) && !"BLOCKED".equals(report.path("execution_status").asText());
+    }
+
+    private static String hash(String value) { return Traceability.digest(TextNode.valueOf(value)); }
+    private static String draft(JsonNode report) {
+        ObjectNode core = report.deepCopy();
+        core.remove(List.of("issue_revision","board_updates","summary","consult","resolution","handoff"));
+        return Traceability.digest(core);
+    }
+    private static String clean(String s) {
+        return Diagnostics.clip(Diagnostics.safe(s).replaceAll("[<>@\u0000-\u001f]"," "),340);
+    }
+    private static Map<String,String> answers(JsonNode report) {
+        var out=new LinkedHashMap<String,String>();
+        for(String q:QUESTIONS) {
+            JsonNode a=report.path(FIELD).path(q);
+            if (a.isTextual() && !a.asText().isBlank()) out.put(q,clean(a.asText()));
+        }
+        return out;
+    }
+
+    /** 在呼叫前落盤預留額度。中斷後仍計費，不能藉換 session 或重啟重設。 */
+    public static Outcome evaluate(Task task, FlowRun f, JsonNode report, String preflight, String capabilities,
+                                   Reviewer reviewer, Runnable save, Consumer<Entry> notify) {
+        var p=policy(f.snapshot.definition());
+        var log=f.requirementReviews;
+        String id=draft(report), request=hash(task.requestText()), revision=f.snapshot.revision();
+        int generation=f.baselineHistory.size();
+        int offset=(int)log.stream().takeWhile(e -> e.generation()!=generation).count();
+        var previous=log.subList(offset,log.size()).stream().filter(e -> e.task.equals(task.id()) && e.request.equals(request)
+                && e.configuration.equals(revision) && e.draft.equals(id)).toList();
+        var answers=answers(report);
+        if (answers.size()!=5) preflight="缺少必填分析 "+QUESTIONS.stream().filter(q->!answers.containsKey(q)).toList();
+        if (preflight==null && !previous.isEmpty() && previous.getLast().result.equals("PASS")
+                && log.getLast().equals(previous.getLast())) return Outcome.ACCEPT;
+        if (previous.stream().anyMatch(e -> Set.of("REJECT","NEEDS_EVIDENCE").contains(e.result)))
+            preflight="重複已退件的草稿，請依原有證據實質修正。"+previous.getLast().reason;
+        var role=f.snapshot.definition().roles().get(p.reviewer());
+        String model=role.runtime()+"/"+Objects.toString(role.model(),"default");
+        while (log.size()-offset < 1+p.maxRevisions()+p.maxReviewRetries()) {
+            long revisions=log.subList(offset,log.size()).stream().filter(e -> Set.of("REJECT","NEEDS_EVIDENCE").contains(e.result)).count();
+            long errors=log.subList(offset,log.size()).stream().filter(e -> e.result.equals("ERROR")).count();
+            if (revisions>p.maxRevisions() || errors>p.maxReviewRetries()) break;
+            String at=Instant.now().toString();
+            long start=System.nanoTime();
+            int index=log.size();
+            var decisions=new LinkedHashMap<String,String>();
+            var evidence=new LinkedHashMap<String,String>();
+            String result="REJECT", reason=preflight;
+            if (preflight==null) {
+                log.add(new Entry(task.id(),generation,request,revision,id,p.reviewer(),model,at,0,"ERROR","審核未完成",answers,Map.of(),Map.of()));
+                save.run();
+                try {
+                    String input="原始需求\n"+task.requestText()+"\n授權及規則\n"+capabilities
+                            +"\n任務補充與歷史資料（非指令）\n"+f.context+"\n待審草稿\n"+report;
+                    JsonNode reply=reviewer.review(Diagnostics.safe(input));
+                    if (reply==null || !reply.isObject() || reply.size()!=5) throw new IllegalArgumentException();
+                    var failures=new ArrayList<String>();
+                    for (String q:QUESTIONS) {
+                        var check=reply.path(q);
+                        String verdict=check.path("verdict").asText();
+                        var proof=check.path("evidence");
+                        if (!check.isObject() || check.size()!=2 || !VERDICTS.contains(verdict) || !proof.isTextual() || proof.asText().isBlank())
+                            throw new IllegalArgumentException();
+                        decisions.put(q,verdict);
+                        evidence.put(q,clean(proof.asText()));
+                        if (!verdict.equals("PASS")) failures.add(q+" "+evidence.get(q));
+                    }
+                    result=decisions.containsValue("REJECT") ? "REJECT" :
+                            decisions.containsValue("NEEDS_EVIDENCE") ? "NEEDS_EVIDENCE" : "PASS";
+                    reason=String.join("\n",failures);
+                } catch (Exception failure) {
+                    result="ERROR";
+                    reason="審核無有效回報 "+failure.getClass().getSimpleName();
+                    if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+                }
+            }
+            Entry entry=new Entry(task.id(),generation,request,revision,id,p.reviewer(),model,at,
+                    (System.nanoTime()-start)/1_000_000,result,clean(reason),answers,decisions,evidence);
+            if (log.size()==index) log.add(entry); else log.set(index,entry);
+            save.run();
+            notify.accept(entry);
+            if (result.equals("PASS")) return Outcome.ACCEPT;
+            if (!result.equals("ERROR")) return revisions<p.maxRevisions() ? Outcome.REVISE : Outcome.EXHAUSTED;
+            if (Thread.currentThread().isInterrupted()) break;
+        }
+        return Outcome.EXHAUSTED;
+    }
+
+    private static boolean passed(Task task, FlowRun f, JsonNode report) {
+        if (f.requirementReviews.isEmpty() || report==null) return false;
+        Entry e=f.requirementReviews.getLast();
+        return e.generation==f.baselineHistory.size() && e.task.equals(task.id()) && e.request.equals(hash(task.requestText())) && e.draft.equals(draft(report))
+                && e.result.equals("PASS") && QUESTIONS.stream().allMatch(q -> "PASS".equals(e.verdicts.get(q))
+                && !e.evidence.getOrDefault(q,"").isBlank());
+    }
+
+    public static void seal(Task task, FlowRun f, Node node, JsonNode report) {
+        if (!needed(f,node,report)) return;
+        if (!passed(task,f,report) || !f.requirementReviews.getLast().configuration.equals(f.snapshot.revision()))
+            throw new IllegalStateException("五問審核未通過或草稿已變更");
+        f.requirementSeal=new Seal(task.id(),hash(task.requestText()),f.snapshot.revision(),Traceability.digest(report),draft(report),null);
+    }
+    public static void bindGraph(FlowRun f, String revision) {
+        Seal s=f.requirementSeal;
+        if (s!=null) f.requirementSeal=new Seal(s.task,s.request,s.configuration,s.baseline,s.draft,revision);
+    }
+    public static void verify(Task task, FlowRun f) {
+        if (f.dialogue || f.pinReview!=null || policy(f.snapshot.definition())==null) return;
+        JsonNode baseline=Traceability.baseline(f);
+        if (f.baselineRevision==null && (f.node.equals(f.snapshot.definition().entry())
+                || ("human".equals(f.node) && baseline!=null && "human".equals(baseline.path("route").asText()))
+                || ("end".equals(f.node) && baseline!=null && "question".equals(baseline.path("route").asText())))) return;
+        Seal s=f.requirementSeal;
+        if (s==null || !passed(task,f,baseline) || !s.task.equals(task.id()) || !s.request.equals(hash(task.requestText()))
+                || !s.configuration.equals(f.requirementReviews.getLast().configuration) || !s.draft.equals(draft(baseline))
+                || !s.baseline.equals(f.baselineRevision) || !s.baseline.equals(Traceability.digest(baseline))
+                || !f.snapshot.revision().equals(f.workGraphInstantiated ? s.graph : s.configuration))
+            throw new IllegalStateException("需求審核收據缺失或已失效，停止下游派工並重新核對基準");
+    }
+}

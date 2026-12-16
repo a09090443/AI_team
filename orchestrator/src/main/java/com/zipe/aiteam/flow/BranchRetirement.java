@@ -20,6 +20,7 @@ import java.util.UUID;
 @Component
 final class BranchRetirement {
     static final String POLICY = "verification-owner-v1";
+    static final String DOCUMENT = "document-routing-v1";
     static final String MARK = "[branch-retirement:" + POLICY + "]";
     static final String LEGACY = "BRANCH_LEGACY", AGENT = "BRANCH_AGENT", UNAVAILABLE = "BRANCH_UNAVAILABLE";
     static final String DECIDED = "BRANCH_DECIDED", VERIFIED = "BRANCH_VERIFIED", REVIEW = "BRANCH_REVIEW";
@@ -35,7 +36,25 @@ final class BranchRetirement {
     }
 
     static String scope(String repository) {
-        return POLICY + ":" + Traceability.digest(TextNode.valueOf(repository)) + ":";
+        return scope(POLICY,repository);
+    }
+
+    private static String scope(String policy, String repository) {
+        return policy + ":" + Traceability.digest(TextNode.valueOf(repository)) + ":";
+    }
+
+    /** 觀察 light 純內容計畫的選路。保留 Git、文件內容、真人核准與獨立驗證等所有安全檢查。 */
+    static void observeDocument(AuditLog audit, Task task, FlowRun flow) {
+        flow.documentReviewTrace=null;
+        SandboxE2e.documentDeployment(flow).ifPresent(ignored -> {
+            String trace=scope(DOCUMENT,flow.snapshot.repository())+UUID.randomUUID();
+            boolean reviewed=flow.requirementSeal!=null;
+            audit.record(task.id(),AuditLog.ACTOR_SYSTEM,reviewed ? AGENT : LEGACY,trace);
+            if (reviewed) {
+                flow.documentReviewTrace=trace;
+                audit.record(task.id(),AuditLog.ACTOR_SYSTEM,DECIDED,trace);
+            }
+        });
     }
 
     static String observe(AuditLog audit, Task task, FlowRun flow, WorkScheduler.FailureRoute route) {
@@ -59,6 +78,10 @@ final class BranchRetirement {
     static void verified(AuditLog audit, Task task, FlowRun flow) {
         JsonNode finding = flow.blockedFindings.get(flow.node);
         var receipt = flow.independentEvidence;
+        if (flow.documentReviewTrace!=null && receipt!=null && receipt.docOnly()
+                && flow.requirementSeal!=null && flow.requirementSeal.baseline().equals(receipt.baseline())
+                && SandboxE2e.documentRoute(flow).isPresent())
+            audit.record(task.id(),AuditLog.ACTOR_SYSTEM,VERIFIED,flow.documentReviewTrace);
         if (finding == null || !finding.hasNonNull(TRACE) || receipt == null || receipt.docOnly()) return;
         var argv = new java.util.ArrayList<String>();
         finding.path("argv").forEach(a -> argv.add(a.asText()));
@@ -74,6 +97,10 @@ final class BranchRetirement {
     }
 
     Window evaluate(String repo, Instant now) {
+        return evaluate(POLICY,repo,now);
+    }
+
+    Window evaluate(String policy, String repo, Instant now) {
         // 以唯一事件配對，重複投遞或重驗不得灌高成功數。舊快照只要仍使用舊路由就會擋下。
         return db.queryForObject("""
                 WITH observations AS (
@@ -93,7 +120,7 @@ final class BranchRetirement {
                     ))
                 FROM recent r
                 """, (rs, i) -> new Window(rs.getBoolean(1), rs.getInt(2), rs.getInt(3), rs.getInt(4),
-                        rs.getInt(5), rs.getInt(6)), LEGACY, AGENT, UNAVAILABLE, scope(repo), now.toString(),
+                        rs.getInt(5), rs.getInt(6)), LEGACY, AGENT, UNAVAILABLE, scope(policy,repo), now.toString(),
                 now.minus(WINDOW).toString(), now.minus(WINDOW).toString(),
                 LEGACY, UNAVAILABLE, AGENT, AGENT, AGENT, DECIDED, VERIFIED, now.toString());
     }
@@ -106,6 +133,8 @@ final class BranchRetirement {
                                 AuditLog audit, Submit submit) {
         try {
             Instant now = Instant.now();
+            var documents=evaluate(DOCUMENT,flow.snapshot.repository(),now);
+            if (documents.candidate()) audit.record(source.id(),AuditLog.ACTOR_SYSTEM,REVIEW,DOCUMENT+" "+documents);
             var window = evaluate(flow.snapshot.repository(), now);
             if (!window.candidate()) return;
             audit.record(source.id(), AuditLog.ACTOR_SYSTEM, REVIEW, POLICY + " " + window);

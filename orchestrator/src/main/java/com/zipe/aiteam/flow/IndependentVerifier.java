@@ -1,5 +1,6 @@
 package com.zipe.aiteam.flow;
 
+import com.zipe.aiteam.review.DocumentImages;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -158,6 +159,11 @@ public class IndependentVerifier {
         return verify(task, flow, true);
     }
 
+    private void requireUnchanged(Task task, String head) throws Exception {
+        if (!head.equals(workspaces.headSha(task.id())) || !workspaces.clean(task.id()))
+            throw new IllegalStateException("驗證期間來源工作區變更，收據作廢");
+    }
+
     private Receipt verify(Task task, FlowRun flow, boolean reuseOnly) throws Exception {
         sandbox.requireReadyForCodeChanges();
         if (!task.id().matches("[0-9]+")) throw new IllegalStateException("無效任務 ID");
@@ -169,21 +175,17 @@ public class IndependentVerifier {
         FileEvidence fileEvidence = compareFiles(task, flow, head);
         var jsonEvidence = compareJsonAdditions(task, flow, head);
         // 純文件變更：由系統查得的變更檔案判定，不採信 agent 自陳；判定不了（查不到基準等）就照常全跑。
-        if (requiredCommands.isEmpty() && spec.docOnlyPaths() != null) {
-            List<String> changed;
-            try { changed = workspaces.changedPathsSinceBase(task.id()); }
-            catch (Exception e) { changed = List.of(); }
-            if (DocOnlyChanges.qualifies(spec.docOnlyPaths(), changed)) {
-                String now = Instant.now().toString();
-                if (!head.equals(workspaces.headSha(task.id())) || !workspaces.clean(task.id())) throw new IllegalStateException("驗證期間來源工作區變更，收據作廢");
-                return new Receipt(head, flow.baselineRevision, flow.snapshot.revision(), now, now, List.of(), List.copyOf(changed), fileEvidence,
-                        null, null, jsonEvidence == null ? null : task.id(), jsonEvidence);
-            }
-        }
-        // 依變更檔案決定每個指令要執行、略過或重用（VerificationPlan）；任何查不到的情況都全跑。
         List<String> changed;
         try { changed = workspaces.changedPathsSinceBase(task.id()); }
         catch (Exception e) { changed = null; }
+        if (requiredCommands.isEmpty() && spec.docOnlyPaths()!=null
+                && (DocOnlyChanges.qualifies(spec.docOnlyPaths(),changed) || SandboxE2e.documentRoute(flow).isPresent())
+                && DocumentImages.verified(flow,spec.docOnlyPaths(),changed,workspaces,task.id(),head)) {
+            String now = Instant.now().toString();
+            requireUnchanged(task,head);
+            return new Receipt(head, flow.baselineRevision, flow.snapshot.revision(), now, now, List.of(), List.copyOf(changed), fileEvidence,
+                    null, null, task.id(), jsonEvidence);
+        }
         var selection = VerificationPlan.select(spec, changed);
         List<String> prints = VerificationPlan.fingerprints(spec, workspaces.treeEntries(task.id(), head));
         List<VerificationPlan.Decision> decisions = new ArrayList<>();
@@ -209,7 +211,7 @@ public class IndependentVerifier {
         List<String> changedFiles = changed == null ? null : List.copyOf(changed.subList(0, Math.min(500, changed.size())));
         Instant started = Instant.now();
         if (lastCommandToRun < 0) {
-            if (!head.equals(workspaces.headSha(task.id())) || !workspaces.clean(task.id())) throw new IllegalStateException("驗證期間來源工作區變更，收據作廢");
+            requireUnchanged(task,head);
             return new Receipt(head, flow.baselineRevision, flow.snapshot.revision(), started.toString(), Instant.now().toString(),
                     List.of(), null, fileEvidence, List.copyOf(decisions), changedFiles, task.id(), jsonEvidence);
         }
@@ -263,7 +265,7 @@ public class IndependentVerifier {
             // 保存成功證據。同一輸入下，無須在新副本準備後續指令時可重用。
             remember(flow, new VerificationPlan.HistoryEntry(decision.argv(), decision.fingerprint(), flow.snapshot.revision(), head, result.log(), result.sha256()));
         }
-        if (!head.equals(workspaces.headSha(task.id())) || !workspaces.clean(task.id())) throw new IllegalStateException("驗證期間來源工作區變更，收據作廢");
+        requireUnchanged(task,head);
         Media media = saveScreenshots(task.id(), flow, head, repo, decisions);
         // 收據只依 log 雜湊核對；成功後 clone 與建置產物沒有用途，失敗時才保留給人查。
         VerificationScenes.discard(run);
@@ -418,7 +420,8 @@ public class IndependentVerifier {
         var requiredCommands = VerificationPlan.requiredProjectCommands(flow);
         if (receipt.docOnly())
             return requiredCommands.isEmpty() && receipt.commands() != null && receipt.commands().isEmpty()
-                    && DocOnlyChanges.qualifies(spec.docOnlyPaths(), receipt.docOnlyChanges())
+                    && (DocOnlyChanges.qualifies(spec.docOnlyPaths(),receipt.docOnlyChanges()) || SandboxE2e.documentRoute(flow).isPresent()
+                        && DocumentImages.verified(flow,spec.docOnlyPaths(),receipt.docOnlyChanges(),workspaces,receipt.taskId(),head))
                     ? null : "純文件收據不符配置或含非文件變更";
         if (receipt.decisions() != null) return decisionReason(receipt, spec, head, requiredCommands);
         if (receipt.commands() == null || receipt.commands().size() != spec.commands().size()) return "獨立驗證缺少必要指令結果";

@@ -1,5 +1,6 @@
 package com.zipe.aiteam.flow;
 
+import com.zipe.aiteam.review.DocumentImages;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.zipe.aiteam.workspace.WorkspaceManager;
@@ -26,6 +27,11 @@ final class SandboxE2e {
     static final String MISSING_RUN_RETRY = "#sandbox-e2e-missing";
 
     private SandboxE2e() {}
+
+    static boolean compatible(TeamDefinition team, String node, String operation) {
+        return team.nodes().get(node).gate()!=Gate.VERIFICATION || operation(team)==null
+                || !BrowserE2e.OP_E2E.equals(operation);
+    }
 
     static Operation operation(TeamDefinition team) {
         return team.project().operations() == null ? null : team.project().operations().get(OPERATION);
@@ -233,7 +239,7 @@ final class SandboxE2e {
         var r = f.independentEvidence;
         return r != null && head != null && head.equals(r.head()) && Objects.equals(f.baselineRevision, r.baseline())
                 && f.snapshot.revision().equals(r.configuration()) && r.docOnly()
-                && DocOnlyChanges.qualifies(f.snapshot.definition().project().verification().docOnlyPaths(), r.docOnlyChanges());
+                && DocumentImages.allowed(f,f.snapshot.definition().project().verification().docOnlyPaths(),r.docOnlyChanges());
     }
 
     static String planReason(FlowRun flow, JsonNode plan) {
