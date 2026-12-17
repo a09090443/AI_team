@@ -766,9 +766,7 @@ public class FlowEngine {
         var operations = executor.lastSystemOperations(task.id());
         for (var operation : operations)
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RUNTIME, operation.auditLine(flow.node));
-        operations.stream().filter(op -> op.exitCode()!=0).forEach(op ->
-                executor.remember(task,flow,com.zipe.aiteam.experience.ProjectMemory.Event.OPERATION,
-                        op.id(),op.operation()+" exit="+op.exitCode()));
+        operations.forEach(op -> executor.rememberOperation(task,flow,node.role(),op));
         auditToolActivity(task, flow, node, result);
         return StepResult.ready(new NodeExecution(runner, result, report));
     }
@@ -817,6 +815,7 @@ public class FlowEngine {
             if (flowNotices.aborted(task)) return false;
             requireRuntimeResult(result,"諮詢回答 ");
             Consultation.Answer answer = Consultation.record(flow, pending, index, result.structuredOutput());
+            executor.rememberHandoff(task,flow,answer);
             store.saveStage(task.id(), new StageOutcome(Consultation.stage(pending, index), result.sessionId(), result.structuredOutput(),
                     result.costEstimate(), (System.nanoTime() - started) / 1_000_000_000));
             audit.record(task.id(), question.role(), AuditLog.ACTION_RUNTIME, "回答節點 " + pending.node() + " 的諮詢；配置="

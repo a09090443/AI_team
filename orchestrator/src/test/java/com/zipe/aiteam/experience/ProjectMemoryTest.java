@@ -504,6 +504,84 @@ class ProjectMemoryTest {
         assertThat(calls).isZero();
     }
 
+    private void stageMemory() throws Exception {
+        var tree=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.valueToTree(flow.snapshot);
+        tree.withObject("/definition/resources").put("enabled",true);
+        tree.withObject("/definition/collaboration/workshop").put("maker","maker").put("runnerSha256","a".repeat(64));
+        flow.snapshot=JSON.treeToValue(tree,TeamDefinition.Snapshot.class);
+        flow.node="entry";
+        flow.beforeHead="old";
+        save(Task.State.AWAIT_HUMAN);
+    }
+
+    @Test void indexedFilesAreHistoryNotAuthorityAndPartialIndexIsNotPromoted() throws Exception {
+        stageMemory();
+        var a=new Consultation.Answer("entry",1,1,0,"planner","maker","q","render:version:private","ok","LOW","");
+        var order=Files.createDirectories(home.resolve("flow-assets/101/revision/entry-consult-1-1-support-1"));
+        var next=new Task("102","channel","thread","owner","資料庫測試");
+        var files=JSON.createObjectNode();
+        for(int i=0;i<4;i++) {
+            Files.writeString(order.resolve("private-"+i),"data"+i);
+            files.put("private-"+i,digest("data"+i));
+        }
+        Files.writeString(order.resolve("outputs.json"),files.toString());
+        memory.handoff(task,flow,a);
+        assertThat(memory.reference(next,flow)).isEmpty();
+        Files.writeString(order.resolve("delivered.json"),"{}");
+        Files.writeString(order.resolve("private-3"),"changed");
+        memory.handoff(task,flow,a);
+        assertThat(memory.reference(next,flow)).isEmpty();
+        Files.writeString(order.resolve("private-3"),"data3");
+        memory.handoff(task,flow,a);
+        assertThat(memory.reference(next,flow)).contains("核對 4 檔","同 HEAD","角色=maker","工具=render")
+                .doesNotContain("private","flow-assets");
+        var second=home.resolve("flow-assets/102/revision/entry-consult-1-1-support-1");
+        Files.createDirectories(second);
+        for(String name:List.of("delivered.json","private-0","private-1")) Files.copy(order.resolve(name),second.resolve(name));
+        files.remove(List.of("private-2","private-3"));
+        Files.writeString(second.resolve("outputs.json"),files.toString());
+        memory.handoff(next,flow,a);
+        flow.beforeHead="new";
+        var third=new Task("103","channel","thread","owner","資料庫測試");
+        assertThat(memory.reference(third,flow)).contains("核對 2 檔","核對 4 檔","須重查","未證實交付");
+        assertThat(memory.reference(next,flow)).doesNotContain("核對 2 檔");
+        var old=flow.snapshot;
+        flow.snapshot=new TeamDefinition.Snapshot("changed",old.definition(),old.repository(),old.assets());
+        assertThat(memory.reference(third,flow)).contains("配置已變，禁止沿用結論","來源配置=revision");
+        flow.snapshot=new TeamDefinition.Snapshot("changed",old.definition(),"another-repository",old.assets());
+        assertThat(memory.reference(third,flow)).isEmpty();
+        flow.snapshot=old;
+        assertThat(memory.reference(new Task("104","other","t","u","資料庫測試"),flow)).isEmpty();
+        assertThat(one("select count(*) from experience")).isEqualTo("0");
+        assertThat(one("select count(*) from experience_usage")).isEqualTo("0");
+        var off=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.valueToTree(flow.snapshot);
+        off.withObject("/definition/experienceMemory").put("retrieval",false);
+        flow.snapshot=JSON.treeToValue(off,TeamDefinition.Snapshot.class);
+        when(catalog.snapshot()).thenReturn(flow.snapshot);
+        assertThat(memory.reference(third,flow)).isEmpty();
+        assertThat(memory.prepare(third,flow,schema).offered()).isEmpty();
+        assertThat(calls).isZero();
+    }
+
+    @Test void databaseOperationAndFailureStayDistinctAndCannotConfirmThemselves() throws Exception {
+        stageMemory();
+        var next=new Task("103","channel","t","u","資料庫測試");
+        for(int exit:List.of(1,0))
+            memory.operation(task,flow,"builder",new SystemOperationRunner.Receipt("id"+exit,"db-check",List.of("private"),
+                    "dir",exit,"start","end","private",null));
+        memory.observe(task,flow,Event.BLOCKED,"a","資料庫測試受阻");
+        var input=memory.prepare(next,flow,schema);
+        assertThat(input.prompt()).contains("受阻線索","階段事實","角色=builder","exit=0").doesNotContain("private");
+        assertThat(input.offered()).hasSize(2);
+        var report=JSON.createObjectNode();
+        report.putArray("experienceFeedback").addObject().put("id",one("select id from experience_obstacle where kind='EXECUTED'"))
+                .put("decision","APPLIED").put("reason","重查目前環境");
+        memory.feedback(next,flow,input,new AgentRuntime.RuntimeResult("s","",report,null,false,null,"test",null));
+        assertThat(one("select count(*) from experience_usage where decision='APPLIED' and outcome is null")).isEqualTo("1");
+        assertThat(one("select count(*) from experience")).isEqualTo("0");
+        assertThat(calls).isZero();
+    }
+
     @Test void expiredObstaclesAreNotOfferedEvenBeforeNextWrite() throws Exception {
         var tree=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.valueToTree(flow.snapshot);
         ((com.fasterxml.jackson.databind.node.ObjectNode)tree.path("definition")).putObject("resources").put("enabled",true);

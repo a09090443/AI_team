@@ -23,7 +23,7 @@ Orchestrator 的持久化結構。主要 DDL 來源是
 | [experience_job](#專案經驗表) | 背景工作與呼叫預算 | 依狀態及版本去重 |
 | [experience](#專案經驗表) | 專案內經驗 | 依內容去重 |
 | [experience_source](#專案經驗表) | 經驗的來源與判斷 | 保留每筆工作關聯 |
-| [experience_obstacle](#專案經驗表) | 受阻線索及節點後續進展 | 30 天後停止檢索，同專案下次寫入線索時清除 |
+| [experience_obstacle](#專案經驗表) | 受阻線索、階段事實及節點後續進展 | 30 天後停止檢索，同專案下次寫入線索時清除 |
 | [experience_usage](#專案經驗表) | 檢索、採用或查詢 | 按輪次保留 |
 | [`task`](#task) | 一則 Slack 需求 | 永久保留 |
 | [`task_sequence`](#task_sequence) | 全域唯一列，任務 ID 發號器 | 永久，只有一列 |
@@ -629,7 +629,8 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 - `experience` 的 project 是專案 ID、儲存庫與頻道組合的 SHA-256。id 由此摘要與 content JSON 計算，初版 revision 為 1，維護修正會遞增版本並建立不同 id。state 有 CANDIDATE、REJECTED、VERIFIED、STALE、DISPUTED、SUPERSEDED、RETIRED、ARCHIVED，created 為建立時間。
 - `experience_source` 以 job、experience_id 關聯來源。evidence 為獨立收據摘要，缺證據為空字串。review JSON 保存角色、session 摘要、HEAD、配置版本、輸入摘要、判斷及理由。
 - `experience_obstacle` 與成功經驗分表。以專案摘要、來源任務、節點、配置、HEAD、種類及遮蔽後的 280 字摘要產生 `obs-` 開頭的 id。`terms` 存最多 96 個需求與摘要詞的雜湊，`proof` 是最近一次來源識別或報告的摘要，不能當獨立驗收收據。相同事件連續重送不重計，不同證據累加 `occurrences` 並更新 Unix 秒 `updated`。同任務、節點及配置取得報告後，以其摘要更新 `followup`，不表示問題已驗收。再度受阻會清除此標記。
-- `PREFLIGHT` 表示需求或操作預檢衝突，`REVIEW` 表示獨立審核退件，`OPERATION` 表示系統代跑非零結束碼，`BLOCKED` 與 `WAITING` 保留受阻及等待時的線索。角色回報中的原因仍是假設。保留原快照、稽核及執行紀錄以便追溯，不回填舊案。回饋記入 `experience_usage`，受阻線索 revision 為 0。矛盾回饋停薦該 id，不會轉成已驗證經驗。線索清除後原使用紀錄仍保留。
+- 同表的 `EXECUTED` 表示固定操作未被拒絕且結束碼為零，摘要含角色與操作名，proof 來自收據識別。`INDEXED` 表示工具交接的最終索引非空，且檔案全數通過路徑、大小與 SHA-256 檢查。摘要含角色、工具名與檔數，proof 來自索引摘要。兩者皆非交付或獨立驗收，統計失敗次數時須排除。採用紀錄留在 experience_usage，不據此建立 VERIFIED。
+- `PREFLIGHT` 表示需求或操作預檢衝突，`REVIEW` 表示獨立審核退件，`OPERATION` 表示系統代跑非零結束碼，`BLOCKED` 與 `WAITING` 保留受阻及等待時的線索。角色回報中的原因仍是假設。保留原快照、稽核及執行紀錄以便追溯，不回填舊案。回饋記入 `experience_usage`，受阻線索與階段事實 revision 為 0。矛盾回饋停薦該 id，不會轉成已驗證經驗。線索清除後原使用紀錄仍保留。
 - `experience_usage` 每次提供經驗一列，含 id、project 摘要、task_id、node、experience_id、revision、decision、detail、outcome、created。查詢以 QUERY、空經驗識別及版本 0 記錄，結果 MATCHES 加筆數。採用確認以 CONFIRMED 加收據摘要記錄。時間皆為 Unix 秒。
 
 - `experience_event` 依 seq 排序，project、experience_id、revision 指定範圍與版本。action、previous、next_state 及 at 記處置與時間，空 next_state 代表嘗試紀錄。related 連到替代識別，usage_id 記最近觸發停薦的使用列，task_id、evidence 與 audit 記驗證任務、收據摘要、決策依據或錯誤類型。DELETE 事件保留內容摘要與識別以防重新寫入。封存期滿的交易刪除 experience 列、清空相關 usage.detail，移除來源及維護決策的理由文字，保留結構化事件與雜湊。維護設定省略時不寫入舊快照。
@@ -657,7 +658,7 @@ SELECT configuration,kind,count(DISTINCT task_id) tasks,
 FROM experience_obstacle WHERE project=:project AND updated>=unixepoch()-2592000
 GROUP BY configuration,kind;
 
-SELECT u.node,u.decision,u.outcome,o.kind,o.node source_node,o.configuration,
+SELECT u.node,u.decision,u.outcome,o.kind,o.label,o.node source_node,o.configuration,
        o.task_id source_task,o.head,o.proof,o.followup
 FROM experience_usage u LEFT JOIN experience_obstacle o
   ON o.project=u.project AND o.id=u.experience_id

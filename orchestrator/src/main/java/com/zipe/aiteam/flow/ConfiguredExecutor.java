@@ -146,6 +146,14 @@ public class ConfiguredExecutor {
         memory.observe(task,flow,event,proof,detail);
     }
 
+    void rememberOperation(Task task, FlowRun flow, String actor, SystemOperationRunner.Receipt receipt) {
+        memory.operation(task,flow,actor,receipt);
+    }
+
+    void rememberHandoff(Task task, FlowRun flow, Consultation.Answer answer) {
+        memory.handoff(task,flow,answer);
+    }
+
     private String resources(FlowRun flow,String actor) {
         return ResourcePolicy.catalog(flow,props.homePath(),actor,eligibility(flow)::eligible);
     }
@@ -682,7 +690,7 @@ public class ConfiguredExecutor {
                     String name=stage+"-"+pending.visit()+"-"+phase;
                     Path system=dir.resolve(phase+".md");
                     Files.writeString(system, DispatchInput.supportSystem(flow.snapshot.assets().get(specialist.prompt())));
-                    var req=new AgentRuntime.RuntimeRequest(task.id(),name,cwd,system,instructions,
+                    var req=new AgentRuntime.RuntimeRequest(task.id(),name,cwd,system,instructions+memory.reference(task,flow),
                             List.of("Read","Grep","Glob"),schema,null,12,Duration.ofSeconds(360),
                             SandboxPolicy.readOnly(new SandboxPolicy.AgentState(client.statePaths(props.userHome()),client.escalationPins(props.userHome()))),
                             Objects.toString(specialist.model(),""),specialist.reasoningEffort());
