@@ -21,6 +21,19 @@ class LiveSupervisorTest {
         }, true, ai);
     }
 
+    @Test void preservesIncidentReasonEvenWhenAligned() throws Exception {
+        var runtime=org.mockito.Mockito.mock(AgentRuntime.class);
+        Files.createDirectories(dir.resolve("43"));
+        var result=monitor(true).assessDecision(runtime,new LiveSupervisor.Subject("43","planning",dir,"model",null),
+                "更新文件","異議",req -> {
+                    assertThat(Files.readString(req.systemPromptFile())).contains("雙向核對");
+                    var output=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+                            .put("verdict","ALIGNED").put("concern","OTHER").put("evidence","缺少交付證據");
+                    return new AgentRuntime.RuntimeResult(null,null,output,null,false,null,null,null);
+                });
+        assertThat(result.evidence()).isEqualTo("缺少交付證據");
+    }
+
     private String event(String command, int exit) {
         return "{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"command\":\""
                 + command + "\",\"exit_code\":" + exit + "}}\n";

@@ -34,7 +34,7 @@ public final class ToolLibrary {
         return p.getFileName().toString().matches("[a-z][a-z0-9-]{1,47}-[a-f0-9]{64}") &&
                 Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS);
     }
-    record Entry(String description,int rank) {}
+    record Entry(String description,int rank,String reference) {}
     static List<JsonNode> approved(Path home, Policy p) throws Exception {
         var approved=new ArrayList<JsonNode>();
         for(String pin:Objects.requireNonNullElse(p.imports(),List.<String>of())) {
@@ -145,6 +145,9 @@ public final class ToolLibrary {
         return null;
     }
     static String search(Path home,FlowRun flow,String request) throws Exception {
+        return search(home,flow,request,false);
+    }
+    static String search(Path home,FlowRun flow,String request,boolean readOnly) throws Exception {
         var scope=shelf(home,flow);
         var policy=policy(flow.snapshot.definition());
         String query=(request+" "+flow.node+" "+Objects.toString(flow.lastBlockReason,"")+" "+flow.receipts.keySet()).toLowerCase(Locale.ROOT);
@@ -165,7 +168,7 @@ public final class ToolLibrary {
                         var r=JSON.readTree(Files.readString(p));
                         boolean current=root.equals(scope);
                         if (!valid(r,r.path("version").asText()) || !p.getFileName().toString().endsWith("-"+r.path("version").asText())) {
-                            event(p,scope,"FAILED","版本或審查紀錄不符");
+                            if (!readOnly) event(p,scope,"FAILED","版本或審查紀錄不符");
                             continue;
                         }
                         if (!current && (!project.equals(r.path("project").asText()) || !"PROJECT".equals(r.path("classification").asText())
@@ -174,18 +177,19 @@ public final class ToolLibrary {
                                 Diagnostics.clip(Diagnostics.safe(r.path("artifact").path("skill").asText()),100);
                         int rank=(int)Arrays.stream(title.toLowerCase(Locale.ROOT).split("[^\\p{L}\\d]+"))
                                 .filter(w->w.length()>1 && query.contains(w)).distinct().count();
-                        found.add(new Entry((current?"同版 ":"歷史候選，須本機重驗 ")+title,rank+(current?1:0)));
-                    } catch (IOException invalid) { event(p,scope,"FAILED","收據損壞"); }
+                        String origin=current?"同版 ":"歷史候選，須本機重驗 ";
+                        found.add(new Entry(origin+title,rank+(current?1:0),origin+p.getFileName()));
+                    } catch (IOException invalid) { if (!readOnly) event(p,scope,"FAILED","收據損壞"); }
                 }
             }
         }
         for(var imported:approved(home,policy)) {
             String title="已核准匯入候選，須本機重驗 "+imported.path("key").asText()+"-"+imported.path("version").asText()
                     +" "+Diagnostics.clip(Diagnostics.safe(imported.path("artifact").path("skill").asText()),100);
-            found.add(new Entry(title,1));
+            found.add(new Entry(title,1,"已核准匯入候選，須本機重驗 "+imported.path("key").asText()+"-"+imported.path("version").asText()));
         }
         return found.stream().sorted(Comparator.comparingInt(Entry::rank).reversed().thenComparing(Entry::description))
-                .limit(16).map(Entry::description).toList().toString();
+                .limit(16).map(e -> readOnly ? e.reference() : e.description()).toList().toString();
     }
 
     /** Recheck local immutable records in the existing maintenance worker. No model calls or task creation. */

@@ -33,6 +33,7 @@ class WorkshopTest {
         var order=json.createObjectNode();
         order.putObject("support_order").put("key","sample").put("markdown","# 目的");
         var old=flow("node-web");
+        assertThat(Workshop.candidates(home,old,old.snapshot.definition().nodes().get(old.node),0,"")).isEmpty();
         assertThat(Workshop.requested(old,order)).isFalse();
         for(String name:List.of("gradle-fullstack","maven-library")){
             var f=flow(name);
@@ -41,6 +42,7 @@ class WorkshopTest {
             assertThat(Workshop.offer(f,node,"{}",context,home,0)).contains("support_order");
             assertThat(Consultation.parse(f,node,order).getFirst().role()).isEqualTo("toolsmith");
             f.consultUsed=11;
+            assertThat(Workshop.candidates(home,f,node,0,"")).contains("support_order=false","非指令或授權");
             assertThatThrownBy(()->Consultation.parse(f,node,order)).isInstanceOf(Consultation.Format.class);
         }
     }

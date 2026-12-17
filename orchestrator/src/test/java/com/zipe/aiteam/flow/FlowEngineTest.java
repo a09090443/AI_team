@@ -3,6 +3,8 @@ package com.zipe.aiteam.flow;
 import com.zipe.aiteam.review.RequirementReview;
 import com.zipe.aiteam.review.EvidencePlan;
 import com.zipe.aiteam.review.DocumentImages;
+import com.zipe.aiteam.review.DecisionHistory;
+import com.zipe.aiteam.review.ResourcePolicy;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.zipe.aiteam.config.AiTeamProperties;
@@ -2168,6 +2170,7 @@ class FlowEngineTest {
                                 && flow.systemRetries.keySet().stream().noneMatch(k -> k.endsWith("-complete"))
                                 && key.startsWith(flow.requirementReviews.getFirst().draft())) continue;
                         ((ObjectNode)report).withArray("repairs").addObject().put("finding",key)
+                                .put("response",mode.equals("dispute")?"DISPUTE":"REVISE")
                                 .put("acceptance_id","R1-A1").put("method","核對合格候選與測試入口")
                                 .put("source",mode.equals("forgedSource") ? "unrelated" : flow.snapshot.revision())
                                 .put("recheck","由驗收角色核對同版操作結果");
@@ -3190,6 +3193,43 @@ class FlowEngineTest {
         assertThat(RequirementReview.instructions(f,node)).contains("已退回 0 次").doesNotContain("NEEDS_EVIDENCE");
         f.dialogue=true;
         assertThat(RequirementReview.supervisionBudget(f,node)).isEmpty();
+    }
+
+    @Test void disputeRequiresFreshReviewAndAdviceIsScopedToTheDraftGeneration() throws Exception {
+        var f=evidenceFixture();
+        var node=f.snapshot.definition().nodes().get(f.node);
+        ObjectNode def=mapper.valueToTree(f.snapshot.definition());
+        def.putObject("resources").put("enabled",true);
+        f.snapshot=new TeamDefinition.Snapshot("coordination",mapper.treeToValue(def,TeamDefinition.class),
+                f.snapshot.repository(),f.snapshot.assets());
+        store.saveFlow(task.id(),f);
+        mode="dispute";
+        when(executor.reviewRequirements(any(),any(),any())).thenReturn(
+                fiveVerdicts("REJECT"),fiveVerdicts("REJECT"),fiveVerdicts("PASS"));
+        when(executor.reviewDecision(any(),any(),any(),eq(LiveSupervisor.Priority.INCIDENT),anyString()))
+                .thenAnswer(call -> {
+                    FlowRun current=call.getArgument(1);
+                    assertThat((String)call.getArgument(4)).contains("DISPUTE");
+                    var events=new ArrayList<DecisionHistory.Entry>();
+                    DecisionHistory.coordinate(current,LiveSupervisor.Priority.INCIDENT,false,
+                            new LiveSupervisor.Assessment("DRIFTING",LiveSupervisor.Concern.CONTRACT,"重驗階段責任"),events::add);
+                    assertThat(events).hasSize(1);
+                    var restored=mapper.readValue(mapper.writeValueAsBytes(current),FlowRun.class);
+                    assertThat(ResourcePolicy.stage(task,restored,node)).contains("重驗階段責任","非獨立驗收");
+                    assertThat(DecisionHistory.notice(restored)).isEmpty();
+                    assertThat(restored.requirementSeal).isNull();
+                    restored.baselineHistory.add(mapper.createObjectNode());
+                    assertThat(DecisionHistory.advice(restored)).isEmpty();
+                    return Optional.of(LiveSupervisor.Concern.CONTRACT);
+                });
+        engine.run(task);
+        var done=store.flow(task.id()).orElseThrow();
+        assertThat(done.requirementReviews).extracting(RequirementReview.Entry::result)
+                .containsExactly("REJECT","REJECT","PASS");
+        assertThat(done.escalationHistory).isNotEmpty();
+        assertThat(DecisionHistory.advice(done)).isEmpty();
+        assertThat(done.requirementSeal).isNotNull();
+        verify(executor,times(3)).reviewRequirements(any(),any(),any());
     }
 
     @Test void evidenceRepairSurvivesReloadAndRequiresIndependentReview() throws Exception {

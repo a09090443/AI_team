@@ -1,11 +1,15 @@
 # 全角色具體失敗回報契約
 
 適用所有角色（legacy 五角色與配置式流程的每個節點）。
-StageRunner 在送出前統一擴充各角色 schema 並附加共用指示，包含 resume。
+一般階段由 StageRunner（legacy）或 ConfiguredExecutor（配置式流程）在送出前擴充角色 schema 並附加共用指示，包含 resume。
 磁碟中的角色 schema 保持各角色職責；實際傳給 runtime 的 schema 另外包含：
 
 - execution_status：COMPLETED 或 BLOCKED。
 - failure_report：正常完成為 null；受阻則含八個非空欄位。
+
+角色回報的 `execution_status` 描述本次節點工作。整單狀態由引擎寫入 `task.state`，例如需求草稿已回報 `COMPLETED`，五問審核期間整單仍可處於 `STAGE_RUNNING`。後續實作與驗收要另外查核，不能從草稿的完成標記推定。
+
+`FailureReport.STAGE_STATUS` 共用合法值與階段責任。一般角色須按回報契約填寫，獨立審查、監督和諮詢讀取相同的狀態定義，但只填自己的輸出格式。合法值、階段 schema 與格式檢查共用同一份清單。分流角色依下方分流規則處理。
 
 八個欄位是 operation、observed_error、evidence、impact、cause_status、
 cause、next_action、owner。cause_status 為 CONFIRMED 或 UNKNOWN。

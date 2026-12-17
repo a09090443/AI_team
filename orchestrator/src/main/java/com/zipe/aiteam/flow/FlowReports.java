@@ -349,8 +349,7 @@ final class FlowReports {
                         +flow.snapshot.assets().getOrDefault(Objects.toString(node.instructions(),""),""),
                 input -> executor.reviewRequirements(task,flow,input),
                 () -> store.saveFlow(task.id(),flow), entry -> {
-                    Optional.of(entry).filter(e -> !e.verdicts().isEmpty() && !e.reason().isBlank())
-                            .ifPresent(e -> executor.remember(task,flow,Event.REVIEW,e.draft(),e.reason()));
+                    executor.rememberReview(task,flow,entry);
                     String message = "第 "+flow.requirementReviews.size()+" 筆 "+entry.message();
                     audit.record(task.id(),entry.reviewer(),AuditLog.ACTION_RECOVERY,message);
                     slack.post(Identity.SYSTEM,task.slackChannel(),task.slackThreadTs(),message);

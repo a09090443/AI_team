@@ -70,7 +70,22 @@ public class ProjectMemory {
     }
 
     /** 只記系統事實或明確標為待驗的回報。不同於可升級、分享的成功經驗。 */
-    public enum Event { PREFLIGHT, REVIEW, OPERATION, BLOCKED, WAITING, ADVANCED, EXECUTED, INDEXED }
+    public enum Event { PREFLIGHT, REVIEW, OPERATION, BLOCKED, WAITING, ADVANCED, EXECUTED, INDEXED, ADVISORY, DISPUTE }
+
+    public void review(Task task, FlowRun flow, com.zipe.aiteam.review.RequirementReview.Entry entry) {
+        if (entry.verdicts().isEmpty()) return;
+        if (!entry.reason().isBlank()) observe(task,flow,Event.REVIEW,entry.draft(),entry.reason());
+        for (var r:com.zipe.aiteam.review.EvidencePlan.disputes(entry)) {
+            String key=r.path("finding").asText();
+            String question=key.substring(key.lastIndexOf('/')+1);
+            String outcome=entry.verdicts().getOrDefault(question,entry.result());
+            String evidence=entry.evidence().getOrDefault(question,entry.reason());
+            observe(task,flow,Event.DISPUTE,entry.draft()+"/"+key,
+                    "本版審查 "+question+"="+outcome+"（非交付證明） "+r.path("acceptance_id").asText()
+                    +" 異議 "+com.zipe.aiteam.runtime.Diagnostics.clip(r.path("method").asText(),90)
+                    +" 複核 "+evidence);
+        }
+    }
 
     public void operation(Task task, FlowRun flow, String actor, SystemOperationRunner.Receipt r) {
         var event=r.exitCode()==0 && r.reason()==null ? Event.EXECUTED : Event.OPERATION;

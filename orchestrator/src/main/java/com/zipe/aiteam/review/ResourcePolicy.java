@@ -83,6 +83,31 @@ public record ResourcePolicy(boolean enabled, Map<String,String> purposes, Set<S
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    public static String stage(com.zipe.aiteam.task.Task task, FlowRun f, TeamDefinition.Node n) {
+        if (!active(f) || f.dialogue || n==null) return "";
+        var nodes=f.snapshot.definition().nodes();
+        var next=new LinkedHashSet<String>();
+        Optional.ofNullable(n.next()).ifPresent(next::add);
+        Optional.ofNullable(n.routes()).ifPresent(r -> next.addAll(r.values()));
+        var owners=new LinkedHashMap<String,String>();
+        for (String id:next) {
+            var target=nodes.get(id);
+            if (target!=null) owners.put(id,target.role()+" "+target.gate());
+        }
+        return "\n【系統階段契約】整單 task.state="+task.state()+" 由引擎管理。配置="+f.snapshot.revision()
+                +" 節點="+f.node+" 職責="+n.role()+" gate="+n.gate()+" 範圍="+n.scope()
+                +"。需求基準="+Objects.toString(f.baselineRevision,"尚未建立")
+                +" 已存節點報告鍵（非獨立驗收）="+bounded(f.receipts.keySet(),480)
+                +" 受阻紀錄（須查本版是否解除）="+bounded(f.blockedFindings.keySet(),360)
+                +" 獨立驗證歷史筆數（須重核版本）="+f.verificationHistory.size()
+                +"。後續候選（非已派工）="+bounded(owners,640)+" 分支="+bounded(n.routes(),480)
+                +" 受阻去向="+Objects.toString(n.blocked(),"未指定")+"。實際轉移須經引擎檢查與核准。"
+                +"各角色只依自己的輸出 schema 回覆。審查與監督須分開核對本階段成果及後續交付證據，"
+                +"遇見超出職責或不合法的退件要求，指出衝突雙方、適用規則與重驗方式。"
+                +"操作索引、工具庫、可委託角色與實測收據分開查核。缺列不代表不存在，存在也不代表獲准。\n"
+                +DecisionHistory.advice(f);
+    }
+
     public static String catalog(FlowRun f, Path home, String actor,
             BiFunction<String,TeamDefinition.Node,List<String>> eligible) {
         if (!active(f)) return "";

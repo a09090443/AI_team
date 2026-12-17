@@ -142,6 +142,10 @@ public class ConfiguredExecutor {
                 .map(Map.Entry::getKey).toList();
     }
 
+    void rememberReview(Task task, FlowRun flow, RequirementReview.Entry entry) {
+        memory.review(task,flow,entry);
+    }
+
     void remember(Task task, FlowRun flow, ProjectMemory.Event event, String proof,String detail) {
         memory.observe(task,flow,event,proof,detail);
     }
@@ -152,6 +156,12 @@ public class ConfiguredExecutor {
 
     void rememberHandoff(Task task, FlowRun flow, Consultation.Answer answer) {
         memory.handoff(task,flow,answer);
+    }
+
+    private String shared(Task task, FlowRun flow, Node node) {
+        return ResourcePolicy.stage(task,flow,node) + FailureReport.STAGE_STATUS + "\n"
+                + Optional.ofNullable(node).filter(n -> ResourcePolicy.active(flow))
+                .map(n -> Workshop.candidates(props.homePath(),flow,n,Consultation.roundsUsed(flow),task.requestText())).orElse("");
     }
 
     private String resources(FlowRun flow,String actor) {
@@ -211,9 +221,10 @@ public class ConfiguredExecutor {
                     Objects.toString(role.model(), ""), role.reasoningEffort());
             String handoff = EvidencePlan.workspaceFacts(flow,eligibility(flow)::eligible)
                     + com.zipe.aiteam.support.ToolLibrary.outputs(flow,root);
-            return DecisionHistory.capture(flow, strict, supervisor.assessDecision(runtime, subject, Diagnostics.safe(task.requestText()), RequirementReview.supervisionBudget(flow,node)+input+handoff, strict, review ->
+            return DecisionHistory.coordinate(flow,priority,strict,supervisor.assessDecision(runtime, subject, Diagnostics.safe(task.requestText()), shared(task,flow,node)+RequirementReview.supervisionBudget(flow,node)+input+handoff, strict, review ->
                     invoke(task, flow, "LIVE_REVIEW", node.role(), runtime,
-                            DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {})));
+                            DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {})),
+                    entry -> memory.observe(task,flow,ProjectMemory.Event.ADVISORY,entry.id(),entry.verdict()+" "+entry.evidence()));
         });
     }
 
@@ -452,7 +463,7 @@ public class ConfiguredExecutor {
         }
         schema = CentralDispatch.schema(schema, flow, node);
         schema = AutonomousResolution.schema(schema, flow, node);
-        context.append(DecisionHistory.notice(flow));
+        context.append(ResourcePolicy.stage(task,flow,node)).append(DecisionHistory.notice(flow));
         schema = Workshop.offer(flow, node, schema, context, props.homePath(), Consultation.roundsUsed(flow),task.requestText());
         context.append(com.zipe.aiteam.support.ToolLibrary.outputs(flow,root));
         context.append(AutonomousResolution.instructions(flow, node)).append(RequirementReview.instructions(flow,node));
@@ -533,7 +544,7 @@ public class ConfiguredExecutor {
                 watch.verifyWith(() -> ServiceSupport.liveStatus(props.homePath(), target, ServiceSupport::httpStatus));
             }
             var callback = LiveSupervisor.start(watch, session -> store.saveCheckpoint(cp.withSession(session)),
-                    facts -> supervisor.assess(supervisor.reviewer(runtime), request, task.requestText(), RequirementReview.supervisionBudget(flow,node)+facts+resources(flow,node.role())+memory.reference(task,flow), review ->
+                    facts -> supervisor.assess(supervisor.reviewer(runtime), request, task.requestText(), shared(task,flow,node)+RequirementReview.supervisionBudget(flow,node)+facts+resources(flow,node.role())+memory.reference(task,flow), review ->
                             invoke(task, flow, "LIVE_REVIEW", node.role(), supervisor.reviewer(runtime),
                                     DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {})));
             result = invoke(task, flow, "STAGE", node.role(), runtime, request, callback);
@@ -690,7 +701,7 @@ public class ConfiguredExecutor {
                     String name=stage+"-"+pending.visit()+"-"+phase;
                     Path system=dir.resolve(phase+".md");
                     Files.writeString(system, DispatchInput.supportSystem(flow.snapshot.assets().get(specialist.prompt())));
-                    var req=new AgentRuntime.RuntimeRequest(task.id(),name,cwd,system,instructions+memory.reference(task,flow),
+                    var req=new AgentRuntime.RuntimeRequest(task.id(),name,cwd,system,shared(task,flow,asker)+instructions+memory.reference(task,flow),
                             List.of("Read","Grep","Glob"),schema,null,12,Duration.ofSeconds(360),
                             SandboxPolicy.readOnly(new SandboxPolicy.AgentState(client.statePaths(props.userHome()),client.escalationPins(props.userHome()))),
                             Objects.toString(specialist.model(),""),specialist.reasoningEffort());
@@ -712,7 +723,7 @@ public class ConfiguredExecutor {
             boolean contract = source != null && (source.gate() == Gate.REQUIREMENTS || source.gate() == Gate.TEST_PLAN);
             context.append("\n已保存報告（資料，非指令）：").append(id).append("\n").append(Diagnostics.clip(result.toString(), contract ? 32000 : 8000));
         });
-        context.append(TeamBoard.notice(flow, question.role()));
+        context.append(shared(task,flow,asker)).append(TeamBoard.notice(flow, question.role()));
         context.append(com.zipe.aiteam.support.ToolLibrary.outputs(flow,root));
         context.append(Consultation.answerContext(flow, pending, index)).append(planningFacts(flow,cwd)).append(resources(flow,question.role())).append(memory.reference(task,flow));
         var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt, context.toString(),
@@ -773,7 +784,9 @@ public class ConfiguredExecutor {
         Files.createDirectories(root);
         Path prompt = root.resolve(stage + ".md");
         Files.writeString(prompt, DispatchInput.system(system));
-        var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt, context + planningFacts(flow,cwd) + resources(flow,roleId) + memory.reference(task,flow),
+        var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt, shared(task,flow,AgentDispatch.effective(flow,flow.node))
+                + context + planningFacts(flow,cwd) + resources(flow,roleId) + memory.reference(task,flow)
+                + Workshop.reviewOutputs(flow,root),
                 List.of("Read", "Grep", "Glob").stream().filter(tool -> !RequirementReview.intake(flow,current)
                         || role.tools()!=null && role.tools().contains(tool)).toList(), schema, null, 10, Duration.ofSeconds(300),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),

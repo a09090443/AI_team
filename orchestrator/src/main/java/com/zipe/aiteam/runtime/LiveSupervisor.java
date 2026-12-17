@@ -125,7 +125,8 @@ public final class LiveSupervisor {
                     + "OWNER 須指出使用者哪項要求互斥或哪個決策不能代做，且選項能解決阻礙；同意方法不能補足缺失的工具或權限。"
                     + "諮詢不能證明操作被拒。查核角色與階段差異、實際入口、替代安裝或改派、交付位置與選項前提。"
                     + "缺資料、未查候選、截斷影響判斷或只有推測，一律 NEEDS_EVIDENCE。evidence 引用具體操作或政策，指出缺口及下一步。"
-                    : "合理探索或證據不足回 ALIGNED。evidence 限一句，指出本輪依據。")
+                    : "雙向核對退件要求與回應。若退件要求違反合法狀態、階段責任或已核對的能力，回 DRIFTING、CONTRACT，"
+                      + "說明哪方須修正及如何重驗，不得代為核准。合理探索或證據不足回 ALIGNED。evidence 限一句，指出本輪依據及未解事項。")
                 + "歷史退件不能證明本輪仍有相同錯誤。區分驗收項目負責人與具執行資格的角色，不能僅因兩者不同退件。"
                 + "若 schema 要求 concern，角色錯派選 ROLE、驗收缺漏 COVERAGE、無效重做 REPEAT、可行替代 ALTERNATIVE、"
                 + "同版規則與收據明確矛盾 CONTRACT，其他選 OTHER。不得僅憑歷史誤報或缺少已採納收據推定矛盾。" + OutputLanguage.RULE);
@@ -143,7 +144,7 @@ public final class LiveSupervisor {
         String verdict = result.structuredOutput().path("verdict").asText();
         if (strict && "NEEDS_EVIDENCE".equals(verdict)) return new Assessment(verdict,Concern.NEEDS_EVIDENCE,result.structuredOutput().path("evidence").asText());
         if (!Set.of("ALIGNED", "DRIFTING").contains(verdict)) throw new IllegalStateException("觀察結果無效");
-        return new Assessment(verdict, Concern.valueOf(result.structuredOutput().path("concern").asText("OTHER")), strict ? result.structuredOutput().path("evidence").asText() : "");
+        return new Assessment(verdict, Concern.valueOf(result.structuredOutput().path("concern").asText("OTHER")), result.structuredOutput().path("evidence").asText());
     }
 
     // 只重用同一程序內的退回意見。即使證據相同也不快取放行、例外或核准。

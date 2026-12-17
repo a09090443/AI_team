@@ -274,7 +274,7 @@ snapshot.definition.project.operations 的 `isolatedBuild` 為選填布林值，
 |---|---|
 | `board` | 看板，依 `B-<n>` 編號存放 `TeamBoard.Entry`（id、kind、text、to、refs、author、node、status、resolution、supersededBy、origin） |
 | `boardSeq` | 下一個看板編號 |
-| `escalationHistory` | 選填，配置版本、節點、到訪次數與需求版本對應最近一次嚴格複核的 id、verdict、concern、evidence。空值省略，歷程另見 audit_log。 |
+| `escalationHistory` | 選填，配置版本、節點、到訪次數與需求版本對應最近一次嚴格複核的 id、verdict、concern、evidence。另以 `review/配置/節點/需求代次/草稿摘要碼/監督類型` 保存一般五問監督意見，與嚴格複核分開，不能用來核准。空值省略，歷程另見 audit_log。 |
 | `consultations` | 已完成的問答，型別是 `Consultation.Answer`，以 node、visit、round、index 定位。交付核對開啟時，需求及分流諮詢的非空 `operation_proposals` 以未授權草案附在 evidence，草案最多保留 4,000 字元，完整回覆見 stage_result |
 | `pendingConsult` | 還沒答完的一輪，型別是 `Consultation.Pending` |
 | `consultUsed` | 整個任務已用掉的諮詢額度，含工具委託、審查、測試及選用分類。snapshot.definition.collaboration.workshop 可含 lifecycle、runnerSha256、instructions 和 imports，省略時沿用舊設定。產物與使用紀錄存於檔案，見[工具委託](configurable-team.md#工具與-skill-委託) |
@@ -319,7 +319,7 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `acceptanceOwner` | String | 需求／驗收負責人，來自 `task.requester_user_id`。所有核准都比對這個值 |
 | `ownerPublishBy` | String | 負責人以「開 PR」命令發布、但審查還沒跑時記下指令者；走到發布核准節點且檢查全過就直接發布。停下等人時清除。2026-10-08 起。null 也會寫出，所以新版存過的任務舊 JAR 都讀不了（回滾要注意） |
 | `baselineRevision` | String | 需求基準摘要。需求節點產出後建立；需求變更會清空並連帶清掉 `receipts`／`heads` |
-| `requirementReviews` | List | 五問歷程，含任務、需求代次、原文摘要碼、配置與草稿版本、審核角色與模型、時間、耗時、結果、原因及逐題回答、裁定和證據。啟用 `requirementReview.evidencePlanning` 後重送時可存 `repairs` 陣列，每筆含 finding（草稿摘要碼加題號或 contract）、acceptance_id、method、source（配置版本或諮詢摘要碼）、recheck。舊紀錄缺欄位時讀為 null，未提供時不輸出。呼叫前先存未完成的 ERROR，回報後更新該筆。空清單省略 |
+| `requirementReviews` | List | 五問歷程，含任務、需求代次、原文摘要碼、配置與草稿版本、審核角色與模型、時間、耗時、結果、原因及逐題回答、裁定和證據。啟用 `requirementReview.evidencePlanning` 後重送時可存 `repairs` 陣列，每筆含 finding（草稿摘要碼加題號或 contract）、acceptance_id、method、source（配置版本或諮詢摘要碼）、recheck。同時開啟 `resources.enabled` 時重送項另含 `response`（REVISE 或 DISPUTE），不回填舊項。舊紀錄缺欄位時讀為 null，未提供時不輸出。呼叫前先存未完成的 ERROR，回報後更新該筆。空清單省略 |
 | `requirementSeal` | Object | 通過後綁定任務、原文、配置、基準、草稿及動態工作圖版本。需求重建時清空 |
 | `documentReviewTrace` | String | 文件選路的觀察識別，連結同一任務的決策與新文件收據。舊快照無此欄位 |
 | `baselineHistory` | List | 歷次需求基準報告的深拷貝，不覆蓋 |
@@ -630,6 +630,7 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 - `experience_source` 以 job、experience_id 關聯來源。evidence 為獨立收據摘要，缺證據為空字串。review JSON 保存角色、session 摘要、HEAD、配置版本、輸入摘要、判斷及理由。
 - `experience_obstacle` 與成功經驗分表。以專案摘要、來源任務、節點、配置、HEAD、種類及遮蔽後的 280 字摘要產生 `obs-` 開頭的 id。`terms` 存最多 96 個需求與摘要詞的雜湊，`proof` 是最近一次來源識別或報告的摘要，不能當獨立驗收收據。相同事件連續重送不重計，不同證據累加 `occurrences` 並更新 Unix 秒 `updated`。同任務、節點及配置取得報告後，以其摘要更新 `followup`，不表示問題已驗收。再度受阻會清除此標記。
 - 同表的 `EXECUTED` 表示固定操作未被拒絕且結束碼為零，摘要含角色與操作名，proof 來自收據識別。`INDEXED` 表示工具交接的最終索引非空，且檔案全數通過路徑、大小與 SHA-256 檢查。摘要含角色、工具名與檔數，proof 來自索引摘要。兩者皆非交付或獨立驗收，統計失敗次數時須排除。採用紀錄留在 experience_usage，不據此建立 VERIFIED。
+- `ADVISORY` 保存監督判定與意見摘要，`DISPUTE` 保存異議、驗收 ID 和該版對應題目的複核結果（契約項沿用整版結果）。兩者都是待查線索，不計為獨立執行失敗或成功驗收。來源回查 `flow_run` 的 `escalationHistory`、`requirementReviews`。
 - `PREFLIGHT` 表示需求或操作預檢衝突，`REVIEW` 表示獨立審核退件，`OPERATION` 表示系統代跑非零結束碼，`BLOCKED` 與 `WAITING` 保留受阻及等待時的線索。角色回報中的原因仍是假設。保留原快照、稽核及執行紀錄以便追溯，不回填舊案。回饋記入 `experience_usage`，受阻線索與階段事實 revision 為 0。矛盾回饋停薦該 id，不會轉成已驗證經驗。線索清除後原使用紀錄仍保留。
 - `experience_usage` 每次提供經驗一列，含 id、project 摘要、task_id、node、experience_id、revision、decision、detail、outcome、created。查詢以 QUERY、空經驗識別及版本 0 記錄，結果 MATCHES 加筆數。採用確認以 CONFIRMED 加收據摘要記錄。時間皆為 Unix 秒。
 

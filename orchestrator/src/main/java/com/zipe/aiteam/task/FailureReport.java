@@ -14,10 +14,18 @@ public final class FailureReport {
     private static final List<String> FIELDS = List.of("operation", "observed_error", "evidence",
             "impact", "cause_status", "cause", "next_action", "owner");
 
+    private static final List<String> STATUSES = List.of("COMPLETED", "BLOCKED");
+    public static final String STAGE_STATUS = "execution_status 僅適用於階段報告，合法值 " + STATUSES
+            + "。COMPLETED 表示角色完成本節點職責，不證明整單、後續實作或驗收通過。"
+            + "BLOCKED 表示本節點無法完成或核實，走受阻處理。後續尚未派工本身不構成本節點受阻。"
+            + "產品現況寫在摘要與證據。不得要求填入其他狀態或把未完成的本職工作標為完成。";
+
     public static final String INSTRUCTIONS = """
 
         【所有角色共用的執行回報契約】
-        execution_status 必填：COMPLETED 或 BLOCKED；failure_report 必填。
+        execution_status 必填，failure_report 必填。
+        """ + STAGE_STATUS + """
+
         正常完成時 failure_report 為 null。無法完成、核實不足、LOW confidence、
         FAILED/PARTIAL/FAIL/REQUEST_CHANGES、建置未通過或遇到邊界衝突時，必須 BLOCKED。
         failure_report 必須逐欄填寫非空內容：
@@ -116,9 +124,7 @@ public final class FailureReport {
         ObjectMapper mapper = new ObjectMapper();
         ObjectNode root = (ObjectNode) mapper.readTree(schema);
         var properties = (ObjectNode) root.path("properties");
-        properties.set("execution_status", mapper.readTree("""
-            {"type":"string","enum":["COMPLETED","BLOCKED"]}
-            """));
+        properties.putObject("execution_status").put("type","string").set("enum", mapper.valueToTree(STATUSES));
         ObjectNode report = mapper.createObjectNode();
         report.putArray("type").add("object").add("null");
         report.put("additionalProperties", false);
@@ -153,7 +159,7 @@ public final class FailureReport {
     public static String blockingReason(String role, JsonNode r) {
         if (r == null || !r.isObject()) return invalid("沒有有效的結構化輸出");
         String status = r.path("execution_status").asText();
-        if (!Set.of("COMPLETED", "BLOCKED").contains(status) || !r.has("failure_report")) {
+        if (!STATUSES.contains(status) || !r.has("failure_report")) {
             return invalid("缺少 execution_status 或 failure_report");
         }
         JsonNode report = r.path("failure_report");

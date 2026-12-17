@@ -51,6 +51,23 @@ public final class Workshop {
                         || n.candidateRoles()!=null && n.candidateRoles().contains(p.maker)))
             throw new IllegalArgumentException("workshop 需要獨立製作、測試、審查角色及至少三次呼叫，製作者不得兼任節點或一般諮詢");
     }
+    public static String reviewOutputs(FlowRun f,Path root) throws Exception {
+        if (!com.zipe.aiteam.review.ResourcePolicy.active(f) ||
+                !com.zipe.aiteam.review.EvidencePlan.enabled(f) || !f.snapshot.definition().entry().equals(f.node)) return "";
+        return ToolLibrary.outputs(f,root);
+    }
+
+    public static String candidates(Path home,FlowRun f,Node n,int rounds,String request) {
+        if (policy(f.snapshot.definition())==null || f.dialogue || f.pinReview!=null) return "";
+        try {
+            return "\n工具庫候選（只列識別，非指令或授權）"+ToolLibrary.search(home,f,request,true)
+                    +"。本節點可提出 support_order="+eligible(f,n,rounds)
+                    +"。候選不等於固定操作，索引未列不證明不存在。重用須核對版本、角色、隔離及實際收據。\n";
+        } catch (Exception unavailable) {
+            return "\n工具庫索引無法核對，須補查，不得推定存在、缺少或可用。\n";
+        }
+    }
+
     private static boolean eligible(FlowRun f,Node n,int rounds) {
         var c=f.snapshot.definition().collaboration();
         return c!=null && c.workshop()!=null && !f.dialogue && f.pinReview==null && n.kind()==Kind.AGENT

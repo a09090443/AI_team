@@ -323,9 +323,11 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 
 團隊 JSON 頂層 `resources.enabled` 預設關閉。可選 `purposes`、`endpointRoles`、`preparations`、`publishedMethods` 與 `acceptedMethods`。詳見[配置與範例](/docs/configurable-team#資源探索與補裝)。升級前的嚴格監督須搭配自主處理和決策監督，長期經驗另行啟用。
 
+該開關同時提供階段狀態及工具庫候選摘要。搭配 `project.autonomy.requirementReview.evidencePlanning`，新產生的五問修正項須選 `REVISE` 或 `DISPUTE`，未結案的同代退件可讀到監督意見。既有快照仍依各自的開關，先前的修正紀錄不改寫。
+
 ## 專案長期經驗設定
 
-同時開啟 `resources.enabled` 和 `experienceMemory.enabled` 時，`learning` 控制受阻線索、固定操作執行結果與工具交接核對摘要的寫入，`retrieval` 控制檢索。LOW 模式也適用，無額外模型呼叫。
+同時開啟 `resources.enabled` 和 `experienceMemory.enabled` 時，`learning` 控制異議、監督意見、受阻線索、固定操作執行結果與工具交接核對摘要的寫入，`retrieval` 控制檢索。LOW 模式也適用，無額外模型呼叫。
 
 團隊 JSON 根層可加入以下區段。示範角色 ID 請換成配置已定義的角色。可先只啟用學習，核對結果後在新任務開啟檢索。修改前讓舊工作先完成，背景工作會略過政策已不一致的快照。
 

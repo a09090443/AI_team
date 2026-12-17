@@ -143,6 +143,8 @@ public final class EvidencePlan {
         return issues;
     }
 
+    private static final List<String> RESPONSES=List.of("REVISE","DISPUTE");
+
     public static void extend(FlowRun f,ObjectNode props,ObjectNode root) {
         if (open(f).isEmpty()) return;
         var items=props.putObject("repairs").put("type","array").put("maxItems",20)
@@ -152,6 +154,10 @@ public final class EvidencePlan {
         for (String key: List.of("finding","acceptance_id","method","source","recheck")) {
             fields.putObject(key).put("type","string");
             required.add(key);
+        }
+        if (ResourcePolicy.active(f)) {
+            fields.putObject("response").put("type","string").set("enum",JSON.valueToTree(RESPONSES));
+            required.add("response");
         }
         root.withArray("required").add("repairs");
     }
@@ -182,6 +188,9 @@ public final class EvidencePlan {
                     .append("source（本次 CONSULTATION 摘要碼或本配置版本 ").append(f.snapshot.revision())
                     .append("）、recheck 獨立重驗方式。諮詢或受阻時可填 []。")
                     .append("審核者核對每一項證據能否排除原缺口，單純改名、重述、沿用已否決方案不可通過。");
+            if (ResourcePolicy.active(f)) out.append("\n逐項用 response=REVISE 修正或 DISPUTE 提出異議。"
+                    +"異議須在 method 指出退件與職責、合法值或已查事實的具體衝突，引用 source，列明 recheck。"
+                    +"審查者對照原要求與來源獨立重驗，在該題 evidence 回覆採納或駁回的依據。先前退件無優先權，異議不能自行解除退件。");
             history(f).stream().map(RequirementReview.Entry::repairs).filter(Objects::nonNull)
                     .forEach(r -> out.append("\n歷次修正（未驗證）").append(Diagnostics.clip(r.toString(),1600)));
         }
@@ -197,6 +206,8 @@ public final class EvidencePlan {
         sources.add(f.snapshot.revision());
         int index=0;
         for (var r:report.path("repairs")) {
+            if (ResourcePolicy.active(f) && !RESPONSES.contains(r.path("response").asText()))
+                return "repairs["+index+"] 須選 REVISE 或 DISPUTE。";
             if (!sources.contains(r.path("source").asText()) || !ids.contains(r.path("acceptance_id").asText())
                     || r.path("method").asText().isBlank() || r.path("recheck").asText().isBlank()
                     || findings.remove(r.path("finding").asText())==null)
@@ -214,9 +225,16 @@ public final class EvidencePlan {
         var latest=rejected.getLast();
         return Optional.of(Diagnostics.safe((rejected.size()>1 ? "重送仍未通過，" : "首次契約衝突，")+"檢查是否重複已排除方法、遺漏能力或未解矛盾。契約預檢失敗="+contract
                 +"尚待回應 "+open(f).size()+" 項，已退回 "+rejected.size()+" 版，最近原因 "+latest.reason()
+                +" 異議優先核對 "+ResourcePolicy.bounded(disputes(latest),2000)
                 +" 修正與來源 "+Diagnostics.clip(Objects.toString(latest.repairs(),"未附"),900)
                 +" 先前原因 "+(rejected.size()>1 ? rejected.get(rejected.size()-2).reason() : "無")
                 +" 諮詢依據 "+Diagnostics.clip(references(f),800)));
+    }
+
+    public static List<JsonNode> disputes(RequirementReview.Entry entry) {
+        if (entry.repairs()==null) return List.of();
+        return StreamSupport.stream(entry.repairs().spliterator(),false)
+                .filter(r -> "DISPUTE".equals(r.path("response").asText())).toList();
     }
 
     /** 轉交時尚未送獨立審核，監督者需要本版內容才能比較先前結論。 */

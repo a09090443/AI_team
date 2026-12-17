@@ -504,6 +504,23 @@ class ProjectMemoryTest {
         assertThat(calls).isZero();
     }
 
+    @Test void databaseDisputeAndAdviceNeverCertifyDelivery() throws Exception {
+        stageMemory();
+        var repairs=JSON.createArrayNode();
+        repairs.addObject().put("finding","old/Q2").put("response","DISPUTE")
+                .put("method","資料庫設計階段不執行遷移").put("acceptance_id","db");
+        var review=new com.zipe.aiteam.review.RequirementReview.Entry("101",0,"req","revision","draft","tester",
+                "model","now",1,"PASS","",Map.of(),Map.of("Q2","PASS"),Map.of("Q2","仍須測試遷移"),repairs);
+        memory.review(task,flow,review);
+        memory.observe(task,flow,Event.ADVISORY,"decision","資料庫尚無遷移收據");
+        memory.observe(task,flow,Event.ADVANCED,"advance","");
+        assertThat(db.queryForList("select kind from experience_obstacle where followup is not null",String.class))
+                .containsExactlyInAnyOrder("DISPUTE","ADVISORY");
+        assertThat(db.queryForObject("select label from experience_obstacle where kind='DISPUTE'",String.class))
+                .contains("Q2=PASS","仍須測試遷移");
+        assertThat(db.queryForObject("select count(*) from experience",Integer.class)).isZero();
+    }
+
     private void stageMemory() throws Exception {
         var tree=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.valueToTree(flow.snapshot);
         tree.withObject("/definition/resources").put("enabled",true);
