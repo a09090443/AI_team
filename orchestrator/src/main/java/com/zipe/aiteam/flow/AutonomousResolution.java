@@ -176,7 +176,7 @@ final class AutonomousResolution {
         Map.of("未列固定操作，核對原需求與驗收方式", essentials(baseline)
                         .filter(c -> c.path("operations").isEmpty()).map(c -> c.path("acceptance_id").asText()).toList(),
                 "待展開", checks.stream().filter(n -> n.pending(flow)).map(Need::label).toList(),
-                "未登錄", checks.stream().filter(n -> n.missing(flow)).map(Need::label).toList(),
+                "未登錄或路線互斥", checks.stream().filter(n -> n.missing(flow)).map(Need::label).toList(),
                 "服務終態不符", checks.stream().filter(n -> n.incompatible(flow)).map(Need::label).toList(),
                 "退件且無收據", rejectedPlans(flow)).entrySet().stream().sorted(Map.Entry.comparingByKey())
                 .filter(e -> !e.getValue().isEmpty()).forEach(e -> facts.add(e.getKey() + e.getValue().stream().distinct().limit(8).toList()));
@@ -253,9 +253,9 @@ final class AutonomousResolution {
         // 以完整基準與未截斷缺口識別同一次自動諮詢。明確提問仍由角色自行決定。
         var revision = Optional.ofNullable(source).map(Traceability::digest).orElse("");
         gaps.entrySet().stream().map(e -> new Consultation.Question(e.getKey(),
-                        "請唯讀核對既有替代操作。若無，提出最小配置草案、缺少的實作及獨立重驗方式。無法進入實作節點時在回答附可審閱的腳本草案，清楚標記尚未提交與未驗證。不可執行或授權。待核對資料："
+                        "請唯讀核對既有替代操作，列出同版輸入、產出、負責角色、執行成本及可重驗的依據。若無，提出最小配置草案、缺少的實作及獨立重驗方式。無法進入實作節點時在回答附可審閱的腳本草案，清楚標記尚未提交與未驗證。不可執行或授權。待核對資料："
                                 + com.zipe.aiteam.runtime.Diagnostics.clip(e.getValue(), 1500),
-                        "必要操作未登錄或服務終態不符，核對可派工的修復與權限邊界。核對版本 "
+                        "必要操作未登錄、路線互斥或服務終態不符。先比對受阻條件、可選入口、產物及獨立重驗，不得只改路線名稱。核對版本 "
                                 + Traceability.digest(JSON.createArrayNode().add(revision).add(e.getValue()))))
                 .filter(q -> flow.consultations.stream().noneMatch(a -> q.role().equals(a.role()) && q.why().equals(a.why())))
                 .limit(Consultation.questionLimit(flow)).forEach(q -> questions.add(JSON.<JsonNode>valueToTree(q)));
@@ -296,7 +296,7 @@ final class AutonomousResolution {
     }
 
     private static void appendOperations(FlowRun flow, StringBuilder out) {
-        Optional.ofNullable(flow.snapshot.definition().project().operations()).orElse(Map.of())
+        OperationContract.planning(flow.snapshot.definition())
                 .forEach((id, op) -> out.append(id).append(" → ").append(op.nodes()).append('\n'));
     }
 
@@ -328,9 +328,26 @@ final class AutonomousResolution {
                         .map(plan -> plan.templates().get(n.node().substring(OperationContract.TEMPLATE_PREFIX.length())))
                         .filter(target -> VerificationPlan.forVerification(d,n.node(),target).contains(n.operation())).isEmpty()
                 : n.incompatible(f) || n.registered(f).stream().noneMatch(id ->
-                        !roles.eligible(id,d.nodes().get(id)).isEmpty() && SandboxE2e.compatible(d,id,n.operation())))
+                        !roles.eligible(id,d.nodes().get(id)).isEmpty()))
                 .findFirst().map(n -> "Q4 必要操作與驗收路線或角色權限不相容 "+n.label()
-                        +"。區分交付成果與工具，核對正式驗收及替代途徑，保留原始要求。").orElse(null);
+                        + "。"+conflict(f,n,roles)+"。保留原始要求，先確認產物與獨立重驗方式；只改流程名稱無效。").orElse(null);
+    }
+
+    private static String conflict(FlowRun f, Need n, AgentDispatch.Eligibility roles) {
+        var d=f.snapshot.definition();
+        var causes=new ArrayList<String>();
+        Optional.ofNullable(d.nodes().get(n.node())).ifPresent(target -> {
+            var candidates=roles.eligible(n.node(),target);
+            var alternatives=new TreeSet<>(VerificationPlan.forVerification(d,n.node()));
+            alternatives.remove(n.operation());
+            Optional.of(n).filter(check -> !OperationContract.compatible(d,n.node(),n.operation()))
+                    .ifPresent(check -> causes.add("與快照驗收路線互斥"));
+            Optional.of(n).filter(check -> check.incompatible(f)).ifPresent(check -> causes.add("服務終態不符"));
+            Optional.of(n).filter(check -> check.missing(f) && OperationContract.compatible(d,n.node(),n.operation()))
+                    .ifPresent(check -> causes.add("節點未登錄此操作"));
+            causes.add("合格候選="+candidates+"，同節點路線候選（仍須查證權限及證據）="+alternatives);
+        });
+        return causes.isEmpty() ? "未綁定節點或範本不提供此操作" : String.join("，",causes);
     }
 
     static String permissionReason(FlowRun flow, Node node, AgentDispatch.Eligibility eligibility) {

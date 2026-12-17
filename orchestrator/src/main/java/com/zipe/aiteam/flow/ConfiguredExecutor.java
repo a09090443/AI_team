@@ -139,6 +139,10 @@ public class ConfiguredExecutor {
                 .map(Map.Entry::getKey).toList();
     }
 
+    void remember(Task task, FlowRun flow, ProjectMemory.Event event, String proof,String detail) {
+        memory.observe(task,flow,event,proof,detail);
+    }
+
     private String resources(FlowRun flow,String actor) {
         return ResourcePolicy.catalog(flow,props.homePath(),actor,eligibility(flow)::eligible);
     }
@@ -1040,11 +1044,12 @@ public class ConfiguredExecutor {
         if (isDelegatedSegment(flow)) return Map.of();
         TeamDefinition definition = flow.snapshot.definition();
         Map<String, Operation> available = OperationContract.forExecution(flow);
-        if (node.gate() == Gate.TEST_PLAN) definition.nodes().forEach((id, target) -> {
-            if (target.gate() == Gate.VERIFICATION && Objects.equals(target.plan(), flow.node))
-                available.putAll(OperationContract.forNode(definition, id));
-        });
-        return Map.copyOf(available);
+        var routes = OperationContract.planning(definition);
+        routes.entrySet().removeIf(e -> !(available.containsKey(e.getKey()) && e.getValue().nodes().contains(flow.node))
+                && !(node.gate()==Gate.TEST_PLAN && e.getValue().nodes().stream()
+                    .map(definition.nodes()::get).filter(Objects::nonNull)
+                    .anyMatch(target -> target.gate()==Gate.VERIFICATION && Objects.equals(target.plan(),flow.node))));
+        return Map.copyOf(routes);
     }
     /**
      * 對話 agent 是全新 session，不記得原任務上一輪做過什麼；只看到最新 commit 就會答「已經 commit」，

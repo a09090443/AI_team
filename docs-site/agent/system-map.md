@@ -308,6 +308,8 @@ FlowEngine先執行固定ServiceSupport worker並用StageProgress回報，再呼
 
 ## 專案長期經驗
 
+`ProjectMemory` 同步記錄受阻線索及後續節點進展，與背景驗證的成功經驗分開保存。
+
 TeamCatalog 驗證 MemoryPolicy，DynamicPlan 保留快照設定。ConfiguredExecutor 透過 ProjectMemory 在正式派工前檢索、回報後取出查詢與回饋。ExperienceLearner 從終態補單。LOW 由 InlineLearning 在正式驗收及審查回合收取提案和判斷，結案後核對證據。BACKGROUND 使用既有唯讀沙箱另行萃取與驗證。兩種策略均不改核准和結案。見[專案長期經驗](/docs/configurable-team#專案長期經驗)。
 
 MemoryMaintenance 共用 ExperienceLearner 的背景工作者、唯讀模型及呼叫額度。ProjectMemory 在矛盾回饋和檢索前先隔離失效項目。維護只讀同專案已完成任務的驗證收據，寫入 experience_event，沒有遞迴派工。

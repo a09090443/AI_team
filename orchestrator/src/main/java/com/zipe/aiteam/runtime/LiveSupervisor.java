@@ -351,15 +351,14 @@ public final class LiveSupervisor {
             }
             boolean incident = evaluate;
             long tokens = consumption(seconds);
-            if (!evaluate && tokens - tokenMark >= tokenThreshold) {
-                reason = "未快取輸入與輸出用量達門檻 " + tokens;
-                tokenMark = tokens;
-                evaluate = true;
-            }
             if (!evaluate && events.total > 0 && seconds - progressAt >= 180 && seen.add("idle" + progress)) {
                 reason = "三分鐘沒有新的成功操作";
                 incident = true;
                 evaluate = true;
+            }
+            if (!evaluate && tokens - tokenMark >= tokenThreshold) {
+                tokenMark = tokens;
+                if (reason == null) reason = "未快取輸入與輸出用量達門檻 " + tokens + "（本機提醒）";
             }
             if (!evaluate && seconds >= nextReminder && !asked) {
                 reason = "五分鐘進度核對";

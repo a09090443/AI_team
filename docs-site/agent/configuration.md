@@ -323,6 +323,8 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 
 ## 專案長期經驗設定
 
+同時開啟 `resources.enabled` 和 `experienceMemory.enabled` 時，`learning` 控制受阻線索寫入，`retrieval` 控制檢索。LOW 模式也適用，無額外模型呼叫。
+
 團隊 JSON 根層可加入以下區段。示範角色 ID 請換成配置已定義的角色。可先只啟用學習，核對結果後在新任務開啟檢索。修改前讓舊工作先完成，背景工作會略過政策已不一致的快照。
 
 ```json
@@ -375,7 +377,7 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 - `AI_TEAM_LIVE_SUPERVISION` 控制主階段的工具事件監督、進度提醒、授權範圍內的登錄入口抽查及複核。關閉時不影響既有逾時或完工審查。
 - `AI_TEAM_LIVE_REVIEW` 控制執行中、配置式派工與真人升級的額外唯讀模型呼叫。設為 `false` 仍保留本機偵測與回饋。
 - `AI_TEAM_LIVE_REVIEW_RUNTIME`、`AI_TEAM_LIVE_REVIEW_MODEL` 預設皆空，沿用執行角色設定。若改用輕量模型須成對指定，使用該 runtime 的預設推理設定。
-- `AI_TEAM_LIVE_REVIEW_LIMIT` 預設 3，範圍 0–3，每任務跨階段與續跑共用。五問需求入口建立基準前，最後一席保留給最後送審前監督。其他情況最後一次保留給異常或有佐證的真人升級，例行提醒與用量訊號不能使用最後兩次。 `AI_TEAM_LIVE_REVIEW_TOKENS` 預設 32000，須為正數，代表下一次用量檢查的增量門檻。詳見[監督流程](/docs/configurable-team#執行中監督)。
+- `AI_TEAM_LIVE_REVIEW_LIMIT` 預設 3，範圍 0–3，每任務跨階段與續跑共用。五問需求入口建立基準前，最後一席保留給最後送審前監督。其他情況最後一次保留給異常或有佐證的真人升級，五分鐘提醒不能使用最後兩次，單純用量訊號只在本機提醒。 `AI_TEAM_LIVE_REVIEW_TOKENS` 預設 32000，須為正數，代表下一次用量檢查的增量門檻。詳見[監督流程](/docs/configurable-team#執行中監督)。
 
 ## 執行統計
 

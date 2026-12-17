@@ -3083,6 +3083,30 @@ class FlowEngineTest {
         assertThat(RequirementReview.supervisionBudget(f,node)).contains("第 1 次修正","最多還可修正 0 次");
     }
 
+    @Test void finalContractConflictUsesOneCorrectionWithoutModelAndSurvivesRestart() throws Exception {
+        enableFiveQuestions();
+        var f=store.flow("42").orElseThrow();
+        var node=f.snapshot.definition().nodes().get(f.node);
+        var draft=mapper.createObjectNode();
+        var answers=draft.putObject("five_questions");
+        for(int i=1;i<=5;i++) answers.put("Q"+i,"查核 "+i);
+        for(int i=0;i<3;i++) {
+            draft.put("method",i);
+            assertThat(RequirementReview.evaluate(task,f,draft,"措施與路線互斥","",
+                    input -> {throw new AssertionError();},()->{},e->{})).isEqualTo(RequirementReview.Outcome.REVISE);
+        }
+        assertThat(RequirementReview.beforeSubmission(f,node,draft,"措施與路線互斥",
+                facts -> {throw new AssertionError();},msg -> assertThat(msg).contains("契約衝突","互斥"))).isTrue();
+        store.saveFlow("42",f);
+        var restored=store.flow("42").orElseThrow();
+        assertThat(RequirementReview.beforeSubmission(restored,node,draft,"措施與路線互斥",
+                facts -> {throw new AssertionError();},msg -> {throw new AssertionError();})).isFalse();
+        assertThat(restored.requirementReviews).hasSize(3);
+        assertThat(restored.requirementSeal).isNull();
+        assertThat(RequirementReview.evaluate(task,restored,draft,"措施與路線互斥","",
+                input -> {throw new AssertionError();},()->{},e->{})).isEqualTo(RequirementReview.Outcome.EXHAUSTED);
+    }
+
     @Test void revisionBudgetIsPrivateAndCountsOnlyCurrentGenerationRejections() throws Exception {
         enableFiveQuestions();
         var f=store.flow("42").orElseThrow();

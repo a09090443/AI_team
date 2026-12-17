@@ -22,6 +22,25 @@ public final class OperationContract {
         });
         return selected;
     }
+    /** 給規劃、諮詢和審核的路線視圖，不修改快照或擴充實際授權。 */
+    public static Map<String, Operation> planning(TeamDefinition d) {
+        var result = new LinkedHashMap<String,Operation>();
+        Optional.ofNullable(d.project().operations()).orElse(Map.of()).forEach((id,op) -> {
+            var nodes = op.nodes().stream().filter(n -> compatible(d,n,id)).toList();
+            result.put(id,new Operation(nodes,op.directory(),op.argv(),op.writes(),op.scriptSha256(),
+                    op.qaRehearsalOrder(),op.isolatedBuild()));
+        });
+        return result;
+    }
+
+    static boolean compatible(TeamDefinition d,String node,String operation) {
+        return Optional.ofNullable(d.nodes().get(node))
+                .or(() -> Optional.ofNullable(d.project().dynamicPlan())
+                        .filter(plan -> node.startsWith(TEMPLATE_PREFIX))
+                        .map(plan -> plan.templates().get(node.substring(TEMPLATE_PREFIX.length()))))
+                .filter(target -> SandboxE2e.compatible(d,target,operation)).isPresent();
+    }
+
     /** 執行期沿用固定執行器的服務目標。規劃、配置驗證仍可檢視完整宣告。 */
     static Map<String, Operation> forExecution(FlowRun flow) {
         var team = flow.snapshot.definition();

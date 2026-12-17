@@ -215,8 +215,8 @@ class LiveSupervisorTest {
             w.events.read(path, Instant.EPOCH);
             w.check(1, f -> {throw new AssertionError();});
             w.events.read(Files.writeString(path,data,StandardOpenOption.APPEND), Instant.EPOCH);
-            w.check(2, f -> "ALIGNED");
-            assertThat(audit.toString()).contains("32000");
+            w.check(2, f -> {throw new AssertionError("單純用量不可耗用模型額度");});
+            assertThat(audit.toString()).contains("32000","本機提醒").doesNotContain("1/3");
             w.events.read(Files.writeString(path,event("new",0),StandardOpenOption.APPEND),Instant.EPOCH);
             w.check(4, f -> {throw new AssertionError();});
             w.check(184, f -> "ALIGNED");

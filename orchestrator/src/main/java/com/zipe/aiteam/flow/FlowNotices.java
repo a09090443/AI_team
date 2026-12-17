@@ -131,6 +131,10 @@ final class FlowNotices {
         flow.ownerPublishBy = null;
         store.saveFlow(task.id(), flow);
         state(task, Task.State.AWAIT_HUMAN, "任務 #" + task.id() + " 等待人工，禁止發布");
+        Optional.ofNullable(flow.lastBlockReason)
+                .filter(reasonText -> com.zipe.aiteam.review.ResourcePolicy.active(flow) && !reasonText.isBlank())
+                .ifPresent(block -> executor.remember(task,flow,com.zipe.aiteam.experience.ProjectMemory.Event.WAITING,
+                        block,block.lines().findFirst().orElse("")));
         String waitingFor = HumanOptions.awaitsVerificationMaintenance(task, flow)
                 ? "請依上方的驗證指引處理。" : "請看下方說明。";
         String heading = "任務 #" + task.id() + (props.briefReports()

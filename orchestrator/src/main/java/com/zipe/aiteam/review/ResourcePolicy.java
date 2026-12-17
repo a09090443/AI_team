@@ -98,6 +98,7 @@ public record ResourcePolicy(boolean enabled, Map<String,String> purposes, Set<S
                 """);
         text.append("配置 ").append(f.snapshot.revision()).append(" 節點 ").append(f.node)
                 .append(" 工作區已建立=").append(f.workspaceReady).append(" 必要工具（非安裝證據）").append(p.requiredTools());
+        text.append(" 管理者服務目標已配置=").append(p.serviceTarget()!=null);
         if (p.serviceTarget()!=null) {
             var name=p.serviceTarget().name();
             text.append("\n服務目標 ").append(name).append(" 檢查 ").append(p.serviceTarget().checks());
@@ -108,8 +109,12 @@ public record ResourcePolicy(boolean enabled, Map<String,String> purposes, Set<S
                 .append("。先重用現場。需補工具時只用受信來源、固定版本及隔離目錄，查核相依、額度、網路、磁碟及副作用。")
                 .append("代跑目標有準備規則時自動探測、缺少才安裝並重探。其餘依已核准操作執行，禁止自行提升權限或修改產品相依。")
                 .append("啟動後重驗受阻原動作與交付物。跨環境只經授權出口，核對路徑、格式、大小、雜湊及敏感資訊，不可用安裝成功取代驗收。");
-        text.append("\n操作索引，查證腳本內容與產物，不可只憑名稱。");
-        operations(d).forEach((id,op)->text.append("\n").append(id).append(" → ").append(op.nodes())
+        text.append("\n操作索引按路線過濾，空節點不可選。與角色描述矛盾時以當次快照為準，回報矛盾並查證。")
+                .append("先核實候選是否產出指定狀態和獨立證據。受阻先排除同條件下已失敗的方法，按缺口諮詢、改派或重規劃，再重驗原目標。");
+        var routes=OperationContract.planning(d);
+        operations(d).forEach((id,op) -> op.nodes().stream().filter(node -> !routes.get(id).nodes().contains(node))
+                .forEach(node -> text.append("\n路線互斥，禁止規劃 ").append(node).append('/').append(id)));
+        routes.forEach((id,op)->text.append("\n").append(id).append(" → ").append(op.nodes())
                 .append(" ").append(policy.purposes==null?"":policy.purposes.getOrDefault(id,""))
                 .append(" 來源 ").append(op.directory()).append(" ").append(source(op))
                 .append(" writes=").append(op.writes()));

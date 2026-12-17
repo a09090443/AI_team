@@ -28,8 +28,8 @@ final class SandboxE2e {
 
     private SandboxE2e() {}
 
-    static boolean compatible(TeamDefinition team, String node, String operation) {
-        return team.nodes().get(node).gate()!=Gate.VERIFICATION || operation(team)==null
+    static boolean compatible(TeamDefinition team, Node node, String operation) {
+        return node.gate()!=Gate.VERIFICATION || (operation(team)==null && !preferred(team))
                 || !BrowserE2e.OP_E2E.equals(operation);
     }
 

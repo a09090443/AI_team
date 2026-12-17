@@ -755,8 +755,12 @@ public class FlowEngine {
         store.saveStage(task.id(), new StageOutcome(flow.node, result.sessionId(), report, result.costEstimate(), (System.nanoTime() - started) / 1_000_000_000));
         audit.record(task.id(), node.role(), AuditLog.ACTION_RUNTIME, "節點=" + flow.node + "；配置=" + flow.snapshot.revision()
                 + (executor.lastInputManifest(task.id()) == null ? "" : "；輸入紀錄=" + executor.lastInputManifest(task.id())), result.costEstimate(), result.sessionId());
-        for (var operation : executor.lastSystemOperations(task.id()))
+        var operations = executor.lastSystemOperations(task.id());
+        for (var operation : operations)
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RUNTIME, operation.auditLine(flow.node));
+        operations.stream().filter(op -> op.exitCode()!=0).forEach(op ->
+                executor.remember(task,flow,com.zipe.aiteam.experience.ProjectMemory.Event.OPERATION,
+                        op.id(),op.operation()+" exit="+op.exitCode()));
         auditToolActivity(task, flow, node, result);
         return StepResult.ready(new NodeExecution(runner, result, report));
     }

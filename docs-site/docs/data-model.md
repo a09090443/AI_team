@@ -23,6 +23,7 @@ Orchestrator 的持久化結構。主要 DDL 來源是
 | [experience_job](#專案經驗表) | 背景工作與呼叫預算 | 依狀態及版本去重 |
 | [experience](#專案經驗表) | 專案內經驗 | 依內容去重 |
 | [experience_source](#專案經驗表) | 經驗的來源與判斷 | 保留每筆工作關聯 |
+| [experience_obstacle](#專案經驗表) | 受阻線索及節點後續進展 | 30 天後停止檢索，同專案下次寫入線索時清除 |
 | [experience_usage](#專案經驗表) | 檢索、採用或查詢 | 按輪次保留 |
 | [`task`](#task) | 一則 Slack 需求 | 永久保留 |
 | [`task_sequence`](#task_sequence) | 全域唯一列，任務 ID 發號器 | 永久，只有一列 |
@@ -617,14 +618,16 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 
 ## 專案經驗表
 
-團隊快照另可含 `snapshot.definition.resources`，缺值時不序列化，欄位見[資源探索](configurable-team.md#資源探索與補裝)。啟用後階段輸出的 `resolution` 可含 `blocker` 與 `resource_checks`。代跑的探測、補裝與重探各自沿用原系統操作收據。輔助經驗查詢不新增使用紀錄。沒有新增資料表。含新配置的快照不能交給不認識該欄位的舊版讀取。
+團隊快照另可含 `snapshot.definition.resources`，缺值時不序列化，欄位見[資源探索](configurable-team.md#資源探索與補裝)。啟用後階段輸出的 `resolution` 可含 `blocker` 與 `resource_checks`。代跑的探測、補裝與重探各自沿用原系統操作收據。輔助經驗查詢不新增使用紀錄。含新配置的快照不能交給不認識該欄位的舊版讀取。
 
-六張表隨 schema.sql 建立，不回填舊快照。快照新增選填 `snapshot.definition.experienceMemory`，null 不序列化，缺欄位停用。含新欄位的任務不可直接換回不認識欄位的舊 JAR，升級前備份並保護新增任務與核准資料。
+七張表隨 schema.sql 建立，不回填舊快照。快照新增選填 `snapshot.definition.experienceMemory`，null 不序列化，缺欄位停用。含新欄位的任務不可直接換回不認識欄位的舊 JAR，升級前備份並保護新增任務與核准資料。
 
 - `experience_inline` 每個 task_id 最多一筆，project 為專案範圍摘要，evidence 為獨立收據摘要。draft、review 為限長且過濾的 JSON，對應的 _node 與 _session 欄位分別保存節點及 session 雜湊，updated 為 Unix 秒。重新提案覆蓋舊審查。PR 等待合併時暫留。啟用學習的掃描會刪除超過 30 天的暫存。快照 experienceMemory.learningMode 缺欄位時沿用 BACKGROUND。LOW 不另存 CLI 對話。
 - `experience_job` 的 job 鍵由 task_id、phase、發布 HEAD 組成，project 為設定的 projectId。state 從 READY 到 RUNNING，再到 DONE、SKIPPED 或 EXHAUSTED。attempts、calls 計嘗試與已保留呼叫，lease 為到期秒數，reason 記結果，updated 為更新時間。
 - `experience` 的 project 是專案 ID、儲存庫與頻道組合的 SHA-256。id 由此摘要與 content JSON 計算，初版 revision 為 1，維護修正會遞增版本並建立不同 id。state 有 CANDIDATE、REJECTED、VERIFIED、STALE、DISPUTED、SUPERSEDED、RETIRED、ARCHIVED，created 為建立時間。
 - `experience_source` 以 job、experience_id 關聯來源。evidence 為獨立收據摘要，缺證據為空字串。review JSON 保存角色、session 摘要、HEAD、配置版本、輸入摘要、判斷及理由。
+- `experience_obstacle` 與成功經驗分表。以專案摘要、來源任務、節點、配置、HEAD、種類及遮蔽後的 280 字摘要產生 `obs-` 開頭的 id。`terms` 存最多 96 個需求與摘要詞的雜湊，`proof` 是最近一次來源識別或報告的摘要，不能當獨立驗收收據。相同事件連續重送不重計，不同證據累加 `occurrences` 並更新 Unix 秒 `updated`。同任務、節點及配置取得報告後，以其摘要更新 `followup`，不表示問題已驗收。再度受阻會清除此標記。
+- `PREFLIGHT` 表示需求或操作預檢衝突，`REVIEW` 表示獨立審核退件，`OPERATION` 表示系統代跑非零結束碼，`BLOCKED` 與 `WAITING` 保留受阻及等待時的線索。角色回報中的原因仍是假設。保留原快照、稽核及執行紀錄以便追溯，不回填舊案。回饋記入 `experience_usage`，受阻線索 revision 為 0。矛盾回饋停薦該 id，不會轉成已驗證經驗。線索清除後原使用紀錄仍保留。
 - `experience_usage` 每次提供經驗一列，含 id、project 摘要、task_id、node、experience_id、revision、decision、detail、outcome、created。查詢以 QUERY、空經驗識別及版本 0 記錄，結果 MATCHES 加筆數。採用確認以 CONFIRMED 加收據摘要記錄。時間皆為 Unix 秒。
 
 - `experience_event` 依 seq 排序，project、experience_id、revision 指定範圍與版本。action、previous、next_state 及 at 記處置與時間，空 next_state 代表嘗試紀錄。related 連到替代識別，usage_id 記最近觸發停薦的使用列，task_id、evidence 與 audit 記驗證任務、收據摘要、決策依據或錯誤類型。DELETE 事件保留內容摘要與識別以防重新寫入。封存期滿的交易刪除 experience 列、清空相關 usage.detail，移除來源及維護決策的理由文字，保留結構化事件與雜湊。維護設定省略時不寫入舊快照。
@@ -640,6 +643,31 @@ WHERE j.task_id=:task ORDER BY j.updated;
 SELECT node,experience_id,revision,decision,outcome
 FROM experience_usage WHERE task_id=:task ORDER BY id;
 ```
+
+### 查核自主修正成效
+
+使用唯讀連線綁定工作範圍內的 `:project` 和 `:task`。先依配置版本比較同類任務，再追查原始稽核。下列統計限保留期內有線索的樣本。節點前進、重送或角色採用都不能單獨認定為修復成功。
+
+```sql
+SELECT configuration,kind,count(DISTINCT task_id) tasks,
+       sum(occurrences) events,sum(occurrences-1) repeats,
+       sum(followup IS NOT NULL) advanced
+FROM experience_obstacle WHERE project=:project AND updated>=unixepoch()-2592000
+GROUP BY configuration,kind;
+
+SELECT u.node,u.decision,u.outcome,o.kind,o.node source_node,o.configuration,
+       o.task_id source_task,o.head,o.proof,o.followup
+FROM experience_usage u LEFT JOIN experience_obstacle o
+  ON o.project=u.project AND o.id=u.experience_id
+WHERE u.project=:project AND u.task_id=:task ORDER BY u.id;
+
+SELECT e.config_revision,e.call_type,e.node_id,e.role_id,count(DISTINCT e.execution_id) calls,
+       sum(u.input_tokens) input_tokens,sum(u.output_tokens) output_tokens
+FROM agent_execution e LEFT JOIN agent_model_usage u USING(execution_id)
+WHERE e.task_id=:task GROUP BY e.config_revision,e.call_type,e.node_id,e.role_id;
+```
+
+`LIVE_REVIEW` 也涵蓋獨立五問審核，不可將全部呼叫算成監督介入。依節點、角色、時間及輸入紀錄識別呼叫，用 `audit_log` 比對監督觸發、複核結果、下一版五問判定及等待真人事件。查核介入是否有效時，要看同一缺口是否再次出現、必要操作是否仍衝突及獨立驗收是否成立。用量缺值保留未知，無樣本時不推論改善。
 
 ## 模型執行統計
 

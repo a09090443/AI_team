@@ -131,9 +131,8 @@ public final class RequirementReview {
     }
 
     /** 同一需求代次各限一次。補件只回到唯讀需求入口，無法產生通過收據。 */
-    public static boolean beforeSubmission(FlowRun f, Node node, JsonNode report,
+    public static boolean beforeSubmission(FlowRun f, Node node, JsonNode report, String preflight,
             Function<String,Optional<LiveSupervisor.Concern>> supervisor, Consumer<String> persist) {
-        if (!needed(f,node,report)) return false;
         String key=f.node+"#requirements-"+f.baselineHistory.size();
         String gap=missingAnswers(answers(report));
         if (gap==null) gap=EvidencePlan.problem(f,report);
@@ -144,21 +143,30 @@ public final class RequirementReview {
         } else {
             if (rejections(f)!=policy(f.snapshot.definition()).maxRevisions()
                     || f.systemRetries.containsKey(key+"-supervise")) return false;
-            String facts="最後一次送審前，核對本版是否回應歷次發現、重複無效方法、缺少權限或獨立重驗途徑。草稿 "
+            if (preflight!=null) {
+                feedback="送審前契約衝突："+Diagnostics.clip(Diagnostics.safe(preflight),800)
+                        +"。核對上輪操作、失敗條件和本次差異，沿用既有授權諮詢或重規劃，再逐項重驗。";
+            } else {
+                var concern=supervisor.apply(finalFacts(f,report));
+                if (concern.isEmpty()) return false;
+                feedback="送審前監督 "+concern.get()+"："+concern.get().guidance+" 請核對完整草稿後重送。";
+            }
+            f.systemRetries.put(key+"-supervise",1);
+        }
+        f.context=FlowContext.append(f.context,feedback+" 不得擴權或降低驗收。");
+        persist.accept("需求代次 "+f.baselineHistory.size()+" 草稿 "+draft(report)+" "+feedback);
+        return true;
+    }
+
+    private static String finalFacts(FlowRun f,JsonNode report) {
+        String facts="最後一次送審前，核對本版是否回應歷次發現、重複無效方法、缺少權限或獨立重驗途徑。草稿 "
                     +draft(report)+" 歷次退件 "+f.requirementReviews.stream()
                     .filter(e -> e.generation()==f.baselineHistory.size()).map(Entry::message).toList()
                     +" 待解 "+Diagnostics.clip(EvidencePlan.open(f).toString(),2200)
                     +" 五問 "+answers(report)+" 本版修正 "+Diagnostics.clip(report.path("repairs").toString(),3200)
                     +" 驗收 "+Diagnostics.clip(report.path("delivery_checks").toString(),2600)
                     +" 諮詢 "+Diagnostics.clip(EvidencePlan.references(f),1000);
-            var concern=supervisor.apply(Diagnostics.safe(facts));
-            if (concern.isEmpty()) return false;
-            f.systemRetries.put(key+"-supervise",1);
-            feedback="送審前監督 "+concern.get()+"："+concern.get().guidance+" 請核對完整草稿後重送。";
-        }
-        f.context=FlowContext.append(f.context,feedback+" 不得擴權或降低驗收。");
-        persist.accept("需求代次 "+f.baselineHistory.size()+" 草稿 "+draft(report)+" "+feedback);
-        return true;
+        return Diagnostics.safe(facts);
     }
 
     private static String hash(String value) { return Traceability.digest(TextNode.valueOf(value)); }

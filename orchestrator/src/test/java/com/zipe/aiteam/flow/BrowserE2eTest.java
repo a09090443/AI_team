@@ -29,6 +29,41 @@ class BrowserE2eTest {
     static List<String> texts(JsonNode array) { return mapper().convertValue(array, List.class); }
     static ObjectMapper mapper() { return new ObjectMapper(); }
 
+    @Test void planningAndDraftUseSameRouteWithoutChangingSnapshot() throws Exception {
+        for (String name : List.of("node-web","gradle-fullstack")) {
+            var tree=team(name);
+            tree.putObject("resources").put("enabled",true);
+            var project=(ObjectNode)tree.get("project");
+            project.putObject("browserE2e").put("directory",".");
+            BrowserE2e.expand(tree);
+            var local=mapper.treeToValue(tree,TeamDefinition.class);
+            assertThat(OperationContract.planning(local).get("e2e").nodes()).contains("verification");
+            project.putObject("serviceTarget").put("name","test");
+            assertThat(OperationContract.planning(mapper.treeToValue(tree,TeamDefinition.class))
+                    .get("e2e").nodes()).doesNotContain("verification");
+            project.withObject("/operations").putObject("sandbox-e2e").put("directory",".")
+                    .putArray("nodes").add("verification");
+            var d=mapper.treeToValue(tree,TeamDefinition.class);
+            var flow=new FlowRun(new Snapshot("revision",d,"/repo",Map.of()));
+            var report=mapper.createObjectNode();
+            var op=report.putArray("delivery_checks").addObject().put("essential",true).put("acceptance_id","A")
+                    .putArray("operations").addObject().put("node","verification").put("operation","e2e");
+            for (String route:List.of("light","implementation")) {
+                report.put("route",route);
+                assertThat(AutonomousResolution.draftReason(flow,report,(id,node)->List.of()))
+                        .contains("verification/e2e","互斥","sandbox-e2e");
+            }
+            assertThat(OperationContract.planning(d).get("e2e").nodes()).doesNotContain("verification");
+            assertThat(d.project().operations().get("e2e").nodes()).contains("verification");
+            flow.node="plan";
+            assertThat(ConfiguredExecutor.availableOperations(flow,d.nodes().get("plan")))
+                    .containsKey("sandbox-e2e").doesNotContainKey("e2e");
+            op.put("operation","sandbox-e2e");
+            assertThat(AutonomousResolution.draftReason(flow,report,(id,node)->List.of())).isNull();
+            assertThat(AutonomousResolution.draftReason(flow,report,(id,node)->List.of("missing"))).contains("合格候選=[]");
+        }
+    }
+
     @Test void deployedEnvironmentTakesPriorityAcrossDifferentProjectTypes() throws Exception {
         for (String name : List.of("node-web", "gradle-fullstack")) {
             ObjectNode tree = team(name);

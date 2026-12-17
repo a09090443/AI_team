@@ -125,6 +125,14 @@ CREATE TABLE IF NOT EXISTS experience_source (
     job TEXT NOT NULL, experience_id TEXT NOT NULL, evidence TEXT NOT NULL, review TEXT NOT NULL,
     PRIMARY KEY(job,experience_id)
 );
+-- 限專案的受阻線索，與可驗證、發布的成功經驗隔離。
+CREATE TABLE IF NOT EXISTS experience_obstacle (
+    id TEXT PRIMARY KEY, project TEXT NOT NULL, task_id TEXT NOT NULL, node TEXT NOT NULL,
+    configuration TEXT NOT NULL, head TEXT, kind TEXT NOT NULL, label TEXT NOT NULL,
+    terms TEXT NOT NULL, proof TEXT NOT NULL, occurrences INTEGER NOT NULL DEFAULT 1,
+    followup TEXT, updated INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS obstacle_recent ON experience_obstacle(project,updated);
 CREATE TABLE IF NOT EXISTS experience_usage (
     id INTEGER PRIMARY KEY, project TEXT NOT NULL, task_id TEXT NOT NULL, node TEXT NOT NULL,
     experience_id TEXT NOT NULL, revision INTEGER NOT NULL, decision TEXT NOT NULL,

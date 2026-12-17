@@ -85,6 +85,7 @@ public final class VerificationPlan {
             }
             if (JsonAdditionsComparison.enabled(definition)) ids.add(JsonAdditionsComparison.OPERATION);
         }
+        ids.removeIf(op -> !SandboxE2e.compatible(definition,node,op));
         return ids;
     }
 

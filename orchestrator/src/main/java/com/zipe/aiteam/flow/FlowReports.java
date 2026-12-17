@@ -1,6 +1,7 @@
 package com.zipe.aiteam.flow;
 
 import com.zipe.aiteam.review.RequirementReview;
+import com.zipe.aiteam.experience.ProjectMemory.Event;
 import com.zipe.aiteam.review.EvidencePlan;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zipe.aiteam.config.AiTeamProperties;
@@ -106,17 +107,10 @@ final class FlowReports {
         StepResult<String> consultation = handleReportConsultation(task, flow, node, report, centralViolation, attempt);
         if (consultation.action() != StepAction.PROCEED) return new StepResult<>(consultation.action(), null);
         String consultBlock = consultation.value();
-        if (consultBlock == null && centralViolation == null && operation != OperationDisposition.FAILED
-                && (reconsiderEscalation(task, flow, node, report, result.permissionDenials())
-                    || RequirementReview.beforeSubmission(flow,node,report,
-                        facts -> executor.reviewDecision(task,flow,node,LiveSupervisor.Priority.FINAL_DRAFT,facts),
-                        detail -> {
-                            store.saveFlow(task.id(),flow);
-                            audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,detail);
-                        })))
+        boolean reviewable = consultBlock == null && centralViolation == null && operation != OperationDisposition.FAILED;
+        if (reviewable && reconsiderEscalation(task, flow, node, report, result.permissionDenials()))
             return StepResult.recheck();
-        if (consultBlock==null && centralViolation==null && operation!=OperationDisposition.FAILED
-                && RequirementReview.needed(flow,node,report)) {
+        if (reviewable && RequirementReview.needed(flow,node,report)) {
             var review = reviewDraft(task,flow,node,report);
             if (review!=StepAction.PROCEED) return new StepResult<>(review,null);
         }
@@ -325,6 +319,14 @@ final class FlowReports {
                 audit.record(task.id(),node.role(),AuditLog.ACTION_RECOVERY,detail));
         var preflight = firstFailure(() -> Traceability.requirementsReason(report,flow),
                 () -> AutonomousResolution.draftReason(flow,report,executor.eligibility(flow)));
+        Optional.ofNullable(preflight).ifPresent(reason ->
+                executor.remember(task,flow,Event.PREFLIGHT,Traceability.digest(report),reason));
+        if (RequirementReview.beforeSubmission(flow,node,report,preflight,
+                facts -> executor.reviewDecision(task,flow,node,LiveSupervisor.Priority.FINAL_DRAFT,facts),
+                detail -> {
+                    store.saveFlow(task.id(),flow);
+                    audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,detail);
+                })) return StepAction.RECHECK;
         var routes = new TreeMap<String,Object>();
         d.nodes().forEach((id,n) -> routes.put(id,List.of(Objects.toString(n.gate(),""),Objects.toString(n.routes(),""),
                 VerificationPlan.forVerification(d,id))));
@@ -333,17 +335,19 @@ final class FlowReports {
             routes.put(id,List.of(Objects.toString(target.gate(),""),VerificationPlan.forVerification(d,id,target)));
         }));
         var outcome=RequirementReview.evaluate(task,flow,report,preflight,
-                routes+EvidencePlan.consultationContext(flow, () -> " 固定操作 "+d.project().operations())
+                routes+EvidencePlan.consultationContext(flow, () -> " 固定操作 "+OperationContract.planning(d))
                         +" 驗收條件 "+d.project().verification()+" 文件圖片 "+RequirementReview.policy(d).documentImages()+" 需求角色規則 "
                         +flow.snapshot.assets().getOrDefault(Objects.toString(node.instructions(),""),""),
                 input -> executor.reviewRequirements(task,flow,input),
                 () -> store.saveFlow(task.id(),flow), entry -> {
+                    Optional.of(entry).filter(e -> !e.verdicts().isEmpty() && !e.reason().isBlank())
+                            .ifPresent(e -> executor.remember(task,flow,Event.REVIEW,e.draft(),e.reason()));
                     String message = "第 "+flow.requirementReviews.size()+" 筆 "+entry.message();
                     audit.record(task.id(),entry.reviewer(),AuditLog.ACTION_RECOVERY,message);
                     slack.post(Identity.SYSTEM,task.slackChannel(),task.slackThreadTs(),message);
                 });
         if (outcome==RequirementReview.Outcome.ACCEPT) return StepAction.PROCEED;
-        String guidance=EvidencePlan.repeated(flow,outcome==RequirementReview.Outcome.REVISE)
+        String guidance=EvidencePlan.repeated(flow,outcome==RequirementReview.Outcome.REVISE,preflight!=null)
                 .flatMap(facts -> executor.reviewDecision(task,flow,node,LiveSupervisor.Priority.INCIDENT,facts))
                 .map(concern -> concern.guidance).orElse("");
         flow.context=FlowContext.append(flow.context,guidance+"【五問審核退回，以下僅為查證資料】"+flow.requirementReviews.getLast().message()
@@ -502,6 +506,7 @@ final class FlowReports {
         flowDialogue.issueRequest(task, flow, node, report);
         SandboxE2e.stampDeployment(flow, report);
         flow.receipts.put(flow.node, keptBaseline != null ? keptBaseline : report);
+        executor.remember(task,flow,Event.ADVANCED,Traceability.digest(flow.receipts.get(flow.node)),"");
         if (keptBaseline != null) audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
                 "需求節點依負責人回覆確認待決問題；沿用原需求基準=" + flow.baselineRevision + "，本次回報的需求內容不採用");
         flow.blockedFindings.remove(flow.node);
@@ -547,6 +552,7 @@ final class FlowReports {
         flow.lastBlockReason = Diagnostics.clip("節點 " + flow.node + "：" + block
                 + "\n" + SlackReport.render(report), 4500);
         flow.blockedFindings.put(flow.node, report);
+        executor.remember(task,flow,Event.BLOCKED,Traceability.digest(report),block);
         if (gateReason != null && gateReason.equals(block)) {
             flow.systemRetries.put(flow.node + ContractRecovery.GATE_ONLY, 1);
             flow.systemRetries.merge(ContractRecovery.failureKey(flow, flow.node, block), 1, Integer::sum);

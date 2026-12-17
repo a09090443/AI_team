@@ -474,6 +474,49 @@ class ProjectMemoryTest {
         assertThat(memory.clean("password=example xoxb-12345678901234")).doesNotContain("example","xoxb-");
     }
 
+    @Test void unverifiedObstaclesAreScopedDeduplicatedAndNeverPromoted() throws Exception {
+        var next=new Task("103","channel","t","u","資料庫");
+        var tree=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.valueToTree(flow.snapshot);
+        memory.observe(task,flow,Event.BLOCKED,"a","資料庫");
+        assertThat(one("select count(*) from experience_obstacle")).isEqualTo("0");
+        ((com.fasterxml.jackson.databind.node.ObjectNode)tree.path("definition")).putObject("resources").put("enabled",true);
+        flow.snapshot=JSON.treeToValue(tree,TeamDefinition.Snapshot.class);
+        save(Task.State.AWAIT_HUMAN);
+        for (String proof: List.of("a","a","b"))
+            memory.observe(task,flow,Event.PREFLIGHT,proof,"資料庫操作互斥 password=example");
+        assertThat(one("select occurrences from experience_obstacle")).isEqualTo("2");
+        assertThat(memory.reference(task,flow)).isEmpty();
+        assertThat(memory.reference(new Task("104","other","t","u","資料庫"),flow)).isEmpty();
+        assertThat(memory.reference(new Task("105","channel","t","u","網頁"),flow)).isEmpty();
+        assertThat(memory.reference(next,flow)).contains("受阻線索","互斥","同配置").doesNotContain("example");
+        memory.observe(task,flow,Event.ADVANCED,"receipt","");
+        tree.put("revision","updated");
+        flow.snapshot=JSON.treeToValue(tree,TeamDefinition.Snapshot.class);
+        var input=memory.prepare(next,flow,schema);
+        assertThat(input.prompt()).contains("配置已變","非驗收通過");
+        assertThat(input.offered()).hasSize(1);
+        var out=JSON.createObjectNode();
+        out.putArray("experienceFeedback").addObject().put("id",input.offered().keySet().iterator().next())
+                .put("decision","CONTRADICTED").put("reason","已重驗");
+        memory.feedback(next,flow,input,new AgentRuntime.RuntimeResult("s","",out,null,false,null,"test",null));
+        assertThat(memory.reference(next,flow)).isEmpty();
+        assertThat(one("select count(*) from experience")).isEqualTo("0");
+        assertThat(calls).isZero();
+    }
+
+    @Test void expiredObstaclesAreNotOfferedEvenBeforeNextWrite() throws Exception {
+        var tree=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.valueToTree(flow.snapshot);
+        ((com.fasterxml.jackson.databind.node.ObjectNode)tree.path("definition")).putObject("resources").put("enabled",true);
+        flow.snapshot=JSON.treeToValue(tree,TeamDefinition.Snapshot.class);
+        var next=new Task("103","channel","t","u","資料庫");
+        memory.observe(task,flow,Event.WAITING,"a","資料庫驗收");
+        assertThat(memory.reference(next,flow)).contains("WAITING");
+        db.update("update experience_obstacle set updated=unixepoch()-31*86400");
+        assertThat(memory.reference(next,flow)).isEmpty();
+        memory.observe(task,flow,Event.OPERATION,"b","SQL exit=1");
+        assertThat(one("select kind from experience_obstacle")).isEqualTo("OPERATION");
+    }
+
     @Test void auxiliaryLookupDoesNotChangeFeedback() throws Exception {
         learner.tick();
         var tree=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.valueToTree(flow.snapshot);
