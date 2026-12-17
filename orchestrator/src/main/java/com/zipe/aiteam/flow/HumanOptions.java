@@ -146,7 +146,7 @@ public final class HumanOptions {
                         SUCCESSOR_SAVE_COMMAND + " " + ws.fingerprint()));
             else options.add(new Option(SUCCESSOR, "承接成新任務",
                     "開一個新任務，從這個任務的最新 commit 接著做，並帶入已做過的決定；次數重新計算，"
-                            + "需求、測試計畫與 PR 仍要重新核准。", SUCCESSOR_COMMAND));
+                            + "需求與測試計畫依新任務重新確認，開 PR 依新任務設定辦理。", SUCCESSOR_COMMAND));
             // 開 PR 與裁定待決問題都只往 PR 核准走，換手次數用完也能用（往前走的步數另給有界額度）。
             options.addAll(issueDecisionOptions(flow, ws));
             String publish = publishHint(flow, ws);
@@ -206,7 +206,7 @@ public final class HumanOptions {
         Node atNode = flow.snapshot == null ? null : flow.snapshot.definition().nodes().get(flow.node);
         if (resume && atNode != null && atNode.kind() == Kind.APPROVAL)
             options.add(new Option(RESUME, "重新進入核准 PR",
-                    "系統會重新檢查驗收證據、commit 與工作區，通過後重新貼出「核准 PR」按鈕；這一步不會推送，也不會呼叫 agent。",
+                    "系統會重新檢查驗收證據、commit 與工作區，通過後依任務設定直接推送或貼出「核准 PR」按鈕。",
                     "續跑"));
         else if (resume)
             options.add(new Option(RESUME, "繼續執行",
@@ -233,7 +233,7 @@ public final class HumanOptions {
         else if (!repairScopeBlocked && current != null && current.gate() == Gate.TEST_PLAN && flow.baselineRevision != null)
             options.add(new Option(REQUIREMENT, "需求要改",
                     "如果是需求清單本身有問題（例如有一條需求根本無法測試），需求負責人可以直接核准修改。"
-                            + "之後會重新整理需求，再重跑設計、測試計畫、實作、驗收與審查；PR 仍需要你核准。",
+                            + "之後會重新整理需求，再重跑設計、測試計畫、實作、驗收與審查；通過後依設定自動開 PR 或等你核准。",
                     null));
 
         String planNode = current == null ? null : current.plan();
@@ -259,7 +259,7 @@ public final class HumanOptions {
                         SUCCESSOR_SAVE_COMMAND + " " + ws.fingerprint()));
             else options.add(new Option(SUCCESSOR, "改用新任務繼續",
                     "開一個新任務，從目前最新的成果接著做，並改用最新的團隊規則與配置；這個任務會停在這裡不再處理。"
-                            + "次數重新計算，需求、測試計畫與 PR 仍要重新核准。", SUCCESSOR_COMMAND));
+                            + "次數重新計算，需求與測試計畫依新任務重新確認，開 PR 依新任務設定辦理。", SUCCESSOR_COMMAND));
         }
 
         if (briefReports) options.add(new Option(REPORT, "看完整報告",
@@ -290,7 +290,7 @@ public final class HumanOptions {
             String description = flow.issueInventory.get(id).path("description").asText();
             result.add(new Option(ISSUE_DECISION, "移出範圍：" + clip(description, 20),
                     "「" + clip(description, 200) + "」\n「" + candidate.node() + "」在同一個 commit 只因這個待決問題擋下。按下去由你裁定它不在本任務範圍"
-                            + "（保留在問題清單，標明是你的決定，供後續任務處理），" + effect + "，PR 仍要你核准。只有需求負責人可以按。"
+                            + "（保留在問題清單，標明是你的決定，供後續任務處理），" + effect + "，通過後依設定自動開 PR 或等你核准。只有需求負責人可以按。"
                             + (flow.changeAuthorized || flow.changeTarget != null ? "尚未執行的需求變更核准會由這個裁定取代。" : "")
                             + (candidate.issues().size() > 1 ? "還有其他待決問題時要逐一決定。" : ""),
                     OwnerIssueDecision.COMMAND + " " + id + " " + OwnerIssueDecision.EXCLUDE + " "
@@ -386,7 +386,7 @@ public final class HumanOptions {
     public static final String REOPEN_COMMAND = "撤銷結案";
     static final String CLOSE_NOTICE = "（系統直接結案：任務中止、不再派送任何節點，工作區保留供你確認；"
             + "PR 與合併由你在系統外處理。）";
-    static final String SUCCESSOR_NOTICE = "（系統直接開新任務、以最新配置接著做；需求、測試計畫與 PR 仍要重新核准。）";
+    static final String SUCCESSOR_NOTICE = "（系統直接開新任務、以最新配置接著做；需求與測試計畫依新任務重新確認，開 PR 依新任務設定辦理。）";
 
     /** 與停止訊息固定的「改用新任務繼續」同一個條件。 */
     static boolean canContinueAsNewTask(FlowRun flow) {

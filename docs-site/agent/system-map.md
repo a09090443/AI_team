@@ -52,7 +52,7 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 設定了 `attachments` 的團隊，agent 可在報告宣告要給使用者下載的檔案；`Attachments` 驗證路徑、機密檔與大小後，
 
 設定了 `project.projectSkills` 的團隊，`ConfiguredExecutor` 和 `DispatchInput.readOnly` 以 `ProjectSkills.index` 列出專案 repo 內 skill 的名稱與說明；
-開啟提案時審查報告多一欄 `skill_proposal`，PR 開出後 `FlowPublication.openSkillProposal` 另開獨立任務，照正常流程與 PR 真人核准處理。
+開啟提案時審查報告多一欄 `skill_proposal`，PR 開出後 `FlowPublication.openSkillProposal` 另開獨立任務，依新任務設定發布 PR。
 選用的 SkillLearning 在既有回合記錄使用觀察，SkillReads 另核對 CLI 讀檔事件，審查時附上同專案歷史。詳見[專案 skill 索引與提案](/docs/configurable-team#專案-skill-索引與提案)。
 
 固定唯讀節點可由 `Node.executionRole` 套用快照的 `nodes.<id>.model`。進度標籤及正式呼叫採用該模型，派工檢查依快照獨立核對。角色對話仍沿用角色設定。
@@ -120,9 +120,9 @@ Slack @主機器人 需求
   → [系統獨立驗證：管理者固定的建置／測試指令，產生綁定 HEAD 的收據]
   → verification  QA（tester）逐情境執行並附證據
   → review        Code Reviewer（inspector）獨立審查
-  → approval      [真人核准 PR] → 推分支、開 PR → 狀態 PR_CREATED
+  → approval      [依快照自動或手動開 PR] → 推分支、開 PR → 狀態 PR_CREATED
   （核准前發現問題）驗收負責人回報 → 舊核准卡失效 → 回既有審查分流 → 重新檢查與核准
-  （有配置沙箱 E2E）部署 → QA 實測已部署版本 → 審查 → 真人核准 PR
+  （有配置沙箱 E2E）部署 → QA 實測已部署版本 → 審查 → 依快照自動或手動開 PR
   （選用）PR 與基準衝突 → 回原任務 implementation 解衝突 → 驗證／驗收／審查 → 推回同一個 PR（PullRequestSync）
   PR 已合併 → COMPLETED 並刪除工作區（PullRequestMonitor → FlowEngine.checkPullRequest，AI_TEAM_PR_TRACKING，2026-11-06）；來自 GitHub issue 的任務同時關閉 issue
 ```
@@ -144,7 +144,7 @@ flowchart TD
   approved -->|"是（含自動核准）"| verify0["系統獨立驗證<br/>IndependentVerifier"]
   verify0 --> verification["verification<br/>QA 逐情境驗收"]
   verification --> review["review<br/>Code Reviewer"]
-  review --> prGate{"真人核准 PR"}
+  review --> prGate{"依快照自動或手動開 PR"}
   prGate --> pr["推分支、開 PR<br/>PR_CREATED"]
   pr -.->|"選用：與基準衝突<br/>PullRequestSync"| impl
   pr -->|"已合併<br/>PullRequestMonitor"| done(["COMPLETED"])
@@ -189,8 +189,8 @@ agent 不能自行指定角色或跳到任意節點。
 
 - 測試計畫核准（除非專案設定自動核准且通過機械檢查）
 - 需求變更核准
-- PR 核准。**計畫核准不等於 PR 核准**；核准收據綁定配置、需求基準與計畫版本。
-  例外：已核准開出的 PR 衝突同步後，若配置開啟 `pullRequestSyncAutoPush` 且證據全部通過，就直接推回同一個 PR（使用者 2026-10-23 同意）
+- 首次發布由 `FlowPublication` 讀取快照，`autoCreatePullRequest=true` 時通過檢查即轉 `PUBLISH_RUNNING`，否則等待 PR 核准。**計畫核准不等於 PR 核准**；核准收據綁定配置、需求基準與計畫版本。
+  另有已開出的 PR 衝突同步後，若配置開啟 `pullRequestSyncAutoPush` 且證據全部通過，就直接推回同一個 PR（使用者 2026-10-23 同意）
 - `PR_CREATED` 只表示自動開發管線結束，**不代表已合併、發布或產品驗收**；系統查到 PR 已合併時才轉 `COMPLETED`
 
 只有任務提出者（`requester_user_id`，即驗收負責人）能核准計畫、需求變更與 PR。

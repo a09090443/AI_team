@@ -4504,6 +4504,46 @@ class FlowEngineTest {
     }
 
     static final String PR_URL = "https://github.com/test/example/pull/1";
+    private void enableAutoCreate() throws Exception {
+        FlowRun flow = store.flow(task.id()).orElseThrow();
+        var original = flow.snapshot;
+        ObjectNode definition = mapper.valueToTree(original.definition());
+        definition.withObject("/project/autonomy").put("autoCreatePullRequest", true);
+        flow.snapshot = new TeamDefinition.Snapshot(original.revision(), mapper.treeToValue(definition, TeamDefinition.class),
+                original.repository(), original.assets());
+        store.saveFlow(task.id(), flow);
+    }
+
+    @Test void snapshotPublishesImmediatelyAndAnnouncesOnlyCreatedPullRequest() throws Exception {
+        enableAutoCreate();
+        when(publisher.publish(eq("42"), any(), any(), eq("feature/task42")))
+                .thenReturn(new PullRequestPublisher.Result("feature/task42", PR_URL, 1));
+        engine.run(task);
+        assertThat(task.state()).isEqualTo(Task.State.PR_CREATED);
+        assertThat(store.flow(task.id()).orElseThrow().prUrl).isEqualTo(PR_URL);
+        verify(slack).post(any(), any(), any(), contains("任務 #42 已完成，已建立 GitHub PR：" + PR_URL));
+        verify(slack, never()).post(any(), any(), any(), contains("請核准才會推分支"), any());
+    }
+
+    @Test void springAutoCreateRechecksCommitBeforePushing() throws Exception {
+        enableAutoCreate();
+        doAnswer(c -> { workspaceHead = "changed"; return null; })
+                .when(slack).update(any(), any(), any(), contains("自動開 PR 中"), any());
+        engine.run(task);
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        assertThat(workspaceHead).isEqualTo("changed");
+        verifyNoInteractions(publisher);
+        verify(slack, never()).post(any(), any(), any(), contains("已完成，已建立 GitHub PR"));
+    }
+
+    @Test void failedAutoCreateKeepsRetryWithoutSuccessNotice() throws Exception {
+        enableAutoCreate();
+        when(publisher.publish(any(), any(), any(), any())).thenThrow(new PullRequestPublisher.PublishException("offline"));
+        engine.run(task);
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        verify(publisher).publish(any(), any(), any(), any());
+        verify(slack, never()).post(any(), any(), any(), contains("已完成，已建立 GitHub PR"));
+    }
     static final String SYNC_BASE = "b".repeat(40);
     /** 先走到 PR_CREATED，再把目前配置改成開啟 PR 衝突同步（舊任務快照沒有這兩個欄位）。 */
     private FlowRun publishedAndSyncEnabled(boolean autoPush) throws Exception {

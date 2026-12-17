@@ -27,6 +27,8 @@ HIGH／MEDIUM confidence、APPROVE／COMMENT、空 blockers、非空 checked，
 排隊期間中止後繼續發布。核准不能覆蓋核實失敗；例外只有驗收負責人以「開 PR」放行的兩種：「等級寫成提醒」的審查項目（2026-10-06 起），
 以及驗收其他條件全過、只剩的未核實事項（2026-10-08 起）。條件見文末「負責人命令開 PR 與放行提醒等級」。
 
+首次開 PR 啟用 `project.autonomy.autoCreatePullRequest` 時，仍需通過相同的發布檢查，不會自動放行阻擋項目。審查建議隨 Slack 完成通知及 PR 說明送出。
+
 已開 PR 衝突同步輪（2026-10-23）的審查照舊執行，要求不變；審查沒有 APPROVE 就不會推回 PR。
 配置開啟 `pullRequestSyncAutoPush` 時，證據全部通過才直接推回原 PR，不停在核准 PR；這不是放行，任何審查阻擋都照常停下。
 見[已開 PR 的衝突同步](engineering-workflow.md#已開-pr-的衝突同步2026-10-23)。

@@ -33,7 +33,7 @@ slug: /
 AI Team 是一個以 **Slack 為介面**的 AI 軟體團隊協調器（Java 21／Spring Boot 3.5）。
 使用者在 Slack @主機器人 提出需求，Orchestrator 依**團隊配置 JSON** 的流程節點，
 派多個 AI agent CLI（Claude Code、Codex，選用 opencode）分階段完成需求整理、設計、
-測試計畫、實作、驗收、程式審查，最後在**真人核准**後推分支並開 GitHub PR。
+測試計畫、實作、驗收、程式審查，最後依任務快照自動或經真人核准後推分支並開 GitHub PR。
 
 Orchestrator 不重寫 agent 框架，只做 CLI 不管的事：任務狀態機、佇列與並行、人工閘門、
 稽核紀錄，以及包在 runtime 外層的 **systemd 執行沙箱**。
@@ -42,7 +42,7 @@ Orchestrator 不重寫 agent 框架，只做 CLI 不管的事：任務狀態機�
 
 讓各 agent 能跨專案自主完成任務，自行排錯、修復與重驗，無須真人介入排錯。
 使用者能從結果摘要逐步查閱完整流程，依據授權紀錄、變更與驗收證據，核對操作安全性與做法正確性。
-目前仍保留真人計畫核准與 PR 核准等閘門，須有同等安全的自動機制並取得使用者同意後才能取代。
+計畫核准與發布授權分開。配置式團隊可啟用 `project.autonomy.autoCreatePullRequest`，詳見[PR 與產品交付](/docs/engineering-workflow#pr-與產品交付)。
 
 :::
 

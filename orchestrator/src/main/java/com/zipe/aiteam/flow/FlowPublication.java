@@ -76,12 +76,17 @@ final class FlowPublication {
             return;
         }
         var syncRound = flow.pullRequestSync;
-        if (syncRound != null && syncRound.autoPush()) {
-            // PR 衝突同步：原 PR 已由真人核准開出，需求與計畫沒變；證據在新 commit 上全部通過，依開始時的配置授權直接推回同一個 PR。
+        boolean create = flow.prUrl == null && syncRound == null
+                && Optional.ofNullable(flow.snapshot.definition().project().autonomy())
+                        .map(Autonomy::autoCreatePullRequest).orElse(false);
+        if (create || (flow.prUrl != null && syncRound != null && syncRound.autoPush())) {
+            String action = create ? "依 project.autonomy.autoCreatePullRequest 自動開 PR"
+                    : "依 project.autonomy.pullRequestSyncAutoPush 自動推回 PR（同步第 " + syncRound.round() + " 輪）";
+            flow.systemRetries.remove(PR_FEEDBACK_PENDING);
             store.saveFlow(task.id(), flow);
-            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "依 project.autonomy.pullRequestSyncAutoPush 自動推回 PR（同步第 "
-                    + syncRound.round() + " 輪，證據全部通過）；commit=" + head);
-            flowNotices.state(task, Task.State.PUBLISH_RUNNING, "任務 #" + task.id() + " 自動推回 PR 中");
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, action
+                    + "；revision=" + flow.snapshot.revision() + "；commit=" + head);
+            flowNotices.state(task, Task.State.PUBLISH_RUNNING, "任務 #" + task.id() + " " + action + " 中");
             publishApproved(task, flow);
             return;
         }
@@ -100,10 +105,12 @@ final class FlowPublication {
      * 審查規則把「測試驗得不夠細」這類改為建議而非必改，這裡是它們的去處，不會因此消失。
      */
     static String reviewSuggestions(FlowRun flow, int max) {
-        List<String> lines = reviewSuggestionItems(flow);
+        return suggestionList(reviewSuggestionItems(flow), max, "審查建議（未擋發布，可另開任務處理）：\n", "・");
+    }
+    private static String suggestionList(List<String> lines, int max, String heading, String bullet) {
         if (lines.isEmpty()) return "";
-        return "\n\n審查建議（未擋發布，可另開任務處理）：\n" + String.join("\n", lines.stream().limit(max).map(line -> "・" + line).toList())
-                + (lines.size() > max ? "\n・…另有 " + (lines.size() - max) + " 項，見完整審查報告" : "");
+        return "\n\n" + heading + String.join("\n", lines.stream().limit(max).map(line -> bullet + line).toList())
+                + (lines.size() > max ? "\n" + bullet + "…另有 " + (lines.size() - max) + " 項，見完整審查報告" : "");
     }
     static List<String> reviewSuggestionItems(FlowRun flow) {
         List<String> lines = new ArrayList<>();
@@ -121,11 +128,8 @@ final class FlowPublication {
     }
     /** PR 說明用 GitHub Markdown：標題分段、條列呈現，原始 JSON 仍在任務紀錄。 */
     static String prBody(Task task, FlowRun flow) {
-        List<String> suggestions = reviewSuggestionItems(flow);
-        int max = 50;
-        String review = suggestions.isEmpty() ? "" : "\n\n## 審查建議（未擋發布，可另開任務處理）\n\n"
-                + String.join("\n", suggestions.stream().limit(max).map(line -> "- " + line.replace("\n", " ")).toList())
-                + (suggestions.size() > max ? "\n- …另有 " + (suggestions.size() - max) + " 項，見完整審查報告" : "");
+        String review = suggestionList(reviewSuggestionItems(flow).stream().map(line -> line.replace("\n", " ")).toList(),
+                50, "## 審查建議（未擋發布，可另開任務處理）\n\n", "- ");
         List<String> waived = OwnerPublish.waivedItems(flow);
         String waiver = waived.isEmpty() ? "" : "\n\n## 負責人放行的審查項目\n\n"
                 + "審查等級寫成提醒（不在 HIGH／MEDIUM／LOW 內），系統閘門原本擋下發布，由驗收負責人以「開 PR」放行：\n\n"
@@ -542,7 +546,6 @@ final class FlowPublication {
                 "已收到 PR 核准，將安排推分支、開 PR；排隊狀況與開始執行會另行通知，完成後會貼出 PR 連結。");
         FlowEngine.queue(enqueue, task, () -> {
             FlowRun flow = store.flow(task.id()).orElseThrow();
-            if (flowNotices.aborted(task)) return;
             publishApproved(task, flow);
         });
     }
@@ -556,6 +559,7 @@ final class FlowPublication {
 
     /** 已在 PUBLISH_RUNNING：重新檢查證據與工作區後推分支、開 PR。核准按鈕與負責人「開 PR」共用。 */
     private void publishApproved(Task task, FlowRun flow) {
+        if (flowNotices.aborted(task)) return;
         try {
             engine.requireWorkspace(task, flow);
             String head = workspaces.headSha(task.id());
@@ -567,14 +571,17 @@ final class FlowPublication {
             var result = publisher.publish(task.id(), "任務 #" + task.id() + " " + Diagnostics.clip(task.requestText().replace('\n', ' '), 90),
                     prBody(task, flow), flow.branch);
             flow.prUrl = result.prUrl(); flow.publishedHead = head; store.saveFlow(task.id(), flow);
-            flowNotices.state(task, Task.State.PR_CREATED, "PR 已建立，尚未確認合併／發布／產品驗收：" + result.prUrl() + IssueTracker.summary(flow));
-            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), result.prUrl());
+            String completed = "✅ 任務 #" + task.id() + " 已完成，已建立 GitHub PR：" + result.prUrl()
+                    + "\n等待 GitHub 審查與合併，尚未確認發布或產品驗收。";
+            flowNotices.state(task, Task.State.PR_CREATED, completed + IssueTracker.summary(flow));
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), completed
+                    + DeferredAcceptance.summary(flow) + TeamBoard.summary(flow) + reviewSuggestions(flow, 8));
             openSkillProposal(task, flow);
             Consumer<Runnable> queue = engine.taskQueue;
             if (engine.retirement != null && queue != null)
                 engine.retirement.published(task, flow, catalog, props, audit, (snapshot, owner, request) -> {
                     String id = openSystemTask(task, snapshot, owner, "相容路由淘汰評估",
-                            "系統已收集分流與重驗證據，將由新任務驗證能否安全移除。發布仍需核准。",
+                            "系統已收集分流與重驗證據，將由新任務驗證能否安全移除。發布依新任務的配置與驗收結果辦理。",
                             request, child -> {}, "這是獨立維護任務，不繼承前一任務的權限或核准。",
                             BranchRetirement.MARK + " 由任務 #" + task.id() + " 的發布事件觸發");
                     Task child = store.find(id).orElseThrow();
@@ -585,7 +592,7 @@ final class FlowPublication {
     }
     /**
      * PR 開出後，把審查角色提出的 skill 提案開成獨立任務（{@link ProjectSkills}）：在頻道開新討論串、從 intake 照正常流程走，
-     * 不沿用原任務的核准或工作區，PR 仍須真人核准。每個任務最多開一個；格式不合、同名提案未結束或達到上限時只記稽核。
+     * 不沿用原任務的核准或工作區，發布依新任務的快照。每個任務最多開一個；格式不合、同名提案未結束或達到上限時只記稽核。
      * 這一步失敗不影響已經開出的 PR。
      */
     private synchronized void openSkillProposal(Task task, FlowRun flow) {
@@ -625,7 +632,7 @@ final class FlowPublication {
             String owner = flow.acceptanceOwner == null ? task.requesterUserId() : flow.acceptanceOwner;
             String id = openSystemTask(task, next, owner,
                     "審查提案開立：專案 skill `" + proposal.name() + "`", Diagnostics.clip(proposal.description(), 300)
-                            + "\n系統自動開立；會照正常流程核實內容，PR 仍由 <@" + owner + "> 核准，之後請在這個討論串操作。",
+                            + "\n系統自動開立；會照正常流程核實內容，驗收負責人為 <@" + owner + ">，通過後依團隊設定開 PR，之後請在這個討論串操作。",
                     ProjectSkills.requestText(policy, proposal, task.id())
                             + java.util.Optional.ofNullable(policy.mirrorDirectory()).map(dir ->
                             "\n同步工具（僅在已授權的實作沙箱中，從任務根目錄執行）：" +
@@ -651,7 +658,7 @@ final class FlowPublication {
 
     /**
      * 系統自行開立的獨立任務（skill 提案、瀏覽器 E2E 安裝）：在頻道開新討論串、從 intake 照正常流程走，
-     * 不沿用來源任務的核准或工作區，PR 仍須真人核准。回傳新任務編號；呼叫端負責排入佇列。
+     * 不沿用來源任務的核准或工作區，發布依新任務的快照。回傳新任務編號；呼叫端負責排入佇列。
      */
     String openSystemTask(Task source, Snapshot next, String owner, String title, String body, String request,
                                   Consumer<FlowRun> mark, String contextNote, String receivedNote) {
