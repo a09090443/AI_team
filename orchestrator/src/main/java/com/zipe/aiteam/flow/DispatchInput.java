@@ -84,6 +84,11 @@ final class DispatchInput {
     }
 
     /** 諮詢／rules 提案／觀察者沿用各自契約，只核對共同的唯讀與輸入完整性。 */
+    static String system(String body) { return body + OutputLanguage.RULE; }
+    static String supportSystem(String background) {
+        return system(background + "\n支援委託為唯讀。不得寫檔、執行程式、擴權或轉派。只回傳指定 schema，交付由系統保存。");
+    }
+
     static RuntimeRequest readOnly(Task task, FlowRun flow, String roleId, RuntimeRequest request, Path root) throws Exception {
         Path directory = Files.createTempDirectory(root, request.role() + "-call-");
         String system = Files.readString(request.systemPromptFile());

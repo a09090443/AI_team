@@ -96,4 +96,98 @@ class WorkshopTest {
         var other=Workshop.deliver(flow("maven-library"),reuse,home,home.resolve("other"),never,()->{});
         assertThat(other.structuredOutput().get("answer").asText()).contains("重用失敗");
     }
+
+    FlowRun lifecycle(String name,String repo,String pin,String imported) throws Exception {
+        var f=flow(name);
+        ObjectNode d=json.valueToTree(f.snapshot.definition());
+        var p=d.withObject("/collaboration/workshop").put("lifecycle",true);
+        if(pin!=null) p.put("runnerSha256",pin).put("instructions","只執行核准規格");
+        if(imported!=null) p.putArray("imports").add(imported);
+        f.snapshot=new TeamDefinition.Snapshot(name,json.treeToValue(d,TeamDefinition.class),repo,f.snapshot.assets());
+        Workshop.validate(f.snapshot.definition());
+        f.consultUsed=1;
+        return f;
+    }
+    Workshop.Call review(String kind,String verdict) {
+        return (id,stage,prompt,schema)->{
+            var r=json.createObjectNode();
+            if(id.equals("toolsmith")) r.put("kind",kind).put("source",".id").put("input","{\"id\":1}")
+                    .put("expected","1").put("skill","讀取編號");
+            else {
+                int i=prompt.indexOf("version=")+8;
+                r.put("version",prompt.substring(i,i+64)).put("evidence","測試案例與限制")
+                    .put("verdict",stage.endsWith("-classification")?verdict:"PASS").put("input","{\"id\":2}").put("expected","2");
+            }
+            return new RuntimeResult("session","",r,0d,false,null,"",null);
+        };
+    }
+    @Test void noSharedWithoutExternalEvidenceAndNoPublicationForOneOff() throws Exception {
+        var f=lifecycle("gradle-fullstack","repo-a",null,null);
+        var q=new Consultation.Question("toolsmith","使用說明","info");
+        assertThat(Workshop.deliver(f,q,home,home.resolve("one"),review("SKILL","TASK"),()->{}).structuredOutput()
+                .path("answer").asText()).contains("限定本任務");
+        assertThat(home.resolve("support-library")).doesNotExist();
+        assertThat(Workshop.deliver(f,q,home,home.resolve("two"),review("SKILL","SHARED"),()->{}).structuredOutput()
+                .path("answer").asText()).contains("UNCLASSIFIED");
+    }
+    @Test void failedInputCheckDoesNotChargeTwice() throws Exception {
+        var f=flow("gradle-fullstack"); f.consultUsed=1;
+        var q=new Consultation.Question("toolsmith","使用說明","help");
+        Path dir=home.resolve("order");
+        assertThatThrownBy(()->Workshop.deliver(f,q,home,dir,(a,b,c,d)->{throw new IllegalStateException();},()->{}))
+                .isInstanceOf(IllegalStateException.class);
+        Workshop.deliver(f,q,home,dir,review("SKILL","TASK"),()->{});
+        assertThat(f.consultUsed).isEqualTo(3);
+    }
+    @Test @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="AI_TEAM_SYSTEM_OP_SMOKE",matches="true")
+    void pinnedCrossProjectReplayAndQuarantine() throws Exception {
+        var f=lifecycle("gradle-fullstack","repo-a",null,null);
+        var q=new Consultation.Question("toolsmith","讀取編號","get-id");
+        Workshop.deliver(f,q,home,home.resolve("one"),review("FILTER","PROJECT"),()->{});
+        Path record;
+        try(var files=Files.walk(home.resolve("one"))) {
+            record=files.filter(p->p.endsWith("receipt.json")).findFirst().orElseThrow();
+        }
+        String pin=HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(record)));
+        Files.copy(record,Files.createDirectories(home.resolve("support-imports")).resolve(pin));
+        String v=json.readTree(Files.readString(record)).path("version").asText();
+        var next=lifecycle("maven-library","repo-b",null,pin);
+        var use=new Consultation.Question("toolsmith","取得","get-id:"+v+":{\"id\":45}");
+        assertThat(Workshop.deliver(next,use,home,home.resolve("two"),review("FILTER","SHARED"),()->{}).structuredOutput()
+                .path("answer").asText()).contains("45");
+        try(var files=Files.walk(home.resolve("two"))) {
+            var r=files.filter(p->p.endsWith("receipt.json")).findFirst().orElseThrow();
+            assertThat(Files.readString(r)).contains("independentReceipt","SHARED");
+            Files.writeString(r,"{}");
+        }
+        com.zipe.aiteam.support.ToolLibrary.maintain(home,next);
+        assertThat(Workshop.deliver(next,use,home,home.resolve("three"),review("FILTER","SHARED"),()->{}).structuredOutput()
+                .path("answer").asText()).contains("重用失敗");
+    }
+
+    @Test void mismatchedRunnerFailsBeforeExecutionAndLeavesFailureEvidence() throws Exception {
+        var pin="a".repeat(64);
+        var f=lifecycle("gradle-fullstack","repo",pin,null);
+        Files.createDirectories(home.resolve("support-runners").resolve(pin));
+        var res=Workshop.deliver(f,new Consultation.Question("toolsmith","查核","validate"),home,home.resolve("check"),
+                (id,phase,prompt,schema)->{
+                    var r=review("SOURCE","PROJECT").run(id,phase,prompt,schema);
+                    if ("toolsmith".equals(id)) ((ObjectNode)r.structuredOutput()).put("source","[1]").put("skill",phase);
+                    return r;
+                },()->{});
+        assertThat(res.structuredOutput().path("answer").asText()).contains("未登錄","執行器版本或路徑不符");
+        assertThat(home.resolve("support-library")).doesNotExist();
+    }
+    @Test void handoffRequiresCompletedConsultationAndMatchingFiles() throws Exception {
+        var f=lifecycle("maven-library","repo","b".repeat(64),null);
+        Path dir=Files.createDirectories(home.resolve("intake-consult-2-1-support-1"));
+        Path file=Files.writeString(dir.resolve("proof.png"),"abc");
+        Files.writeString(dir.resolve("outputs.json"),"{\"proof.png\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"}");
+        Files.writeString(dir.resolve("delivered.json"),"{}");
+        assertThat(com.zipe.aiteam.support.ToolLibrary.outputs(f,home)).isEmpty();
+        f.consultations.add(new Consultation.Answer("intake",1,2,0,"pm","toolsmith","q","key","ok","LOW",""));
+        assertThat(com.zipe.aiteam.support.ToolLibrary.outputs(f,home)).contains("proof.png");
+        Files.writeString(file,"changed");
+        assertThat(com.zipe.aiteam.support.ToolLibrary.outputs(f,home)).doesNotContain("proof.png").contains("失效");
+    }
 }

@@ -322,4 +322,4 @@ FlowReports 將已判定的節點結果連回執行識別。ExecutionMetrics 保
 
 ## 工具與 Skill 委託
 
-正式角色的 support_order 經 Consultation 暫停與續跑，Workshop 透過 ConfiguredExecutor 分開呼叫製作、審查和測試角色，FilterSandbox 僅執行核准的資料轉換。DecisionHistory 保留真人升級反證。
+正式角色的 support_order 經 Consultation 暫停與續跑，Workshop 透過 ConfiguredExecutor 分開呼叫製作、審查和測試角色，FilterSandbox 執行隔離資料轉換，SourceSandbox 只執行預先釘選的解譯器，ToolLibrary 核對產物、分類和維護。DecisionHistory 保留真人升級反證。

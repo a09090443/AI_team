@@ -64,7 +64,11 @@ public class ExperienceLearner {
         if (live==null || !live.enabled() || !live.learning()) return;
         db.update("DELETE FROM experience_inline WHERE updated<unixepoch()-30*86400");
         try { learnNext(live); }
-        finally { if (live.maintain()) maintenance.run(); }
+        finally { if (live.maintain()) {
+            maintenance.run();
+            try { com.zipe.aiteam.support.ToolLibrary.maintain(props.homePath(),new FlowRun(catalog.snapshot())); }
+            catch (Exception ex) { LOG.warn("工具維護延後 {}",ex.getClass().getSimpleName()); }
+        } }
     }
 
     private void learnNext(MemoryPolicy live) {

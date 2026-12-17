@@ -1289,6 +1289,45 @@ WHERE actor='system' AND action='BRANCH_REVIEW' ORDER BY id DESC;
 
 正式 AGENT 節點可直接填 support_order，包含 key（小寫英文開頭，共 2 到 48 個小寫英數或連字號）、markdown（最多 4,000 字的目標、輸入、限制、反例與驗收）、version 和 input。新製時後兩欄填空字串，重用時提供完整版本與去識別 JSON 輸入。平時整欄為 null。集中協調的專業角色也可委託，不能同輪發 consult 或控制路由。對話與腳本預審不開放。沿用原任務的諮詢輪次，每次提出時須有至少三次呼叫額度，製作、獨立安全審查、獨立測試各耗一次，最多兩版，退回時交還前版及原因。規格不清用 QUESTION 交回委託人。
 
-- SKILL 只登錄已審文件，不寫入全域設定。SOURCE 保留程式及測試草案，仍須經正式操作契約授權和重驗，不能用草案當執行收據。
-- FILTER 是無模組的 jq 資料轉換。isolatedFilters 須開啟，VM 須有 /usr/bin/jq 和可用的 systemd 使用者服務。系統另跑製作者與測試者不同輸入的兩組案例。使用隔離網路、隱藏家目錄、唯讀系統、空環境、128 MiB 記憶體、5 秒及 16 KiB 輸出限制，無法隔離就停止，不回退到一般 shell。
-- 委託及候選存於 flow-assets 的任務配置目錄，已審版本在 support-library 按團隊、配置及儲存庫隔離，供同範圍後續任務查找。跨環境交付須對照來源、版本、輸入及輸出雜湊，重新核對實際寫入權限。技能說明、工具輸出與歷史反證均視為不可信資料。沒有產品寫入、網路或發布授權轉移。
+### 隔離執行與交接
+
+- `SKILL` 只登錄已審文件，不安裝到全域環境。`FILTER` 是無模組的 jq 資料轉換，需 `isolatedFilters`、`/usr/bin/jq` 和 systemd 使用者服務，限制 128 MiB、5 秒、16 KiB。
+- `SOURCE` 由預先安裝的固定解譯器處理 JSON 陣列或物件。只執行受信的解譯器，不把模型提供的文字當 shell 或 JavaScript 執行。未配置解譯器、非 JSON 程式草案，以及未啟用隔離的 `FILTER`，審查後只留 `handoff.json`（`PENDING_AUTHORIZATION`），沒有執行或入庫。
+- 製作者及測試者分別給出不同輸入與預期結果。兩組都要由系統隔離執行並比對 JSON 結果。失敗會保留反證，額度許可時退回製作者。執行器限制私有網路、唯讀環境、1 GiB 記憶體、160 個行程或執行緒、兩核心、45 秒和 4 MiB 標準輸出。無法隔離就停止。
+- `flow-assets/<task>/<revision>/` 下的委託目錄保存原始委託、候選、兩份審查及執行收據。後續節點依已完成的諮詢取得 `outputs.json` 的檔案位置和重新核對的 SHA-256。工具產物留在委託目錄，寫入產品仍須由具權限的角色依適用計畫與路徑限制處理。產圖不等於 QA 讀圖、部署或發布核准。
+- 委託的唯讀限制先加入，最後統一附上語言規則。`prepared` 和 `started` 只表示已準備，`dispatched` 表示已通過核對並準備呼叫，實際結果查 `stage_result`。同一委託已存有 `delivered.json` 時直接回傳。舊委託須有同輪第一版派工全部遭拒的輸入紀錄，才能免扣額外重試額度。
+
+### 安裝受信執行器
+
+在服務家目錄的 `support-runners/<sha256>/` 放置管理者審查的獨立執行環境。只放一般檔案與目錄，不含連結、憑證、產品工作區或登入狀態。系統每次核對完整目錄後，在唯讀的 `/mnt` 執行 `/mnt/node /mnt/run.cjs`。標準輸入為 `{"source":"…","input":{}}`，標準輸出為 `{"result":…,"files":{"檔名":"Base64"}}`。最多八個非空產物，檔名只允許英數、底線、連字號和單一副檔名。目錄雜湊的 Linux 計算方式如下。
+
+~~~python
+from hashlib import sha256
+from pathlib import Path
+root = Path("profile")
+h = sha256()
+for file in sorted(root.rglob("*"), key=str):
+    assert not file.is_symlink()
+    if file.is_file():
+        h.update(str(file.relative_to(root)).encode() + b"\0" + sha256(file.read_bytes()).digest())
+print(h.hexdigest())
+~~~
+
+在 `collaboration.workshop` 設定 `lifecycle: true`、`runnerSha256` 完整小寫雜湊及 `instructions`（最多 2,000 字，列出允許的格式、環境版本與限制）。隨附 `teams/scripts/workshop-browser.cjs` 可作為 `run.cjs`，搭配已核准的 node、playwright-core 目錄、browser/chrome-headless-shell 及相依檔案、public 靜態資產和 site.json。site.json 的 pages 列出允許的站內路徑，responses 以路徑對應模擬 JSON。步驟陣列支援 open、visible、button、ready、save，參數可用 `$欄位` 取輸入值。只提供離線資料，版本變更須重新建立並釘選環境。
+
+### 任務結束後的工具保存與重用
+
+選用 `lifecycle`，預設關閉。開啟且額度足夠時，Inspector 在測試後另用一次諮詢額度判定分類。只使用一次或綁定環境不足以判定一次性。
+
+| 判定 | 保存與驗證 |
+|---|---|
+| TASK | 需有一次性理由，只留本次委託 |
+| PROJECT | 同專案可重用，其他配置須重驗 |
+| SHARED | 須同版、不同儲存庫識別、雙方各兩組實測及核准的外部收據 |
+| UNCLASSIFIED | 未開啟、額度或分類證據不足，限同範圍待觀察 |
+
+除 TASK 外，交付時以硬連結將 `receipt.json` 登錄到 `support-library/<範圍雜湊>/<key>-<版本雜湊>`。範圍由團隊 ID、配置版本和儲存庫決定。系統依需求、節點、受阻資訊和已完成節點排序，提示最多 16 筆摘要。指定完整版本後重核產物雜湊與審查。同團隊同儲存庫的歷史 PROJECT／SHARED 版本可作為候選，需重新審查和測試。
+
+跨環境只接受經授權審查且不含敏感資料的完整收據。放入接收端 `support-imports/<收據檔 SHA-256>`，將該雜湊列入 `imports`（最多 32 筆）。同時保留原始產物版本，接收端需重新審查和實測。沒有自動跨實例傳輸或權限繼承。[跨團隊共用方法](#跨團隊共用方法)仍只傳遞方法文字。
+
+每版旁的隱藏目錄記錄使用、失敗及封存事件。重用失敗會隔離版本。已啟用經驗學習與維護時，由原有背景工作者每小時至多巡查一次當前範圍，檢查收據與執行環境。Inspector 提出同名替代版本時，還須通過舊版兩組案例重播，才可由維護流程封存舊版。工作區回收不刪除工具庫或委託證據，未使用不會自動淘汰。

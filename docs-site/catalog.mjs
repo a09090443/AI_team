@@ -108,7 +108,7 @@ export const docs = [
       'orchestrator/src/main/java/com/zipe/aiteam/review/RequirementReview.java',
       'orchestrator/src/main/java/com/zipe/aiteam/review/ResourcePolicy.java',
       'orchestrator/src/main/java/com/zipe/aiteam/review/DecisionHistory.java', 'orchestrator/src/main/java/com/zipe/aiteam/support/',
-      'orchestrator/src/test/java/com/zipe/aiteam/flow/WorkshopTest.java', 'deploy/agent-manifests/toolsmith.yaml',
+      'orchestrator/src/test/java/com/zipe/aiteam/flow/WorkshopTest.java', 'deploy/agent-manifests/toolsmith.yaml', 'orchestrator/teams/scripts/workshop-browser.cjs',
       'orchestrator/src/main/java/com/zipe/aiteam/runtime/ResourcePreparation.java',
       'orchestrator/teams/scripts/probe_resource.py', 'orchestrator/teams/scripts/import_artifact.py', 'orchestrator/teams/scripts/share_methods.py', 'orchestrator/teams/scripts/test_resources.py',
       'orchestrator/src/main/java/com/zipe/aiteam/review/EvidencePlan.java',

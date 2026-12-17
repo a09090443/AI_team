@@ -277,7 +277,7 @@ snapshot.definition.project.operations 的 `isolatedBuild` 為選填布林值，
 | `escalationHistory` | 選填，配置版本、節點、到訪次數與需求版本對應最近一次嚴格複核的 id、verdict、concern、evidence。空值省略，歷程另見 audit_log。 |
 | `consultations` | 已完成的問答，型別是 `Consultation.Answer`，以 node、visit、round、index 定位。交付核對開啟時，需求及分流諮詢的非空 `operation_proposals` 以未授權草案附在 evidence，草案最多保留 4,000 字元，完整回覆見 stage_result |
 | `pendingConsult` | 還沒答完的一輪，型別是 `Consultation.Pending` |
-| `consultUsed` | 整個任務已用掉的題數 |
+| `consultUsed` | 整個任務已用掉的諮詢額度，含工具委託、審查、測試及選用分類。snapshot.definition.collaboration.workshop 可含 lifecycle、runnerSha256、instructions 和 imports，省略時沿用舊設定。產物與使用紀錄存於檔案，見[工具委託](configurable-team.md#工具與-skill-委託) |
 | `serviceCommittedPaths` | 只部署的 service 由系統提交的部署檔路徑（2026-10-31）；service_triage 改派開發時據此移出，空值不寫入 |
 | `snapshot.definition.collaboration`、`nodes.*.consultRoles` | 對應的配置欄位 |
 

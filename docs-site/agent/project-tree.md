@@ -281,6 +281,8 @@ agent_team/
 │   │   │   ├── GitHubRepo.java       # 由 origin 位址解析 GitHub owner/repo
 │   │   │   └── PullRequestPublisher.java # 推分支與開 PR、查詢 PR 狀態、推回既有 PR
 │   │   ├── support/                  # 直接委託及隔離工具庫
+│   │   │   ├── SourceSandbox.java    # 受信解譯器與隔離產物收據
+│   │   │   ├── ToolLibrary.java      # 版本搜尋、重驗、交接與封存
 │   │   │   ├── Workshop.java         # Markdown 支援單、獨立驗證、版本與交付
 │   │   │   └── FilterSandbox.java    # 限制網路與輸出的隔離資料處理
 │   │   ├── review/                   # 需求審核契約與文件附圖核驗
@@ -427,6 +429,7 @@ agent_team/
 │   │   │   ├── test_sync_project_skill.py # 同步、衝突與路徑邊界回歸
 │   │   │   ├── probe_resource.py    # 唯讀檢查前提檔及安裝標記，分辨缺少與不一致
 │   │   │   ├── import_artifact.py    # 核對已審產物收據並原子寫入指定檔案
+│   │   │   ├── workshop-browser.cjs # 隔離瀏覽器的離線步驟解譯器
 │   │   │   ├── share_methods.py      # 依雙方設定發布已審方法範本
 │   │   │   ├── test_resources.py     # 產物驗證與跨專案隔離回歸
 │   │   │   ├── verify-gradle-jars.py # 複製配置的範例根目錄、建置 Gradle／Maven plain JAR 並檢查封裝

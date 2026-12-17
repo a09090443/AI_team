@@ -1172,4 +1172,39 @@ class ConfiguredExecutorTest {
 
         assertThat(text).doesNotContain("分成多次工具呼叫");
     }
+
+    @Test void enforcedSupportChecksEveryRoleAndResumesWithoutDuplicatingCalls() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        flow=new FlowRun(TeamCatalog.load(Path.of("teams/gradle-fullstack.json"), k->repo.toString()));
+        var task=new Task("42","c","t","u","製作工具");
+        var pending=Consultation.begin(flow,flow.snapshot.definition().nodes().get(flow.node),
+                List.of(new Consultation.Question("toolsmith","使用說明","how-to")),json.createObjectNode());
+        var codex=mock(AgentRuntime.class);
+        when(codex.id()).thenReturn("codex");
+        when(codex.statePaths(any())).thenReturn(List.of(tmp.resolve("state")));
+        executor=new ConfiguredExecutor(props,new RuntimeRegistry(List.of(runtime,codex)),mock(ExecutionSandbox.class),
+                workspace,store,preflight);
+        var calls=new java.util.ArrayList<String>();
+        org.mockito.stubbing.Answer<AgentRuntime.RuntimeResult> fake=c->{
+            AgentRuntime.RuntimeRequest req=c.getArgument(0);
+            assertThat(Files.readString(req.systemPromptFile())).contains("支援委託為唯讀").endsWith(com.zipe.aiteam.runtime.OutputLanguage.RULE);
+            assertThat(req.allowedTools()).containsExactly("Read","Grep","Glob");
+            calls.add(req.role());
+            var r=json.createObjectNode();
+            int pos=req.prompt().indexOf("審查版本 version=");
+            if(pos<0) r.put("kind","SKILL").put("skill","使用說明");
+            else {
+                int i=pos+"審查版本 version=".length();
+                r.put("version",req.prompt().substring(i,i+64)).put("verdict","PASS").put("evidence","ok");
+            }
+            return new AgentRuntime.RuntimeResult("session","",r,0d,false,null,"",null);
+        };
+        when(runtime.execute(any(),any())).thenAnswer(fake);
+        when(codex.execute(any(),any())).thenAnswer(fake);
+        var response=executor.consult(task,flow,pending,0);
+        assertThat(response.structuredOutput().path("answer").asText()).contains("工具庫");
+        assertThat(executor.consult(task,flow,pending,0).structuredOutput()).isEqualTo(response.structuredOutput());
+        assertThat(calls).hasSize(3);
+        assertThat(flow.consultUsed).isEqualTo(3);
+    }
 }

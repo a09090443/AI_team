@@ -442,4 +442,4 @@ Linux 精確 cgroup 清理與獨立 SSH 背景 health 已實測；所有故障�
 
 ## 工具與 Skill 委託
 
-在任務查核時比對委託 Markdown、版本雜湊、兩份角色審查與測試結果。程式草案不代表可執行操作。未配置獨立角色 App 時，由主 App 代發。
+在任務查核時比對委託 Markdown、版本雜湊、兩份角色審查與測試結果。程式草案不代表可執行操作。核對 execution.json 和 outputs.json 確認隔離產物，依[工具保存與重用](/docs/configurable-team#任務結束後的工具保存與重用)查核分類與跨專案證據。未配置獨立角色 App 時，由主 App 代發。
