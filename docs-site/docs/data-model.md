@@ -274,6 +274,7 @@ snapshot.definition.project.operations 的 `isolatedBuild` 為選填布林值，
 |---|---|
 | `board` | 看板，依 `B-<n>` 編號存放 `TeamBoard.Entry`（id、kind、text、to、refs、author、node、status、resolution、supersededBy、origin） |
 | `boardSeq` | 下一個看板編號 |
+| `escalationHistory` | 選填，配置版本、節點、到訪次數與需求版本對應最近一次嚴格複核的 id、verdict、concern、evidence。空值省略，歷程另見 audit_log。 |
 | `consultations` | 已完成的問答，型別是 `Consultation.Answer`，以 node、visit、round、index 定位。交付核對開啟時，需求及分流諮詢的非空 `operation_proposals` 以未授權草案附在 evidence，草案最多保留 4,000 字元，完整回覆見 stage_result |
 | `pendingConsult` | 還沒答完的一輪，型別是 `Consultation.Pending` |
 | `consultUsed` | 整個任務已用掉的題數 |

@@ -72,7 +72,12 @@ public record TeamDefinition(int version, String id, Project project, Map<String
      * 角色諮詢與共享看板的上限；未設定代表整個功能關閉（舊快照一律如此）。
      * 序列化時省略 null，未啟用的配置 revision 與舊版逐字相同。見 {@link Consultation}、{@link TeamBoard}。
      */
-    public record Collaboration(int consultPerVisit, int consultPerTask, int questionsPerRound, int boardMaxEntries) {}
+    public record Collaboration(int consultPerVisit, int consultPerTask, int questionsPerRound, int boardMaxEntries,
+            @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.support.Workshop.Policy workshop) {
+        public Collaboration(int consultPerVisit, int consultPerTask, int questionsPerRound, int boardMaxEntries) {
+            this(consultPerVisit,consultPerTask,questionsPerRound,boardMaxEntries,null);
+        }
+    }
     public record Project(String name, String repositoryEnv, String baseBranch,
                           String buildInstructions, String testInstructions, List<String> protectedPaths, List<String> cachePaths, List<String> requiredTools,
                           Verification verification, Map<String, Operation> operations, boolean requirePlanApproval,

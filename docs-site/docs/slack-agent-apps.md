@@ -343,3 +343,8 @@ export SLACK_APP_TOKEN_INFRASTRUCTURE=""
 - 在目標頻道直接 `@Infrastructure Agent`，確認唯讀角色對話由正確實例接收。
 - 建立隔離測試任務，確認流程真的進入新節點、以新角色身分貼出報告，受阻與續跑路由正常。
 - 不把「App 能被 @」當成部署、寫入或發布權限已正確；角色工具、沙箱、外部系統憑證與人工閘門仍須分別驗證。
+
+
+## 工具與 Skill 委託
+
+角色 toolsmith 使用 `deploy/agent-manifests/toolsmith.yaml`。依新增配置式角色步驟建立、安裝 App，以 `SLACK_BOT_TOKEN_TOOLSMITH` 和 `SLACK_APP_TOKEN_TOOLSMITH` 設定 Socket Mode，邀請 `/invite @Toolsmith Agent` 後於閒置時重啟並核對直接提及與流程身分。未配置時由主 App 代發，無法直接提及。

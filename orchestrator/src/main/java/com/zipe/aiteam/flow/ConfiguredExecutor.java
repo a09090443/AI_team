@@ -4,6 +4,8 @@ import com.zipe.aiteam.review.RequirementReview;
 import com.zipe.aiteam.review.DocumentImages;
 import com.zipe.aiteam.review.EvidencePlan;
 import com.zipe.aiteam.review.ResourcePolicy;
+import com.zipe.aiteam.review.DecisionHistory;
+import com.zipe.aiteam.support.Workshop;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zipe.aiteam.experience.ProjectMemory;
 import com.zipe.aiteam.config.AiTeamProperties;
@@ -185,7 +187,7 @@ public class ConfiguredExecutor {
 
     Optional<LiveSupervisor.Concern> reviewEscalation(Task task, FlowRun flow, Node node, JsonNode report, JsonNode failures, String facts) {
         return review(task,flow,node,LiveSupervisor.Priority.ESCALATION,
-                facts + com.zipe.aiteam.review.ResourcePolicy.review(flow,report,failures), com.zipe.aiteam.review.ResourcePolicy.active(flow));
+                DecisionHistory.notice(flow) + facts + com.zipe.aiteam.review.ResourcePolicy.review(flow,report,failures), com.zipe.aiteam.review.ResourcePolicy.active(flow));
     }
 
     private Optional<LiveSupervisor.Concern> review(Task task, FlowRun flow, Node node, LiveSupervisor.Priority priority,
@@ -199,9 +201,9 @@ public class ConfiguredExecutor {
             Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
             var subject = new LiveSupervisor.Subject(task.id(), flow.node, workingDirectory(task, flow, node),
                     Objects.toString(role.model(), ""), role.reasoningEffort());
-            return supervisor.assessDecision(runtime, subject, Diagnostics.safe(task.requestText()), RequirementReview.supervisionBudget(flow,node)+input, strict, review ->
+            return DecisionHistory.capture(flow, strict, supervisor.assessDecision(runtime, subject, Diagnostics.safe(task.requestText()), RequirementReview.supervisionBudget(flow,node)+input, strict, review ->
                     invoke(task, flow, "LIVE_REVIEW", node.role(), runtime,
-                            DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {}));
+                            DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {})));
         });
     }
 
@@ -440,6 +442,8 @@ public class ConfiguredExecutor {
         }
         schema = CentralDispatch.schema(schema, flow, node);
         schema = AutonomousResolution.schema(schema, flow, node);
+        context.append(DecisionHistory.notice(flow));
+        schema = Workshop.offer(flow, node, schema, context, props.homePath(), Consultation.roundsUsed(flow));
         context.append(AutonomousResolution.instructions(flow, node)).append(RequirementReview.instructions(flow,node));
         if (!flow.dialogue && AgentDispatch.enabled(node) && node.scope() == Scope.WORKSPACE && "codex".equals(role.runtime()))
             context.append("\n本次由系統核對變更後代為 commit；完成修改與品質檢查即可，不要因無法 commit 回報受阻。")
@@ -667,6 +671,25 @@ public class ConfiguredExecutor {
         String stage = Consultation.stage(pending, index);
         Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
         Files.createDirectories(root);
+        Path dir=root.resolve(stage+"-support-"+pending.visit());
+        return Workshop.route(flow,question,props.homePath(),dir,
+                (id,phase,instructions,schema) -> {
+                    var specialist=flow.snapshot.definition().roles().get(id);
+                    var client=runtimes.require(specialist.runtime());
+                    String name=stage+"-"+pending.visit()+"-"+phase;
+                    Path system=dir.resolve(phase+".md");
+                    Files.writeString(system,flow.snapshot.assets().get(specialist.prompt())+OutputLanguage.RULE
+                            +"\n支援委託為唯讀。不得寫檔、執行程式、擴權或轉派。只回傳指定 schema，交付由系統保存。");
+                    var req=new AgentRuntime.RuntimeRequest(task.id(),name,cwd,system,instructions,
+                            List.of("Read","Grep","Glob"),schema,null,12,Duration.ofSeconds(360),
+                            SandboxPolicy.readOnly(new SandboxPolicy.AgentState(client.statePaths(props.userHome()),client.escalationPins(props.userHome()))),
+                            Objects.toString(specialist.model(),""),specialist.reasoningEffort());
+                    long start=System.nanoTime();
+                    var response=invoke(task,flow,"SUPPORT",id,client,DispatchInput.readOnly(task,flow,id,req,root),ignored -> {});
+                    store.saveStage(task.id(),new StageOutcome(name,response.sessionId(),Workshop.stageReceipt(id,phase,response),response.costEstimate(),
+                            (System.nanoTime()-start)/1_000_000_000));
+                    return response;
+                }, () -> store.saveFlow(task.id(),flow), () -> {
         Path prompt = root.resolve(stage + ".md");
         Files.writeString(prompt, Consultation.answerSystem(role.name(), flow.snapshot.assets().get(role.prompt())) + OutputLanguage.RULE);
         StringBuilder context = new StringBuilder("配置版本：" + flow.snapshot.revision() + "\n專案：" + flow.snapshot.definition().project().name()
@@ -684,6 +707,7 @@ public class ConfiguredExecutor {
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());
         return invoke(task, flow, "CONSULT", question.role(), runtime, DispatchInput.readOnly(task, flow, question.role(), request, root), session -> {});
+        });
     }
 
     /**

@@ -318,3 +318,8 @@ MemoryMaintenance 共用 ExperienceLearner 的背景工作者、唯讀模型及�
 
 `ConfiguredExecutor`、`StageRunner`、`ErrorExplainer` 經選用的 `ExecutionMetrics` 包裝 runtime 呼叫。每筆確定性資料由 adapter 解析，不向模型加問。此路徑不負責派工與驗收。
 FlowReports 將已判定的節點結果連回執行識別。ExecutionMetrics 保存 session 指紋與分項估價結果。MetricsController 唯讀查詢，QualityEvidence 以相同基準與版本關聯成果，MetricsProjects 僅向管理者指定的 loopback 埠讀取彙總。
+
+
+## 工具與 Skill 委託
+
+正式角色的 support_order 經 Consultation 暫停與續跑，Workshop 透過 ConfiguredExecutor 分開呼叫製作、審查和測試角色，FilterSandbox 僅執行核准的資料轉換。DecisionHistory 保留真人升級反證。

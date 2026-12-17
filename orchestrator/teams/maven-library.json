@@ -69,6 +69,7 @@
     }
   },
   "roles": {
+    "toolsmith": {"name":"Toolsmith Agent","runtime":"codex","model":"gpt-5.6-sol","reasoningEffort":"low","prompt":"prompts/toolsmith.md","tools":["Read","Grep","Glob"],"botTokenEnv":"SLACK_BOT_TOKEN_TOOLSMITH","appTokenEnv":"SLACK_APP_TOKEN_TOOLSMITH","capabilities":"依 Markdown 委託製作、測試及修正工具與 Skill，交由獨立角色審核。"},
     "coordinator": {
       "name": "PM Agent",
       "capabilities": "核對需求與必要交付、協調跨角色缺口及修復先後。諮詢僅提供判斷，追加工作由受阻分流正式派工。",
@@ -220,7 +221,8 @@
   },
   "entry": "intake",
   "sharedInstructions": "prompts/shared.md",
-  "collaboration": { "consultPerVisit": 2, "consultPerTask": 12, "questionsPerRound": 2, "boardMaxEntries": 100 },
+  "collaboration": {
+    "workshop": {"maker":"toolsmith","tester":"tester","inspector":"inspector","isolatedFilters":true}, "consultPerVisit": 2, "consultPerTask": 12, "questionsPerRound": 2, "boardMaxEntries": 100 },
   "maxTransitions": 24,
   "nodes": {
     "intake": {

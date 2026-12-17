@@ -438,3 +438,8 @@ Linux 精確 cgroup 清理與獨立 SSH 背景 health 已實測；所有故障�
 
 在實例 team.env 設定 `export AI_TEAM_METRICS_ENABLED=true`，無執行或排隊工作時循既有流程重啟。查 `SELECT * FROM agent_metric_epoch` 確認開始收集，再比對新任務的 agent_execution 與 agent_model_usage。若日誌出現「統計紀錄不完整」，檢查磁碟、資料庫及版本，缺漏期間不作績效判定。
 監控頁選「Agent 效能分析」比較指定模型、配置或切換日期。選「Session 成本」分別檢視 API 等值估算和 CLI 回報金額。任務詳情選「模型用量」查看證據。僅分享統計的來源不開放任務及網頁，見[效能分析](/docs/monitor-dashboard#agent-效能分析)。
+
+
+## 工具與 Skill 委託
+
+在任務查核時比對委託 Markdown、版本雜湊、兩份角色審查與測試結果。程式草案不代表可執行操作。未配置獨立角色 App 時，由主 App 代發。

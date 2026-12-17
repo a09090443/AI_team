@@ -35,7 +35,7 @@ for role in PM ARCHITECTURE BACKEND QA CODE_REVIEW INFRASTRUCTURE; do
   grep -q "^export ${prefix}_${role}=" deploy/env.sh.template || { echo "設定範本缺少 ${prefix}_${role}"; exit 1; }
  done
 done
-for role in pm architecture backend qa code-review infrastructure; do test -s "deploy/agent-manifests/$role.yaml"; done
+for role in pm architecture backend qa code-review infrastructure toolsmith; do test -s "deploy/agent-manifests/$role.yaml"; done
 # 監控頁建置產物要對應目前原始碼（算法同 monitor-ui/scripts/stamp.mjs：各檔去 CR 後的 sha256 清單再取 sha256），VM 只跑 mvn package、不需要 node。
 monitor_stamp=$(cd monitor-ui && find index.html package.json package-lock.json tsconfig.json vite.config.ts scripts src -type f | LC_ALL=C sort \
  | while IFS= read -r f; do printf '%s  %s\n' "$(tr -d '\r' < "$f" | sha256sum | cut -d' ' -f1)" "$f"; done | sha256sum | cut -d' ' -f1)

@@ -107,6 +107,8 @@ export const docs = [
       'deploy/bootstrap/recommend_models.py', 'deploy/bootstrap/model-catalog.json', 'deploy/bootstrap/test_recommend_models.py', 'deploy/bootstrap/install-app.sh', 'deploy/bootstrap/check-source.sh',
       'orchestrator/src/main/java/com/zipe/aiteam/review/RequirementReview.java',
       'orchestrator/src/main/java/com/zipe/aiteam/review/ResourcePolicy.java',
+      'orchestrator/src/main/java/com/zipe/aiteam/review/DecisionHistory.java', 'orchestrator/src/main/java/com/zipe/aiteam/support/',
+      'orchestrator/src/test/java/com/zipe/aiteam/flow/WorkshopTest.java', 'deploy/agent-manifests/toolsmith.yaml',
       'orchestrator/src/main/java/com/zipe/aiteam/runtime/ResourcePreparation.java',
       'orchestrator/teams/scripts/probe_resource.py', 'orchestrator/teams/scripts/import_artifact.py', 'orchestrator/teams/scripts/share_methods.py', 'orchestrator/teams/scripts/test_resources.py',
       'orchestrator/src/main/java/com/zipe/aiteam/review/EvidencePlan.java',

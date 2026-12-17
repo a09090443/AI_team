@@ -280,7 +280,11 @@ agent_team/
 │   │   │   ├── GitHubIssues.java     # 讀取 GitHub issue／留言、系統留言與關閉 issue（不給 agent）
 │   │   │   ├── GitHubRepo.java       # 由 origin 位址解析 GitHub owner/repo
 │   │   │   └── PullRequestPublisher.java # 推分支與開 PR、查詢 PR 狀態、推回既有 PR
+│   │   ├── support/                  # 直接委託及隔離工具庫
+│   │   │   ├── Workshop.java         # Markdown 支援單、獨立驗證、版本與交付
+│   │   │   └── FilterSandbox.java    # 限制網路與輸出的隔離資料處理
 │   │   ├── review/                   # 需求審核契約與文件附圖核驗
+│   │   │   ├── DecisionHistory.java  # 同次到訪反證與改判核對
 │   │   │   ├── ResourcePolicy.java    # 資源清單、補裝規則與真人升級查證契約
 │   │   │   ├── EvidencePlan.java      # 規劃查證來源、退件追蹤及重評證據
 │   │   │   ├── RequirementReview.java # 五問審核、重送額度與版本收據
@@ -386,6 +390,7 @@ agent_team/
 │   │   │   └── ProjectMemoryTest.java # SQLite 學習、隔離、維護、預算與刪除回歸
 │   │   ├── agent/
 │   │   ├── flow/
+│   │   │   ├── WorkshopTest.java     # 工具委託、重驗、重用及反證回歸
 │   │   │   ├── FlowBranchBudgetTest.java # javac 統計流程分支與新增字串特判
 │   │   │   ├── FlowEngineTest.java   # 流程、重驗、相容分支評估及派工回歸
 │   │   │   ├── RulesProposalTest.java   # rules 提案路徑、原文雜湊、符號／硬連結與 Linux 套用測試
@@ -471,6 +476,7 @@ agent_team/
 │   │   │   ├── frontend-uiux.md      # UI/UX Agent 角色背景：使用者流程、狀態、無障礙與前端界線
 │   │   │   ├── verify.md             # 驗收（QA）
 │   │   │   ├── review.md             # 審查（Code Reviewer）
+│   │   │   ├── toolsmith.md          # 工具及 Skill 製作規約
 │   │   │   ├── infrastructure.md     # Infrastructure Agent：環境設定與核准目標的服務建置
 │   │   │   ├── api-guide.md          # API Guide Agent：依實際部署說明 API 呼叫方式（唯讀對話）
 │   │   │   ├── service.md            # 服務建置、啟動後檢查與自修
@@ -532,6 +538,7 @@ agent_team/
 │   │   ├── backend.yaml
 │   │   ├── qa.yaml
 │   │   ├── code-review.yaml
+│   │   ├── toolsmith.yaml           # 工具製作角色 Slack 身分
 │   │   ├── infrastructure.yaml       # Infrastructure Agent：部署、健康檢查與清理身分
 │   │   └── api-guide.yaml            # API Guide Agent：回答已部署服務的 API 呼叫方式
 │   ├── bootstrap/                    # 從零建置工具（新機只用這裡），安裝後位於 ~/ai-team/

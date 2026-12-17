@@ -1,0 +1,28 @@
+display_information:
+  name: Toolsmith Agent
+  description: 工具與 Skill 製作、測試及維護
+  background_color: "#5b6ee1"
+  long_description: >-
+    接受團隊內的工具和 Skill 委託，提供版本化候選及測試案例，交獨立角色查核。
+    直接提及只提供唯讀說明，不能授予權限、發布工具、修改專案或代替驗收。
+    請將 App 加入目標頻道並設定專用的 Socket Mode Token。
+features:
+  bot_user:
+    display_name: Toolsmith Agent
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - files:write
+      - files:read
+      - app_mentions:read
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

@@ -34,8 +34,8 @@ public final class Consultation {
     public record Answer(String node, int visit, int round, int index, String asker, String role,
                          String question, String why, String answer, String confidence, String evidence) {}
     /** 格式錯誤（角色不在名單、題數超過、額度用完）：請同節點修正，不是實質受阻。 */
-    static final class Format extends IllegalArgumentException {
-        Format(String message) { super(message); }
+    public static final class Format extends IllegalArgumentException {
+        public Format(String message) { super(message); }
     }
 
     static boolean enabled(FlowRun flow) {
@@ -45,6 +45,7 @@ public final class Consultation {
 
     static void validate(TeamDefinition d) {
         Collaboration c = d.collaboration();
+        com.zipe.aiteam.support.Workshop.validate(d);
         if (c != null) {
             TeamCatalog.require(c.consultPerVisit() >= 0 && c.consultPerVisit() <= 2, "collaboration.consultPerVisit 須為 0～2");
             TeamCatalog.require(c.consultPerTask() >= 0 && c.consultPerTask() <= 16, "collaboration.consultPerTask 須為 0～16");
@@ -130,10 +131,16 @@ public final class Consultation {
     static boolean requested(FlowRun flow, JsonNode report) {
         if (!enabled(flow) || report == null) return false;
         JsonNode consult = report.get("consult");
-        return consult != null && !consult.isNull() && !(consult.isArray() && consult.isEmpty());
+        return com.zipe.aiteam.support.Workshop.requested(flow,report) || consult != null && !consult.isNull() && !(consult.isArray() && consult.isEmpty());
     }
 
     static List<Question> parse(FlowRun flow, Node node, JsonNode report) {
+        return com.zipe.aiteam.support.Workshop.order(flow,node,report,roundsUsed(flow))
+                .map(q -> List.of(new Question(q.role(),q.markdown(),q.key())))
+                .orElseGet(() -> parseQuestions(flow,node,report));
+    }
+
+    private static List<Question> parseQuestions(FlowRun flow, Node node, JsonNode report) {
         JsonNode consult = report.get("consult");
         if (!offers(flow, node)) throw new Format("本階段沒有開放諮詢或額度已用完，consult 必須填 null");
         if (!consult.isArray()) throw new Format("consult 必須是陣列或 null");

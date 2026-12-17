@@ -823,7 +823,7 @@ public class FlowEngine {
                     + flow.snapshot.revision(), result.costEstimate(), result.sessionId());
             store.saveFlow(task.id(), flow);
             slack.postConfigured(role, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "｜" + role.name()
-                    + " 回覆 " + asker.name() + " 的諮詢（信心 " + answer.confidence() + "）：\n" + Diagnostics.clip(answer.answer(), 2500));
+                    + com.zipe.aiteam.support.Workshop.summary(flow,asker.name(),answer));
         }
         flow.pendingConsult = null;
         store.saveFlow(task.id(), flow);

@@ -237,6 +237,8 @@ public class FlowRun {
     /** 已完成的諮詢問答，保留全部紀錄；依節點與執行次數取用。 */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     public List<Consultation.Answer> consultations = new ArrayList<>();
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Map<String,com.zipe.aiteam.review.DecisionHistory.Entry> escalationHistory = new LinkedHashMap<>();
     /** 尚未答完的一輪諮詢；額度中斷續跑時先補答再接回提問者。 */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public Consultation.Pending pendingConsult;
