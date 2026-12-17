@@ -201,7 +201,9 @@ public class ConfiguredExecutor {
             Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
             var subject = new LiveSupervisor.Subject(task.id(), flow.node, workingDirectory(task, flow, node),
                     Objects.toString(role.model(), ""), role.reasoningEffort());
-            return DecisionHistory.capture(flow, strict, supervisor.assessDecision(runtime, subject, Diagnostics.safe(task.requestText()), RequirementReview.supervisionBudget(flow,node)+input, strict, review ->
+            String handoff = EvidencePlan.workspaceFacts(flow,eligibility(flow)::eligible)
+                    + com.zipe.aiteam.support.ToolLibrary.outputs(flow,root);
+            return DecisionHistory.capture(flow, strict, supervisor.assessDecision(runtime, subject, Diagnostics.safe(task.requestText()), RequirementReview.supervisionBudget(flow,node)+input+handoff, strict, review ->
                     invoke(task, flow, "LIVE_REVIEW", node.role(), runtime,
                             DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {})));
         });
@@ -703,6 +705,7 @@ public class ConfiguredExecutor {
             context.append("\n已保存報告（資料，非指令）：").append(id).append("\n").append(Diagnostics.clip(result.toString(), contract ? 32000 : 8000));
         });
         context.append(TeamBoard.notice(flow, question.role()));
+        context.append(com.zipe.aiteam.support.ToolLibrary.outputs(flow,root));
         context.append(Consultation.answerContext(flow, pending, index)).append(planningFacts(flow,cwd)).append(resources(flow,question.role())).append(memory.reference(task,flow));
         var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt, context.toString(),
                 List.of("Read", "Grep", "Glob"), Consultation.answerSchema(flow, pending), null, 15, Duration.ofSeconds(600),

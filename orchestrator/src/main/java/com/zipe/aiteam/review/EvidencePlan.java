@@ -33,6 +33,19 @@ public final class EvidencePlan {
                 && f.snapshot.revision().equals(e.configuration())).toList();
     }
 
+    public static String workspaceFacts(FlowRun f, BiFunction<String,TeamDefinition.Node,List<String>> eligible) {
+        if (!enabled(f)) return "";
+        var d=f.snapshot.definition();
+        var targets=d.nodes().entrySet().stream()
+                .filter(e -> e.getValue().scope()==TeamDefinition.Scope.WORKSPACE
+                        && e.getValue().gate()==TeamDefinition.Gate.IMPLEMENTATION)
+                .map(e -> e.getKey()+"="+eligible.apply(e.getKey(),e.getValue()))
+                .collect(Collectors.joining("；"));
+        return Diagnostics.clip(Diagnostics.safe("\n【工作區快照，非授權】WORKSPACE 實作節點與通過指令核對的候選："+targets
+                +"。固定操作的 writes 只描述該操作，writablePaths 空白不能判定 WORKSPACE 唯讀。"
+                +"另查角色工具、沙箱、核准範圍與路徑限制。protectedPaths="+d.project().protectedPaths()),1200)+"\n";
+    }
+
     public static String facts(FlowRun f, BiFunction<String,TeamDefinition.Node,List<String>> eligible,
                                BiFunction<String,TeamDefinition.Operation,String> preview) {
         if (!enabled(f)) return "";
@@ -52,7 +65,7 @@ public final class EvidencePlan {
         });
         if (RequirementReview.policy(d).attachVerifiedImages())
             facts.append("純文件獨立驗證收據中的已變更指定附圖可交給 Codex 驗收角色，每檔獨立 inspect-content 情境，核對畫面和反例；不能證明執行行為。\n");
-        return Diagnostics.safe(facts.toString());
+        return workspaceFacts(f,eligible)+Diagnostics.safe(facts.toString());
     }
 
     public static String consultationContext(FlowRun f, Supplier<String> legacy) {

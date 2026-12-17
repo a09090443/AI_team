@@ -27,8 +27,11 @@ class CodexSandboxVmTest {
     }
     SandboxPolicy policy() { return new SandboxPolicy(List.of(tmp.resolve("target"), tmp.resolve("src/test")), List.of(), 512, 100, 128); }
     int probe(String script) throws Exception {
+        return probe(script,policy());
+    }
+    int probe(String script, SandboxPolicy boundary) throws Exception {
         Path output = tmp.resolve("probe.log");
-        Process p = new ProcessBuilder(sandbox.wrap("ai-team-nested-test-" + UUID.randomUUID(), policy(), tmp,
+        Process p = new ProcessBuilder(sandbox.wrap("ai-team-nested-test-" + UUID.randomUUID(), boundary, tmp,
                 List.of(bin.toString(), "sandbox", "-P", ":workspace", "-C", tmp.toString(), "--", "/bin/sh", "-ec", script)))
                 .redirectErrorStream(true).redirectOutput(output.toFile()).start();
         try { p.getOutputStream().close(); assertThat(p.waitFor(30, TimeUnit.SECONDS)).isTrue(); return p.exitValue(); }
@@ -67,6 +70,18 @@ class CodexSandboxVmTest {
         assertThat(p.exitValue()).isZero();
         assertThat(tmp.resolve(".claude/rules/api.md")).hasContent("changed\n");
         assertThat(tmp.resolve(".claude/skills/x/SKILL.md")).exists();
+    }
+    @Test void workspaceTransfersBinaryWithoutWriteAccessToSource() throws Exception {
+        CodexSandboxPreparation.prepare(tmp);
+        Path source = Files.createTempFile(tmp.getParent(), "artifact-", ".pdf");
+        byte[] bytes = new byte[]{37,80,68,70,45,0,-1,10};
+        Files.write(source, bytes);
+        String script = "src=../"+source.getFileName()+"; cp -- \"$src\" report.pdf; cmp -- \"$src\" report.pdf; "
+                + "if echo x >> \"$src\"; then exit 3; fi";
+        int exit = probe(script,new SandboxPolicy(List.of(tmp),List.of(),512,100,128));
+        assertThat(exit).as(Files.readString(tmp.resolve("probe.log"))).isZero();
+        assertThat(Files.readAllBytes(source)).isEqualTo(bytes);
+        assertThat(Files.readAllBytes(tmp.resolve("report.pdf"))).isEqualTo(bytes);
     }
     @Test void runtimePreflightFailsBeforeModelAndPassesAfterPreparation() throws Exception {
         var props = mock(AiTeamProperties.class); when(props.codexBin()).thenReturn(bin); when(props.unitPrefix()).thenReturn("ai-team-");

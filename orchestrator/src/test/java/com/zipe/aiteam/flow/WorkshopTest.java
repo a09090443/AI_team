@@ -186,7 +186,7 @@ class WorkshopTest {
         Files.writeString(dir.resolve("delivered.json"),"{}");
         assertThat(com.zipe.aiteam.support.ToolLibrary.outputs(f,home)).isEmpty();
         f.consultations.add(new Consultation.Answer("intake",1,2,0,"pm","toolsmith","q","key","ok","LOW",""));
-        assertThat(com.zipe.aiteam.support.ToolLibrary.outputs(f,home)).contains("proof.png");
+        assertThat(com.zipe.aiteam.support.ToolLibrary.outputs(f,home)).contains(file.toString(),"sha256=ba7816bf","唯讀","獨立角色");
         Files.writeString(file,"changed");
         assertThat(com.zipe.aiteam.support.ToolLibrary.outputs(f,home)).doesNotContain("proof.png").contains("失效");
     }

@@ -253,7 +253,9 @@ final class AutonomousResolution {
         // 以完整基準與未截斷缺口識別同一次自動諮詢。明確提問仍由角色自行決定。
         var revision = Optional.ofNullable(source).map(Traceability::digest).orElse("");
         gaps.entrySet().stream().map(e -> new Consultation.Question(e.getKey(),
-                        "請唯讀核對已授權實際環境、跨角色產物交接及既有替代操作，列出同版輸入、產出、負責角色、執行成本及可重驗的依據。若無，提出最小配置草案、缺少的實作及獨立重驗方式。無法進入實作節點時在回答附可審閱的腳本草案，清楚標記尚未提交與未驗證。不可執行或授權。待核對資料："
+                        "請唯讀核對已授權實際環境、跨角色產物交接及既有替代操作，列出同版輸入、產出、負責角色、執行成本及可重驗的依據。"
+                        + "先質疑所列操作是否必要。逐項核對來源可讀性、一般工作區編輯、角色工具與目標範圍，不以本輪唯讀或固定操作清單推定實作受限。"
+                        + "既有能力足夠就交代最短交付與獨立重驗方法。只有依具體限制排除既有方法後才提出最小配置及必要腳本草案，標明未授權、未驗證。不可執行或授權。待核對資料："
                                 + com.zipe.aiteam.runtime.Diagnostics.clip(e.getValue(), 1500),
                         "必要操作未登錄、路線互斥或服務終態不符。先比對受阻條件、可選入口、產物及獨立重驗，不得只改路線名稱。核對版本 "
                                 + Traceability.digest(JSON.createArrayNode().add(revision).add(e.getValue()))))
@@ -281,6 +283,8 @@ final class AutonomousResolution {
                     acceptance_id 對應原子項目。使用者要求的最終成果必須 essential=true，不能因工具或授權不足改為選配。
                     owner 填團隊角色 ID，repair 寫缺口、權限內修復或替代方法，recheck 寫修復後要取得的獨立證據。
                     operations 逐一列必要固定操作的 node 與 operation，缺少登錄也要列出所需 ID，不代表已授權。動態圖用 template:範本ID。無需固定操作才填 []。驗收節點的必要操作須列入對應驗收項目的情境。
+                    區分產物、一般編輯與固定操作。已完成的工具委託及工具庫識別不可直接當作節點操作。先核對交接與可寫節點，獨立審視諮詢提案。
+                    只需授權內一般檔案交付時 operations 填 []，在 repair、recheck 寫明來源、目的、角色及獨立核對。不省略真正必要的建置或驗收。合併同來源工作，勿重製有效產物。
                     已知操作 ID 時 proposal 填 null。若需新操作，先和負責角色核對，在 proposal 提出 directory、argv、writes、scriptSha256（無則空字串）、isolatedBuild；不得放憑證。
                     操作 ID 未知但有完整契約才填 operation 空字串，系統只匹配同節點唯一且完全相同的授權。沒有匹配須填擬議新 ID 並列出缺口，不得取代具名必要操作。
                     缺少必要操作時，需求草稿仍要列出負責實作的角色與缺口供諮詢，依回覆補足配置提案。不可為了進入實作繞過計畫核准。
