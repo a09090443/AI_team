@@ -195,7 +195,7 @@ export const docs = [
     status: 'current',
     summary: 'QA 在實作前以需求設計情境（含反例與 operation_ids），實作後逐情境執行並附證據。',
     readWhen: '撰寫或審查測試計畫、理解 QA 能寫什麼不能寫什麼。',
-    code: ['orchestrator/teams/prompts/plan.md', 'orchestrator/teams/prompts/verify.md', 'orchestrator/src/main/java/com/zipe/aiteam/flow/JsonAdditionsComparison.java'],
+    code: ['orchestrator/teams/prompts/plan.md', 'orchestrator/teams/prompts/verify.md', 'orchestrator/src/main/java/com/zipe/aiteam/flow/JsonAdditionsComparison.java', 'orchestrator/src/main/java/com/zipe/aiteam/review/DocumentImages.java'],
   },
   {
     id: 'pm-triage',
@@ -224,7 +224,7 @@ export const docs = [
     status: 'current',
     summary: '測試計畫核准／要求修改按鈕、收據綁定版本、autoApprovePlanWhenValid、停止訊息的選項按鈕。',
     readWhen: '處理計畫核准、停止訊息上的按鈕，或 human_decision 選項。',
-    code: ['orchestrator/src/main/java/com/zipe/aiteam/flow/PlanApproval.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/PlanReview.java'],
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/flow/PlanApproval.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/FlowEngine.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/FlowNotices.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/PlanReview.java'],
   },
   {
     id: 'slack-agent-apps',

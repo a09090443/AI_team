@@ -320,6 +320,8 @@ public class CodexRuntime implements AgentRuntime {
             cmd.add("model_reasoning_effort=\"" + req.reasoningEffort() + "\"");
         }
 
+        // 避免可變長度的 --image 吃到 resume session 或 stdin 標記。
+        for (Path image : req.inspectionImages()) cmd.add("--image=" + image);
         if (resuming) cmd.add(req.resumeSessionId());
 
         // 已實測：即使這裡放成 danger-full-access，越界寫入仍然被外層擋下。

@@ -50,6 +50,8 @@ public final class EvidencePlan {
                     .append(" scope=").append(n.scope()).append(" writablePaths=").append(n.writablePaths())
                     .append(" systemOperations=").append(n.runsSystemOperations()).append('\n');
         });
+        if (RequirementReview.policy(d).attachVerifiedImages())
+            facts.append("純文件獨立驗證收據中的已變更指定附圖可交給 Codex 驗收角色，每檔獨立 inspect-content 情境，核對畫面和反例；不能證明執行行為。\n");
         return Diagnostics.safe(facts.toString());
     }
 
@@ -133,6 +135,20 @@ public final class EvidencePlan {
         root.withArray("required").add("repairs");
     }
 
+    private static String priorChecks(FlowRun f) {
+        Map<String,String> passed = new TreeMap<>();
+        for (var entry : history(f)) {
+            if ("ERROR".equals(entry.result())) continue;
+            entry.verdicts().forEach((question, verdict) -> {
+                if ("PASS".equals(verdict)) passed.put(question,
+                        Diagnostics.clip(entry.answers().getOrDefault(question,""),320));
+                else passed.remove(question);
+            });
+        }
+        return passed.isEmpty() ? "" : "\n最近逐題通過的草稿內容（非授權，須重驗本版差異）"
+                + Diagnostics.safe(passed.toString());
+    }
+
     public static String progress(FlowRun f) {
         if (!enabled(f) || !f.snapshot.definition().entry().equals(f.node)) return "";
         var findings=open(f);
@@ -140,7 +156,7 @@ public final class EvidencePlan {
                 +"先以現有能力重規劃，若需準備工作，在 delivery_checks 說明授權角色、暫存範圍、交接、清理及獨立重驗，"
                 +"核准後才在既有隔離節點實作。能力提案不授權。");
         if (!findings.isEmpty()) {
-            out.append("\n待重驗（資料）").append(findings)
+            out.append(priorChecks(f)).append("\n待重驗（資料）").append(findings)
                     .append("\n重送正式草稿時 repairs 逐項填 finding 完整鍵、受影響的 acceptance_id、method 實質差異、")
                     .append("source（本次 CONSULTATION 摘要碼或本配置版本 ").append(f.snapshot.revision())
                     .append("）、recheck 獨立重驗方式。諮詢或受阻時可填 []。")
@@ -182,10 +198,19 @@ public final class EvidencePlan {
                 +" 諮詢依據 "+Diagnostics.clip(references(f),800)));
     }
 
+    /** 轉交時尚未送獨立審核，監督者需要本版內容才能比較先前結論。 */
+    public static String currentDraft(FlowRun f, JsonNode report) {
+        if (!enabled(f) || !f.snapshot.definition().entry().equals(f.node)) return "";
+        return Diagnostics.safe("\n本輪尚未通過審核，逐題核對交付範圍、修正與備案。"
+                + ResourcePolicy.bounded(report.path("five_questions"),2200)
+                + ResourcePolicy.bounded(report.path("repairs"),1600)
+                + ResourcePolicy.bounded(report.path("delivery_checks"),1800));
+    }
+
     public static String escalation(FlowRun f) {
         if (!enabled(f)) return "";
         return Diagnostics.safe(" 未解除的審核發現 "+Diagnostics.clip(open(f).toString(),780)
-                +" 本次查證 "+Diagnostics.clip(references(f),900));
+                +priorChecks(f)+" 本次查證 "+Diagnostics.clip(references(f),900));
     }
 
 }

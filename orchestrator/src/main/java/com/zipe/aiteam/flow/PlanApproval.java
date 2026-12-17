@@ -3,7 +3,7 @@ package com.zipe.aiteam.flow;
 import java.time.Instant;
 import java.util.Objects;
 
-/** 只由已授權真人指令建立；不接受 agent 報告中的 approved 欄位。 */
+/** 由已授權真人或配置允許的系統契約檢查建立，不能採用 agent 自陳。 */
 public record PlanApproval(String plan, String planRevision, String baseline, String configuration, String user, String at) {
     public static PlanApproval approve(FlowRun flow, String plan, String digest, String user) {
         var node = flow.snapshot.definition().nodes().get(plan);

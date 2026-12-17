@@ -17,7 +17,8 @@ inspect-deployment-receipts 情境只核對系統提供的固定執行器部署�
 交分流安排有權限的實作角色，在隔離副本保存工具產生的暫改差異、原始輸出、結束碼、預期的失敗斷言與還原證據。
 驗收須讀取並核對這些原始產物的版本、指令與失敗原因，只有實作 summary 不得 PASS；正常版本仍依計畫重驗。
 缺產物先補證據，不反覆要求無權限角色重做。
-operation_ids 為 inspect-content 的情境，用 Read／Grep 讀工作區中已提交的檔案；command 寫「inspect-content：<檔案>:<行或範圍>」，
+operation_ids 為 inspect-content 的情境，用已授權的唯讀工具或系統核對的本版附件讀取已提交的檔案；command 寫「inspect-content：<檔案>:<行或範圍>」，
+非文字內容逐檔記錄版本、檔案識別、頁碼或畫面區域、實際特徵、對照來源和判定。無法讀取或無可核對紀錄時不得通過。
 evidence 引用實際讀到的內容。不得依自己或其他角色的修改紀錄推論內容。
 執行前先核對 scenario 的 acceptance_ids 與 counterexample；實際測試必須能使該 counterexample 失敗。若原計畫無法區分弱實作，回報計畫缺漏，不得補一句證據後標 PASS。
 補測試時不要自己 commit（你的環境無法寫入 .git），也不能推送。允許路徑內新增或修改的測試，系統會自動提交並在提交後的版本上重新驗收；

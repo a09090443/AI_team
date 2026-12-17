@@ -41,6 +41,22 @@ class CodexRuntimeTest {
                 .isInstanceOf(java.io.IOException.class);
     }
 
+    @Test void inspectionFilesStaySeparateFromSessionAndStdin() {
+        var props = org.mockito.Mockito.mock(com.zipe.aiteam.config.AiTeamProperties.class);
+        org.mockito.Mockito.when(props.codexBin()).thenReturn(Path.of("codex"));
+        var images=List.of(tmp.resolve("a.png"),tmp.resolve("b.png"));
+        for (String session : new String[]{null, "saved-session"}) {
+            var req = new AgentRuntime.RuntimeRequest("42","verify",tmp,tmp.resolve("qa.md"),"test",
+                    List.of(),null,session,1,Duration.ofSeconds(10),
+                    new SandboxPolicy(List.of(),List.of(),256,100,32),"",null,images);
+            List<String> cmd = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                    new CodexRuntime(props,null),"buildCommand",req,null);
+            assertThat(cmd).containsSequence("--image="+images.getFirst(),"--image="+images.getLast())
+                    .endsWith("-");
+            if(session!=null) assertThat(cmd).endsWith("--image="+images.getLast(),session,"-");
+        }
+    }
+
     @Test void explicitModelAndEffortApplyToFreshAndResumedRuns() {
         var props = org.mockito.Mockito.mock(com.zipe.aiteam.config.AiTeamProperties.class);
         org.mockito.Mockito.when(props.codexBin()).thenReturn(Path.of("codex"));

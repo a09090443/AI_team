@@ -123,7 +123,8 @@ final class DispatchInput {
         Files.writeString(directory.resolve("schema.json"), Objects.toString(request.jsonSchema(), ""), StandardOpenOption.CREATE_NEW);
         RuntimeRequest frozen = new RuntimeRequest(request.taskId(), request.role(), request.workingDirectory(), systemFile,
                 request.prompt(), List.copyOf(request.allowedTools()), request.jsonSchema(), request.resumeSessionId(),
-                request.maxTurns(), request.timeout(), request.sandboxPolicy(), request.model(), request.reasoningEffort());
+                request.maxTurns(), request.timeout(), request.sandboxPolicy(), request.model(), request.reasoningEffort(),
+                request.inspectionImages());
         var manifest = JSON.createObjectNode();
         var preflight = request.role().equals(flow.node) && (flow.dispatchSegment == null || !flow.dispatchSegment.delegated())
                 ? flow.executionContexts.get(flow.node) : null;

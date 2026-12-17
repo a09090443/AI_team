@@ -1631,6 +1631,30 @@ class FlowEngineTest {
         verify(slack, never()).post(any(), any(), any(), contains("不能新增續跑"));
         assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.STAGE_RUNNING);
     }
+    @Test void automaticApprovalRejectsStalePlanAndReturnsToPlanner() throws Exception {
+        var f = store.flow("42").orElseThrow();
+        ObjectNode d = mapper.valueToTree(f.snapshot.definition());
+        d.withObject("/project").put("requirePlanApproval",true);
+        f.snapshot = new TeamDefinition.Snapshot("manual",mapper.treeToValue(d,TeamDefinition.class),
+                f.snapshot.repository(),f.snapshot.assets());
+        store.saveFlow("42",f);
+        engine.run(task);
+        f = store.flow("42").orElseThrow();
+        assertThat(f.node).isEqualTo("verification");
+        d.withObject("/project").put("autoApprovePlanWhenValid",true);
+        f.snapshot = new TeamDefinition.Snapshot("auto",mapper.treeToValue(d,TeamDefinition.class),
+                f.snapshot.repository(),f.snapshot.assets());
+        ((ObjectNode)f.receipts.get("plan")).put("baseline_revision","obsolete");
+        Object action=org.springframework.test.util.ReflectionTestUtils.invokeMethod(engine,"enterNode",task,f,
+                f.snapshot.definition().nodes().get(f.node));
+        assertThat(action).isEqualTo(FlowEngine.StepAction.RECHECK);
+        assertThat(f.node).isEqualTo("plan");
+        assertThat(f.receipts).doesNotContainKey("plan");
+        assertThat(f.planApprovals).isEmpty();
+        assertThat(f.context).contains("測試計畫引用的需求基準版本不符");
+        verifyNoInteractions(publisher);
+    }
+
     @Test void planApprovalQueuesExactlyOnceButDoesNotPublish() throws Exception {
         var flow = store.flow(task.id()).orElseThrow();
         ObjectNode definition = mapper.valueToTree(flow.snapshot.definition());
@@ -3069,6 +3093,23 @@ class FlowEngineTest {
         return f;
     }
 
+    @Test void comparePreviouslyPassedAnswersWithoutCarryingThemIntoNewGeneration() throws Exception {
+        var f=evidenceFixture();
+        var draft=mapper.createObjectNode();
+        var answers=draft.putObject("five_questions");
+        for(int i=1;i<=5;i++) answers.put("Q"+i,"最初範圍"+i);
+        var revised=mapper.createObjectNode();
+        revised.putObject("five_questions").put("Q2","追加交付");
+        revised.putArray("repairs").addObject().put("recheck","重驗備案");
+        assertThat(EvidencePlan.currentDraft(f,revised)).contains("追加交付","重驗備案");
+        assertThat(RequirementReview.evaluate(task,f,draft,null,"",s->fiveVerdicts("REJECT"),()->{},e->{}))
+                .isEqualTo(RequirementReview.Outcome.REVISE);
+        for (String text:List.of(EvidencePlan.progress(f),EvidencePlan.escalation(f)))
+            assertThat(text).contains("最初範圍1","最初範圍5").doesNotContain("最初範圍4");
+        f.baselineHistory.add(draft);
+        assertThat(EvidencePlan.escalation(f)).doesNotContain("最初範圍");
+    }
+
     @Test void springRevisionBudgetUsesSnapshotLimit() throws Exception {
         enableFiveQuestions();
         var f=store.flow("42").orElseThrow();
@@ -3253,6 +3294,33 @@ class FlowEngineTest {
         when(workspace.pathFor("42")).thenReturn(tmp);
         when(workspace.treeEntries("42","HEAD")).thenReturn(List.of("100644 "+blob+"\t"+image));
         assertThat(DocumentImages.verified(f,text,changed,workspace,"42","HEAD")).isTrue();
+        var qa=team.nodes().get("verification");
+        var call=Files.createDirectory(tmp.resolve("call"));
+        f.independentEvidence=new IndependentVerifier.Receipt("HEAD",f.baselineRevision,"img","","",List.of(),changed,null,null,changed,"42");
+        assertThat(DocumentImages.prepare(f,qa,workspace,"42",call,"codex").paths()).isEmpty();
+        d.withObject("/project/autonomy/requirementReview").put("attachVerifiedImages",true).put("evidencePlanning",true);
+        d.withObject("/project/verification").putArray("docOnlyPaths").add("*.md");
+        f.snapshot=new TeamDefinition.Snapshot("img",mapper.treeToValue(d,TeamDefinition.class),f.snapshot.repository(),f.snapshot.assets());
+        RequirementReview.validate(f.snapshot.definition());
+        assertThatThrownBy(()->DocumentImages.prepare(f,qa,workspace,"42",call,"other")).isInstanceOf(IllegalStateException.class);
+        var inspection=DocumentImages.prepare(f,qa,workspace,"42",call,"codex");
+        assertThat(inspection.paths()).hasSize(1);
+        assertThat(Files.readAllBytes(inspection.paths().getFirst())).isEqualTo(bytes);
+        String hash=HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        assertThat(inspection.prompt()).contains(hash,image,"HEAD");
+        var result=mapper.createObjectNode().put("execution_status","COMPLETED");
+        var item=result.putArray("scenario_results").addObject().put("command","inspect-content："+image+":左欄")
+                .put("actual_result","左欄已顯示").put("evidence",hash);
+        assertThat(inspection.problem(result,workspace,"42")).isPresent();
+        item.put("evidence","0".repeat(64)+" 對照導覽來源");
+        assertThat(inspection.problem(result,workspace,"42")).isPresent();
+        item.put("evidence",hash+" 對照導覽來源");
+        assertThat(inspection.problem(result,workspace,"42")).isEmpty();
+        when(workspace.headSha("42")).thenReturn("NEW");
+        assertThat(inspection.problem(result,workspace,"42")).isPresent();
+        when(workspace.headSha("42")).thenReturn("HEAD");
+        Files.writeString(inspection.paths().getFirst(),"replaced");
+        assertThat(inspection.problem(result,workspace,"42")).isPresent();
         assertThat(DocumentImages.allowed(f,text,List.of(image,"app.js"))).isFalse();
         assertThat(DocumentImages.allowed(f,text,List.of("images/other.png"))).isFalse();
         Files.write(png,new byte[]{0},StandardOpenOption.APPEND);

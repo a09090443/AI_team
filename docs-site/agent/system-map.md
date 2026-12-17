@@ -114,7 +114,7 @@ Slack @主機器人 需求
   → design        Architecture（architect）設計
   → plan          QA（tester）撰寫測試計畫：每個情境引用 operation_ids 並提供反例
   → implementation Backend（builder）在獨立 clone 實作並 commit
-  → [確認測試計畫已核准]（可依設定自動核准，rules 程式套用需要在提案前核准）
+  → [確認測試計畫已核准]（可依設定自動核准，失效計畫在階段開始前退回重訂，rules 程式套用需要在提案前核准）
   → [系統獨立驗證：管理者固定的建置／測試指令，產生綁定 HEAD 的收據]
   → verification  QA（tester）逐情境執行並附證據
   → review        Code Reviewer（inspector）獨立審查

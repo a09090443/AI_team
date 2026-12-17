@@ -8,6 +8,8 @@
 
 :::
 
+選用 [驗收附圖](configurable-team.md#五問強制審核) 時，`exec` 和 `exec resume` 在 session ID 及 stdin 標記前各以一個 `--image=<檔案>` 傳入每份系統封存的附件。舊快照不附檔。參數組裝由測試核對，CLI 說明與參數解析不證明模型已讀圖，正式啟用前仍須在目標沙箱以非敏感正反樣本驗收。
+
 ## 1. `codex sandbox` 與 `codex exec` 的參數不對稱
 
 | | `codex sandbox` | `codex exec` |

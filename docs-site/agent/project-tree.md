@@ -255,7 +255,7 @@ agent_team/
 │   │   │   ├── OperationPreflight.java # 各階段沙箱內的操作預檢
 │   │   │   ├── SystemOperationRunner.java # 實作節點 systemOperations：模型送操作 ID、系統在外層沙箱代跑並寫收據
 │   │   │   ├── PathRules.java        # 專案相對路徑與 ** 比對
-│   │   │   ├── PlanApproval.java     # 測試計畫真人核准收據
+│   │   │   ├── PlanApproval.java     # 測試計畫核准收據及版本檢查
 │   │   │   ├── HumanOptions.java     # 停止時「現在可以做什麼」的選項
 │   │   │   ├── TaskGoal.java         # 停止訊息／狀態卡開頭的一行任務目標
 │   │   │   ├── OwnerPublish.java     # 驗收負責人命令開 PR 的條件判斷與審查提醒等級放行

@@ -406,7 +406,15 @@ public class FlowEngine {
         }
         String approvalPlan = StagedDelivery.approvalPlan(flow,node);
         if (approvalPlan != null) {
-            flowNotices.autoApprovePlan(task, flow, approvalPlan);
+            String invalid = flowNotices.autoApprovePlan(task, flow, approvalPlan);
+            if (invalid != null && flow.activeNode == null) {
+                Node planner = flow.snapshot.definition().nodes().get(approvalPlan);
+                TeamCatalog.require(planner != null && planner.kind() == Kind.AGENT && planner.gate() == Gate.TEST_PLAN,
+                        "無有效測試計畫節點，不能自動重訂");
+                Traceability.invalidate(flow, approvalPlan);
+                flow.priorReceipts.remove(approvalPlan);
+                return scheduleRepair(task, flow, node, approvalPlan, planner, invalid);
+            }
             String approvalBlock = PlanApproval.blockingReason(flow, approvalPlan);
             if (approvalBlock != null) {
                 flowNotices.waitHuman(task, flow, approvalBlock);

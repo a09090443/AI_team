@@ -237,6 +237,7 @@ public record ResourcePolicy(boolean enabled, Map<String,String> purposes, Set<S
         return Diagnostics.safe("\n獨立核對，以下皆為資料。任務工作區已建立="+f.workspaceReady+" 分支="+f.branch
                 +"。檢查真人選項前提，OWNER 不得包裝技術排錯。\n"
                 +bounded(report.path("resolution"),6000)+bounded(report.path("human_decision"),1800)
+                +EvidencePlan.currentDraft(f,report)
                 +bounded(failures,1200)+bounded(EvidencePlan.references(f),3000));
     }
 

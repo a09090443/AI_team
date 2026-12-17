@@ -1,6 +1,7 @@
 package com.zipe.aiteam.flow;
 
 import com.zipe.aiteam.review.RequirementReview;
+import com.zipe.aiteam.review.DocumentImages;
 import com.zipe.aiteam.review.EvidencePlan;
 import com.zipe.aiteam.review.ResourcePolicy;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -478,7 +479,8 @@ public class ConfiguredExecutor {
         schema = skills.schema();
         var watch = supervisor.prepare(task.id(), flow.node, runtime.id());
         Optional.ofNullable(watch).ifPresent(w -> w.holdLastReview(RequirementReview.reserveFinal(flow,node)));
-        String completePrompt = context + experience.prompt() + inline.prompt() + skills.prompt() + LiveSupervisor.instructions(watch) + FailureReport.INSTRUCTIONS
+        var inspection = DocumentImages.prepare(flow,node,workspaces,task.id(),call,runtime.id());
+        String completePrompt = context + inspection.prompt() + experience.prompt() + inline.prompt() + skills.prompt() + LiveSupervisor.instructions(watch) + FailureReport.INSTRUCTIONS
                         + (requirementChange ? FailureReport.REQUIREMENT_CHANGE_INSTRUCTIONS : "")
                         + (deferUnverifiable ? DeferredAcceptance.INSTRUCTIONS : "")
                         + (reviewCoverage ? ReviewCoverage.INSTRUCTIONS : "")
@@ -486,7 +488,7 @@ public class ConfiguredExecutor {
                         + (browserE2eOffer ? BrowserE2e.OFFER_INSTRUCTIONS : "");
         var assembled = new AgentRuntime.RuntimeRequest(task.id(), flow.node, cwd, prompt, completePrompt,
                 flow.dialogue ? List.of("Read", "Grep", "Glob") : tools(role, systemOperations), FailureReport.extendSchema(schema, requirementChange), resumeSession,
-                node.maxTurns(), Duration.ofSeconds(timeoutSeconds), selectedPolicy, Objects.toString(role.model(), ""), role.reasoningEffort());
+                node.maxTurns(), Duration.ofSeconds(timeoutSeconds), selectedPolicy, Objects.toString(role.model(), ""), role.reasoningEffort(), inspection.paths());
         // 查閱檔是本輪可信資料的衍生產物，遺失／損壞時只重建一次，不呼叫模型、不改原始證據。
         var inputProblems = DispatchInput.inspect(task, flow, node, assembled, system + OutputLanguage.RULE, handoff);
         if (inputProblems.stream().anyMatch(p -> p.code().equals("HANDOFF_FILE"))) {
@@ -532,6 +534,9 @@ public class ConfiguredExecutor {
         } catch (RuntimeException e) {
             // 指令紀錄只是交叉核對的證據；讀不到不能讓已完成的節點失敗。
         }
+        inspection.problem(Optional.ofNullable(result).map(AgentRuntime.RuntimeResult::structuredOutput).orElse(null),
+                        workspaces,task.id())
+                .ifPresent(reason -> supervision.putIfAbsent(task.id(), reason));
         skillLearning.capture(task, flow, skills, result);
         memory.inline.capture(task, flow, inline, result);
         memory.feedback(task, flow, experience, result);
@@ -1003,7 +1008,8 @@ public class ConfiguredExecutor {
                 || (node.gate() != Gate.TEST_PLAN && node.gate() != Gate.VERIFICATION)) return "";
         String id = OperationContract.INSPECT_CONTENT;
         return "\n系統內建驗收方式 " + id + "（不是指令，不需配置）：以你自己的唯讀工具（Read／Grep）讀取已提交的檔案內容判定。"
-                + "只適用於「從檔案內容就能判斷」的驗收項目，例如文件文字、設定值、檔案是否存在、表格結構；"
+                + "只適用於「從檔案內容就能判斷」的驗收項目。文字、設定、表格只是例子。非文字內容須有可核對的實際讀取紀錄，"
+                + "指定版本、路徑、頁面或區域與判定依據；沒有可讀內容不得猜測。檔案存在、格式、雜湊或他人自述不能證明內容正確。"
                 + "程式行為（執行結果、例外、效能、安全行為）不得只用 " + id + "，仍須引用上方真正的操作，缺操作就回報 BLOCKED。"
                 + (node.gate() == Gate.TEST_PLAN
                     ? "測試計畫可在 operation_ids 引用 " + id + "，steps 寫明要讀的檔案、位置與判定方式。"

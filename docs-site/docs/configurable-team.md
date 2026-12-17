@@ -625,6 +625,10 @@ L0 是唯讀查詢，L1 是既有操作，L2 是局部小改，L3 是一般開�
 
 ### 五問強制審核
 
+啟用證據規劃後，修正與轉交複核會收到同配置、同一需求代次最近逐題通過的回答摘要。後續同題退件會移除該題的舊結論，審核異常不算通過。摘要用來比對修正是否影響原範圍或備案，正式草稿仍須逐題重審。
+
+`project.autonomy.requirementReview.attachVerifiedImages` 預設關閉。啟用前須確認允許將所列圖檔送至 Codex 模型，並開啟 `evidencePlanning`、配置非空的 `documentImages` 與純文件驗收路線。只列可供該角色查閱且無敏感資料的檔案。驗收時，系統從純文件獨立收據篩選本次變更的指定圖片，核對任務、需求、配置、HEAD、乾淨工作區、Git blob 和解碼結果。將核對過的位元組保存在當輪受限的 `flow-assets` 呼叫目錄，與提示和收據採同等存取限制，依序附給 Codex；提示列出路徑與 SHA-256。其他 runtime 不代送。驗收回報缺少逐檔引用或執行期間版本改變時受阻。詳見[逐情境驗收](qa-scenario-workflow.md)。
+
 v2 團隊可在 `project.autonomy` 設定下列欄位。先啟用 `autonomousResolution` 與 `capabilityPlanning`，並確認唯一的需求入口為唯讀。例中的審核角色須換成已配置、能唯讀查證且不參與該入口執行的角色 ID。
 
 ```json

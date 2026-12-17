@@ -123,8 +123,15 @@ public interface AgentRuntime {
              * 行為不同：傳空值會讓 claude 以結束碼 1 失敗，必須整個略過旗標。
              */
             String model,
-            String reasoningEffort
+            String reasoningEffort,
+            List<Path> inspectionImages
     ) {
+        public RuntimeRequest(String taskId, String role, Path workingDirectory, Path systemPromptFile,
+                              String prompt, List<String> allowedTools, String jsonSchema, String resumeSessionId,
+                              int maxTurns, Duration timeout, SandboxPolicy sandboxPolicy, String model, String reasoningEffort) {
+            this(taskId,role,workingDirectory,systemPromptFile,prompt,allowedTools,jsonSchema,resumeSessionId,
+                    maxTurns,timeout,sandboxPolicy,model,reasoningEffort,List.of());
+        }
         public RuntimeRequest(String taskId, String role, Path workingDirectory, Path systemPromptFile,
                               String prompt, List<String> allowedTools, String jsonSchema, String resumeSessionId,
                               int maxTurns, Duration timeout, SandboxPolicy sandboxPolicy, String model) {
@@ -132,6 +139,7 @@ public interface AgentRuntime {
                     resumeSessionId, maxTurns, timeout, sandboxPolicy, model, null);
         }
         public RuntimeRequest {
+            inspectionImages = List.copyOf(inspectionImages);
             if (reasoningEffort != null && !reasoningEffort.isBlank()
                     && !Set.of("low", "medium", "high", "xhigh").contains(reasoningEffort)) {
                 throw new IllegalArgumentException("不支援的 reasoningEffort");

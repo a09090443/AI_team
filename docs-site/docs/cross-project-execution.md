@@ -9,7 +9,7 @@
 ```text
 專案操作契約 → 靜態驗證 → 各階段沙箱預檢 → Agent → 版本化交接
                                           ↓
-                          真人計畫核准 → QA → 獨立驗證 → 真人 PR 核准
+                          計畫核准（依配置）→ 獨立驗證 → QA → 審查 → 真人 PR 核准
 ```
 
 工作區與权限是不同維度：已有任務工作區時，唯讀 PM 仍查該副本，但不能寫入。
@@ -109,7 +109,7 @@ Codex 沒有細粒度 CLI 工具白名單，不能把前置宣告當成命令限
 `project.requirePlanApproval=true` 時，在進入 VERIFICATION 前以及發布驗收檢查時，
 要求 `planApprovals` 收據。收據包含計畫節點、完整 plan revision、需求基準、配置版本、
 原需求負責人與時間。不是 agent 報告中的 approved 欄位，也不是 independentEvidence。
-計畫內容、需求、配置或負責人改變時，既有收據不再適用。
+計畫內容、需求、配置或負責人改變時，既有收據不再適用。啟用 [自動核准](plan-approval-buttons.md) 後，系統可在核准入口將失效計畫交回重訂，通過檢查才建立收據。
 此閘門不禁止 implementation 執行開發所需的單元測試，但禁止未核准就進正式 QA 驗收。
 
 在原 Slack 討論串 @主機器人或角色，使用：

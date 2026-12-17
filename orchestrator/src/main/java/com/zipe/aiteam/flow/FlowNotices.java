@@ -215,12 +215,14 @@ final class FlowNotices {
      * 檢查的是同一份 Traceability 規則：涵蓋全部原子驗收項目、每條情境有反例、
      * 操作契約可執行。不是放寬標準，是不要在系統已經驗過的地方再等人按一次。
      * 發布與需求變更仍然必須真人核准。
+     * 只回傳需重訂的契約問題。未開啟自動核准時仍由原核准閘門處理。
      */
-    void autoApprovePlan(Task task, FlowRun flow, String plan) {
-        if (plan == null || !flow.snapshot.definition().project().autoApprovePlanWhenValid()) return;
-        if (PlanApproval.blockingReason(flow, plan) == null) return;
+    String autoApprovePlan(Task task, FlowRun flow, String plan) {
+        if (plan == null || flow.pendingPlanRevision != null || !flow.snapshot.definition().project().autoApprovePlanWhenValid()
+                || PlanApproval.blockingReason(flow, plan) == null) return null;
         var report = flow.receipts.get(plan);
-        if (report == null || Traceability.planReason(report, flow, java.util.Set.of(plan)) != null) return;
+        String invalid = Traceability.planReason(report, flow, java.util.Set.of(plan));
+        if (invalid != null) return invalid;
         String digest = Traceability.digest(report);
         flow.planApprovals.put(plan, new PlanApproval(plan, digest, flow.baselineRevision,
                 flow.snapshot.revision(), flow.acceptanceOwner, java.time.Instant.now().toString()));
@@ -232,6 +234,7 @@ final class FlowNotices {
                 .orElse("測試計畫已通過系統檢查（涵蓋全部驗收項目、每條情境都有反例、操作可執行），依設定自動核准。")
                 + "\n要看內容請按「檢視測試計畫」。發布仍然需要你核准。";
         postCard(task, text, HumanGate.single(task.id(), text, "檢視測試計畫", "檢視測試計畫"), "檢視測試計畫");
+        return null;
     }
 
     void presentPlan(Task task, FlowRun flow, String plan) {

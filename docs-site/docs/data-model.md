@@ -337,7 +337,7 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `changeTarget` / `changeAuthorized` | String / boolean | 待核准的需求變更目標節點；核准後才允許回頭改需求 |
 | `pendingPlanRevision` | String | 待核准的測試計畫節點 |
 | `finalDelivery` | 可省略的物件 | 準備驗收後由引擎寫入。含獨立服務節點 `node`、返回的審查節點 `review`、準備工作提交 `head`、計畫摘要 `planRevision`。舊快照缺值代表未派發。計畫收據的 `remaining_delivery` 保存待驗收 ID；派工紀錄本身不能當作完成證據。 |
-| `planApprovals` | Map&lt;節點,`PlanApproval`&gt; | 真人核准收據：`plan`、`planRevision`、`baseline`、`configuration`、`user`、`at`。**只由已授權真人指令建立**，不接受 agent 報告裡的 `approved` 欄位 |
+| `planApprovals` | Map&lt;節點,`PlanApproval`&gt; | 測試計畫核准收據含 `plan`、`planRevision`、`baseline`、`configuration`、`user`、`at`。由真人核准或配置允許的系統檢查建立。`user` 綁定驗收負責人，實際核准來源查 `audit_log`，不接受 agent 報告裡的 `approved` 欄位 |
 | `workGraphApproval` | `GraphApproval` | 工作圖真人核准收據（`project.dynamicPlan` 啟用時）：綁 planner 計畫 digest／基準／配置／負責人。空值不寫入 JSON，舊 JAR 可讀（2026-12-10） |
 | `workGraphInstantiated` | boolean | 動態工作圖已核准並重生快照（重生後 `dynamicPlan` 已清空，`enabled` 轉 false）；防重入與稽核用。預設 false 不寫入 JSON |
 | `observerChecksUsed` | int | 已用的語意偏離觀察者（唯讀 AI）次數；受 `observeDriftBudget` 上限約束（Phase C2b）。預設 0 不寫入 JSON |

@@ -24,7 +24,13 @@ public final class RequirementReview {
     private static final Set<String> VERDICTS = Set.of("PASS","REJECT","NEEDS_EVIDENCE");
     public record Policy(String reviewer, int maxRevisions, int maxReviewRetries, List<String> documentImages,
                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
-                         boolean evidencePlanning) {}
+                         boolean evidencePlanning,
+                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+                         boolean attachVerifiedImages) {
+        public Policy(String reviewer,int maxRevisions,int maxReviewRetries,List<String> documentImages,boolean evidencePlanning) {
+            this(reviewer,maxRevisions,maxReviewRetries,documentImages,evidencePlanning,false);
+        }
+    }
     public record Entry(String task, int generation, String request, String configuration, String draft, String reviewer,
                         String model, String at, long elapsedMs, String result, String reason,
                         Map<String,String> answers, Map<String,String> verdicts, Map<String,String> evidence,
@@ -56,6 +62,8 @@ public final class RequirementReview {
                 || p.maxRevisions()<1 || p.maxRevisions()>3 || p.maxReviewRetries()<0 || p.maxReviewRetries()>1)
             throw new IllegalArgumentException("五問審核需要 v2、capabilityPlanning、唯一唯讀需求入口、獨立角色、1～3 次修正及 0～1 次異常重試");
         DocumentImages.validate(p.documentImages());
+        if (p.attachVerifiedImages() && (p.documentImages()==null || p.documentImages().isEmpty() || !p.evidencePlanning()))
+            throw new IllegalArgumentException("驗收附圖須明列 documentImages 並啟用 evidencePlanning");
     }
 
     public static boolean intake(FlowRun flow, Node node) {
