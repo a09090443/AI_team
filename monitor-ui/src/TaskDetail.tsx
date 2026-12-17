@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { formatTime, useApi, useStream } from './api';
 import type { TaskSummary } from './types';
 import { StateBadge } from './ui';
+import { HistoryTab } from './tabs/HistoryTab';
 import { Timeline } from './tabs/Timeline';
 import { Recovery, Acceptance } from './tabs/Trace';
 import { GraphTab } from './tabs/GraphTab';
@@ -13,6 +14,7 @@ import { RoundTripsTab } from './tabs/RoundTripsTab';
 
 export const TABS = [
   { id: 'timeline', label: '動態流程' },
+  { id: 'history', label: '執行歷程' },
   { id: 'recovery', label: '自主排錯' },
   { id: 'acceptance', label: '需求驗收' },
   { id: 'graph', label: '工作圖' },
@@ -72,6 +74,7 @@ export function TaskDetail({ taskId, tab }: { taskId: string; tab: TabId }) {
         ))}
       </nav>
       <div className="tab-body">
+        {tab === 'history' && <HistoryTab key={taskId} taskId={taskId} refresh={refresh} />}
         {tab === 'recovery' && <Recovery taskId={taskId} refresh={refresh} />}
         {tab === 'acceptance' && <Acceptance taskId={taskId} refresh={refresh} />}
         {tab === 'timeline' && <Timeline taskId={taskId} refresh={refresh} />}

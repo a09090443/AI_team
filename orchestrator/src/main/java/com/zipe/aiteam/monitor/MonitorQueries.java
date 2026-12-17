@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 監控頁的唯讀查詢。刻意共用主服務的 JdbcTemplate（Hikari 只有 1 條連線、SQLite 未開 WAL）：
@@ -29,6 +30,42 @@ public class MonitorQueries {
     public record StateCount(String state, long count) {}
 
     public record StageReport(long id, String node, String at, String report) {}
+
+    /** 每種來源各自固定讀取上界。分頁之間不佔用服務唯一的連線。 */
+    public Map<String,Long> historyBounds(String id) {
+        return jdbc.queryForObject("""
+                SELECT (SELECT coalesce(max(id),0) FROM audit_log WHERE task_id=?),
+                       (SELECT coalesce(max(id),0) FROM stage_attempt WHERE task_id=?),
+                       (SELECT coalesce(max(rowid),0) FROM agent_execution WHERE task_id=?)
+                """, (rs,n) -> Map.of("audit",rs.getLong(1),"attempt",rs.getLong(2),"execution",rs.getLong(3)),id,id,id);
+    }
+
+    public List<Map<String,Object>> historyRows(String id, String source, long after, long until) {
+        if (after < 0 || until < after) throw new IllegalArgumentException("歷程游標超出範圍");
+        String sql = switch (source) {
+            case "audit" -> """
+                SELECT id,at,actor,action,detail,cost_usd FROM audit_log
+                WHERE task_id=? AND id>? AND id<=? ORDER BY id LIMIT 250
+                """;
+            case "attempt" -> """
+                SELECT id,completed_at at,role node,length(result) chars,
+                       CASE WHEN length(result)<=524288 THEN result END report
+                FROM stage_attempt WHERE task_id=? AND id>? AND id<=? ORDER BY id LIMIT 16
+                """;
+            case "execution" -> """
+                SELECT rowid id,coalesce(started_at,finished_at) at,finished_at,execution_id,node_id node,role_id actor,
+                       call_type,runtime,requested_model,reasoning_effort,config_revision,gate,visit,resumed,
+                       elapsed_ms,status,reported_cost_usd,audit_id,
+                       (SELECT json_group_array(json_object('model',actual_model,'input',input_tokens,
+                           'output',output_tokens,'read',cache_read_tokens,'write',cache_write_tokens,
+                           'reasoning',reasoning_tokens,'usd',model_cost_usd))
+                        FROM agent_model_usage u WHERE u.execution_id=e.execution_id) usage
+                FROM agent_execution e WHERE task_id=? AND rowid>? AND rowid<=? ORDER BY rowid LIMIT 100
+                """;
+            default -> throw new IllegalArgumentException("未知歷程來源");
+        };
+        return jdbc.queryForList(sql,id,after,until);
+    }
 
     public List<StageReport> recentReports(String id) {
         return jdbc.query("""

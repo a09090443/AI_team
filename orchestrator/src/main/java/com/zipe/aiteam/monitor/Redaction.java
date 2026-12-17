@@ -1,5 +1,7 @@
 package com.zipe.aiteam.monitor;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -18,6 +20,31 @@ public final class Redaction {
             Pattern.compile("AKIA[0-9A-Z]{16}"),
             Pattern.compile("(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]{16,}"),
             Pattern.compile("-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"));
+
+    private static final Pattern PRIVATE_FIELD = Pattern.compile(
+            "(?i)(?:.*[_-])?(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|authorization|cookie|session[_-]?id|private)");
+    private static final Pattern ASSIGNMENT = Pattern.compile(
+            "(?i)(\\b(?:[\\w-]*[_-])?(?:password|passwd|secret|token|api[_-]?key|authorization|cookie)\\b[\"']?\\s*[:=]\\s*)(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|[^\\r\\n,;}]+)");
+    private static String display(String text,List<String> secrets) {
+        return ASSIGNMENT.matcher(apply(text,secrets)).replaceAll("$1"+MASK)
+                .replaceAll("(?i)(https?://)[^\\s/@]+@","$1"+MASK+"@");
+    }
+
+    /** 遮蔽後再序列化，避免 JSON 跳脫與巢狀欄位洩漏秘密。 */
+    static JsonNode history(JsonNode node,List<String> secrets) {
+        var factory=JsonNodeFactory.instance;
+        if (node.isTextual()) return factory.textNode(display(node.textValue(),secrets));
+        if (node.isArray()) {
+            var array=factory.arrayNode();
+            node.forEach(child -> array.add(history(child,secrets)));
+            return array;
+        }
+        if (!node.isObject()) return node;
+        var result=factory.objectNode();
+        node.fields().forEachRemaining(e -> result.set(display(e.getKey(),secrets),
+                PRIVATE_FIELD.matcher(e.getKey()).matches() ? factory.textNode(MASK) : history(e.getValue(),secrets)));
+        return result;
+    }
 
     private Redaction() {}
 

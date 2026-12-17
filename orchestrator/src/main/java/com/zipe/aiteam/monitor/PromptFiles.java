@@ -77,6 +77,12 @@ public final class PromptFiles {
         return calls.size() > MAX_CALLS ? List.copyOf(calls.subList(0, MAX_CALLS)) : calls;
     }
 
+    static List<String> historyNames(String call) {
+        var matcher=CALL.matcher(call);
+        if (!matcher.matches() || !SAFE.matcher(call).matches()) throw new IllegalArgumentException("呼叫名稱不符");
+        return List.of("input.json","prompt.md","system.md","schema.json",matcher.group(1)+"-handoff-reports.json");
+    }
+
     /** 讀一個呼叫的檔案；revision／call／file 必須是 {@link #calls} 列得出來的組合。 */
     public static Content read(Path home, String taskId, String revision, String call, String file, List<String> secrets) throws IOException {
         if (!SAFE.matcher(revision).matches() || !SAFE.matcher(call).matches() || !CALL.matcher(call).matches() || !FILE.matcher(file).matches())
@@ -84,7 +90,9 @@ public final class PromptFiles {
         Path root = taskRoot(home, taskId);
         Path dir = root.resolve(revision).resolve(call);
         Path target = dir.resolve(file).normalize();
-        if (!target.startsWith(root) || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || !files(dir).contains(file))
+        if (!target.startsWith(root) || !Files.isDirectory(root,LinkOption.NOFOLLOW_LINKS)
+                || !Files.isDirectory(dir.getParent(),LinkOption.NOFOLLOW_LINKS) || !Files.isDirectory(dir,LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || !files(dir).contains(file))
             throw new NoSuchFileException(file);
         if (!target.toRealPath().startsWith(root.toRealPath())) throw new NoSuchFileException(file);
         long size = Files.size(target);

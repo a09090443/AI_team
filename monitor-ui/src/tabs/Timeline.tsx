@@ -16,6 +16,14 @@ export const ACTION_LABEL: Record<string, string> = {
   OWNER_CLOSE: '負責人結案',
 };
 
+// 僅分類系統稽核的固定前綴。其他事件保留原文，不從角色的自然語言推斷成效。
+const decisions = { ALIGNED: '未提出異議', DRIFTING: '要求修正', NEEDS_EVIDENCE: '要求補查' };
+function decision(row: AuditRow) {
+  if (row.action !== 'RECOVERY' || row.actor !== 'system') return;
+  const match = /^決策監督 \S+ \S+ (ALIGNED|DRIFTING|NEEDS_EVIDENCE)(?:\s|$)/.exec(row.detail ?? '');
+  return match?.[1] as keyof typeof decisions | undefined;
+}
+
 const MAX_ROWS = 5000;
 
 /** 每頁成功後才推進游標，單輪最多讀 MAX_ROWS 筆。 */
@@ -25,6 +33,7 @@ export function Timeline({ taskId, refresh }: { taskId: string; refresh: number 
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const cursor = useRef(0);
   const [search, setSearch] = useState('');
+  const [onlyDecisions, setOnlyDecisions] = useState(false);
   const [retry, setRetry] = useState(0);
   const [loading, setLoading] = useState(true);
   const [more, setMore] = useState(false);
@@ -57,23 +66,34 @@ export function Timeline({ taskId, refresh }: { taskId: string; refresh: number 
   }, [taskId, refresh, retry]);
 
   const windowRows = rows.slice(-MAX_ROWS);
+  const outcomes = windowRows.map(decision).filter(Boolean);
   const counts = new Map<string, number>();
   const term = search.trim().toLowerCase();
   const visible = windowRows.filter(r => {
     counts.set(r.action, (counts.get(r.action) ?? 0) + 1);
-    return !hidden.has(r.action) && (!term || [r.actor, r.detail, r.action, ACTION_LABEL[r.action], `#${r.id}`]
+    return (!onlyDecisions || decision(r)) && !hidden.has(r.action) && (!term || [r.actor, r.detail, r.action, ACTION_LABEL[r.action], `#${r.id}`]
       .some(value => value?.toLowerCase().includes(term)));
   });
 
   return (
     <div>
       {error && <p className="error">讀取失敗：{error}</p>}
+      {!!(outcomes.length || onlyDecisions) && (
+        <div className="filters">
+          <button className={onlyDecisions ? 'chip active' : 'chip'} aria-pressed={onlyDecisions}
+            onClick={() => setOnlyDecisions(v => !v)}>只看決策監督（{outcomes.length}）</button>
+          {Object.entries(decisions).map(([key, label]) => (
+            <span key={key} className="tag">{label} {outcomes.filter(d => d === key).length}</span>
+          ))}
+          <span className="muted small">已載入的裁定，實際成效請對照後續收據</span>
+        </div>
+      )}
       <div className="toolbar">
         <input type="search" className="search" aria-label="搜尋事件" placeholder="搜尋角色、事件、編號或內容"
           value={search} onChange={e => setSearch(e.target.value)} />
         <span role="status" className="muted">{visible.length} / {windowRows.length} 筆{loading && ' · 載入中…'}</span>
-        <button className="chip" disabled={!search && !hidden.size}
-          onClick={() => { setSearch(''); setHidden(new Set()); }}>清除篩選</button>
+        <button className="chip" disabled={!search && !hidden.size && !onlyDecisions}
+          onClick={() => { setSearch(''); setHidden(new Set()); setOnlyDecisions(false); }}>清除篩選</button>
         <button className="chip" disabled={loading} onClick={() => setRetry(n => n + 1)}>
           {error ? '重試' : more ? '繼續讀取較新事件' : '重新整理'}
         </button>

@@ -165,6 +165,31 @@ class MonitorControllerTest {
                 .andExpect(jsonPath("$.active").isEmpty());
     }
 
+    @Test void historySeparatesSourcesAndRedactsReportsAndInputs() throws Exception {
+        String base="/monitor/api/tasks/1001/history";
+        var manifest=JSON.readTree(mvc.perform(get(base)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.bounds.attempt").value(1))
+                .andExpect(jsonPath("$.request",not(containsString("xoxb-"))))
+                .andExpect(jsonPath("$.evidence.receipts").exists())
+                .andReturn().getResponse().getContentAsByteArray());
+        mvc.perform(get(base+"/attempt?after=0&until=1")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].report.resolution[0].problem").value("timeout"))
+                .andExpect(content().string(not(containsString("hidden"))))
+                .andExpect(content().string(not(containsString("xoxb-"))));
+        mvc.perform(get(base+"/attempt?after=1&until=1")).andExpect(content().json("[]"));
+        mvc.perform(get(base+"/execution?after=0&until=1")).andExpect(status().isOk());
+        mvc.perform(get(base+"/audit?after=0&until=2")).andExpect(jsonPath("$.length()").value(2));
+        mvc.perform(get(base+"/audit?after=2&until=1")).andExpect(status().isBadRequest());
+        mvc.perform(get(base+"/other?after=0&until=1")).andExpect(status().isBadRequest());
+        mvc.perform(get(base+"/input/"+manifest.path("revision").asText()+"/implementation-call-42"))
+                .andExpect(jsonPath("$.gaps.length()").value(2))
+                .andExpect(content().string(not(containsString("ghp_"))));
+        mvc.perform(get("/monitor/api/tasks/1002/history/attempt?after=0&until=1")).andExpect(content().json("[]"));
+        mvc.perform(get("/monitor/api/tasks/1002/history")).andExpect(jsonPath("$.gaps").isNotEmpty());
+        var raw=JSON.createObjectNode().put("secret","never").put("message","password=never https://u:never@example.org");
+        org.junit.jupiter.api.Assertions.assertFalse(Redaction.history(raw,java.util.List.of()).toString().contains("never"));
+    }
+
     @Test void timelineSupportsCursor() throws Exception {
         mvc.perform(get("/monitor/api/tasks/1001/timeline"))
                 .andExpect(jsonPath("$", hasSize(4)))

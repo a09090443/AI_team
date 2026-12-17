@@ -242,3 +242,21 @@ ol.sequence li.switch { border-color: var(--running); background: var(--running-
 .question small,.question del { display:block; margin:.25rem 0; opacity:.83; }
 .question .warn { color:#c45a16; }
 @media(max-width:700px) { .question {grid-template-columns:1fr;} }
+
+.history {overflow-wrap:anywhere}
+.history select,.hist-export button {font:inherit;background:var(--panel);color:var(--fg);padding:6px 10px;border:1px solid var(--line);border-radius:6px;cursor:pointer;max-width:100%}
+.hist-export {margin-inline-start:auto;display:flex;gap:8px;flex-wrap:wrap}
+.hist-export button:first-child {background:#2254b8;color:white}
+.hist-stats {display:flex;flex-wrap:wrap;gap:12px 28px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+.hist-stats b,.history summary {color:var(--accent)}
+.history summary {cursor:pointer;font-size:13px}
+.history pre {padding:12px;background:var(--bg);max-height:440px;overflow:auto;margin:8px 0}
+.hist-gaps {margin-bottom:14px}
+.hist-gaps summary,.hist-list .attention .hist-time span {color:var(--warn)}
+.hist-list {list-style:none;padding:0}
+.hist-list li {display:grid;grid-template-columns:125px minmax(0,1fr);gap:12px;border-top:1px solid var(--line);padding:14px 10px;background:var(--panel);border-inline-start:3px solid var(--line)}
+.hist-list li.attention {border-inline-start-color:var(--warn)}
+.hist-list p {white-space:pre-wrap;margin:4px 0}
+.hist-time {display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:13px}
+.hist-time span {font-weight:600;color:var(--accent)}
+@media(max-width:620px){.hist-list li {grid-template-columns:minmax(0,1fr)}.hist-time {flex-direction:row;gap:10px}.hist-export {margin-left:0}.history .search{min-width:0;width:100%}}

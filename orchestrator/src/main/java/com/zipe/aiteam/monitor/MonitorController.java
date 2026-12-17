@@ -108,6 +108,84 @@ public class MonitorController {
         return result;
     }
 
+    @GetMapping("/monitor/api/tasks/{id}/history")
+    public JsonNode history(@PathVariable String id) {
+        var t = task(id);
+        var result = JSON.createObjectNode();
+        result.put("id",id).put("state",t.state()).put("request",t.request()).put("failure",t.failureReason())
+                .put("created",t.createdAt()).put("updated",t.updatedAt()).put("captured",java.time.Instant.now().toString());
+        result.set("bounds",JSON.valueToTree(queries.historyBounds(id)));
+        var gaps = result.putArray("gaps");
+        var snapshot = result.putObject("evidence");
+        try {
+            var flow = tree(id);
+            if (flow == null) gaps.add("沒有流程快照，僅列留存紀錄。");
+            else {
+                result.put("project",flow.at("/snapshot/definition/project/name").asText(""));
+                result.put("revision",flow.at("/snapshot/revision").asText(""));
+                for (String key : List.of("node","activeNode","lastBlockReason","baselineRevision","comparisonBase",
+                        "requirementReviews","requirementSeal","assignmentHistory","automaticHandoffs","workOrders",
+                        "consultations","planApprovals","issueInventory","issueEvidence","blockedFindings","heads",
+                        "verificationHistory","independentEvidence","receipts","escalationHistory","visits",
+                        "approvalHead","publishedHead","prUrl","continuationOf","successor","workPlan","documentReviewTrace"))
+                    if (flow.hasNonNull(key)) snapshot.set(key,flow.get(key));
+            }
+        } catch (IllegalStateException invalid) { gaps.add("快照無法解析，無法核對當前收據。"); }
+        try {
+            var calls = PromptFiles.calls(props.homePath(),id);
+            result.set("calls",JSON.valueToTree(calls));
+            if (calls.isEmpty()) gaps.add("沒有可查閱的派工輸入檔。");
+            if (calls.size()==PromptFiles.MAX_CALLS) gaps.add("已達 500 組輸入上限，較早資料可能未列入。");
+        } catch (java.io.IOException unavailable) { gaps.add("無法讀取派工輸入目錄。"); }
+        return historySafe(result);
+    }
+
+    @GetMapping("/monitor/api/tasks/{id}/history/{source}")
+    public JsonNode historyPage(@PathVariable String id,@PathVariable String source,
+                                @RequestParam long after,@RequestParam long until) {
+        task(id);
+        var rows = JSON.createArrayNode();
+        for (var row : queries.historyRows(id,source,after,until)) {
+            var item = JSON.valueToTree(row);
+            var object = (com.fasterxml.jackson.databind.node.ObjectNode)item;
+            for (String key : List.of("report","usage")) {
+                if (!object.hasNonNull(key)) continue;
+                try { object.set(key,JSON.readTree(object.get(key).asText())); }
+                catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+                    object.remove(key);
+                    object.put("gap","資料格式無法解析");
+                }
+            }
+            if (object.has("report") && !object.hasNonNull("report")) object.put("gap","回報不存在或超過 524288 字元");
+            rows.add(object);
+        }
+        return historySafe(rows);
+    }
+
+    @GetMapping("/monitor/api/tasks/{id}/history/input/{revision}/{call}")
+    public JsonNode historyInput(@PathVariable String id,@PathVariable String revision,@PathVariable String call)
+            throws java.io.IOException {
+        task(id);
+        var result = JSON.createObjectNode();
+        var gaps = result.putArray("gaps");
+        var files = result.putObject("files");
+        for (String name : PromptFiles.historyNames(call)) {
+            try {
+                var file = PromptFiles.read(props.homePath(),id,revision,call,name,secrets());
+                if (file.truncated()) gaps.add(name+" 超過 256 KiB，未收錄");
+                else if (name.endsWith(".json")) files.set(name,JSON.readTree(file.text()));
+                else files.put(name,file.text());
+            } catch (NoSuchFileException missing) {
+                if (!name.endsWith("-handoff-reports.json")) gaps.add(name+" 缺少");
+            } catch (java.io.IOException invalid) { gaps.add(name+" 無法解析"); }
+        }
+        return historySafe(result);
+    }
+
+    private JsonNode historySafe(JsonNode value) {
+        return Redaction.history(value,secrets());
+    }
+
     @GetMapping("/monitor/api/tasks/{id}/timeline")
     public List<MonitorQueries.AuditRow> timeline(@PathVariable String id, @RequestParam(defaultValue = "0") long after,
                                                   @RequestParam(defaultValue = "500") int limit) {

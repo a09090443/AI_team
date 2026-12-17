@@ -522,10 +522,13 @@ agent_team/
 │   ├── tsconfig.json
 │   ├── vite.config.ts                # base /monitor/、輸出目錄、開發時轉送 API
 │   ├── scripts/
+│   │   ├── history.test.mjs          # 歷程分頁、資料缺口與匯出安全回歸
 │   │   ├── replay.test.mjs           # 回歸測試：重播倒退、配置版本與返工辨識
 │   │   └── stamp.mjs                 # 計算原始碼戳記；--check 核對產物是否過期
-│   └── src/                          # 監控總覽、任務列表、任務詳情與九個分頁
+│   └── src/                          # 監控總覽、任務列表、任務詳情與十個分頁
 │       ├── Metrics.tsx               # 效能、Session 成本、用量、比較與跨專案彙總
+│       ├── history.ts                # 彙整任務事件、標明資料缺口與產生離線報告
+│       ├── tabs/HistoryTab.tsx       # 執行歷程、查詢篩選與 HTML / JSON 下載
 │       ├── replay.ts                 # 合併稽核與階段回報，依重播位置還原節點紀錄
 │       ├── tabs/Replay.tsx           # 工作圖播放控制、事件時間軸與單步明細
 │       └── tabs/Trace.tsx            # 自主排錯歷程與需求驗收證據對照
