@@ -32,7 +32,7 @@ class HumanOptionsTest {
         flow.node = "plan"; flow.baselineRevision = "baseline-1";
         String withButtons = HumanOptions.render(task, flow, true, true, null, HumanOptions.Workspace.NONE, false, false);
         assertThat(withButtons).doesNotContain("補充 #", "在跳出的視窗填寫", "停止不等於完成")
-                .contains("改用新任務繼續", "測試計畫與 PR 仍要重新核准");
+                .contains("改用新任務繼續", "需求與測試計畫依新任務重新確認，開 PR 依新任務設定辦理");
         assertThat(HumanOptions.render(task, flow, true, true, null, HumanOptions.Workspace.NONE, false, true))
                 .contains("補充 #1014 核准需求變更");
         assertThat(HumanOptions.options(task, flow, true, true, null))

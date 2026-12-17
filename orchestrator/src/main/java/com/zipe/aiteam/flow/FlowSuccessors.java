@@ -149,7 +149,7 @@ final class FlowSuccessors {
                 + (exhausted ? "原任務已用完系統允許的自動處理次數，由 <@" + user + "> 決定承接。"
                              : "由 <@" + user + "> 決定改用新任務繼續，套用目前最新的團隊規則與配置。")
                 + (parentHead == null ? "" : "\n工作區從原任務的最新成果接著做（commit=" + parentHead + "）。")
-                + "\n原任務的交接紀錄與已做過的決定會帶進來；需求、測試計畫與 PR 仍會請你重新核准。"
+                + "\n原任務的交接紀錄與已做過的決定會帶進來；需求與測試計畫依新任務重新確認，開 PR 依新任務設定辦理。"
                 + "\n之後請在這個討論串操作。";
         String thread = slack.post(Identity.SYSTEM, task.slackChannel(), null, rootText);
         if (thread == null) throw new IllegalStateException("無法在頻道建立新任務的討論串");

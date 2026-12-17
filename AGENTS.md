@@ -37,7 +37,7 @@
   維護任務不得遞迴派工；保留候選、派工與驗證紀錄，遵守既有預算。流程 CI 同時檢查整套件分支及新增的字串特判。
 - **自主不等於擴權**：自動化必須建立在可驗證的證據、明確的權限邊界與防無限循環的上限上；
   agent 自陳不能取代驗證證據，也不可藉自動化繞過沙箱、權限與核准機制。
-  現有的真人閘門（計畫核准、PR 核准、OAuth 等）在有同等安全的自動機制取代、且經使用者同意前維持不變。
+  現有的真人閘門（計畫核准、未授權自動發布的 PR 核准、OAuth 等）在有同等安全的自動機制取代、且經使用者同意前維持不變。
 - **通用性**：專案特有的指令、路徑、工具與流程放在配置（`orchestrator/teams/`、manifest、team.env），
   不寫死在 Java 程式、共用 prompt 或 schema；新功能預設對所有團隊配置可用，以配置開關啟用，
   並以至少一個與原需求不同專案的情境檢查是否仍成立。只為單一專案寫特例時，必須在決策紀錄說明理由。
@@ -68,7 +68,7 @@
 - **分支／worktree 完成即合併**：開發本專案時若為修改另開分支或 worktree，任務完成且驗證通過後，
   直接合併回 `main` 並 push `origin main`，不另開 PR、不需再詢問。合併前先同步最新 `main`、解決衝突並重跑相關驗證；
   只合併該任務的 commit，不夾帶主工作目錄其他未提交變更；不得 force push，push 被拒時先整合遠端變更再推。
-  此規則只適用開發本專案的 AI 工具，不改變 orchestrator 下游 agent 對目標專案「真人核准後才推分支開 PR」的閘門。
+  此規則只適用開發本專案的 AI 工具，不授權下游 agent 自行推送。配置式任務依使用者同意的 `project.autonomy.autoCreatePullRequest` 快照授權，由 orchestrator 在發布檢查通過後自動推分支開 PR，不自動合併。未啟用時保留原核准流程。
 - 快速理解專案：[docs-site/agent/index.md](docs-site/agent/index.md)（系統全貌、Slack 指令、設定參考、依任務找文件）；
   找檔案先查專案目錄樹 [docs-site/agent/project-tree.md](docs-site/agent/project-tree.md)；
   每份文件的狀態（現行／紀錄／決策／歷史）與用途登錄在 `docs-site/catalog.mjs`。

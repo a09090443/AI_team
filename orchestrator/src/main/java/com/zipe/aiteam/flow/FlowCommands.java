@@ -530,7 +530,7 @@ final class FlowCommands {
                 : mode == OwnerIssueDecision.Mode.REUSE ? "沿用節點 " + applied.node() + " 在 commit=" + head + " 已通過的結果，接著執行 " + flow.node
                 : mode == OwnerIssueDecision.Mode.WAIVE ? "節點 " + applied.node() + " 只剩未核實事項，待負責人以開 PR 放行"
                 : "節點 " + applied.node() + " 的結果引用舊問題清單，在 commit=" + head + " 只重跑該節點")
-                + "；未重設任何計數，PR 仍需真人核准");
+                + "；未重設任何計數，發布依快照設定");
         String decided = "已依你的裁定把「" + Diagnostics.clip(description, 200) + "」移出本任務範圍（保留在問題清單，供後續任務處理）。";
         if (!applied.proceed() || mode == OwnerIssueDecision.Mode.WAIVE) {
             restoreWaitingState(task);
@@ -543,7 +543,7 @@ final class FlowCommands {
                 + (mode == OwnerIssueDecision.Mode.REUSE ? "\n同一個 commit 的驗收結果沿用，不重跑需求到驗收的各階段；接著執行「" + flow.node + "」"
                 : "\n驗收之後問題清單又被更新過，舊的驗收結果不能直接沿用；在同一個 commit 只重跑「" + flow.node
                         + "」，不重跑需求到實作")
-                + "，通過後仍要你核准 PR。沒有重設任何次數。");
+                + "，通過後依任務設定自動開 PR 或等你核准。沒有重設任何次數。");
         FlowEngine.queue(enqueue, task, () -> engine.run(store.find(task.id()).orElseThrow()));
     }
 
@@ -608,7 +608,7 @@ final class FlowCommands {
             store.saveFlow(task.id(), flow);
             audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "核准配置更新 " + preview);
             restoreWaitingState(task);
-            flowNotices.postHumanOptions(task, flow, "已套用新配置並保存原快照；還沒有重新執行，舊的計畫核准已失效。PR 仍需另行核准。", true);
+            flowNotices.postHumanOptions(task, flow, "已套用新配置並保存原快照；還沒有重新執行，舊的計畫核准已失效。是否自動開 PR 依新配置決定。", true);
         } catch (IllegalArgumentException e) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), e.getMessage()); }
         return true;
     }
@@ -644,7 +644,7 @@ final class FlowCommands {
         if (!store.claimState(task.id(), Task.State.AWAIT_HUMAN, Task.State.RESUME_QUEUED)) return;
         task.state(Task.State.RESUME_QUEUED);
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "管理者明確指定恢復已核准計畫，沿用既有真人收據，QA 已排入中央佇列");
-        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + " 已依既有測試計畫核准排入 QA，無需重新核准或另送續跑；PR 仍須獨立核准。");
+        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + " 已依既有測試計畫核准排入 QA，無需重新核准或另送續跑；開 PR 另依任務發布設定辦理。");
         FlowEngine.queue(enqueue, task, () -> engine.run(store.find(task.id()).orElseThrow()));
     }
     /** 按鈕核准即派工；要求修改仍停下，並驗證版本、負責人與原討論串。 */

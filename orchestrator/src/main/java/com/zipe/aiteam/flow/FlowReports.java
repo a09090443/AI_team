@@ -602,7 +602,7 @@ final class FlowReports {
         var policy = BrowserE2e.policy(flow);
         String text = "<@" + owner + "> 測試計畫指出這次有頁面上的驗收項目，但專案（前端目錄 `" + policy.directory()
                 + "`）還沒有瀏覽器 E2E 測試，這些項目目前只能延後或列為未核實。\n理由：" + flow.browserE2eOffer.reason()
-                + "\n要啟用嗎？按下後系統會另開任務請 agent 加入 Playwright 與基本測試，照常經 PR 由你核准；"
+                + "\n要啟用嗎？按下後系統會另開任務請 agent 加入 Playwright 與基本測試，依新任務設定開 PR；"
                 + "合併後之後的任務會自動用瀏覽器驗收。不按不影響本任務。";
         flowNotices.postCard(task, text, HumanGate.single(task.id(), text, "啟用瀏覽器 E2E", BrowserE2e.COMMAND), BrowserE2e.COMMAND);
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "測試計畫提出瀏覽器 E2E 詢問：" + flow.browserE2eOffer.reason());
@@ -637,7 +637,7 @@ final class FlowReports {
         try {
             var chosen = policy;
             String id = flowPublication.openSystemTask(task, next, owner, "瀏覽器 E2E 詢問開立：加入 Playwright（" + chosen.directory() + "）",
-                    "負責人同意後由系統開立；照正常流程實作與驗收，PR 仍由 <@" + owner + "> 核准，合併後新任務自動使用瀏覽器驗收。之後請在這個討論串操作。",
+                    "負責人同意後由系統開立；照正常流程實作與驗收，由 <@" + owner + "> 負責驗收，依新任務設定開 PR，合併後新任務自動使用瀏覽器驗收。之後請在這個討論串操作。",
                     BrowserE2e.requestText(chosen, task.id(), reason),
                     cf -> cf.browserE2eSetup = task.id(),
                     "【由任務 #" + task.id() + " 的瀏覽器 E2E 詢問開立】本任務只為前端加入 Playwright 與基本 E2E 測試，"

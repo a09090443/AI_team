@@ -602,7 +602,9 @@ null 不寫入，未設定的配置 revision 與舊快照不變。設定後存�
 TeamDefinition.Project 新增選填 `autonomy`（modelTimeoutRecoveries、maxTimeoutSeconds、verificationContinuations、requirementChangeOptions、
 channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照缺欄位解析為 null（不啟用）。新 JAR 存回的快照一律帶 `"autonomy"` 鍵，
 舊 JAR 讀到未知欄位會失敗，回滾須搭配部署前 DB 備份（與 serviceTarget 相同）。2026-10-23 `autonomy` 新增 `deferUnverifiable`（boolean，缺欄位為 false），新 JAR 存回的 autonomy 一律帶此鍵。2026-12-08 同樣新增 `reviewCoverage`、`scriptPinReview`（boolean，缺欄位為 false）。
-同日再新增 `pullRequestSyncRounds`（int，缺欄位為 0）與 `pullRequestSyncAutoPush`（boolean，缺欄位為 false），同樣一律帶鍵。
+`snapshot.definition.project.autonomy.autoCreatePullRequest` 是首次自動開 PR 的布林授權。缺欄位為 false，false 不序列化，舊快照不回填。自動發布沿用 `approvalHead` 綁定提交，不建立真人核准紀錄。
+
+2026-10-23 另新增 `pullRequestSyncRounds`（int，缺欄位為 0）與 `pullRequestSyncAutoPush`（boolean，缺欄位為 false），同樣一律帶鍵。
 自主恢復的次數放在既有 `FlowRun.systemRetries`（Map<String,Integer>），鍵為 `autonomy-timeout:<節點>:<HEAD:未提交指紋>`、
 `autonomy-timeout-total`、`autonomy-timeout-extended:<節點>`、`autonomy-verify:<commit>`；沒有新增 FlowRun 欄位或資料表。
 

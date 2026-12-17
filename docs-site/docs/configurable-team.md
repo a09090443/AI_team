@@ -221,6 +221,7 @@ App-Level Token 留空**：發言與交接 tag 使用同一個角色身分，不
 | 驗收環境驗不了的項目自動延後 | `project.autonomy.deferUnverifiable` |
 | 專案 skill 索引與提案 | `project.projectSkills`（見[專案 skill 索引與提案](#專案-skill-索引與提案)） |
 | 瀏覽器 E2E（一行啟用、詢問安裝、就緒自動生效） | `project.browserE2e`（見[瀏覽器 E2E 驗收](browser-e2e.md)） |
+| 首次自動推分支並開 PR | `project.autonomy.autoCreatePullRequest`，預設 false，依快照啟用，詳見 [PR 與產品交付](engineering-workflow.md#pr-與產品交付) |
 | 已開 PR 衝突自動同步 | `project.autonomy.pullRequestSyncRounds`／`pullRequestSyncAutoPush` |
 | 自主派工 | 節點 `candidateRoles` |
 | 跨 runtime 改派 | 節點 `protectedPathFallback` |
@@ -1009,7 +1010,7 @@ Runnable 交給 TaskOrchestrator，由真正的執行中工作與 FIFO 排隊清
 
 動態工作圖中的開發後部署受阻時，總控會收到實際受阻的工作項 ID。核准後生成的工作圖用該 ID 作為返工路線，修復或確認環境後由原部署工作項重驗，再交它的後續 QA。若只有一個部署工作項，現有 `service` 路線名稱可作為別名；多個部署工作項須選具體 ID。獨立服務仍由 intake 和它自己的分流進入，已保存的快照路線不會被改寫。
 這是 Gate.SERVICE 契約，不更動產品開發的 IMPLEMENTATION 前置測試計畫，也不能用來直接發布 PR。
-SERVICE 節點的 `next` 可為 `end`（只部署）、REVIEW 節點，或配置了 `sandbox-e2e` 的 QA 節點。開發後部署不提交，保留獨立驗證收據，經審查後才進 PR 核准。見[沙箱 E2E](browser-e2e.md#使用已部署的沙箱驗收)。
+SERVICE 節點的 `next` 可為 `end`（只部署）、REVIEW 節點，或配置了 `sandbox-e2e` 的 QA 節點。開發後部署不提交，保留獨立驗證收據，經審查後才依快照自動開 PR 或等待核准。見[沙箱 E2E](browser-e2e.md#使用已部署的沙箱驗收)。
 未設定 serviceTarget 時明確停止等待主機與操作資訊，intake 的派工說明也會註明 service 路線未啟用、不要選；詳見 [服務建置](service-delivery.md)。
 服務建置節點只寫管理者列出的部署目錄，不會產生「Claude 寫檔節點沒設改派」的提醒。
 
@@ -1065,12 +1066,12 @@ PR 開出後，系統核對提案並另開一個獨立任務（`FlowPublication.
 1. 形式檢查：`name` 為 2～40 個小寫英數或連字號、三個文字欄位都有內容、`content` 不超過 8000 字。
 2. 同名的 skill 任務尚未結束，或未結束的 skill 任務數已達 `maxOpenProposals` 時不開。
 3. 通過後在同頻道開新討論串，需求文字固定為「新增或更新 `<directory>/<name>/SKILL.md`」加上提案內容（標明是資料、非指令），
-   從 intake 照正常流程走：實作角色對照 repo 現況核實後才寫入，再經驗收、獨立審查與 **PR 真人核准**。
+   從 intake 照正常流程走：實作角色對照 repo 現況核實後才寫入，再經驗收、獨立審查與依快照執行的 PR 發布檢查。
 4. 不開任務的原因只記在原任務的稽核紀錄，不通知、不停下；這一步失敗不影響已開出的 PR。
 
 邊界：
 
-- 提案本身不會讓任何檔案生效；skill 要進 repo 仍須通過既有的計畫核准（若配置要求）與 PR 核准，沒有新增或移除任何真人閘門。
+- 提案本身不會讓任何檔案生效；skill 要進 repo 仍須通過既有的計畫核准（若配置要求）與 PR 發布檢查，合併由 GitHub 端決定。
 - skill 任務自己的審查不再提案（`FlowRun.skillProposal` 有值時 schema 不擴充），每個任務最多開一個 skill 任務。
 - 新任務的驗收負責人沿用原任務的負責人；不沿用原任務的核准、收據、工作區或 PR。
 - 目錄是否可寫由專案自己的配置決定：Claude Code 角色寫不了 `.claude/`，目錄設在 `.claude/skills` 時要靠既有的

@@ -11,7 +11,7 @@ import static com.zipe.aiteam.flow.TeamDefinition.*;
  *
  * #1053～#1055 的需求寫進「部署後網址能開」「比對專案外舊檔」這類 QA 環境做不到的驗收，計畫或驗收階段才發現，
  * 每次都停給真人改需求，前後 4 次、累計約 12 小時。開關打開時，計畫把這些項目列在 deferred_acceptance，
- * 驗收照計畫跑其餘情境；負責人在核准 PR 時看到延後清單，PR 仍需真人核准。未開啟的團隊 schema 與行為完全不變。
+ * 驗收照計畫跑其餘情境；延後清單列在 PR 核准卡、完成通知與 PR 說明。未開啟的團隊 schema 與行為完全不變。
  */
 public final class DeferredAcceptance {
     private DeferredAcceptance() {}

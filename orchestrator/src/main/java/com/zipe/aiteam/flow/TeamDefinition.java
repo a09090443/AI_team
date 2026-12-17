@@ -234,7 +234,8 @@ public record TeamDefinition(int version, String id, Project project, Map<String
      * @param channelCommandRouting    頻道頂層訊息「#編號 已知指令」視為該任務的補充，不另開新任務
      * @param deferUnverifiable        驗收環境驗不了的驗收項目由測試計畫列為延後、不停給真人，PR 逐項列出（2026-10-23）；舊配置缺欄位時為 false
      * @param pullRequestSyncRounds    已開 PR 與基準衝突時，回原任務解衝突並推回同一分支的每個 PR 輪數上限（0..3，0＝停用；#1056）
-     * @param pullRequestSyncAutoPush  同步輪的證據全部通過時直接推回原 PR，不再停在核准 PR；首次開 PR 仍須真人核准
+     * @param pullRequestSyncAutoPush  同步輪的證據全部通過時直接推回原 PR
+     * @param autoCreatePullRequest  首次發布通過檢查後自動推分支開 PR，舊快照預設關閉
      * @param reviewCoverage           審查每輪逐項交代所有驗收項目（acceptance_checks），再次審查帶入上一輪判定（{@link ReviewCoverage}，2026-12-08）
      * @param scriptPinReview          釘選驗收腳本改版時，停給負責人前先由訂計畫的角色對照計畫唯讀預審，有缺口交回實作（{@link ScriptPinReview}，2026-12-08）
      */
@@ -244,14 +245,15 @@ public record TeamDefinition(int version, String id, Project project, Map<String
                            boolean scriptPinReview,
                            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean autonomousResolution,
                            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean capabilityPlanning,
-                           @JsonInclude(JsonInclude.Include.NON_NULL) RequirementReview.Policy requirementReview) {
+                           @JsonInclude(JsonInclude.Include.NON_NULL) RequirementReview.Policy requirementReview,
+                           @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean autoCreatePullRequest) {
         public Autonomy(int modelTimeoutRecoveries, int maxTimeoutSeconds, int verificationContinuations,
                         boolean requirementChangeOptions, boolean channelCommandRouting, boolean deferUnverifiable,
                         int pullRequestSyncRounds, boolean pullRequestSyncAutoPush, boolean reviewCoverage,
                         boolean scriptPinReview, boolean autonomousResolution, boolean capabilityPlanning) {
             this(modelTimeoutRecoveries, maxTimeoutSeconds, verificationContinuations, requirementChangeOptions,
                     channelCommandRouting, deferUnverifiable, pullRequestSyncRounds, pullRequestSyncAutoPush,
-                    reviewCoverage, scriptPinReview, autonomousResolution, capabilityPlanning, null);
+                    reviewCoverage, scriptPinReview, autonomousResolution, capabilityPlanning, null, false);
         }
         public Autonomy(int modelTimeoutRecoveries, int maxTimeoutSeconds, int verificationContinuations,
                         boolean requirementChangeOptions, boolean channelCommandRouting, boolean deferUnverifiable,
