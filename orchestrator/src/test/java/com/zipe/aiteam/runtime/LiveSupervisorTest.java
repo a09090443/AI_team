@@ -198,6 +198,31 @@ class LiveSupervisorTest {
         assertThat(m.decision("34","other",incident,"again",never)).isEmpty();
     }
 
+    @Test void onlySameTaskAndSameEvidenceCanReuseAnObjection() {
+        var m = monitor(true);
+        var escalation = LiveSupervisor.Priority.ESCALATION;
+        var objection = LiveSupervisor.Concern.NEEDS_EVIDENCE;
+        assertThat(m.decision("82","a",escalation,"proof",true,true,
+                f -> new LiveSupervisor.Assessment("NEEDS_EVIDENCE",objection))).contains(objection);
+        assertThat(m.decision("82","a",escalation,"proof",true,true,f->{throw new AssertionError();})).contains(objection);
+        LiveSupervisor.DecisionReview ok = f-> new LiveSupervisor.Assessment("ALIGNED",LiveSupervisor.Concern.OTHER);
+        assertThat(m.decision("82","a",escalation,"changed",true,true,ok)).isEmpty();
+        assertThat(m.decision("83","a",escalation,"proof",true,true,ok)).isEmpty();
+    }
+
+    @Test void escalationCanUseLastSlotWithoutIncreasingBudget() {
+        var m = monitor(true);
+        LiveSupervisor.DecisionReview aligned = f -> new LiveSupervisor.Assessment("ALIGNED",LiveSupervisor.Concern.OTHER,"已核對");
+        LiveSupervisor.DecisionReview never = f -> {throw new AssertionError();};
+        for (int i=0;i<2;i++)
+            assertThat(m.decision("38","intake",LiveSupervisor.Priority.INCIDENT,"draft"+i,true,true,aligned)).isEmpty();
+        assertThat(m.decision("38","intake",LiveSupervisor.Priority.INCIDENT,"other",true,true,never))
+                .contains(LiveSupervisor.Concern.EXHAUSTED);
+        assertThat(monitor(true).decision("38","intake",LiveSupervisor.Priority.ESCALATION,"resolve",true,true,aligned)).isEmpty();
+        assertThat(m.decision("38","intake",LiveSupervisor.Priority.ESCALATION,"different",true,true,never))
+                .contains(LiveSupervisor.Concern.EXHAUSTED);
+    }
+
     @Test void threeDistinctSignalsShareTaskBudgetAcrossRestarts() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         for (int i=0; i<4; i++) try (var w = monitor(true).prepare("88","probe","codex")) {

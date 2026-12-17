@@ -144,29 +144,37 @@ public final class LiveSupervisor {
         return new Assessment(verdict, Concern.valueOf(result.structuredOutput().path("concern").asText("OTHER")), strict ? result.structuredOutput().path("evidence").asText() : "");
     }
 
-    private synchronized boolean reserve(String task, String stage, String key, int ceiling) throws Exception {
+    // 只重用同一程序內的退回意見。即使證據相同也不快取放行、例外或核准。
+    private final Map<String,Concern> objections = Collections.synchronizedMap(new LinkedHashMap<>() {
+        @Override protected boolean removeEldestEntry(Map.Entry<String,Concern> eldest) { return size() > 128; }
+    });
+
+    private enum Reservation { USED, DUPLICATE, RESERVED, EXHAUSTED, INVALID }
+
+    private synchronized Reservation reserve(String task, String stage, String key, int ceiling) throws Exception {
         for (int slot = 1; slot <= Math.min(limit, ceiling); slot++) {
             Path file = props.logsPath().resolve(task).resolve(".live-review-used" + (slot == 1 ? "" : "-" + slot));
             try {
                 Files.writeString(file, key, StandardOpenOption.CREATE_NEW);
                 audit.record(task, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "執行中監督 " + stage + " 本任務已使用一次唯讀觀察額度 " + slot + "/" + limit);
-                return true;
+                return Reservation.USED;
             } catch (FileAlreadyExistsException used) {
-                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) != 64
-                        || key.equals(Files.readString(file))) return false;
+                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) != 64) return Reservation.INVALID;
+                if (key.equals(Files.readString(file))) return Reservation.DUPLICATE;
             }
         }
-        return false;
+        return ceiling < limit && !Files.exists(props.logsPath().resolve(task).resolve(".live-review-used" + (limit == 1 ? "" : "-" + limit)))
+                ? Reservation.RESERVED : Reservation.EXHAUSTED;
     }
 
-    public enum Priority { ROUTINE, DISPATCH, INCIDENT, FINAL_DRAFT }
+    public enum Priority { ROUTINE, DISPATCH, INCIDENT, FINAL_DRAFT, ESCALATION }
 
     // 低額度優先保留事故處理。各類共享既有序號與重啟後的去重紀錄。
     private int ceiling(Priority priority) {
         return switch (priority) {
             case ROUTINE -> limit - 2;
             case DISPATCH -> limit - 1;
-            case INCIDENT, FINAL_DRAFT -> limit;
+            case INCIDENT, FINAL_DRAFT, ESCALATION -> limit;
         };
     }
 
@@ -188,8 +196,18 @@ public final class LiveSupervisor {
         }
         try {
             Files.createDirectories(props.logsPath().resolve(task));
-            int available = holdLast && priority != Priority.FINAL_DRAFT ? limit-1 : limit;
-            if (!reserve(task, stage, Events.hash(stage + "|" + priority + "|" + facts), Math.min(available,ceiling(priority)))) {
+            int available = holdLast && priority != Priority.FINAL_DRAFT && priority != Priority.ESCALATION ? limit-1 : limit;
+            String key = Events.hash(stage + "|" + priority + "|" + facts);
+            String reference = task + ":" + key;
+            var reservation = reserve(task, stage, key, Math.min(available,ceiling(priority)));
+            if (strict && priority == Priority.ESCALATION && reservation == Reservation.DUPLICATE) {
+                var prior = objections.get(reference);
+                if (prior != null) {
+                    audit.record(task, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, prefix + "沿用相同證據的退回意見 " + prior);
+                    return Optional.of(prior);
+                }
+            }
+            if (reservation != Reservation.USED) {
                 audit.record(task, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, prefix + "重複、額度保留或已用完，未複核");
                 return strict ? Optional.of(Concern.EXHAUSTED) : Optional.empty();
             }
@@ -197,7 +215,9 @@ public final class LiveSupervisor {
             if (strict) {
                 audit.record(task, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
                         prefix + result.verdict() + " " + Diagnostics.clip(Diagnostics.safe(result.evidence()),600));
-                return "ALIGNED".equals(result.verdict()) ? Optional.empty() : Optional.of(result.concern());
+                if ("ALIGNED".equals(result.verdict())) return Optional.empty();
+                if (priority == Priority.ESCALATION) objections.put(reference,result.concern());
+                return Optional.of(result.concern());
             }
             boolean drift = "DRIFTING".equals(result.verdict());
             audit.record(task, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, prefix + (drift ? "DRIFTING " + result.concern() : "ALIGNED"));
@@ -380,7 +400,7 @@ public final class LiveSupervisor {
                     + "|" + progress + "|" + tokenMark);
             int slots = ceiling(incident ? Priority.INCIDENT : Priority.ROUTINE);
             boolean call = evaluate && review && reviewer != null && !closed
-                    && reserve(task, stage, key, holdLast ? Math.min(slots,limit-1) : slots);
+                    && reserve(task, stage, key, holdLast ? Math.min(slots,limit-1) : slots) == Reservation.USED;
             if (evaluate && (call || !review)) alerts++;
             if (evaluate && review && !call && seconds < priorAlert) return;
             asked |= call;

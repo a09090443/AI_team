@@ -546,6 +546,7 @@ OperationJobs 只讀取同 task／node／目前 HEAD 的有效記錄，拒絕 jo
 FlowRun.systemRetries 沿用以下持久鍵。管理者單次沙箱預覽另記 `sandbox-preview:<完整 commit>`，用來拒絕同一任務、同一提交的重複派工；部署與審查使用既有 `owner-forward-*` 回路額度。
 開 PR 前每收到一筆有效的問題回報，就遞增 `pr-feedback-revision`，用來辨識過期核准卡與輸入視窗。舊快照無此鍵時從 0 開始。`pr-feedback-pending` 在重新進入 PR 核准前阻止以文字指令直接開 PR。
 
+- `<節點>#resolution` 記錄真人轉交前的技術重評。啟用資源查證時，`<節點>#resolution-format` 獨立記錄結構化資源查核補正。各鍵存在且值為 1 表示已用過，舊快照缺鍵視為未使用。
 - `<節點>#requirements-<需求代次>-complete` 和 `<節點>#requirements-<需求代次>-supervise` 分別記錄送審前補件及最後送審前監督偏離後重送。需求代次取 `baselineHistory` 長度，兩鍵各限一次、缺鍵代表尚未使用。兩者不寫入 `requirementReviews`，監督呼叫另受任務共用額度限制。
 - operation-checkpoint:&lt;fingerprint&gt;：同一結果只續一次。
 - operation-timeout:&lt;fingerprint&gt;：同一逾時觀察只恢復一次。
@@ -614,7 +615,7 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 
 `project.autonomy.capabilityPlanning` 預設 false 且為 false 時不序列化。啟用後需求收據包含 `delivery_checks`，包含操作提案與比對後的操作 ID，隨基準一併計算摘要。舊收據不要求補 proposal。欄位見[必要驗收與操作核對](configurable-team.md#必要驗收與操作核對)。未改資料表。舊版程式不能讀取帶新設定的快照。
 
-`TeamCatalog.load` 載入團隊檔時為缺少的 `project.autonomy.autonomousResolution` 補上 true。快照中的 true 會保留，false 不序列化。讀回既有快照時，缺欄位仍視為 false。開啟時工作圖報告可含 `preflight`，可升級節點的回報含 `resolution`。沿用 `FlowRun.systemRetries` 的 `<節點>#resolution` 記錄一次補查，續跑不重設。無新增資料表。
+`TeamCatalog.load` 載入團隊檔時為缺少的 `project.autonomy.autonomousResolution` 補上 true。快照中的 true 會保留，false 不序列化。讀回既有快照時，缺欄位仍視為 false。開啟時工作圖報告可含 `preflight`，可升級節點的回報含 `resolution`。沿用 `FlowRun.systemRetries` 的 `<節點>#resolution` 記錄一次技術重評，資源查證的格式補正另記 `<節點>#resolution-format`，續跑不重設。無新增資料表。
 
 ## 專案經驗表
 

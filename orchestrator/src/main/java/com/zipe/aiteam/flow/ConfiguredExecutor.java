@@ -184,7 +184,7 @@ public class ConfiguredExecutor {
     }
 
     Optional<LiveSupervisor.Concern> reviewEscalation(Task task, FlowRun flow, Node node, JsonNode report, JsonNode failures, String facts) {
-        return review(task,flow,node,LiveSupervisor.Priority.INCIDENT,
+        return review(task,flow,node,LiveSupervisor.Priority.ESCALATION,
                 facts + com.zipe.aiteam.review.ResourcePolicy.review(flow,report,failures), com.zipe.aiteam.review.ResourcePolicy.active(flow));
     }
 

@@ -61,6 +61,40 @@ class DynamicPlanTest {
         assertThatThrownBy(() -> AutonomousResolution.validatePlan(graph, plan)).hasMessageContaining("AC1");
     }
 
+    @Test void invalidCrossRoleChecksGetOneSeparateRepairBeforeEscalation() throws Exception {
+        for (String name : List.of("node-web", "maven-library")) {
+            var snapshot = TeamCatalog.load(Path.of("teams/" + name + ".json"), key -> tmp.resolve("repo").toString());
+            var tree = mapper.valueToTree(snapshot).deepCopy();
+            ((com.fasterxml.jackson.databind.node.ObjectNode)tree.path("definition")).putObject("resources").put("enabled",true);
+            var flow = new FlowRun();
+            flow.snapshot = mapper.treeToValue(tree,TeamDefinition.Snapshot.class);
+            flow.node = "triage";
+            var node = flow.snapshot.definition().nodes().get(flow.node);
+            var schema = mapper.readTree(AutonomousResolution.schema(snapshot.assets().get(node.schema()),flow,node));
+            var ids = schema.at("/properties/resolution/items/properties/resource_checks/items/properties/node/enum");
+            assertThat(ids.toString()).contains("triage").doesNotContain("service, deploy");
+            var report = mapper.readTree("""
+                {"route":"human","resolution":[{"problem":"p","attempt":"a","alternative":"b","collaboration":"c",
+                "evidence":"abc","owner_reason":"d","recommendation":"e","blocker":"POLICY",
+                "resource_checks":[{"node":"service, deploy","operation":"","basis":"b","remaining":"r"}]}]}
+                """);
+            var receipt = new SystemOperationRunner.Receipt("abc","check",List.of(),".",1,"","","","");
+            var receipts = List.of(receipt);
+            assertThat(AutonomousResolution.assess(flow,node,report,null,receipts,()->{throw new AssertionError();}))
+                    .isEqualTo(AutonomousResolution.Decision.RECONSIDER);
+            assertThat(flow.systemRetries).containsOnlyKeys("triage#resolution-format");
+            assertThat(com.zipe.aiteam.review.ResourcePolicy.retry(flow,report)).contains("resource_checks[0].node");
+            flow = mapper.readValue(mapper.writeValueAsBytes(flow),FlowRun.class);
+            assertThat(AutonomousResolution.assess(flow,node,report,null,receipts)).isEqualTo(AutonomousResolution.Decision.EXHAUSTED);
+            var check = (com.fasterxml.jackson.databind.node.ObjectNode)report.at("/resolution/0/resource_checks/0");
+            check.put("node","triage").put("operation","unknown");
+            assertThat(com.zipe.aiteam.review.ResourcePolicy.retry(flow,report)).contains("[0].operation");
+            check.put("operation","");
+            assertThat(AutonomousResolution.assess(flow,node,report,null,receipts,()->true)).isEqualTo(AutonomousResolution.Decision.RECONSIDER);
+            assertThat(AutonomousResolution.assess(flow,node,report,null,receipts,()->false)).isEqualTo(AutonomousResolution.Decision.EVIDENCED);
+        }
+    }
+
     @Test void escalationChecksRealEvidenceAndKeepsLegacySchemas() throws Exception {
         for (String name : List.of("node-web", "maven-library")) {
             var snapshot = TeamCatalog.load(Path.of("teams/" + name + ".json"), key -> tmp.resolve("repo").toString());

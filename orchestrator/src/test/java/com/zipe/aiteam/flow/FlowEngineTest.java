@@ -3659,6 +3659,24 @@ class FlowEngineTest {
         verifyNoInteractions(publisher);
     }
 
+    @Test void unresolvedResourceEscalationPausesWithoutAcceptingAnUnverifiedReport() throws Exception {
+        enableAutonomousResolution();
+        var f = store.flow(task.id()).orElseThrow();
+        ObjectNode def = mapper.valueToTree(f.snapshot.definition());
+        def.putObject("resources").put("enabled",true);
+        f.snapshot = new TeamDefinition.Snapshot("resource-review", mapper.treeToValue(def, TeamDefinition.class),
+                f.snapshot.repository(), f.snapshot.assets());
+        store.saveFlow(task.id(),f);
+        mode = "blocked";
+        engine.run(task);
+        var saved = store.flow(task.id()).orElseThrow();
+        assertThat(saved.lastBlockReason).contains("尚未通過真人轉交查核");
+        assertThat(saved.receipts).doesNotContainKey("triage");
+        assertThat(saved.activeNode).isNull();
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        verifyNoInteractions(publisher);
+    }
+
     @Test void unresolvedRequestGetsOneBoundedReconsiderationAndCannotPublish() throws Exception {
         enableAutonomousResolution();
         mode = "blocked";
@@ -5505,7 +5523,11 @@ class FlowEngineTest {
         f.snapshot=mapper.treeToValue(json,TeamDefinition.Snapshot.class);
         var r=mapper.createObjectNode().put("blocker","FAILED");
         r.putArray("resource_checks").addObject().put("node",f.node).put("operation","").put("basis","諮詢").put("remaining","待查");
-        r.putArray("evidence").addObject().put("type","CONSULTATION").put("ref","ref");
+        var ref=r.putArray("evidence").addObject().put("type","CONSULTATION").put("ref","ref");
+        assertThat(com.zipe.aiteam.review.ResourcePolicy.formatProblem(f,r)).contains("evidence");
+        f.consultations.add(new Consultation.Answer(f.node,0,1,0,"asker","tester","question","why","answer","high","source"));
+        ref.put("ref", EvidencePlan.references(f).split("CONSULTATION ")[1].split(" ")[0]);
+        assertThat(com.zipe.aiteam.review.ResourcePolicy.formatProblem(f,r)).isEmpty();
         assertThat(com.zipe.aiteam.review.ResourcePolicy.confirm(f,r,()->false)).isFalse();
         r.put("blocker","UNKNOWN");
         assertThat(com.zipe.aiteam.review.ResourcePolicy.confirm(f,r,()->false)).isFalse();

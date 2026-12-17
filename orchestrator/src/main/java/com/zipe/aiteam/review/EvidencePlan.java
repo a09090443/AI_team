@@ -87,6 +87,14 @@ public final class EvidencePlan {
     }
 
     /** 只接受引擎現有來源。審核意見本身不證明已嘗試處理。 */
+    static boolean staleConsultation(FlowRun f, JsonNode refs) {
+        if (!enabled(f) || !refs.isArray() || refs.isEmpty()) return false;
+        var known = answers(f).keySet();
+        for (var ref : refs)
+            if ("CONSULTATION".equals(ref.path("type").asText()) && !known.contains(ref.path("ref").asText())) return true;
+        return false;
+    }
+
     public static boolean verified(FlowRun f, JsonNode refs, JsonNode denials, Set<String> failed) {
         if (!refs.isArray() || refs.isEmpty() || refs.size()>12) return false;
         var allowed=new HashMap<String,Set<String>>();
@@ -153,7 +161,7 @@ public final class EvidencePlan {
         if (!enabled(f) || !f.snapshot.definition().entry().equals(f.node)) return "";
         var findings=open(f);
         var out=new StringBuilder("\n查證時先比較已登錄的操作、角色分工與可組合的產物。只讀查證，不執行候選命令。"
-                +"先以現有能力重規劃，若需準備工作，在 delivery_checks 說明授權角色、暫存範圍、交接、清理及獨立重驗，"
+                +"諮詢已有結論時逐項指明沿用或推翻的依據，不能把已知不符的方案延後到執行再確認。先以現有能力重規劃，若需準備工作，在 delivery_checks 說明授權角色、暫存範圍、交接、清理及獨立重驗，"
                 +"核准後才在既有隔離節點實作。能力提案不授權。");
         if (!findings.isEmpty()) {
             out.append(priorChecks(f)).append("\n待重驗（資料）").append(findings)

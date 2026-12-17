@@ -253,7 +253,7 @@ final class AutonomousResolution {
         // 以完整基準與未截斷缺口識別同一次自動諮詢。明確提問仍由角色自行決定。
         var revision = Optional.ofNullable(source).map(Traceability::digest).orElse("");
         gaps.entrySet().stream().map(e -> new Consultation.Question(e.getKey(),
-                        "請唯讀核對既有替代操作，列出同版輸入、產出、負責角色、執行成本及可重驗的依據。若無，提出最小配置草案、缺少的實作及獨立重驗方式。無法進入實作節點時在回答附可審閱的腳本草案，清楚標記尚未提交與未驗證。不可執行或授權。待核對資料："
+                        "請唯讀核對已授權實際環境、跨角色產物交接及既有替代操作，列出同版輸入、產出、負責角色、執行成本及可重驗的依據。若無，提出最小配置草案、缺少的實作及獨立重驗方式。無法進入實作節點時在回答附可審閱的腳本草案，清楚標記尚未提交與未驗證。不可執行或授權。待核對資料："
                                 + com.zipe.aiteam.runtime.Diagnostics.clip(e.getValue(), 1500),
                         "必要操作未登錄、路線互斥或服務終態不符。先比對受阻條件、可選入口、產物及獨立重驗，不得只改路線名稱。核對版本 "
                                 + Traceability.digest(JSON.createArrayNode().add(revision).add(e.getValue()))))
@@ -284,6 +284,7 @@ final class AutonomousResolution {
                     已知操作 ID 時 proposal 填 null。若需新操作，先和負責角色核對，在 proposal 提出 directory、argv、writes、scriptSha256（無則空字串）、isolatedBuild；不得放憑證。
                     操作 ID 未知但有完整契約才填 operation 空字串，系統只匹配同節點唯一且完全相同的授權。沒有匹配須填擬議新 ID 並列出缺口，不得取代具名必要操作。
                     缺少必要操作時，需求草稿仍要列出負責實作的角色與缺口供諮詢，依回覆補足配置提案。不可為了進入實作繞過計畫核准。
+                    涉及畫面時區分取得來源、擷取、匯出、實作寫入與獨立重驗。優先使用授權沙箱，不以自己的權限推論其他角色的能力。
                     已知操作仍要比對實際 argv、執行位置與證據，不可只憑 ID 認定能完成需求。
                     """);
             out.append("團隊角色 ID（派工仍限合格候選）：").append(flow.snapshot.definition().roles().keySet()).append('\n');
@@ -457,7 +458,7 @@ final class AutonomousResolution {
                 || ("tool".equals(ref) && failures != null && failures.isArray() && !failures.isEmpty())
                 || operations.stream().anyMatch(r -> r.exitCode() != 0 && ref.equals(r.id())))) && com.zipe.aiteam.review.ResourcePolicy.confirm(flow,entry,drift))
             return Decision.EVIDENCED;
-        return flow.systemRetries.putIfAbsent(flow.node + "#resolution", 1) == null
+        return flow.systemRetries.putIfAbsent(com.zipe.aiteam.review.ResourcePolicy.retryKey(flow,entry), 1) == null
                 ? Decision.RECONSIDER : Decision.EXHAUSTED;
     }
 }
