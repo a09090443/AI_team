@@ -67,6 +67,7 @@ public final class EvidencePlan {
     }
 
     public static void schema(FlowRun f, ObjectNode resolution) {
+        ResourcePolicy.schema(f,resolution);
         if (!enabled(f)) return;
         var ref=resolution.withObject("/properties").putObject("evidence").put("type","array")
                 .put("maxItems",12).putObject("items").put("type","object").put("additionalProperties",false);
@@ -78,8 +79,8 @@ public final class EvidencePlan {
     }
 
     public static String evidenceHelp(FlowRun f, String legacy) {
-        if (!enabled(f)) return legacy;
-        return "evidence 為 {type,ref} 陣列，僅引用本節點本次諮詢 CONSULTATION 摘要碼、當輪失敗 OPERATION 收據 ID、"
+        if (!enabled(f)) return ResourcePolicy.instructions(f)+legacy;
+        return ResourcePolicy.instructions(f)+"evidence 為 {type,ref} 陣列，僅引用本節點本次諮詢 CONSULTATION 摘要碼、當輪失敗 OPERATION 收據 ID、"
                 +"當輪 DENIAL 的零起算序號，REVIEW 完整草稿碼只能補充。無證據填 []，說明寫在 attempt。";
     }
 

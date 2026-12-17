@@ -95,13 +95,13 @@ class CodexSandboxVmTest {
                 + ".catch(()=>console.log('proxy-denied'))";
         command.addAll(List.of("-C", tmp.toString(), "--", "sh", "-ec",
                 "touch target/allowed cache/allowed; if touch src/main/denied .codex/denied root-denied 2>/dev/null; then exit 42; fi; "
-                + "test ! -e src/main/denied; test ! -e .codex/denied; test ! -e root-denied; node -e \"$1\"", "probe", network));
+                + "test ! -e src/main/denied; test ! -e .codex/denied; test ! -e root-denied; " + String.join(" ",CodexLocalTestPolicy.LOOPBACK_NO_PROXY) + " node -e \"$1\"", "probe", network));
         Path output = tmp.resolve("network.log");
         Process p = new ProcessBuilder(sandbox.wrap("ai-team-network-test-" + UUID.randomUUID(), localPolicy, tmp, command))
                 .redirectErrorStream(true).redirectOutput(output.toFile()).start();
         try { p.getOutputStream().close(); assertThat(p.waitFor(25, TimeUnit.SECONDS)).isTrue(); assertThat(p.exitValue()).isZero(); }
         finally { if(p.isAlive()) p.destroyForcibly(); }
-        assertThat(Files.readString(output)).contains("local-tcp-ok", "direct-denied", "proxy-denied");
+        assertThat(Files.readString(output)).contains("local-tcp-ok", "local-http-ok", "direct-denied", "proxy-denied");
     }
     /**
      * 真實 CLI 參數契約，零模型呼叫：exec 與 sandbox 的參數天生不對稱。

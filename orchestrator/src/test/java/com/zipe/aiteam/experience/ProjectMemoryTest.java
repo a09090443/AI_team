@@ -473,4 +473,17 @@ class ProjectMemoryTest {
         assertThat(memory.prepare(task,flow,schema).schema()).isEqualTo(schema);
         assertThat(memory.clean("password=example xoxb-12345678901234")).doesNotContain("example","xoxb-");
     }
+
+    @Test void auxiliaryLookupDoesNotChangeFeedback() throws Exception {
+        learner.tick();
+        var tree=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.valueToTree(flow.snapshot);
+        ((com.fasterxml.jackson.databind.node.ObjectNode)tree.path("definition")).putObject("resources").put("enabled",true);
+        flow.snapshot=JSON.treeToValue(tree,TeamDefinition.Snapshot.class);
+        var next=new Task("103","channel","t","u","資料庫");
+        assertThat(memory.reference(next,flow)).contains("確認方言");
+        assertThat(memory.reference(new Task("103","other","t","u","資料庫"),flow)).isEmpty();
+        assertThat(one("select count(*) from experience_usage")).isEqualTo("0");
+        db.update("insert into experience_usage(project,task_id,node,experience_id,revision,decision) select project,'103','n',id,revision,'CONTRADICTED' from experience");
+        assertThat(memory.reference(next,flow)).isEmpty();
+    }
 }

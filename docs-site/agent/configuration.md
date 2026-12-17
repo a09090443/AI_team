@@ -317,6 +317,10 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 
 `project.autonomy.autonomousResolution` 在載入團隊檔時預設為 true。省略整段 `autonomy` 也會開啟，明確設定 false 可關閉。舊任務沿用快照。啟用後增加[工作圖預檢](/docs/configurable-team#規劃預檢與自主處理)與真人升級證據檢查。系統獨立驗證失敗且有可用的 REPORT 受阻分流時，先交分流角色判讀證據，再依配置返工或重驗。角色權限不變。
 
+## 資源探索設定
+
+團隊 JSON 頂層 `resources.enabled` 預設關閉。可選 `purposes`、`endpointRoles`、`preparations`、`publishedMethods` 與 `acceptedMethods`。詳見[配置與範例](/docs/configurable-team#資源探索與補裝)。升級前的嚴格監督須搭配自主處理和決策監督，長期經驗另行啟用。
+
 ## 專案長期經驗設定
 
 團隊 JSON 根層可加入以下區段。示範角色 ID 請換成配置已定義的角色。可先只啟用學習，核對結果後在新任務開啟檢索。修改前讓舊工作先完成，背景工作會略過政策已不一致的快照。

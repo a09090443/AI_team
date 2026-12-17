@@ -5405,4 +5405,22 @@ class FlowEngineTest {
         verify(slack, atLeastOnce()).post(any(), any(), any(), system.capture());
         assertThat(system.getAllValues()).anyMatch(t -> t.contains("<@u>"));
     }
+
+    @Test void adviceDoesNotProveDeniedAccess() throws Exception {
+        var f=evidenceFixture();
+        var json=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.valueToTree(f.snapshot);
+        ((com.fasterxml.jackson.databind.node.ObjectNode)json.path("definition")).putObject("resources").put("enabled",true);
+        f.snapshot=mapper.treeToValue(json,TeamDefinition.Snapshot.class);
+        var r=mapper.createObjectNode().put("blocker","FAILED");
+        r.putArray("resource_checks").addObject().put("node",f.node).put("operation","").put("basis","諮詢").put("remaining","待查");
+        r.putArray("evidence").addObject().put("type","CONSULTATION").put("ref","ref");
+        assertThat(com.zipe.aiteam.review.ResourcePolicy.confirm(f,r,()->false)).isFalse();
+        r.put("blocker","UNKNOWN");
+        assertThat(com.zipe.aiteam.review.ResourcePolicy.confirm(f,r,()->false)).isFalse();
+        r.put("blocker","POLICY");
+        assertThat(com.zipe.aiteam.review.ResourcePolicy.confirm(f,r,()->true)).isFalse();
+        assertThat(com.zipe.aiteam.review.ResourcePolicy.confirm(f,r,()->false)).isTrue();
+        assertThat(com.zipe.aiteam.review.ResourcePolicy.catalog(f,null,"reader",(id,n)->List.of("reader")))
+                .contains("資源查證","候選（僅靜態）","reader");
+    }
 }

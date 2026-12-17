@@ -191,4 +191,57 @@ class SystemOperationRunnerTest {
     @Test void invalidTaskIdIsRefused() {
         assertThatThrownBy(() -> runner("../1")).isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test void installsOnceOnlyForExplicitMissingExitThenProbesAgain() throws Exception {
+        var ops=new HashMap<String,TeamDefinition.Operation>();
+        for (String name:List.of("probe","setup","verify"))
+            ops.put(name,new TeamDefinition.Operation(List.of("implementation"),".",List.of(name),List.of()));
+        var rules=Map.of("verify",new com.zipe.aiteam.review.ResourcePolicy.Preparation("probe",17,"setup"));
+        var codes=new ArrayDeque<>(List.of(17,0,0,0,0,0,2,17));
+        try (var runner=new SystemOperationRunner("42","implementation","test-",workspace,home,ops,
+                op->policy,(unit,p,dir,argv,log,seconds)->{launched.add(argv);return codes.remove();},30,false,rules)) {
+            for (String key:List.of("1","2","3","4")) {
+                request(key.repeat(32),"verify","42",1);
+                runner.pollOnce();
+            }
+            assertThat(launched.stream().map(List::getFirst)).containsExactly("probe","setup","probe","verify","probe","verify","probe","probe");
+            assertThat(runner.receipts().getLast().reason()).contains("已嘗試補裝");
+            assertThat(runner.receipts().stream().filter(r->r.reason()!=null)).hasSize(2);
+        }
+    }
+
+    @Test void coldNodeWorkspaceAndIndependentCompilerWorkspace() throws Exception {
+        assumeThat(System.getProperty("os.name").equals("Linux"));
+        assumeThat(new java.io.File("/usr/bin/node").canExecute() || System.getenv("PATH").contains("node"));
+        Path dep=Files.createDirectories(workspace.resolve("dep"));
+        Files.writeString(dep.resolve("package.json"),"{\"name\":\"fixture\",\"version\":\"1.0.0\",\"main\":\"index.js\"}");
+        Files.writeString(dep.resolve("index.js"),"module.exports=42");
+        Files.writeString(workspace.resolve("package.json"),"{\"name\":\"web\",\"version\":\"1.0.0\",\"dependencies\":{\"fixture\":\"file:./dep\"}}");
+        var env=new ProcessBuilder("npm","install","--offline","--package-lock-only","--ignore-scripts","--no-audit","--cache",".cache")
+                .directory(workspace.toFile()).redirectErrorStream(true).redirectOutput(tmp.resolve("lock.log").toFile());
+        assertThat(env.start().waitFor()).isZero();
+        assertThat(workspace.resolve("node_modules/fixture")).doesNotExist();
+        Files.writeString(workspace.resolve("Probe.java"),"public class Probe { public static void main(String[] a){System.out.println(42);} }");
+        var commands=Map.of("check",List.of("node","-e","process.exit(require('fs').existsSync('node_modules/fixture')?0:17)"),
+                "fetch",List.of("npm","ci","--offline","--ignore-scripts","--no-audit","--cache",".cache"),
+                "test",List.of("node","-e","if(require('fixture')!==42)process.exit(1)"),
+                "compiler",List.of("javac","-version"),"compile",List.of("javac","Probe.java"));
+        var ops=new HashMap<String,TeamDefinition.Operation>();
+        commands.forEach((name,args)->ops.put(name,new TeamDefinition.Operation(List.of("implementation"),".",args,List.of())));
+        var rules=Map.of("test",new com.zipe.aiteam.review.ResourcePolicy.Preparation("check",17,"fetch"),
+                "compile",new com.zipe.aiteam.review.ResourcePolicy.Preparation("compiler",17,"fetch"));
+        try (var runner=new SystemOperationRunner("42","implementation","test-",workspace,home,ops,
+                op->policy,(unit,p,dir,argv,log,seconds)->new ProcessBuilder(argv).directory(dir.toFile()).redirectErrorStream(true)
+                    .redirectOutput(log.toFile()).start().waitFor(),30,false,rules)) {
+            int count=0;
+            for (String name:List.of("test","test","compile")) {
+                request(Integer.toString(++count).repeat(32),name,"42",1);
+                runner.pollOnce();
+                assertThat(runner.receipts().getLast().exitCode()).isZero();
+            }
+            assertThat(workspace.resolve("Probe.class")).isRegularFile();
+            assertThat(runner.receipts().stream().map(SystemOperationRunner.Receipt::operation))
+                    .containsExactly("check","fetch","check","test","check","test","compiler","compile");
+        }
+    }
 }

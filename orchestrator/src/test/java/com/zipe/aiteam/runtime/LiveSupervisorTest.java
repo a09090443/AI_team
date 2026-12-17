@@ -244,4 +244,20 @@ class LiveSupervisorTest {
         events.read(p, Instant.EPOCH);
         assertThat(events.alert()).contains("五次");
     }
+
+    @Test void strictReviewDoesNotTreatUnavailableAsApproval() {
+        var m=monitor(true);
+        var incident=LiveSupervisor.Priority.INCIDENT;
+        assertThat(m.decision("91","stage",incident,"missing",false,true,
+                f->new LiveSupervisor.Assessment("NEEDS_EVIDENCE",LiveSupervisor.Concern.NEEDS_EVIDENCE,"缺資料")))
+                .contains(LiveSupervisor.Concern.NEEDS_EVIDENCE);
+        assertThat(m.decision("92","stage",incident,"failure",false,true,
+                f->{throw new IllegalStateException();})).contains(LiveSupervisor.Concern.UNAVAILABLE);
+        assertThat(m.decision("93","stage",incident,"verified",false,true,
+                f->new LiveSupervisor.Assessment("ALIGNED",LiveSupervisor.Concern.OTHER,"需本人"))).isEmpty();
+        assertThat(m.decision("93","stage",incident,"verified",false,true,
+                f->{throw new AssertionError();})).contains(LiveSupervisor.Concern.EXHAUSTED);
+        assertThat(monitor(false).decision("94","stage",incident,"off",false,true,
+                f->{throw new AssertionError();})).contains(LiveSupervisor.Concern.UNAVAILABLE);
+    }
 }

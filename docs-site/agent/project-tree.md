@@ -281,6 +281,7 @@ agent_team/
 │   │   │   ├── GitHubRepo.java       # 由 origin 位址解析 GitHub owner/repo
 │   │   │   └── PullRequestPublisher.java # 推分支與開 PR、查詢 PR 狀態、推回既有 PR
 │   │   ├── review/                   # 需求審核契約與文件附圖核驗
+│   │   │   ├── ResourcePolicy.java    # 資源清單、補裝規則與真人升級查證契約
 │   │   │   ├── EvidencePlan.java      # 規劃查證來源、退件追蹤及重評證據
 │   │   │   ├── RequirementReview.java # 五問審核、重送額度與版本收據
 │   │   │   └── DocumentImages.java   # 文件附圖的路徑、Git 物件與 PNG 查核
@@ -291,6 +292,7 @@ agent_team/
 │   │   │   ├── RuntimeRegistry.java  # 依 id 取用 runtime
 │   │   │   ├── ClaudeCodeRuntime.java
 │   │   │   ├── CodexRuntime.java
+│   │   │   ├── ResourcePreparation.java # 核對探測、補裝與重驗收據
 │   │   │   ├── LiveSupervisor.java   # 主階段即時工具事件、獨立抽查、唯讀複核額度與回饋
 │   │   │   ├── CommandRuns.java      # 從 Claude session 紀錄／Codex 事件流讀出本輪指令與結束碼
 │   │   │   ├── OpenCodeRuntime.java
@@ -418,6 +420,10 @@ agent_team/
 │   │   ├── scripts/
 │   │   │   ├── sync_project_skill.py # 以任務基準核對衝突、同步單一專案技能副本
 │   │   │   ├── test_sync_project_skill.py # 同步、衝突與路徑邊界回歸
+│   │   │   ├── probe_resource.py    # 唯讀檢查前提檔及安裝標記，分辨缺少與不一致
+│   │   │   ├── import_artifact.py    # 核對已審產物收據並原子寫入指定檔案
+│   │   │   ├── share_methods.py      # 依雙方設定發布已審方法範本
+│   │   │   ├── test_resources.py     # 產物驗證與跨專案隔離回歸
 │   │   │   ├── verify-gradle-jars.py # 複製配置的範例根目錄、建置 Gradle／Maven plain JAR 並檢查封裝
 │   │   │   ├── test_verify_gradle_jars.py # 範例 JAR 空包、Boot layout、損毀與路徑邊界測試
 │   │   │   └── test_system_op.py   # 系統代跑 client：等待接續、結束碼透傳、收據不符與離線

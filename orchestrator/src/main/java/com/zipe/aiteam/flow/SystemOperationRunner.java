@@ -3,6 +3,8 @@ package com.zipe.aiteam.flow;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zipe.aiteam.runtime.CommandRuns;
+import com.zipe.aiteam.review.ResourcePolicy;
+import com.zipe.aiteam.runtime.ResourcePreparation;
 import com.zipe.aiteam.sandbox.ExecutionSandbox;
 import com.zipe.aiteam.sandbox.SandboxPolicy;
 import org.slf4j.Logger;
@@ -62,11 +64,22 @@ public final class SystemOperationRunner implements AutoCloseable {
     private volatile boolean closed;
     private volatile String runningUnit;
     private final Thread worker;
+    private final Map<String,ResourcePolicy.Preparation> preparations;
+    private final Set<String> installed = new HashSet<>();
 
     SystemOperationRunner(String taskId, String node, String unitPrefix, Path workspace, Path home,
                           Map<String, TeamDefinition.Operation> operations,
                           Function<TeamDefinition.Operation, SandboxPolicy> policyFor,
                           Launcher launcher, long timeoutSeconds, boolean background) throws IOException {
+        this(taskId,node,unitPrefix,workspace,home,operations,policyFor,launcher,timeoutSeconds,background,Map.of());
+    }
+
+    SystemOperationRunner(String taskId, String node, String unitPrefix, Path workspace, Path home,
+                          Map<String, TeamDefinition.Operation> operations,
+                          Function<TeamDefinition.Operation, SandboxPolicy> policyFor,
+                          Launcher launcher, long timeoutSeconds, boolean background,
+                          Map<String,ResourcePolicy.Preparation> preparations) throws IOException {
+        this.preparations=Map.copyOf(preparations);
         if (taskId == null || !taskId.matches("[0-9]+")) throw new IllegalArgumentException("無效任務 ID");
         this.taskId = taskId; this.node = node; this.unitPrefix = unitPrefix;
         this.workspace = workspace.toAbsolutePath().normalize();
@@ -87,8 +100,15 @@ public final class SystemOperationRunner implements AutoCloseable {
                                        Map<String, TeamDefinition.Operation> operations,
                                        Function<TeamDefinition.Operation, SandboxPolicy> policyFor,
                                        Launcher launcher, long timeoutSeconds) throws IOException {
+        return start(taskId,node,unitPrefix,workspace,home,operations,policyFor,launcher,timeoutSeconds,Map.of());
+    }
+
+    static SystemOperationRunner start(String taskId, String node, String unitPrefix, Path workspace, Path home,
+                                       Map<String, TeamDefinition.Operation> operations,
+                                       Function<TeamDefinition.Operation, SandboxPolicy> policyFor,
+                                       Launcher launcher, long timeoutSeconds, Map<String,ResourcePolicy.Preparation> preparations) throws IOException {
         installClient(home);
-        return new SystemOperationRunner(taskId, node, unitPrefix, workspace, home, operations, policyFor, launcher, timeoutSeconds, true);
+        return new SystemOperationRunner(taskId, node, unitPrefix, workspace, home, operations, policyFor, launcher, timeoutSeconds, true, preparations);
     }
 
     /** client 的固定位置；提示與 Claude Code 工具樣式都用這個絕對路徑。 */
@@ -180,8 +200,18 @@ public final class SystemOperationRunner implements AutoCloseable {
             reason = "請求的編號或任務不符";
         TeamDefinition.Operation op = operation == null ? null : operations.get(operation);
         if (reason == null && op == null) reason = "本節點沒有配置操作 " + operation + "；只能代跑本節點操作契約列出的 ID";
+        reason = prepare(reason,operation);
         if (reason != null) { finish(id, operation == null ? "unknown" : operation, List.of(), ".", REJECTED_EXIT, null, null, null, reason); return; }
         run(id, operation, op);
+    }
+
+    private String prepare(String rejection, String target) throws IOException {
+        if (rejection!=null) return rejection;
+        return ResourcePreparation.check(preparations.get(target), operations.keySet(), installed, operation -> {
+            String id=UUID.randomUUID().toString().replace("-","");
+            run(id,operation,operations.get(operation));
+            return completed.getLast();
+        }, () -> closed);
     }
 
     private void run(String id, String operation, TeamDefinition.Operation op) throws IOException {

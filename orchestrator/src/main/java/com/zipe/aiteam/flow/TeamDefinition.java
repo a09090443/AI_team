@@ -20,7 +20,14 @@ public record TeamDefinition(int version, String id, Project project, Map<String
                              @JsonInclude(JsonInclude.Include.NON_NULL) GithubIssues githubIssues,
                              /** 選填：唯一派工角色的入口節點；舊快照省略時沿用上游交接。 */
                              @JsonInclude(JsonInclude.Include.NON_NULL) Coordination coordination,
-                             @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.experience.MemoryPolicy experienceMemory) {
+                             @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.experience.MemoryPolicy experienceMemory,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.review.ResourcePolicy resources) {
+    public TeamDefinition(int version, String id, Project project, Map<String, Role> roles,
+                          String entry, int maxTransitions, Map<String, Node> nodes, Collaboration collaboration,
+                          String sharedInstructions, AttachmentPolicy attachments, GithubIssues githubIssues, Coordination coordination,
+                          com.zipe.aiteam.experience.MemoryPolicy memory) {
+        this(version,id,project,roles,entry,maxTransitions,nodes,collaboration,sharedInstructions,attachments,githubIssues,coordination,memory,null);
+    }
     public TeamDefinition(int version, String id, Project project, Map<String, Role> roles,
                           String entry, int maxTransitions, Map<String, Node> nodes, Collaboration collaboration,
                           String sharedInstructions, AttachmentPolicy attachments, GithubIssues githubIssues, Coordination coordination) {

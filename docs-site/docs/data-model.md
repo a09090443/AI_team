@@ -617,6 +617,8 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 
 ## 專案經驗表
 
+團隊快照另可含 `snapshot.definition.resources`，缺值時不序列化，欄位見[資源探索](configurable-team.md#資源探索與補裝)。啟用後階段輸出的 `resolution` 可含 `blocker` 與 `resource_checks`。代跑的探測、補裝與重探各自沿用原系統操作收據。輔助經驗查詢不新增使用紀錄。沒有新增資料表。含新配置的快照不能交給不認識該欄位的舊版讀取。
+
 六張表隨 schema.sql 建立，不回填舊快照。快照新增選填 `snapshot.definition.experienceMemory`，null 不序列化，缺欄位停用。含新欄位的任務不可直接換回不認識欄位的舊 JAR，升級前備份並保護新增任務與核准資料。
 
 - `experience_inline` 每個 task_id 最多一筆，project 為專案範圍摘要，evidence 為獨立收據摘要。draft、review 為限長且過濾的 JSON，對應的 _node 與 _session 欄位分別保存節點及 session 雜湊，updated 為 Unix 秒。重新提案覆蓋舊審查。PR 等待合併時暫留。啟用學習的掃描會刪除超過 30 天的暫存。快照 experienceMemory.learningMode 缺欄位時沿用 BACKGROUND。LOW 不另存 CLI 對話。

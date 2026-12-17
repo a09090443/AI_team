@@ -30,7 +30,9 @@ Codex runtime、LIMITED 範圍、VERIFICATION 閘門、且宣告 node 工具。�
 Node 的 fetch 連 `localhost`／`127.0.0.1` 也會送進 proxy 而被拒（`Network access to "localhost" was blocked`），Vitest 因此每輪中止；
 原始 TCP 不經 proxy，所以舊預檢抓不到。`shell_environment_policy` 會被 proxy 覆蓋，只有寫在指令本身的環境變數有效（codex-cli 0.156.1 於 VM 實測）。
 因此系統列給 `localTestNetwork` 節點的固定操作一律加上前綴 `env NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1`（`ConfiguredExecutor.LOOPBACK_NO_PROXY`），
-只放行 loopback，外連仍被拒（實測）。配置裡的 argv 不變。
+只放行 loopback，外連仍被拒（實測）。配置裡的 argv 不變。VM 的 Codex 網路測試與正式預檢共用 `CodexLocalTestPolicy.LOOPBACK_NO_PROXY`，同時檢查本機 TCP、HTTP、外部直連及代理外連。派工預檢測試使用實例設定產生隔離單元前綴。
+
+系統代跑的選用準備規則見[資源探索與補裝](configurable-team.md#資源探索與補裝)。每個探測與補裝都沿用該操作自身的沙箱，沒有新增通用安裝權限。
 
 如果 TypeScript 檢查因增量快取要寫入唯讀的來源目錄，可在專案的固定操作中執行
 `npm run type-check -- --incremental false`。這會保留型別檢查，並省略 `tsbuildinfo` 快取。

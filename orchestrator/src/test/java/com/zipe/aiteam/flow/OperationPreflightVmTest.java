@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.*;
 @EnabledIfEnvironmentVariable(named="AI_TEAM_PREFLIGHT_SMOKE", matches="true")
 class OperationPreflightVmTest {
     Path tmp;
-    OperationPreflight preflight = new OperationPreflight(null, new ExecutionSandbox(null));
+    OperationPreflight preflight = new OperationPreflight(new com.zipe.aiteam.config.AiTeamProperties(), new ExecutionSandbox(null));
     @BeforeEach void init() throws Exception {
         Path root = Path.of("target/preflight-smoke").toAbsolutePath(); Files.createDirectories(root);
         tmp = Files.createTempDirectory(root, "run-");

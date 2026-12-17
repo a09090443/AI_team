@@ -8,6 +8,6 @@ mkdir -p "$destination"
 tar -C "$source_teams" --anchored --no-wildcards-match-slash \
   --exclude='./skills/service-build/scripts/test_*.py' \
   --exclude='./skills/service-build/scripts/service_fixture.py' \
-  --exclude='./scripts/test_sync_project_skill.py' --exclude='./scripts/test_verify_gradle_jars.py' \
+  --exclude='./scripts/test_resources.py' --exclude='./scripts/test_sync_project_skill.py' --exclude='./scripts/test_verify_gradle_jars.py' \
   --no-anchored --exclude='__pycache__' --exclude='*.pyc' \
   -cf - . | tar -C "$destination" -xf -

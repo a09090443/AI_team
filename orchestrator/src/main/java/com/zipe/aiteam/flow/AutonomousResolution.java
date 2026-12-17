@@ -438,7 +438,7 @@ final class AutonomousResolution {
                     || !EvidencePlan.enabled(flow) && entry.path("evidence").isTextual() && !ref.isBlank()
                     && (("consult".equals(ref) && Consultation.roundsUsed(flow) > 0)
                 || ("tool".equals(ref) && failures != null && failures.isArray() && !failures.isEmpty())
-                || operations.stream().anyMatch(r -> r.exitCode() != 0 && ref.equals(r.id())))) && !drift.getAsBoolean())
+                || operations.stream().anyMatch(r -> r.exitCode() != 0 && ref.equals(r.id())))) && com.zipe.aiteam.review.ResourcePolicy.confirm(flow,entry,drift))
             return Decision.EVIDENCED;
         return flow.systemRetries.putIfAbsent(flow.node + "#resolution", 1) == null
                 ? Decision.RECONSIDER : Decision.EXHAUSTED;
