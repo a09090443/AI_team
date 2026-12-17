@@ -635,6 +635,11 @@ agent_team/
     │   ├── contributing.md           # 修改專案的規則
     │   └── ai-tools.md               # 各 AI 工具的規則、skills、MCP 設定與同步
     ├── docs/                         # 所有原始文件（/docs/），清單見文件目錄，img/monitor/ 收錄監控操作截圖（含 metrics-sessions.png 的 Session 成本）
+    │   ├── agent-troubleshooting.md  # 以換圖案例教學多角色自主排錯與重驗
+    │   ├── agent-supervision.md  # 監督機制：比對監督時點、反證轉送與階段定義，確認介入是否改變派工。
+    │   ├── agent-memory.md  # 記憶機制：從不完整的產物索引回查來源、版本與使用紀錄，驗證重用成效。
+    │   ├── agent-tools.md  # 工具機制：查證工具缺口、製作與測試工具，區分入庫、寫回及交付。
+    │   ├── agent-learning.md  # 自主學習：比較受阻線索與正式經驗，驗證角色是否採用並拒絕錯誤經驗。
     ├── plugins/
     │   ├── mermaid-no-elk.mjs         # 讓 Mermaid 流程圖不需安裝選用的 ELK 版面套件
     │   ├── public-llms.mjs            # 僅以公開來源產生 AI 索引與全文
