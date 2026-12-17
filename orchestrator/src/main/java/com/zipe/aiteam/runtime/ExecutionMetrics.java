@@ -72,7 +72,7 @@ public class ExecutionMetrics {
         this.db = db;
         if (db != null) safe(() -> {
             db.update("UPDATE agent_execution SET status='INTERRUPTED' WHERE status='RUNNING'");
-            db.update("INSERT OR IGNORE INTO agent_metric_epoch SELECT 1,?,coalesce(max(id),0) FROM audit_log", now());
+            db.update("INSERT INTO agent_metric_epoch SELECT 1,?,coalesce(max(id),0) FROM audit_log WHERE true ON CONFLICT DO NOTHING", now());
             backfill();
         });
     }
@@ -99,7 +99,7 @@ public class ExecutionMetrics {
             INSERT INTO agent_model_revision(observed_at,revision,role_id,node_id,runtime,model,effort)
             SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS (
               SELECT 1 FROM (SELECT * FROM agent_model_revision WHERE role_id=? AND node_id=? ORDER BY seq DESC LIMIT 1)
-              WHERE runtime=? AND model IS ? AND effort IS ?)""",
+              WHERE runtime=? AND model IS NOT DISTINCT FROM ? AND effort IS NOT DISTINCT FROM ?)""",
             now(),revision,key,node,role.runtime(),role.model(),role.reasoningEffort(),key,node,
             role.runtime(),role.model(),role.reasoningEffort());
     }
@@ -114,8 +114,8 @@ public class ExecutionMetrics {
         for (var row : rows) {
             var m = OLD.matcher(String.valueOf(row.get("head")));
             if (m.find()) db.update("""
-                INSERT OR IGNORE INTO agent_execution(execution_id,task_id,node_id,role_id,config_revision,
-                call_type,finished_at,status,reported_cost_usd,audit_id) VALUES(?,?,?,?,?,'HISTORY',?,'UNKNOWN',?,?)""",
+                INSERT INTO agent_execution(execution_id,task_id,node_id,role_id,config_revision,
+                call_type,finished_at,status,reported_cost_usd,audit_id) VALUES(?,?,?,?,?,'HISTORY',?,'UNKNOWN',?,?) ON CONFLICT DO NOTHING""",
                 "audit-"+row.get("id"),row.get("task_id"),m.group(1),row.get("actor"),m.group(2),
                 row.get("at"),row.get("cost_usd"),row.get("id"));
         }
@@ -181,10 +181,10 @@ public class ExecutionMetrics {
                     && Objects.equals(evidence.configuration(),flow.snapshot.revision())
                     && Objects.equals(flow.baselineRevision,evidence.baseline()) && task.equals(evidence.taskId());
             db.update("""
-                INSERT OR IGNORE INTO agent_outcome_event(execution_id,event_type,category,baseline,head,before_head,
+                INSERT INTO agent_outcome_event(execution_id,event_type,category,baseline,head,before_head,
                 report_sha,independent,next_node,created_at)
                 SELECT execution_id,?,?,?,?,?,?,?,?,? FROM agent_execution WHERE execution_id=? AND task_id=?
-                AND node_id=? AND call_type='STAGE' AND status='OK'""",
+                AND node_id=? AND call_type='STAGE' AND status='OK' ON CONFLICT DO NOTHING""",
                 event,category,flow.baselineRevision,head,flow.beforeHead,com.zipe.aiteam.flow.Traceability.digest(report),
                 independent?1:0,next,now(),id,task,flow.node);
         });

@@ -408,6 +408,15 @@ public class IndependentVerifier {
     }
 
     public String blockingReason(FlowRun flow, String head) {
+        return blockingReason(flow,head,false);
+    }
+
+    public boolean committedDocuments(FlowRun flow, String head) throws Exception {
+        return flow.independentEvidence.docOnly() && blockingReason(flow,head,true)==null
+                && DocumentImages.committed(flow,effectiveSpec(flow,flow.independentEvidence.taskId(),head).docOnlyPaths(),workspaces);
+    }
+
+    private String blockingReason(FlowRun flow, String head, boolean historical) {
         Receipt receipt = flow.independentEvidence;
         var spec = receipt == null ? null : effectiveSpec(flow, receipt.taskId(), head);
         if (receipt == null || spec == null) return "缺少系統獨立驗證收據";
@@ -421,7 +430,7 @@ public class IndependentVerifier {
         if (receipt.docOnly())
             return requiredCommands.isEmpty() && receipt.commands() != null && receipt.commands().isEmpty()
                     && (DocOnlyChanges.qualifies(spec.docOnlyPaths(),receipt.docOnlyChanges()) || SandboxE2e.documentRoute(flow).isPresent()
-                        && DocumentImages.verified(flow,spec.docOnlyPaths(),receipt.docOnlyChanges(),workspaces,receipt.taskId(),head))
+                        && (historical || DocumentImages.verified(flow,spec.docOnlyPaths(),receipt.docOnlyChanges(),workspaces,receipt.taskId(),head)))
                     ? null : "純文件收據不符配置或含非文件變更";
         if (receipt.decisions() != null) return decisionReason(receipt, spec, head, requiredCommands);
         if (receipt.commands() == null || receipt.commands().size() != spec.commands().size()) return "獨立驗證缺少必要指令結果";

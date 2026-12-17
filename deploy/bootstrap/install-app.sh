@@ -35,6 +35,8 @@ if [[ -n $overlay ]]; then
 fi
 cp "$source_root/deploy/env.sh.template" "$destination/env.sh"
 cp "$source_root/deploy/bootstrap/"{start,service,preflight,audit,backup,restore,check-linux,linux-platform}.sh "$destination/"
+cp "$source_root/deploy/bootstrap/"{database.py,database.sh,db_admin.py,db_admin.html,postgresql.sql} "$build/src/main/resources/schema.sql" "$destination/"
+cp "$source_root/management-agent/agent.py" "$destination/management_agent.py"
 cp "$source_root/deploy/bootstrap/register_slack_agent.py" "$destination/"
 cp -a "$source_root/deploy/agent-manifests" "$destination/"
 cp "$build/full-build.log" "$destination/build.log"

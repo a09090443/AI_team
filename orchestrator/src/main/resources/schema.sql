@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS task_sequence (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     value INTEGER NOT NULL
 );
-INSERT OR IGNORE INTO task_sequence(id,value) VALUES (1,1000);
+INSERT INTO task_sequence(id,value) VALUES (1,1000) ON CONFLICT(id) DO NOTHING;
 
 -- Slack event_id 去重。
 -- 必須持久化：服務重啟後，Slack 的重送若被當成新任務，同一個需求會被執行兩次。
@@ -208,3 +208,19 @@ CREATE TABLE IF NOT EXISTS skill_read (
     version TEXT NOT NULL, call_result TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_skill_read_scope ON skill_read(scope);
+
+CREATE TABLE IF NOT EXISTS quota_retry (
+    task_id TEXT PRIMARY KEY, observed TEXT NOT NULL, next_at TEXT NOT NULL, attempts INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS storage_revision (
+    version INTEGER PRIMARY KEY, installed TEXT NOT NULL
+);
+INSERT INTO storage_revision(version, installed) VALUES (1, 'baseline') ON CONFLICT(version) DO NOTHING;
+CREATE TABLE IF NOT EXISTS artifact_blob (
+    scope TEXT NOT NULL, digest TEXT NOT NULL, codec TEXT NOT NULL, raw_size INTEGER NOT NULL,
+    content BLOB NOT NULL, PRIMARY KEY(scope,digest)
+);
+CREATE TABLE IF NOT EXISTS task_artifact (
+    scope TEXT NOT NULL, task_id TEXT NOT NULL, path TEXT NOT NULL, digest TEXT NOT NULL, saved TEXT NOT NULL,
+    PRIMARY KEY(scope,task_id,path,digest)
+);

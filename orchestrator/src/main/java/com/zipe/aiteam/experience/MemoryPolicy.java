@@ -9,7 +9,24 @@ public record MemoryPolicy(boolean enabled, String projectId, boolean learning, 
                            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
                            Maintenance maintenance,
                            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                           LearningMode learningMode) {
+                           LearningMode learningMode,
+                           @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                           Integer autoLearningRounds) {
+    public MemoryPolicy(boolean enabled, String projectId, boolean learning, boolean retrieval, String extractorRole,
+                        String verifierRole,Integer topK,Integer maxQueries,Integer maxLearningRunsPerTask,
+                        Maintenance maintenance,LearningMode learningMode) {
+        this(enabled,projectId,learning,retrieval,extractorRole,verifierRole,topK,maxQueries,
+                maxLearningRunsPerTask,maintenance,learningMode,null);
+    }
+
+    int rounds() { return Objects.requireNonNullElse(autoLearningRounds,0); }
+
+    boolean compatible(MemoryPolicy live) {
+        // 新增額度不回填舊快照。舊任務仍可用原本的檢索、學習及已授權維護。
+        return equals(live) || live!=null && autoLearningRounds==null && equals(new MemoryPolicy(live.enabled,
+                live.projectId,live.learning,live.retrieval,live.extractorRole,live.verifierRole,live.topK,
+                live.maxQueries,live.maxLearningRunsPerTask,live.maintenance,live.learningMode));
+    }
     public MemoryPolicy(boolean enabled, String projectId, boolean learning, boolean retrieval, String extractorRole,
                         String verifierRole, Integer topK, Integer maxQueries, Integer maxLearningRunsPerTask, Maintenance maintenance) {
         this(enabled,projectId,learning,retrieval,extractorRole,verifierRole,topK,maxQueries,maxLearningRunsPerTask,maintenance,null);
@@ -49,6 +66,8 @@ public record MemoryPolicy(boolean enabled, String projectId, boolean learning, 
     public static void validate(TeamDefinition d) {
         var p = d.experienceMemory();
         if (p == null || !p.enabled) return;
+        if (p.rounds()<0 || p.rounds()>2 || p.rounds()>0 && (!p.learning || !p.retrieval))
+            throw new IllegalArgumentException("autoLearningRounds 限 0～2，啟用時須同時開啟 learning 和 retrieval");
         if (p.projectId == null || !p.projectId.matches("[a-zA-Z0-9._-]{1,80}")
                 || (p.runs() < 2 && !(p.low() && p.runs()==0)) || p.runs() > 12 || p.limit() < 1 || p.limit() > 5 || p.queries() < 0 || p.queries() > 5)
             throw new IllegalArgumentException("experienceMemory 需 projectId、topK 1..5、maxQueries 0..5、maxLearningRunsPerTask 2..12（LOW 亦可為 0）");

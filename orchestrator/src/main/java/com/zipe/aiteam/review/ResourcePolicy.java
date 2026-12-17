@@ -105,7 +105,10 @@ public record ResourcePolicy(boolean enabled, Map<String,String> purposes, Set<S
                 +"各角色只依自己的輸出 schema 回覆。審查與監督須分開核對本階段成果及後續交付證據，"
                 +"遇見超出職責或不合法的退件要求，指出衝突雙方、適用規則與重驗方式。"
                 +"操作索引、工具庫、可委託角色與實測收據分開查核。缺列不代表不存在，存在也不代表獲准。\n"
-                +DecisionHistory.advice(f);
+                +FlowGates.decisionFacts(f)+DecisionHistory.advice(f)+DecisionHistory.dispatchNotice(f)
+                +"先查同版已存成果、工具輸出與核准依據，再選必要步驟最少的合法路線。歷史成果先比對來源、版本、完整性與驗收範圍。"
+                +"派工與執行前各自核對必要性，交接提醒與系統退件也要對照原契約。矛盾時先查來源，必要時依 consultRoles 唯讀詢問，"
+                +"用現有回報欄位說明採納或反證、引用及重驗結果。不可為了產出報告而重做已豁免的操作，無權解除時循受阻分流。\n";
     }
 
     public static String catalog(FlowRun f, Path home, String actor,

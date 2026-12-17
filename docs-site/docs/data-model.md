@@ -4,15 +4,23 @@ Orchestrator 的持久化結構。主要 DDL 來源是
 [`orchestrator/src/main/resources/schema.sql`](../../orchestrator/src/main/resources/schema.sql)，
 本文說明每張表的用途、每個欄位的意義與允許值，以及四個 JSON 欄位對應的 Java 型別。
 
-- **資料庫**：SQLite，正式機路徑 `~/ai-team/ai-team.db`。
-- **建立方式**：服務啟動時執行 `schema.sql`，另由 `QuotaAutoResume.start()` 建立 `quota_retry`。只執行 SQL 檔的隔離部署演練須補上這張表才能比對六表快照。
-- **沒有遷移機制**：schema 改了不會自動升級既有資料庫；加欄位要自己補 `ALTER TABLE`，
+- **資料庫**：預設 SQLite，路徑 `AI_TEAM_HOME/ai-team.db`。PostgreSQL 為選用的實驗後端。
+- **建立方式**：SQLite 啟動時執行 `schema.sql`，包含 `quota_retry`。PostgreSQL 須以管理工具初始化空白庫。
+- **沒有通用欄位升級機制**：schema 改了不會自動升級既有資料庫；加欄位要自己補 `ALTER TABLE`，
   這也是流程狀態刻意存成 JSON 而非展開欄位的原因（見 [執行現場](#執行現場四張-json-快照表)）。
 - **沒有外鍵**：所有 `task_id` 都是邏輯關聯，刪除 `task` 不會連動刪除其他表。
 - **時間格式**：除專案經驗表使用整數 Unix 秒外，其餘時間欄位都是 `TEXT`，`Instant.toString()` 的 ISO-8601 UTC
   （例如 `2026-09-10T14:42:16.123Z`），可直接字串排序。
 - **金額單位**：`cost_usd` 為美元。只有 runtime 實際回報花費時才有值；
   claude 與 codex 多半回報 `null`，opencode 會回報實際金額（見 [opencode-runtime-report.md](opencode-runtime-report.md)）。
+
+## 儲存版本與派工封存
+
+`storage_revision(version, installed)` 的第一版標記為 1、baseline。啟動核對版本，尚無通用欄位升級器。
+`artifact_blob` 以 scope、digest（原始位元組的 SHA-256）去重，保存 codec（gzip 或 none）、raw_size 及 content。
+`task_artifact` 的主鍵為 scope、task_id、path、digest，saved 為呼叫目錄修改時間。每次匯入保留不同摘要的內容，原始檔存在時優先讀取。監控按指定範圍讀回缺檔，核對大小、雜湊後套用原有遮蔽與輸出上限。
+
+PostgreSQL 建庫讀取同版 DDL，將整數、浮點數及內容分別轉為 BIGINT、DOUBLE PRECISION 及 BYTEA，另為依賴 SQLite rowid 排序的表保留顯式序號。任務 JSON 維持文字，查詢用相容函式。建立、還原及限制見[安裝文件](/docs/INSTALL#db-management)。
 
 ## 全表一覽
 
@@ -54,7 +62,7 @@ task (1) ──┬── (0..1) task_checkpoint     中斷現場
 
 ## quota_retry
 
-建表與更新邏輯見 [QuotaAutoResume.java](../../orchestrator/src/main/java/com/zipe/aiteam/task/QuotaAutoResume.java)，續跑條件見[用量與續跑](quota-continuation.md)。
+由 schema.sql 建表，更新邏輯見 [QuotaAutoResume.java](../../orchestrator/src/main/java/com/zipe/aiteam/task/QuotaAutoResume.java)，續跑條件見[用量與續跑](quota-continuation.md)。
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
@@ -274,7 +282,7 @@ snapshot.definition.project.operations 的 `isolatedBuild` 為選填布林值，
 |---|---|
 | `board` | 看板，依 `B-<n>` 編號存放 `TeamBoard.Entry`（id、kind、text、to、refs、author、node、status、resolution、supersededBy、origin） |
 | `boardSeq` | 下一個看板編號 |
-| `escalationHistory` | 選填，配置版本、節點、到訪次數與需求版本對應最近一次嚴格複核的 id、verdict、concern、evidence。另以 `review/配置/節點/需求代次/草稿摘要碼/監督類型` 保存一般五問監督意見，與嚴格複核分開，不能用來核准。空值省略，歷程另見 audit_log。 |
+| `escalationHistory` | 選填，配置版本、節點、到訪次數與需求版本對應最近一次嚴格複核的 id、verdict、concern、evidence。另以 `review/配置/節點/需求代次/草稿摘要碼/監督類型` 保存一般五問監督意見，與嚴格複核分開，不能用來核准。派工以 `dispatch/配置/節點/到訪次數/需求版本/識別碼` 分筆保存，含 `NEEDS_EVIDENCE`，不覆蓋嚴格裁定。空值省略，歷程另見 audit_log。 |
 | `consultations` | 已完成的問答，型別是 `Consultation.Answer`，以 node、visit、round、index 定位。交付核對開啟時，需求及分流諮詢的非空 `operation_proposals` 以未授權草案附在 evidence，草案最多保留 4,000 字元，完整回覆見 stage_result |
 | `pendingConsult` | 還沒答完的一輪，型別是 `Consultation.Pending` |
 | `consultUsed` | 整個任務已用掉的諮詢額度，含工具委託、審查、測試及選用分類。snapshot.definition.collaboration.workshop 可含 lifecycle、runnerSha256、instructions 和 imports，省略時沿用舊設定。產物與使用紀錄存於檔案，見[工具委託](configurable-team.md#工具與-skill-委託) |
@@ -626,10 +634,14 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 
 七張表隨 schema.sql 建立，不回填舊快照。快照新增選填 `snapshot.definition.experienceMemory`，null 不序列化，缺欄位停用。含新欄位的任務不可直接換回不認識欄位的舊 JAR，升級前備份並保護新增任務與核准資料。
 
-- `experience_inline` 每個 task_id 最多一筆，project 為專案範圍摘要，evidence 為獨立收據摘要。draft、review 為限長且過濾的 JSON，對應的 _node 與 _session 欄位分別保存節點及 session 雜湊，updated 為 Unix 秒。重新提案覆蓋舊審查。PR 等待合併時暫留。啟用學習的掃描會刪除超過 30 天的暫存。快照 experienceMemory.learningMode 缺欄位時沿用 BACKGROUND。LOW 不另存 CLI 對話。
+- `experience_inline` 每個 task_id 最多一筆，project 為專案範圍摘要，evidence 為獨立收據摘要。draft、review 為限長且過濾的 JSON，新格式含 `items`、`trace` 或 `decisions`、`omissions` 與 `confirmedUsage`，對應的 _node 與 _session 欄位分別保存節點及 session 雜湊，updated 為 Unix 秒。重新提案覆蓋舊審查。PR 等待合併時暫留。啟用學習的掃描會刪除超過 30 天的暫存。快照 experienceMemory.learningMode 缺欄位時沿用 BACKGROUND。LOW 不另存 CLI 對話。
 - `experience_job` 的 job 鍵由 task_id、phase、發布 HEAD 組成，project 為設定的 projectId。state 從 READY 到 RUNNING，再到 DONE、SKIPPED 或 EXHAUSTED。attempts、calls 計嘗試與已保留呼叫，lease 為到期秒數，reason 記結果，updated 為更新時間。
+- 自動補學習以 `auto:<輪次>:<task_id>:COMPLETED:<HEAD>` 為鍵，phase 為 AUTO。每任務至多兩輪，每輪保留 calls=2，租約 900 秒，中斷不重領同輪。啟用時結案和補學習的 reason JSON 記錄 round、proof、configuration、checks、gaps 和 status（PENDING、VERIFIED、PARTIAL、EXHAUSTED），補學習完成另列 requested，失敗時保留請求及原因。依最高輪次查核，另見 audit_log 的 LEARNING_CHECK。工作 state 記錄排程是否結束，AUTO 停止時即使 state 是 EXHAUSTED 也要讀 reason.status 區分證據不足與預算耗盡。
+- `reason.events` 以 A 加 audit_log.id、S 加 stage_attempt.id、U 加 experience_usage.id 保存事件與遮蔽摘要的 SHA-256。A 選 RECOVERY、REJECTED、ERROR、TOOL_DENIED、BRANCH_DECIDED、BRANCH_VERIFIED。S 取非空 JSON summary，排除本次覆核 session。U 只取同專案範圍的 APPLIED、ADAPTED。依識別排序，單項超過 800 字取前 500 及後 290 字。來源查詢逾 128 列、非空事件逾 96 項或文字總計逾 30,000 字時保留 overflow 缺項。
+- `reason.coverage` 保存事件組、topic、reason、query、status、提案 index 或 existingId、系統解析的 experience 與 passed。NEW 對應已核准提案，EXISTING 重查既有經驗，SKIP 需具體理由，UNCERTAIN 表示證據不足，MISSING 表示遺漏或部分涵蓋。rechecked 記錄已用另一查詢補驗的檢索缺項。提案的 events 另存於 experience_source.review。
+- 歷史補學習另建 `backfill:<task_id>:COMPLETED:<HEAD>`，phase 為 `BACKFILL`，單次直接進入 RUNNING，預留兩次呼叫，增量工作另用 `backfill:incremental:<task_id>:COMPLETED:<HEAD>`，須已有同版來源並另授權兩次。即使無提案仍覆核遺漏。排程不會重領，審查資料的 mode 為 BACKFILL。保留原 COMPLETED 工作。純文件的 evidence 仍為完整獨立收據的摘要，需另核對 Git 差異與檔案。
 - `experience` 的 project 是專案 ID、儲存庫與頻道組合的 SHA-256。id 由此摘要與 content JSON 計算，初版 revision 為 1，維護修正會遞增版本並建立不同 id。state 有 CANDIDATE、REJECTED、VERIFIED、STALE、DISPUTED、SUPERSEDED、RETIRED、ARCHIVED，created 為建立時間。
-- `experience_source` 以 job、experience_id 關聯來源。evidence 為獨立收據摘要，缺證據為空字串。review JSON 保存角色、session 摘要、HEAD、配置版本、輸入摘要、判斷及理由。
+- `experience_source` 以 job、experience_id 關聯來源。evidence 為獨立收據摘要，缺證據為空字串。review JSON 保存角色、session 摘要、HEAD、配置版本、輸入摘要、判斷及理由。新批次以 `index` 關聯各自的提案，`omissions` 保存覆核，`gaps` 記缺項識別、主題、優先度、依據與查詢詞，`query` 和 `resolves` 記逐項查詢和對應缺項，`reuse` 標示是否涉及重用。重用已核對時 `artifacts` 列來源任務、採用紀錄、配置、相對路徑、執行收據 SHA-256、目標及內容 SHA-256，未核對時記 `traceError`。無新增項時覆核結果記於工作 reason。
 - `experience_obstacle` 與成功經驗分表。以專案摘要、來源任務、節點、配置、HEAD、種類及遮蔽後的 280 字摘要產生 `obs-` 開頭的 id。`terms` 存最多 96 個需求與摘要詞的雜湊，`proof` 是最近一次來源識別或報告的摘要，不能當獨立驗收收據。相同事件連續重送不重計，不同證據累加 `occurrences` 並更新 Unix 秒 `updated`。同任務、節點及配置取得報告後，以其摘要更新 `followup`，不表示問題已驗收。再度受阻會清除此標記。
 - 同表的 `EXECUTED` 表示固定操作未被拒絕且結束碼為零，摘要含角色與操作名，proof 來自收據識別。`INDEXED` 表示工具交接的最終索引非空，且檔案全數通過路徑、大小與 SHA-256 檢查。摘要含角色、工具名與檔數，proof 來自索引摘要。兩者皆非交付或獨立驗收，統計失敗次數時須排除。採用紀錄留在 experience_usage，不據此建立 VERIFIED。
 - `ADVISORY` 保存監督判定與意見摘要，`DISPUTE` 保存異議、驗收 ID 和該版對應題目的複核結果（契約項沿用整版結果）。兩者都是待查線索，不計為獨立執行失敗或成功驗收。來源回查 `flow_run` 的 `escalationHistory`、`requirementReviews`。
@@ -688,3 +700,7 @@ WHERE e.task_id=:task GROUP BY e.config_revision,e.call_type,e.node_id,e.role_id
 - `agent_model_revision` 以 seq 排序。統計元件完成注入後、Socket Mode 開始阻塞前，比對各 role_id 與 node_id（空字串表示角色預設）的 runtime、model、effort，首次或要求值變動記錄 observed_at 與 revision。沒有觀測到的變更不推估。啟用統計及團隊設定後，應確認至少有一筆基準紀錄。
 - `agent_price_estimate` 以 execution_id 唯一，保存 pricing_revision、estimated_usd。以回報模型優先，缺少時採指定模型。按 CLI 區分快取及推理計價，非零用量須有完整非負單價，未計入折扣與工具費。既有估價維持寫入時的結果。
 - `agent_session_usage` 以 execution_id 關聯呼叫。session_hash 為 CLI 名稱、NUL 及 session ID 的 SHA-256，無識別時為 NULL。pricing_note 記錄估價依據或缺漏原因。原始 ID 不寫入統計，舊資料不回補。
+
+## 獨立管理中心資料庫
+
+[管理中心](/docs/management-center)的 `management-center/src/main/resources/schema.sql` 獨立於任務庫。instance_state 依實例 ID 保留當前世代、憑證與最後心跳，blocked_cert 保存已撤銷指紋，management_job 記錄操作者、目標、世代、期限和收據，management_audit 逐筆保存登錄、停止、撤銷與工作事件。時間使用 Unix 秒。實例端的 database-backups/operations.db 以工作 ID 保存待送或已送結果，與任務庫分開保護。移機前先核對尚未結束的作業。

@@ -33,6 +33,9 @@ class ProjectMemoryTest {
     String schema="{\"type\":\"object\",\"properties\":{}}";
     boolean reuse;
     int calls;
+    boolean extra;
+    boolean missing;
+    boolean unrelated;
 
     @BeforeEach void setup() throws Exception {
         var ds=new org.sqlite.SQLiteDataSource();
@@ -57,13 +60,41 @@ class ProjectMemoryTest {
             assertThat(r.allowedTools()).isEmpty();
             calls++;
             var out=JSON.createObjectNode().put("evidence",proof);
-            if (r.role().equals("experience-extract"))
-                out.put("title","資料庫測試").put("category","TESTING").put("conditions","SQL")
+            if (r.role().startsWith("experience-auto-")) {
+                if (r.role().endsWith("-extract"))
+                    out.putArray("items").addObject().put("reuse",false).put("title","測試資料來源").put("category","PROVENANCE")
+                            .put("conditions","確認檔案").put("limitations","同版限制").put("lesson","核對來源雜湊");
+                else {
+                    out.putArray("gaps");
+                    out.putArray("confirmedUsage");
+                    out.put("omissions","已比對").putArray("decisions").addObject().put("index",0).put("approved",approve)
+                        .put("reason","查核成功").put("query",unrelated?"unrelated":"核對來源雜湊")
+                        .putArray("resolves").add(digest("查核來源").substring(0,16));
+                }
+            } else if (r.role().equals("experience-extract"))
+                out.putArray("items").addObject().put("reuse",false).put("title","資料庫測試").put("category","TESTING").put("conditions","SQL")
                         .put("limitations","相同版本").put("lesson","確認方言");
             else if (r.role().startsWith("experience-maintain-"))
                 out.put("action",action).put("target",target).put("reason","版本比對").put("category","TESTING")
                         .put("title","資料庫驗證").put("conditions","SQL").put("limitations","相同版本").put("lesson","修正方言");
-            else out.put("approved",approve).put("reason","已核對").putArray("confirmedUsage").add(1);
+            else if (r.role().equals("experience-verify")) {
+                out.put("omissions","完整").putArray("decisions").addObject().put("index",0).put("approved",approve).put("reason","已核對");
+                out.putArray("confirmedUsage").add(1);
+            } else out.put("approved",approve).put("reason","已核對").putArray("confirmedUsage").add(1);
+            if (extra && r.role().equals("experience-extract")) {
+                var items=out.withArray("items");
+                items.addObject().put("reuse",false).put("title","查核交付條件").put("category","REVIEW")
+                        .put("conditions","規格齊全").put("limitations","同版").put("lesson","驗證差異");
+                items.addObject().put("reuse",true).put("title","歷史產物重用").put("category","REUSE")
+                        .put("conditions","已核對").put("limitations","同版").put("lesson","驗證來源");
+                items.addObject().put("reuse",false).put("title","未核准").put("category","TEST")
+                        .put("conditions","無").put("limitations","無").put("lesson","不支持");
+            }
+            if (extra && r.role().equals("experience-verify")) {
+                for (int n:List.of(3,2,1)) out.withArray("decisions").addObject().put("index",n)
+                        .put("approved",n!=3).put("reason","獨立判定");
+                out.put("omissions","缺來源時不能認證重用");
+            }
             return new AgentRuntime.RuntimeResult(reuse?"same":r.role(),"",out,null,false,null,"test",null);
         });
         memory=new ProjectMemory(db,catalog,props);
@@ -392,8 +423,13 @@ class ProjectMemoryTest {
         var side=report.putObject(input.field()).put("evidence",proof);
         if (review) {
             assertThat(input.prompt()).contains("確認方言");
-            side.put("approved",approved).put("reason","核對收據").putArray("confirmedUsage").add(999);
-        } else side.put("title","資料庫測試").put("category","TESTING").put("conditions","SQL")
+            var gaps=side.putArray("gaps");
+            if (missing) gaps.addObject().put("priority","HIGH").put("topic","查核來源")
+                .put("evidence","來源比對已通過").put("query","來源雜湊");
+            side.put("omissions","已覆核").putArray("decisions").addObject().put("index",0).put("approved",approved)
+                .put("reason","核對收據").put("query","資料庫測試").putArray("resolves");
+            side.putArray("confirmedUsage").add(999);
+        } else side.putArray("items").addObject().put("reuse",false).put("title","資料庫測試").put("category","TESTING").put("conditions","SQL")
                 .put("limitations","相同版本").put("lesson","確認方言");
         memory.inline.capture(task,flow,input,new AgentRuntime.RuntimeResult(session,"",report,null,false,null,"",null));
         assertThat(report.has(input.field())).isFalse();
@@ -402,6 +438,276 @@ class ProjectMemoryTest {
         flow.receipts.put(flow.node,report);
         flow.heads.put(flow.node,flow.publishedHead);
         save(Task.State.COMPLETED);
+    }
+
+    private void documentTask() throws Exception {
+        lowMode();
+        flow.publishedHead="a".repeat(40);
+        flow.independentEvidence=new IndependentVerifier.Receipt(flow.publishedHead,null,"revision","start","end",
+                List.of(),List.of("docs/schema.md"),null,null,null,task.id());
+        memory.verifier=mock(IndependentVerifier.class);
+        when(memory.verifier.committedDocuments(any(),eq(flow.publishedHead))).thenReturn(true);
+        proof=learner.evidence(task,flow);
+        assertThat(proof).isNotBlank();
+        save(Task.State.COMPLETED);
+    }
+
+    @Test void documentLowUsesExistingTurnsAndChecksAgainAfterMerge() throws Exception {
+        documentTask();
+        regularTurn(false,"a",true);
+        regularTurn(true,"b",true);
+        learner.tick();
+        assertThat(one("select state from experience")).isEqualTo("VERIFIED");
+        assertThat(calls).isZero();
+        verify(memory.verifier,atLeast(2)).committedDocuments(any(),eq(flow.publishedHead));
+    }
+
+    @Test void singleBackfillKeepsOriginalJobAndNeverClaimsAdoption() throws Exception {
+        documentTask();
+        var tree=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.valueToTree(flow.snapshot);
+        tree.withObject("/definition/experienceMemory").put("retrieval",true);
+        flow.snapshot=JSON.treeToValue(tree,TeamDefinition.Snapshot.class);
+        when(catalog.snapshot()).thenReturn(flow.snapshot);
+        save(Task.State.COMPLETED);
+        learner.tick();
+        String original=one("select reason from experience_job");
+        assertThat(learner.backfill(task.id(),flow.publishedHead,false)).contains("verified=0");
+        assertThatThrownBy(()->learner.backfill(task.id(),"b".repeat(40),true)).isInstanceOf(IllegalStateException.class);
+        assertThat(calls).isZero();
+        for (int i=0;i<2;i++)
+            assertThat(learner.backfill(task.id(),flow.publishedHead,true)).contains("verified=1 retrieval=true");
+        assertThat(calls).isEqualTo(2);
+        assertThat(one("select reason from experience_job where phase='COMPLETED'")).isEqualTo(original);
+        assertThat(one("select count(*) from experience_usage")).isEqualTo("0");
+        assertThat(one("select sum(calls) from experience_job")).isEqualTo("2");
+        var next=new Task("102","channel","t","user","另一個資料庫測試");
+        assertThat(memory.prepare(next,flow,schema).prompt()).contains("確認方言");
+    }
+
+    @Test void missingHistoricalEvidenceOrRejectionNeverVerifies() throws Exception {
+        documentTask();
+        learner.tick();
+        when(memory.verifier.committedDocuments(any(),any())).thenReturn(false);
+        assertThatThrownBy(()->learner.backfill(task.id(),flow.publishedHead,true)).isInstanceOf(IllegalStateException.class);
+        assertThat(calls).isZero();
+        when(memory.verifier.committedDocuments(any(),any())).thenReturn(true);
+        approve=false;
+        assertThat(learner.backfill(task.id(),flow.publishedHead,true)).contains("verified=0");
+        assertThat(one("select state from experience")).isEqualTo("REJECTED");
+    }
+
+    @Test void incrementKeepsOriginalSeparatesDecisionsAndCannotSelfCertifyReuse() throws Exception {
+        documentTask();
+        learner.tick();
+        learner.backfill(task.id(),flow.publishedHead,true);
+        String original=one("select review from experience_source");
+        extra=true;
+        for(int n=0;n<2;n++) assertThat(learner.backfill(task.id(),flow.publishedHead,true,true)).contains("verified=2");
+        assertThat(calls).isEqualTo(4);
+        assertThat(one("select count(*) from experience_source")).isEqualTo("4");
+        assertThat(one("select review from experience_source where job not like 'backfill:incremental:%'")).isEqualTo(original);
+        assertThat(one("select count(*) from experience where state='REJECTED'")).isEqualTo("1");
+        assertThat(one("select state from experience where content like '%歷史產物重用%'")).isEqualTo("CANDIDATE");
+        assertThat(one("select count(*) from experience_source where json_extract(review,'$.omissions')='缺來源時不能認證重用'")).isEqualTo("3");
+    }
+
+    @Test void rejectsDuplicateReviewIndexMissingCoverageAndSixDrafts() {
+        var out=JSON.createObjectNode().put("omissions","已檢查");
+        out.putArray("confirmedUsage");
+        var rows=out.putArray("decisions");
+        for(int n=0;n<2;n++) rows.addObject().put("index",0).put("approved",true).put("reason","核對");
+        assertThatThrownBy(()->LearningBatch.review(memory,out,2,160)).isInstanceOf(IllegalArgumentException.class);
+        rows.remove(1);
+        out.remove("omissions");
+        assertThatThrownBy(()->LearningBatch.review(memory,out,1,160)).isInstanceOf(IllegalArgumentException.class);
+        for(int n=0;n<6;n++) out.withArray("items").addObject();
+        assertThatThrownBy(()->LearningBatch.drafts(memory,out,JSON.createArrayNode(),160)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test void receiptMustAgreeWithBothFilesAndPinnedRunner() throws Exception {
+        var root=home.toRealPath();
+        var file=Files.writeString(root.resolve("report.txt"),"ok");
+        var receipt=root.resolve("execution.json");
+        var row=JSON.createObjectNode().put("runner","pin").put("passed",true).put("exit",0);
+        row.putObject("files").put("report.txt",digest("ok"));
+        Files.writeString(receipt,row.toString());
+        var links=JSON.createArrayNode();
+        var targets=new HashMap<>(Map.of(digest("ok"),"docs/output.txt"));
+        ArtifactTrace.match(links,targets,root,receipt,"99","other","8");
+        Files.writeString(file,"tampered");
+        ArtifactTrace.match(links,targets,root,receipt,"99","pin","8");
+        assertThat(links.isEmpty()).isTrue();
+        Files.writeString(file,"ok");
+        ArtifactTrace.match(links,targets,root,receipt,"99","pin","8");
+        assertThat(links.path(0).path("target").asText()).isEqualTo("docs/output.txt");
+    }
+
+    private void automatic(int rounds) throws Exception {
+        lowMode();
+        var tree=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.valueToTree(flow.snapshot);
+        tree.withObject("/definition/experienceMemory").put("retrieval",true).put("topK",3).put("autoLearningRounds",rounds);
+        flow.snapshot=JSON.treeToValue(tree,TeamDefinition.Snapshot.class);
+        MemoryPolicy.validate(flow.snapshot.definition());
+        when(catalog.snapshot()).thenReturn(flow.snapshot);
+        save(Task.State.COMPLETED);
+    }
+
+    private void recovery() {
+        db.update("INSERT INTO audit_log(id,task_id,at,actor,action,detail) VALUES(900,'101','now','review','RECOVERY','備份成功不代表還原成功，另核對還原收據')");
+    }
+
+    @Test void twoSilentRolesCannotCloseAnEarlyCorrection() throws Exception {
+        automatic(2);
+        recovery();
+        for (int i=0;i<10;i++)
+            db.update("INSERT INTO stage_attempt(task_id,role,result,completed_at) VALUES('101','build','{\"summary\":\"建置完成\"}','now')");
+        regularTurn(false,"a",true);
+        regularTurn(true,"b",true);
+        learner.tick();
+        assertThat(one("select reason from experience_job where phase='AUTO'")).contains("event-A900","event-S1","event-S10");
+        for (int i=0;i<4;i++) learner.tick();
+        assertThat(calls).isEqualTo(4);
+        assertThat(one("select reason from experience_job where state='EXHAUSTED'")).contains("event-A900");
+    }
+
+    private com.fasterxml.jackson.databind.node.ObjectNode disposition(String status,String existing,String query) {
+        var raw=JSON.createObjectNode();
+        raw.putArray("coverage").addObject().put("status",status).put("existingId",existing).put("index",-1)
+                .put("topic","復原演練").put("query",query).put("reason","需以還原收據確認").putArray("events").add("A900");
+        raw.set("coverage",LearningEvents.normalize(memory,raw.path("coverage")));
+        return raw;
+    }
+
+    @Test void coverageRequiresRecordedSourceAndMatchingExperience() throws Exception {
+        automatic(2);
+        recovery();
+        var key=project(flow.snapshot,task.slackChannel());
+        var pending=new HashMap<String,com.fasterxml.jackson.databind.JsonNode>();
+        String id=digest("database");
+        db.update("insert into experience(id,project,state,content) values(?,?,'VERIFIED',?)",id,key,"{\"title\":\"編譯成功\"}");
+        var review=disposition("EXISTING",id,"如何復原備份");
+        var events=learner.followup.events;
+        events.check(task,key,"",review,Map.of(),pending,JSON.createObjectNode(),(i,q)->true);
+        assertThat(pending).containsKey("event-A900");
+        db.update("update experience set content=? where id=?","{\"title\":\"備份還原演練\"}",id);
+        events.check(task,key,"",review,Map.of(),pending,JSON.createObjectNode(),(i,q)->false);
+        assertThat(pending).containsKey("event-A900");
+        events.check(task,key,"",review,Map.of(),pending,JSON.createObjectNode(),(i,q)->true);
+        assertThat(pending).isEmpty();
+        pending.put("lookup-"+id.substring(0,16),LearningFollowup.gap("lookup-"+id.substring(0,16),"查無",id,"找不到"));
+        events.check(task,key,"",review,Map.of(),pending,JSON.createObjectNode(),(i,q)->true);
+        assertThat(pending).isEmpty();
+        var draft=JSON.createObjectNode();
+        draft.putArray("items").addObject().putArray("events").add("A99999");
+        assertThatThrownBy(()->events.validateSources(task,key,draft)).isInstanceOf(IllegalArgumentException.class);
+        var groups=review.withArray("coverage");
+        groups.add(groups.get(0).deepCopy());
+        assertThatThrownBy(()->LearningEvents.normalize(memory,groups)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test void uncertainEventIsPartialWithoutSpending() throws Exception {
+        automatic(2);
+        recovery();
+        regularTurn(false,"a",true);
+        regularTurn(true,"b",true);
+        var review=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.readTree(one("select review from experience_inline"));
+        review.set("coverage",disposition("UNCERTAIN","","哪份收據").path("coverage"));
+        db.update("update experience_inline set review=?",review.toString());
+        learner.tick(); learner.tick();
+        assertThat(one("select reason from experience_job")).contains("PARTIAL","event-A900");
+        assertThat(calls).isZero();
+    }
+
+    @Test void inventoryLimitsDoNotSilentlyDropEvents() throws Exception {
+        automatic(2);
+        for (int i=0;i<130;i++)
+            db.update("insert into audit_log(task_id,at,actor,action,detail) values('101','now','role','RECOVERY','另驗回應內容')");
+        learner.tick();
+        assertThat(one("select reason from experience_job where phase='COMPLETED'")).contains("event-overflow","PENDING");
+        assertThat(calls).isZero();
+    }
+
+    @Test void earlyCorrectionCanBeResolvedWithoutExtraCalls() throws Exception {
+        automatic(2);
+        db.update("insert into audit_log(id,task_id,at,actor,action,detail) values(900,'101','now','role','RECOVERY','資料庫測試應核對方言')");
+        regularTurn(false,"a",true);
+        regularTurn(true,"b",true);
+        var review=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.readTree(one("select review from experience_inline"));
+        var groups=review.putArray("coverage");
+        groups.addObject().put("status","NEW").put("index",0).put("topic","資料庫方言")
+                .put("reason","已確認相同版本 SQL 方言").put("query","如何確認資料庫方言").putArray("events").add("A900");
+        db.update("update experience_inline set review=?",review.toString());
+        learner.tick(); learner.tick();
+        assertThat(one("select reason from experience_job")).contains("VERIFIED","A900","passed\":true");
+        assertThat(calls).isZero();
+    }
+
+    @Test void autoDoesNotSpendOnCompleteReview() throws Exception {
+        automatic(2);
+        regularTurn(false,"a",true);
+        regularTurn(true,"b",true);
+        learner.tick(); learner.tick();
+        assertThat(one("select reason from experience_job")).contains("VERIFIED","hit\":true");
+        assertThat(calls).isZero();
+        assertThat(one("select count(*) from experience_usage")).isEqualTo("0");
+    }
+
+    @Test void autoResolvesOnlyAfterReviewAndIndependentQuery() throws Exception {
+        automatic(2);
+        missing=true;
+        regularTurn(false,"a",true);
+        regularTurn(true,"b",true);
+        learner.tick();
+        assertThat(one("select reason from experience_job where phase='AUTO'")).contains("查核來源");
+        learner.tick(); learner.tick();
+        assertThat(one("select reason from experience_job where phase='AUTO'")).contains("VERIFIED","hit\":true","gaps\":[]");
+        assertThat(one("select count(*) from experience where state='VERIFIED'")).isEqualTo("2");
+        assertThat(calls).isEqualTo(2);
+        assertThat(one("select count(*) from experience_usage")).isEqualTo("0");
+    }
+
+    @Test void failedRetrievalStopsAfterTwoRoundsAndReportsOnce() throws Exception {
+        automatic(2);
+        unrelated=true;
+        var slack=mock(com.zipe.aiteam.slack.SlackNotifier.class);
+        learner.notifications(slack);
+        for (int n=0;n<7;n++) learner.tick();
+        assertThat(calls).isEqualTo(4);
+        assertThat(one("select sum(calls) from experience_job where phase='AUTO'")).isEqualTo("4");
+        assertThat(one("select reason from experience_job where state='EXHAUSTED'")).contains("lookup-");
+        verify(slack,times(1)).post(any(),eq("channel"),eq("thread"),contains("EXHAUSTED"));
+    }
+
+    @Test void expiredRoundNeverSpendsAgainAndCannotLoop() throws Exception {
+        automatic(2);
+        learner.tick();
+        db.update("update experience_job set state='RUNNING',attempts=1,calls=2,lease=1 where phase='AUTO'");
+        learner.tick(); learner.tick(); learner.tick();
+        assertThat(calls).isEqualTo(2);
+        assertThat(one("select sum(calls) from experience_job where phase='AUTO'")).isEqualTo("4");
+    }
+
+    @Test void autoRequiresSnapshotAndFreshProof() throws Exception {
+        automatic(2);
+        learner.tick();
+        Files.writeString(log,"changed");
+        learner.tick();
+        assertThat(calls).isZero();
+        assertThat(one("select state from experience_job where phase='AUTO'")).isEqualTo("EXHAUSTED");
+        assertThatThrownBy(()->automatic(3)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test void legacyInlinePairStillPublishesWithOriginalProof() throws Exception {
+        lowMode();
+        regularTurn(false,"a",true);
+        regularTurn(true,"b",true);
+        db.update("""
+            UPDATE experience_inline SET draft=json_set(json_extract(draft,'$.items[0]'),'$.evidence',evidence),
+            review=json_set(json_extract(review,'$.decisions[0]'),'$.evidence',evidence)
+            """);
+        learner.tick();
+        assertThat(one("select state from experience")).isEqualTo("VERIFIED");
+        assertThat(calls).isZero();
     }
 
     @Test void lowUsesOnlyExistingAcceptedTurnsAndNoBackgroundCallsEvenAfterMerge() throws Exception {

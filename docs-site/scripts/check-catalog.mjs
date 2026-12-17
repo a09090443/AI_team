@@ -45,6 +45,7 @@ const treeFile = path.join(siteDir, 'agent', 'project-tree.md');
 const coveredPrefixes = [
   'orchestrator/src/main/', 'orchestrator/teams/', 'orchestrator/prompts/', 'orchestrator/schemas/',
   'deploy/', 'docs-site/', '.agents/', '.claude/',
+  'management-agent/', 'management-center/', 'management-ui/',
 ];
 const excludedPrefixes = ['docs-site/docs/'];
 

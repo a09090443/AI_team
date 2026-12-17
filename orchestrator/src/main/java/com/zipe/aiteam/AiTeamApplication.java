@@ -19,6 +19,8 @@ public class AiTeamApplication implements CommandLineRunner {
     private static final Logger log = LoggerFactory.getLogger(AiTeamApplication.class);
 
     private final AiTeamProperties props;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.zipe.aiteam.experience.ExperienceLearner learner;
     private final SlackListener listener;
     private final TaskStore store;
     private final TaskOrchestrator orchestrator;
@@ -72,6 +74,13 @@ public class AiTeamApplication implements CommandLineRunner {
     }
 
     public static void main(String[] args) {
+        com.zipe.aiteam.store.DatabaseSettings.configure(System::getenv);
+        if (java.util.Arrays.stream(args).anyMatch(a -> a.startsWith("--backfill-experience"))) {
+            try (var context=SpringApplication.run(AiTeamApplication.class,args)) {
+                log.info("補學習指令結束");
+            }
+            return;
+        }
         if (args.length == 2 && "--validate-team".equals(args[0])) {
             try {
                 var snapshot = com.zipe.aiteam.flow.TeamCatalog.load(java.nio.file.Path.of(args[1]), System::getenv);
@@ -88,6 +97,17 @@ public class AiTeamApplication implements CommandLineRunner {
 
     @Override
     public void run(String... args) throws Exception {
+        if (java.util.Arrays.stream(args).anyMatch(a -> a.startsWith("--backfill-experience"))) {
+            learner.stop();
+            if (!args[0].matches("--backfill-experience=[0-9]+:([0-9a-f]{40}|[0-9a-f]{64})")
+                    || args.length>3 || args.length>=2 && !"--approve-learning-calls=2".equals(args[1])
+                    || args.length==3 && !"--incremental".equals(args[2]))
+                throw new IllegalArgumentException("指定單一任務與發布版本，選填 --approve-learning-calls=2 [--incremental]");
+            String[] source=args[0].substring(args[0].indexOf('=')+1).split(":");
+            if (args.length>=2) sandbox.selfTest();
+            log.info("經驗重驗 {}",learner.backfill(source[0],source[1],args.length>=2,args.length==3));
+            return;
+        }
         props.validate();
         log.info("設定檢查通過。repo={} claude={}", props.repoPath(), props.claudeBin());
 

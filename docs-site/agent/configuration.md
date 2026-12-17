@@ -321,7 +321,7 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 
 ## 資源探索設定
 
-團隊 JSON 頂層 `resources.enabled` 預設關閉。可選 `purposes`、`endpointRoles`、`preparations`、`publishedMethods` 與 `acceptedMethods`。詳見[配置與範例](/docs/configurable-team#資源探索與補裝)。升級前的嚴格監督須搭配自主處理和決策監督，長期經驗另行啟用。
+團隊 JSON 頂層 `resources.enabled` 預設關閉。啟用後共用核准與收據摘要，派工決策監督可要求原角色補查，不增加監督或諮詢額度。可選 `purposes`、`endpointRoles`、`preparations`、`publishedMethods` 與 `acceptedMethods`。詳見[配置與範例](/docs/configurable-team#資源探索與補裝)。升級前的嚴格監督須搭配自主處理和決策監督，長期經驗另行啟用。
 
 該開關同時提供階段狀態及工具庫候選摘要。搭配 `project.autonomy.requirementReview.evidencePlanning`，新產生的五問修正項須選 `REVISE` 或 `DISPUTE`，未結案的同代退件可讀到監督意見。既有快照仍依各自的開關，先前的修正紀錄不改寫。
 
@@ -368,6 +368,10 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 | maxQueries（0～5） | 預設 0，停用額外查詢 | 預設 3 |
 | maxLearningRunsPerTask | 預設 0，亦可設 2～12 供模型維護 | 2～12，預設 6，背景學習與維護共用 |
 
+另設 [自動補學習](/docs/configurable-team#結案自動補學習) `experienceMemory.autoLearningRounds`（0～2，預設 0）。須開啟 learning、retrieval。每輪另保留兩次模型呼叫，僅適用已授權的新任務快照。事件核對與檢索本身不呼叫模型，角色輸入及輸出會增加。
+
+[歷史補學習](/docs/configurable-team#純文件證據與歷史補學習)及增量補學習各須由維運者另行授權兩次呼叫，不修改此表的常態預算。
+
 上例適用 node-web。maven-library 可用 tester 與 inspector。每次模型維護預留兩次呼叫。切換到 LOW 時請一併檢查舊配置中的明確數值，明確設定會優先於預設。呼叫數以任務為單位，無法代表訂閱剩餘額度。未來若有經驗證的地端 runtime，可透過角色配置指定，現階段未附地端推論服務或自動切換。
 
 維護預設關閉，啟用需同時開啟 enabled、learning 與 maintenance.enabled。上述即各欄預設值，天數 1～3650，maxJobsPerDay 為實例每日 1～50 件（UTC）。staleDays 控制缺證據時記錄待查的期限。archivedDays 從封存日起算，期滿會自動刪除經驗正文。啟用前請確認既有資料年齡與保留需求。
@@ -395,3 +399,28 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 Codex 從輸入扣除快取讀取量後分開計價，推理包含在輸出。Claude Code 與 opencode 的快取讀寫另計。opencode 推理按獨立分項，若已計入輸出可明訂 reasoning 為 0。非零分項缺單價時整次不估算。
 
 分享相關的 `AI_TEAM_METRICS_SHARE`、`AI_TEAM_METRICS_SUMMARY_ONLY` 預設 false，`AI_TEAM_METRICS_PEERS` 預設空，見[跨專案彙總](/docs/monitor-dashboard#跨專案)。
+
+## 資料庫及獨立管理服務
+
+`AI_TEAM_DB_TYPE` 未指定時預設為 sqlite，另可選 postgresql。設定 `AI_TEAM_DB_HOST`、`AI_TEAM_DB_PORT`（5432）、`AI_TEAM_DB_NAME`、`AI_TEAM_DB_USERNAME`、`AI_TEAM_DB_PASSWORD`。憑證只由受保護的執行環境提供，不放入 team.env。每實例獨立資料庫，遠端須驗證 TLS。
+`AI_TEAM_ARTIFACT_SCOPE` 為穩定且獨立的實例識別，匯入及監控讀回須一致。
+獨立管理服務使用 `AI_TEAM_ADMIN_PORT`（18731）及 `AI_TEAM_ADMIN_VIEWER`、`AI_TEAM_ADMIN_BACKUP`、`AI_TEAM_ADMIN_OPERATOR`。只為啟用的角色提供不同的高熵金鑰（至少 32 個 ASCII 字元），只注入管理程序。詳見[維運操作](/docs/INSTALL#db-management)。
+
+
+### 跨主機統一管理
+
+[多主機統一管理中心](/docs/management-center)獨立於上述本機服務。每實例的 AI_TEAM_MANAGEMENT_CONFIG 指向本機 JSON，mode 預設 standalone，可選 monitor 或 managed。AI_TEAM_HOME 必須與配置的 home 一致。中心使用 CENTER_POLICY、CENTER_BIND、CENTER_PORT、CENTER_KEYSTORE、CENTER_TRUSTSTORE、CENTER_STORE_PASSWORD、CENTER_JDBC_URL。只在各自的程序注入所需設定。
+
+### 同機多實例的管理設定
+
+每次執行 `bash database.sh serve` 只管理該安裝目錄的一個實例。管理服務獨立於唯讀監控，沒有跨實例切換選單。每個實例分別設定下列項目。
+
+| 項目 | 分配方式 |
+|---|---|
+| AI_TEAM_HOME、AI_TEAM_INSTANCE | 使用不同安裝目錄及實例識別。各自有 ai-team.db、database-backups、排程與維運紀錄。 |
+| AI_TEAM_MONITOR_PORT、AI_TEAM_ADMIN_PORT | 啟用時分配不同的本機埠，兩類服務也不可互撞。管理埠預設 18731，不會自動遞增。 |
+| AI_TEAM_ARTIFACT_SCOPE | 每個實例指定不同且穩定的值，可沿用該實例識別。跨機還原後維持不變。 |
+| AI_TEAM_ADMIN_* 角色金鑰 | 分別注入各管理程序，不跨實例共用。不同埠本身不提供權限隔離。 |
+| PostgreSQL | 可共用伺服器與連線埠，每個實例使用獨立資料庫及受限角色，不共用任務表或發號器。 |
+
+備份排程各自執行，依啟用時間錯開以降低磁碟負載。跨實例追蹤要同時記錄實例與任務編號。還原前另行核對備份來源，雜湊驗證無法判定備份是否屬於預期實例。同一作業系統帳號可讀取其有權存取的檔案，需要更強隔離時分開服務帳號及檔案權限。

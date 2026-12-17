@@ -617,3 +617,40 @@ bash deploy/bootstrap/build-orchestrator.sh orchestrator
 由Windows傳送shell腳本時，先把CRLF正規化為LF並執行bash -n。此流程只升級協調器，不重建目標產品、不續跑任務、不核准新計畫或PR。
 
 遠端部署程序回傳成功後，請另開連線執行 `service.sh status` 確認同一實例仍在執行。若用短期 systemd unit 執行部署，`service.sh start` 啟動的 JVM 仍可能留在該 unit 的 cgroup，並在部署 unit 結束時被系統停止。遇到這種情況，以獨立運作的服務程序執行既有 `start.sh`，再從另一條連線核對 PID、沙箱自檢與 Slack 連線。
+
+## 資料庫管理與移機 {#db-management}
+
+新安裝包含 database.sh 等工具。從原始碼操作時在專案根目錄用 `bash deploy/bootstrap/database.sh`，明確設定 AI_TEAM_HOME。需要 Python 3.11 以上，PostgreSQL 另需 psycopg 3 和 libpq。先備份原應用，避免混用不同版本的工具和資料表。
+
+### SQLite 與歷程封存
+
+未設定 AI_TEAM_DB_TYPE 時仍用 SQLite。升級後啟動會建立缺少的表。每個實例指定固定的 AI_TEAM_ARTIFACT_SCOPE，服務與維護程序使用相同設定。先停止接單並確認沒有背景寫入或尚未核實的遠端作業。於安裝目錄執行下列操作。
+
+```bash
+bash database.sh status
+bash database.sh import
+bash database.sh check
+bash database.sh backup
+bash database.sh verify <備份檔名>
+bash database.sh restore <備份檔名>
+```
+
+import 僅匯入有對應任務的 flow-assets 呼叫目錄內固定的提示、輸入、schema、拒絕及交接檔，單檔上限 16 MiB。會跳過不安全路徑及部分金鑰格式，無法保證辨識所有機密，僅處理可信來源。保留原始檔。配置範圍後，ConfiguredExecutor 在呼叫 runtime 前自動封存標準派工目錄。中途拒絕、其他呼叫入口或封存警告須另用 import 補匯，不能假設已全數收錄。
+
+資料庫備份是 `AI_TEAM_HOME/database-backups` 下的可攜式 SQLite 檔與同名 .sha256。移機須一起複製到受保護的新目錄，雜湊只作損壞檢查，不提供加密及來源認證。restore 在該目錄下建立新的 restore-* 目錄及 ai-team.db，不覆蓋使用中的資料庫。正式切換前核對任務、版本、工作區及收據。仍須保留應用備份和實例外的遠端證據，資料庫不含未匯入檔案、CLI session、工具鏈或完整工作區。
+
+### PostgreSQL 實驗後端
+
+使用每實例專屬的空白庫、受限角色與可信 schema。由受保護環境提供 AI_TEAM_DB_HOST、AI_TEAM_DB_PORT（預設 5432）、AI_TEAM_DB_NAME、AI_TEAM_DB_USERNAME、AI_TEAM_DB_PASSWORD，避免寫入會被備份的設定。除 127.0.0.1 外使用 verify-full，須事先配置可信 CA。首次空白安裝用 `bash database.sh init-postgresql`。從 SQLite 搬移則跳過初始化，由搬移程序在空白目的庫建表。
+
+1. 維持 SQLite 來源設定，建立停機後的最新備份。執行 `bash database.sh preflight` 檢查來源及目的庫，再用 `bash database.sh to-postgresql <備份檔名>`。工具會檢查備份並在同一交易中建立目的表、匯入及比對資料，拒絕非空目標。
+2. 設定 AI_TEAM_DB_TYPE=postgresql，執行 status、check，確認目的庫與任務序號後才啟動。禁止同時啟動新舊接單程序。反向搬移可由 PostgreSQL 執行 backup 再隔離還原至 SQLite。目的庫若已有新寫入，先停止寫入並保存新資料，不能直接切回過期備份。
+3. 現階段只驗證隔離資料轉移及部分 JDBC 契約。既有 deploy-orchestrator.sh 與 deploy-jar-safe.sh 僅供 SQLite；不要用於 PostgreSQL。尚未驗證完整 Slack 流程、並行壓力及異機自動續跑。
+
+### 獨立管理服務
+
+僅為管理程序注入所需權限的金鑰，參考[設定欄位](/agent/configuration)。在安裝目錄執行 `bash database.sh serve`，透過本機 `http://127.0.0.1:18731/` 或同埠 SSH 轉送登入。主服務停機時可用。排程需管理程序持續運作，保留份數只提醒，不自動刪除。參閱[管理畫面](/docs/monitor-dashboard#db-admin)。
+
+### 選用的多主機管理
+
+新安裝複製 management_agent.py，應用備份保留程序檔。不自動啟用或攜帶納管私鑰。請另依[管理中心安裝](/docs/management-center)建置獨立中心與授權各實例。

@@ -502,7 +502,7 @@ class ConfiguredExecutorTest {
         flow.node = "review";
         var json = new com.fasterxml.jackson.databind.ObjectMapper();
         flow.receipts.put("implementation", json.createObjectNode().put("summary", "older backend details"));
-        flow.receipts.put("frontend", json.createObjectNode().put("summary", "frontend implementation"));
+        flow.receipts.put("frontend", json.createObjectNode().put("summary", "frontend implementation"+"x".repeat(7000)+"END_OF_REPORT"));
         flow.receipts.put("verification", json.createObjectNode().put("summary", "verification results"));
         flow.receipts.put("deploy", json.createObjectNode().put("summary", "previous stage deployment"));
 
@@ -510,8 +510,8 @@ class ConfiguredExecutorTest {
         HandoffContext.appendReports(prompt, flow, flow.snapshot.definition().nodes().get(flow.node), tmp.resolve("reports.json"));
 
         assertThat(prompt).contains("frontend implementation", "verification results", "previous stage deployment")
-                .doesNotContain("older backend details");
-        assertThat(Files.readString(tmp.resolve("reports.json"))).contains("older backend details");
+                .doesNotContain("older backend details","END_OF_REPORT");
+        assertThat(Files.readString(tmp.resolve("reports.json"))).contains("older backend details","END_OF_REPORT");
     }
 
     @Test void failedSystemCheckTellsDownstreamItIsAHardGate() throws Exception {

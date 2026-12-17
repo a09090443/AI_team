@@ -8,7 +8,7 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 獨立 SERVICE 可依需求基準執行[停機與查核](/docs/service-delivery#停止既有沙箱服務)。ServiceDelivery 核對報告，FlowReports 從 OperationJobs 查核固定執行器的收據。
 
-`ConfiguredExecutor` 與舊版 `StageRunner` 在主角色執行期間啟動 [LiveSupervisor](/docs/configurable-team#執行中監督)。背景工作只讀工具事件與授權收據，在本輪專用檔案回饋並留下稽核。`FlowReports` 在節點報告檢查時核對偏離後的收訖及行動證據，缺證交原引擎處理，配置式派工另由 `ConfiguredExecutor` 依 runtime 與操作契約篩選候選、寫入前重驗，並和真人升級檢查共用唯讀監督額度。決策監督依類別傳回固定查證指引。資源探索和證據規劃均開啟時，`DecisionHistory` 另保存未解五問的監督理由，`ResourcePolicy.stage` 提供雙方同代資料，`EvidencePlan` 核對修正或異議的來源。五問正式送審前，`FlowReports` 由 `RequirementReview.beforeSubmission` 檢查補件及最後一輪決策監督，兩者各限一次重送，正式審核仍獨立執行。重驗退件計畫時，`FlowGates` 將被檢查的計畫節點交給 `Traceability` 查操作資格，分流節點不會取代原計畫。動態工作圖的 `WorkObserver` 保留完工與草稿審閱。
+`ConfiguredExecutor` 與舊版 `StageRunner` 在主角色執行期間啟動 [LiveSupervisor](/docs/configurable-team#執行中監督)。背景工作只讀工具事件與授權收據，在本輪專用檔案回饋並留下稽核。`FlowReports` 在節點報告檢查時核對偏離後的收訖及行動證據，缺證交原引擎處理，配置式派工另由 `ConfiguredExecutor` 依 runtime 與操作契約篩選候選、寫入前重驗，並和真人升級檢查共用唯讀監督額度。決策監督依類別傳回查證指引。資源探索啟用後，派工補查共用交接修正額度，`DecisionHistory` 保存同次到訪的異議。`DispatchInput` 與發布共用 `FlowGates.exemptDependency` 檢查同版核准與收據。資源探索和證據規劃均開啟時，`DecisionHistory` 另保存未解五問的監督理由，`ResourcePolicy.stage` 提供雙方同代資料，`EvidencePlan` 核對修正或異議的來源。五問正式送審前，`FlowReports` 由 `RequirementReview.beforeSubmission` 檢查補件及最後一輪決策監督，兩者各限一次重送，正式審核仍獨立執行。重驗退件計畫時，`FlowGates` 將被檢查的計畫節點交給 `Traceability` 查操作資格，分流節點不會取代原計畫。動態工作圖的 `WorkObserver` 保留完工與草稿審閱。
 
 `FlowCommands` 收到負責人核准需求變更時會清除舊的待審腳本，優先回需求階段，不讓腳本退修改派覆蓋這次決策。
 已回覆的待決問題交需求階段確認時，已配置的需求路線與未配置的需求節點 ID 都由 `IssueTracker.systemRequirementsRoute` 判定；確認模式沿用原需求基準。舊版誤停的任務由原負責人續跑時，另核對保存的回報與回覆，不能藉此核准需求變更。
@@ -219,7 +219,7 @@ agent 不能自行指定角色或跳到任意節點。
 | `runtime/` | 各 CLI adapter、typed timeout 與診斷 | `AgentRuntime`、`RuntimeRegistry`、`ClaudeCodeRuntime`、`CodexRuntime`、`OpenCodeRuntime`、`RuntimeTimedOut`、`QuotaExceeded`、`ProviderAccessDenied`、`ProviderRefusal` |
 | `sandbox/` | systemd 執行沙箱與政策 | `ExecutionSandbox`、`SandboxPolicy`、`SandboxUnitCleanup`、`TaskUnits` |
 | `slack/` | Slack 進入點、發言身分、按鈕、進度卡 | `SlackListener`、`SlackEvents`（選用的角色 HTTP 簽章驗證與事件分流）、`SlackNotifier`、`SlackLinks`、`HumanGate`、`HumanInput`、`PlanReview`、`SpinoffButtons`、`StageProgress` |
-| `store/` | SQLite 存取與稽核；寫入成功後發監控事件（選配） | `TaskStore`、`AuditLog` |
+| `store/` | 預設 SQLite、實驗性 PostgreSQL 存取與稽核；寫入成功後發監控事件（選配） | `TaskStore`、`AuditLog` |
 | `monitor/` | 選用的唯讀監控頁後端（預設關閉、只綁本機）：查詢、指標、SSE | `MonitorController`、`MonitorQueries`、`MonitorStream`、`RoundTripMetrics`、`WorkGraphView`、`PromptFiles`、`Redaction` |
 | `workspace/` | 每任務獨立 clone；磁碟不足或閒置時回收建置產物 | `WorkspaceManager`、`WorkspaceReclaimer` |
 | `publish/` | 推分支與開 PR；GitHub issue 讀取、留言與關閉 | `PullRequestPublisher`、`GitHubIssues`、`GitHubRepo` |
@@ -233,7 +233,7 @@ agent 不能自行指定角色或跳到任意節點。
 | `orchestrator/teams/*.json` | 團隊配置的內附範例（node-web、maven-library、gradle-fullstack）；各專案實例的配置放實例 `team-overlay/`，部署時疊進 `teams/`（[實例 overlay](/docs/configurable-team#內附範例與實例-overlay)）。流程、角色、權限與操作都寫在配置裡，程式不含專案特例。可用的功能開關見[功能開關一覽](/docs/configurable-team#功能開關一覽) |
 | `orchestrator/teams/prompts/`、`schemas/` | 配置式節點的提示與輸出 schema |
 | `orchestrator/prompts/`、`orchestrator/schemas/` | legacy 五角色的提示與 schema |
-| `orchestrator/src/main/resources/schema.sql` | SQLite DDL 唯一來源 |
+| `orchestrator/src/main/resources/schema.sql` | SQLite DDL 與 PostgreSQL 建庫基準 |
 | `monitor-ui/` | 唯讀監控頁前端原始碼；建置產物提交在 `orchestrator/src/main/resources/static/monitor/`，見[唯讀監控頁](/docs/monitor-dashboard) |
 | `deploy/bootstrap/` | 從零建置工具。新安裝與既有服務升級共用 `build-orchestrator.sh` 做隔離建置 |
 | `deploy/deploy-orchestrator.sh`、`deploy-jar-safe.sh` | 既有 VM 的受控部署（新機不用） |
@@ -245,7 +245,7 @@ agent 不能自行指定角色或跳到任意節點。
 | 資料 | 位置 |
 |---|---|
 | 服務根目錄 | `~/ai-team`（`AI_TEAM_HOME`） |
-| 資料庫 | `~/ai-team/ai-team.db`（SQLite；沒有遷移機制，沒有外鍵） |
+| 資料庫 | 預設 SQLite，另可由 database.sh 初始化 PostgreSQL。管理服務獨立於監控，預設不啟動 |
 | 任務工作區 | `AI_TEAM_WORKSPACES` 下的 `task-<id>` 獨立 clone |
 | 階段 log | `AI_TEAM_LOGS/<id>/`，例如 `verification.codex.jsonl`、`*.stderr.log` |
 | 固定執行器 journal（2026-10-20 來源新增） | AI_TEAM_HOME/operation-jobs/&lt;task&gt;/&lt;id&gt;.json，在模型工作區外 |
@@ -312,7 +312,7 @@ FlowEngine先執行固定ServiceSupport worker並用StageProgress回報，再呼
 
 `ProjectMemory` 同步記錄受阻線索、固定操作收據摘要、ToolLibrary 核對的交接索引檔數及後續節點進展，與背景驗證的成功經驗分開保存。
 
-TeamCatalog 驗證 MemoryPolicy，DynamicPlan 保留快照設定。ConfiguredExecutor 透過 ProjectMemory 在正式派工前檢索、回報後取出查詢與回饋。ExperienceLearner 從終態補單。LOW 由 InlineLearning 在正式驗收及審查回合收取提案和判斷，結案後核對證據。BACKGROUND 使用既有唯讀沙箱另行萃取與驗證。兩種策略均不改核准和結案。見[專案長期經驗](/docs/configurable-team#專案長期經驗)。
+TeamCatalog 驗證 MemoryPolicy，DynamicPlan 保留快照設定。ConfiguredExecutor 透過 ProjectMemory 在正式派工前檢索、回報後取出查詢與回饋。ExperienceLearner 從終態補單，優先領取已授權的 AUTO 工作。LearningEvents 從稽核、階段與使用紀錄還原事件，逐組核對來源與經驗。LearningFollowup 核對缺項、逐筆檢索、安排下一輪及記錄停止原因。LearningBatch 核對最多五筆提案與逐項審查，ArtifactTrace 依使用紀錄重驗跨任務檔案。純文件結案經 IndependentVerifier、DocumentImages 和 WorkspaceManager 重驗原始提交。AiTeamApplication 的單次補學習入口跳過 Slack 監聽、任務恢復與正常領單。LOW 由 InlineLearning 在正式驗收及審查回合收取提案和判斷，結案後核對證據。BACKGROUND 使用既有唯讀沙箱另行萃取與驗證。兩種策略均不改核准和結案。見[專案長期經驗](/docs/configurable-team#專案長期經驗)。
 
 MemoryMaintenance 共用 ExperienceLearner 的背景工作者、唯讀模型及呼叫額度。ProjectMemory 在矛盾回饋和檢索前先隔離失效項目。維護只讀同專案已完成任務的驗證收據，寫入 experience_event，沒有遞迴派工。
 
@@ -325,3 +325,7 @@ FlowReports 將已判定的節點結果連回執行識別。ExecutionMetrics 保
 ## 工具與 Skill 委託
 
 正式角色的 support_order 經 Consultation 暫停與續跑，Workshop 透過 ConfiguredExecutor 分開呼叫製作、審查和測試角色，FilterSandbox 執行隔離資料轉換，SourceSandbox 只執行預先釘選的解譯器，ToolLibrary 核對產物、分類和維護。DecisionHistory 保留真人升級反證。
+
+## 選用的多主機維運
+
+`management-ui` 打包入 `management-center`。中心保存授權實例狀態、維運工作和收據，由每實例 `management-agent` 主動連線及執行核准操作。不參與 Slack 派工或任務核准。見[管理中心](/docs/management-center)。

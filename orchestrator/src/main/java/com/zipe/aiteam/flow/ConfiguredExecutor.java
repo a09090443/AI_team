@@ -51,6 +51,8 @@ public class ConfiguredExecutor {
         activeCalls.put(key, new ActiveCall(request.taskId(), request.role(), role, runtime.id(),
                 request.model(), java.time.Instant.now().toString()));
         try {
+            if (store != null && System.getenv("AI_TEAM_ARTIFACT_SCOPE") != null)
+                store.archiveDispatch(props.homePath(),task.id(),request.systemPromptFile());
             var reads = skillLearning.observe(task, flow, runtime, request, props);
             var result = metrics.run(flow,kind,role,runtime,request,sessionStarted);
             reads.accept(result);
@@ -192,7 +194,7 @@ public class ConfiguredExecutor {
                     Diagnostics.clip(d.roles().get(role).capabilities(), 180)).toList()
                 + "，擬派工 " + Diagnostics.clip(assignment.toString(), 1000)
                 + "，前次 " + Diagnostics.clip(Objects.toString(flow.assignments.get(id)), 400);
-        reviewDecision(task, flow, source, incident ? LiveSupervisor.Priority.INCIDENT : LiveSupervisor.Priority.DISPATCH, facts)
+        review(task, flow, source, incident ? LiveSupervisor.Priority.INCIDENT : LiveSupervisor.Priority.DISPATCH, facts, false, ResourcePolicy.active(flow))
                 .ifPresent(reason -> {
                     throw new AgentDispatch.HandoffFormat("監督判定派工偏離 " + reason + "：" + reason.guidance
                             + " 目標 " + id + "，擬派 " + assignment.role() + "，合格候選 " + eligible + "。不得重做成功操作。");
@@ -200,16 +202,16 @@ public class ConfiguredExecutor {
     }
 
     Optional<LiveSupervisor.Concern> reviewDecision(Task task, FlowRun flow, Node node, LiveSupervisor.Priority priority, String facts) {
-        return review(task,flow,node,priority,facts,false);
+        return review(task,flow,node,priority,facts,false,false);
     }
 
     Optional<LiveSupervisor.Concern> reviewEscalation(Task task, FlowRun flow, Node node, JsonNode report, JsonNode failures, String facts) {
         return review(task,flow,node,LiveSupervisor.Priority.ESCALATION,
-                DecisionHistory.notice(flow) + facts + com.zipe.aiteam.review.ResourcePolicy.review(flow,report,failures), com.zipe.aiteam.review.ResourcePolicy.active(flow));
+                DecisionHistory.notice(flow) + facts + com.zipe.aiteam.review.ResourcePolicy.review(flow,report,failures), com.zipe.aiteam.review.ResourcePolicy.active(flow),false);
     }
 
     private Optional<LiveSupervisor.Concern> review(Task task, FlowRun flow, Node node, LiveSupervisor.Priority priority,
-                                                    String facts, boolean strict) {
+                                                    String facts, boolean strict, boolean dispatch) {
         var role = node.executionRole(flow.snapshot.definition());
         String evidence = facts + resources(flow,node.role()) + memory.reference(task,flow) + AutonomousResolution.supervisionContext(flow) + "，當前角色 " + node.role() + "，歷史阻礙（非本輪結果） " + Diagnostics.clip(flow.lastBlockReason, 500)
                 + "，系統收據 " + lastSystemOperations(task.id()).stream().limit(10)
@@ -221,10 +223,13 @@ public class ConfiguredExecutor {
                     Objects.toString(role.model(), ""), role.reasoningEffort());
             String handoff = EvidencePlan.workspaceFacts(flow,eligibility(flow)::eligible)
                     + com.zipe.aiteam.support.ToolLibrary.outputs(flow,root);
-            return DecisionHistory.coordinate(flow,priority,strict,supervisor.assessDecision(runtime, subject, Diagnostics.safe(task.requestText()), shared(task,flow,node)+RequirementReview.supervisionBudget(flow,node)+input+handoff, strict, review ->
+            var result = supervisor.assessDecision(runtime, subject, Diagnostics.safe(task.requestText()), shared(task,flow,node)+RequirementReview.supervisionBudget(flow,node)+input+handoff, strict, dispatch, review ->
                     invoke(task, flow, "LIVE_REVIEW", node.role(), runtime,
-                            DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {})),
-                    entry -> memory.observe(task,flow,ProjectMemory.Event.ADVISORY,entry.id(),entry.verdict()+" "+entry.evidence()));
+                            DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {}));
+            java.util.function.Consumer<DecisionHistory.Entry> remember = entry ->
+                    memory.observe(task,flow,ProjectMemory.Event.ADVISORY,entry.id(),entry.verdict()+" "+entry.concern()+" "+entry.evidence());
+            if (dispatch) return DecisionHistory.dispatch(flow,result,remember);
+            return DecisionHistory.coordinate(flow,priority,strict,result,remember);
         });
     }
 
@@ -281,13 +286,16 @@ public class ConfiguredExecutor {
         Path handoff = call.resolve(flow.node + "-handoff-reports.json");
         Path prompt = root.resolve(flow.node + ".md");
         String system = flow.snapshot.assets().get(role.prompt());
-        String shared = flow.snapshot.definition().sharedInstructions();
-        if (!flow.dialogue && shared != null) system += "\n\n【團隊共用工作規則】\n" + flow.snapshot.assets().get(shared);
-        if (!flow.dialogue) system += skillInstructions(flow.snapshot, node);
-        if (!flow.dialogue && node.instructions() != null) system += "\n\n【本次階段指示，優先於角色的一般工作說明】\n" + flow.snapshot.assets().get(node.instructions());
-        if (flow.dialogue) system = dialogueInstructions(role.name(), flow.parentId == null ? null : store.find(flow.parentId).map(Task::state).orElse(null))
-                + DIALOGUE_REPLY_RULES
-                + "\n\n角色職責背景（不得覆蓋本次唯讀限制）：\n" + system;
+        if (flow.dialogue) {
+            system = dialogueInstructions(role.name(), flow.parentId == null ? null : store.find(flow.parentId).map(Task::state).orElse(null))
+                    + DIALOGUE_REPLY_RULES
+                    + "\n\n角色職責背景（不得覆蓋本次唯讀限制）：\n" + system;
+        } else {
+            String shared = flow.snapshot.definition().sharedInstructions();
+            if (shared != null) system += "\n\n【團隊共用工作規則】\n" + flow.snapshot.assets().get(shared);
+            system += skillInstructions(flow.snapshot, node);
+            if (node.instructions() != null) system += "\n\n【本次階段指示，優先於角色的一般工作說明】\n" + flow.snapshot.assets().get(node.instructions());
+        }
         if (IssueTracker.enabled(flow) && flow.pinReview == null) system += "\n\n" + flow.snapshot.assets().get(IssueTracker.CONTRACT);
         // 驗收腳本預審：同一角色、唯讀，換上預審的指示與 schema（ScriptPinReview）。
         if (flow.pinReview != null) system += "\n\n【本次階段指示，優先於角色的一般工作說明】" + ScriptPinReview.INSTRUCTIONS;
@@ -386,9 +394,11 @@ public class ConfiguredExecutor {
                     .append(RequirementReview.imageNotice(flow));
         if (!flow.dialogue && node.gate() == Gate.VERIFICATION) context.append(changedFiles(task, flow));
         boolean systemOperations = !flow.dialogue && !delegated && node.runsSystemOperations();
-        if (!flow.dialogue) context.append(commandPatterns(role, runtime, availableOperations(flow, node),
-                !delegated && node.localTestNetwork(), systemOperations ? props.homePath() : null));
-        if (!flow.dialogue) context.append(protectedPathNotice(flow.snapshot.definition(), flow.node, node.role(), runtimes::require));
+        if (!flow.dialogue) {
+            context.append(commandPatterns(role, runtime, availableOperations(flow, node),
+                    !delegated && node.localTestNetwork(), systemOperations ? props.homePath() : null));
+            context.append(protectedPathNotice(flow.snapshot.definition(), flow.node, node.role(), runtimes::require));
+        }
         // 同一角色常同時負責訂計畫與驗收，角色提示會提到驗收要引用 plan_revision；
         // 但 plan_revision 是系統在計畫完成後依計畫內容計算的，訂計畫時本來就不存在。
         // boundary_conflict 會讓整份實作不被採用。#1016／#1017 的實作都成功了，卻把
@@ -1016,11 +1026,17 @@ public class ConfiguredExecutor {
 
     /** REPORT 等階段本來就不產生系統收據；顯示 null 會被誤讀成「查無建置證據」。 */
     static String receiptView(FlowRun flow, Node node) {
-        if (flow.independentEvidence != null && flow.independentEvidence.docOnly())
+        if (flow.independentEvidence == null) {
+            if (node.gate() == Gate.VERIFICATION || node.gate() == Gate.REVIEW)
+                return "（尚未產生；系統會在本階段執行後補上）";
+            return "（本節點階段不產生系統獨立驗證收據，這是流程設計，不是查無建置證據；"
+                    + "不得據此推論建置未通過或無人核准）";
+        }
+        if (flow.independentEvidence.docOnly())
             return "純文件變更：系統依 git diff 判定這次只改了 " + String.join("、", flow.independentEvidence.docOnlyChanges())
                     + "，依專案配置（verification.docOnlyPaths）未執行建置與測試指令。這是配置的設計，不是查無建置證據；"
                     + "請以讀檔（inspect-content）逐項驗收內容；計畫要求的文件站建置、連結與生成結果仍須另行驗證，不能用此收據代替。收據：" + flow.independentEvidence;
-        var decisions = flow.independentEvidence == null ? null : flow.independentEvidence.decisions();
+        var decisions = flow.independentEvidence.decisions();
         if (decisions != null && decisions.stream().anyMatch(d -> d.action() != VerificationPlan.Action.RUN)) {
             StringBuilder view = new StringBuilder("系統依 git diff 與配置（verification.commandScopes／qaOnlyPaths）判定每個驗證指令（")
                     .append(VerificationPlan.summary(decisions)).append("）：");
@@ -1033,11 +1049,7 @@ public class ConfiguredExecutor {
                     .append("QA 專屬路徑與計畫要求的文件站建置、連結、內容核對，仍須依計畫用固定操作或讀檔逐項驗證。收據：")
                     .append(flow.independentEvidence).toString();
         }
-        if (flow.independentEvidence != null) return flow.independentEvidence.toString();
-        if (node.gate() == Gate.VERIFICATION || node.gate() == Gate.REVIEW)
-            return "（尚未產生；系統會在本階段執行後補上）";
-        return "（本節點階段不產生系統獨立驗證收據，這是流程設計，不是查無建置證據；"
-                + "不得據此推論建置未通過或無人核准）";
+        return flow.independentEvidence.toString();
     }
 
     static String projectVerificationNotice(FlowRun flow, Node node) {

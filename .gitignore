@@ -23,3 +23,10 @@ docs-site/build-public/
 
 # 個人開發交接紀錄（只留本機，見 AGENTS.md「跨工具交接」）
 .ai/
+
+management-ui/node_modules/
+management-ui/dist/
+management-center/target/
+management-center/*.p12
+management-center/*.pem
+management-center/policy.json

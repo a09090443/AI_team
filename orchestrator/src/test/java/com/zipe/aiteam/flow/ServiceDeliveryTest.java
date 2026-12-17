@@ -341,6 +341,18 @@ class ServiceDeliveryTest {
         f.baselineRevision = "baseline";
         f.independentEvidence = new IndependentVerifier.Receipt("head","baseline","docs","","",java.util.List.of(),java.util.List.of("docs/setup.md"));
         assertThat(SandboxE2e.publicationReason(f,"head")).isNull();
+        assertThat(FlowGates.exemptDependency(f,"head")).isEmpty();
+        f.acceptanceOwner="owner";
+        f.planApprovals.put("plan",PlanApproval.approve(f,"plan",Traceability.digest(plan),"owner"));
+        assertThat(FlowGates.exemptDependency(f,"head")).contains("deploy");
+        assertThat(FlowGates.exemptDependency(f,"other")).isEmpty();
+        assertThat(FlowGates.exemptDependency(f,null)).isEmpty();
+        ((ObjectNode)plan).put("summary","changed");
+        assertThat(FlowGates.exemptDependency(f,"head")).isEmpty();
+        ((ObjectNode)plan).remove("summary");
+        f.baselineRevision="other";
+        assertThat(FlowGates.exemptDependency(f,"head")).isEmpty();
+        f.baselineRevision="baseline";
         assertThat(SandboxE2e.publicationReason(f,"other")).isNotNull();
         assertThat(FlowGates.blockingReason(team.nodes().get("verification"),mapper.createObjectNode(),f)).isNotNull();
         f.independentEvidence = new IndependentVerifier.Receipt("head","baseline","docs","","",java.util.List.of(),java.util.List.of("docs/run.sh"));

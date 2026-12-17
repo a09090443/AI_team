@@ -2,6 +2,9 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")" && pwd)
 export PATH="$HOME/.local/bin:$PATH"
+if [[ -f $root/database.sh ]]; then
+ exec bash "$root/database.sh" audit "${1:-list}"
+fi
 db=$root/ai-team.db
 test -f "$db"
 case ${1:-list} in

@@ -1,0 +1,16 @@
+[Unit]
+Description=AI Team management center
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/ai-team-center
+EnvironmentFile=%h/.config/ai-team/center.env
+ExecStart=/usr/bin/env java -jar management-center-0.1.0.jar
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

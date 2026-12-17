@@ -20,7 +20,9 @@ case ${1:-status} in
   setsid nohup bash "$root/start.sh" > "$root/orchestrator.log" 2>&1 </dev/null 9>&- &
   echo '啟動已送出，請確認 status 與本次啟動 log；此訊息不代表健康檢查成功。';;
  stop)
-  if [[ -f $root/ai-team.db ]]; then
+  if [[ -f $root/database.sh ]]; then
+   bash "$root/database.sh" idle
+  elif [[ -f $root/ai-team.db ]]; then
    active=$(sqlite3 -readonly "$root/ai-team.db" "select count(*) from task where state like '%RUNNING' or state in ('QUEUED','RESUME_QUEUED','TRIAGE_QUEUED');")
    [[ $active == 0 ]] || { echo '有執行中或排隊任務，拒絕停止'; exit 1; }
   fi

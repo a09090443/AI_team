@@ -21,6 +21,24 @@ class LiveSupervisorTest {
         }, true, ai);
     }
 
+    @Test void dispatchRequestsEvidenceUsingTheExistingSlot() throws Exception {
+        var runtime=org.mockito.Mockito.mock(AgentRuntime.class);
+        Files.createDirectories(dir.resolve("66"));
+        var m=monitor(true);
+        var assessment=m.assessDecision(runtime,new LiveSupervisor.Subject("66","plan",dir,"model",null),
+                "核對指南","已有收據",false,true,req -> {
+                    assertThat(req.jsonSchema()).contains("NEEDS_EVIDENCE");
+                    assertThat(Files.readString(req.systemPromptFile())).contains("必要性","反證","豁免");
+                    var out=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+                            .put("verdict","NEEDS_EVIDENCE").put("concern","CONTRACT").put("evidence","查核版本");
+                    return new AgentRuntime.RuntimeResult(null,null,out,null,false,null,null,null);
+                });
+        assertThat(m.decision("66","plan",LiveSupervisor.Priority.DISPATCH,"facts",f -> assessment))
+                .contains(LiveSupervisor.Concern.NEEDS_EVIDENCE);
+        assertThat(audit.toString()).contains("NEEDS_EVIDENCE","查核版本");
+        assertThat(m.decision("66","plan",LiveSupervisor.Priority.DISPATCH,"facts",f -> {throw new AssertionError();})).isEmpty();
+    }
+
     @Test void preservesIncidentReasonEvenWhenAligned() throws Exception {
         var runtime=org.mockito.Mockito.mock(AgentRuntime.class);
         Files.createDirectories(dir.resolve("43"));

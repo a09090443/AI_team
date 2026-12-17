@@ -37,6 +37,23 @@ public final class DocumentImages {
                 && changed.stream().allMatch(path -> p.documentImages().contains(path)
                         || DocOnlyChanges.qualifies(text,List.of(path)));
     }
+    /** 結案後只讀原始 Git 物件，不依賴仍有任務工作區或目前 checkout。 */
+    public static boolean committed(FlowRun flow, List<String> text, WorkspaceManager ws) throws Exception {
+        var r = flow.independentEvidence;
+        Path repo = Path.of(flow.snapshot.repository());
+        var paths = ws.committedChanges(repo, flow.comparisonBase, r.head());
+        if (!paths.equals(r.docOnlyChanges()) || !allowed(flow,text,paths)) return false;
+        var comparison = r.fileComparison();
+        if (comparison != null && !ws.compareFiles(repo,flow.comparisonBase,r.head(),
+                comparison.files().stream().map(WorkspaceManager.FileIdentity::path).toList()).equals(comparison.files()))
+            return false;
+        for (String path : paths) {
+            if (DocOnlyChanges.qualifies(text,List.of(path))) continue;
+            if (!valid(ws.committedImage(repo,r.head(),path,MAX))) return false;
+        }
+        return true;
+    }
+
     public static boolean verified(FlowRun f, List<String> text, List<String> changed,
                                    WorkspaceManager ws,String id,String head) {
         return verify(f,text,changed,ws,id,head,(path,bytes)->{});

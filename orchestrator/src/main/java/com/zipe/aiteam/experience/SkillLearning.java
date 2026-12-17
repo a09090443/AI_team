@@ -141,9 +141,9 @@ public final class SkillLearning {
                   SELECT s.*,t.state FROM (SELECT * FROM current_rows UNION ALL SELECT * FROM past_rows) s
                   JOIN task t ON t.id=s.task_id
                 )
-                SELECT r.*,nullif(count(e.execution_id),0) calls,sum(e.elapsed_ms) ms
+                SELECT r.task_id,r.node,r.name,r.version,r.result,r.state,nullif(count(e.execution_id),0) calls,sum(e.elapsed_ms) ms
                 FROM recent r LEFT JOIN agent_execution e ON e.task_id=r.task_id
-                GROUP BY r.task_id,r.node,r.name ORDER BY (r.task_id=?) DESC,r.task_id,r.node,r.name
+                GROUP BY r.task_id,r.node,r.name,r.version,r.result,r.state ORDER BY (r.task_id=?) DESC,r.task_id,r.node,r.name
                 """, (rs,i) -> "#%s %s %s@%.12s %s %s calls=%s ms=%s".formatted(
                 rs.getString("task_id"),rs.getString("node"),rs.getString("name"),rs.getString("version"),
                 rs.getString("result"),rs.getString("state"),rs.getString("calls"),rs.getString("ms")), key,id,key,id,id);
@@ -168,8 +168,8 @@ public final class SkillLearning {
                 String version = input.versions().get(name);
                 if ("GAP".equals(decision) ? (!input.review() || version!=null) : version==null) continue;
                 db.update("""
-                        INSERT OR REPLACE INTO skill_usage(scope,task_id,node,name,version,result)
-                        VALUES(?,?,?,?,?,?)
+                        INSERT INTO skill_usage(scope,task_id,node,name,version,result)
+                        VALUES(?,?,?,?,?,?) ON CONFLICT(scope,task_id,node,name) DO UPDATE SET version=excluded.version,result=excluded.result
                         """, input.scope(),task.id(),flow.node,name,Objects.toString(version,"-"),decision);
             }
         } catch (Exception ex) {

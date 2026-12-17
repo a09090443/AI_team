@@ -20,8 +20,9 @@ public class MonitorQueries {
     static final int MAX_METRIC_ROWS = 5000;
 
     private final JdbcTemplate jdbc;
+    final ArchivedInputs inputs;
 
-    public MonitorQueries(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    public MonitorQueries(JdbcTemplate jdbc) { this.jdbc = jdbc; this.inputs = new ArchivedInputs(jdbc,System.getenv("AI_TEAM_ARTIFACT_SCOPE")); }
 
     public record TaskRow(String id, String state, String requester, String request, String createdAt, String updatedAt,
                           String node, String activeNode, boolean dialogue, String continuationOf, String successor,
@@ -64,10 +65,25 @@ public class MonitorQueries {
                 """;
             default -> throw new IllegalArgumentException("未知歷程來源");
         };
+        if (source.equals("execution") && postgres())
+            sql = sql.replace("json_group_array(json_object(", "json_agg(json_build_object(")
+                    .replace("model_cost_usd))","model_cost_usd))::text");
         return jdbc.queryForList(sql,id,after,until);
     }
 
+    private boolean postgres() {
+        return Boolean.TRUE.equals(jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>)
+                c -> "PostgreSQL".equals(c.getMetaData().getDatabaseProductName())));
+    }
+
     public List<StageReport> recentReports(String id) {
+        if (postgres()) return jdbc.query("""
+                SELECT id, role, completed_at, CASE WHEN json_valid(result) THEN json_build_object(
+                    'summary',result::jsonb->'summary','status',result::jsonb->'status',
+                    'verdict',result::jsonb->'verdict','resolution',result::jsonb->'resolution',
+                    'findings',result::jsonb->'findings')::text END
+                FROM stage_attempt WHERE task_id = ? ORDER BY id DESC LIMIT 50
+                """, (rs, n) -> new StageReport(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getString(4)),id);
         return jdbc.query("""
                 SELECT id, role, completed_at, CASE WHEN json_valid(result) THEN json_object(
                     'summary', json_extract(result,'$.summary'), 'status', json_extract(result,'$.status'),
@@ -105,7 +121,7 @@ public class MonitorQueries {
                        CASE WHEN json_valid(f.data) THEN json_extract(f.data, '$.successor') END,
                        CASE WHEN json_valid(f.data) THEN EXISTS (SELECT 1 FROM json_each(f.data, '$.blockedFindings') WHERE key IS NOT NULL) END
                 FROM task t LEFT JOIN flow_run f ON f.task_id = t.id
-                WHERE (? IS NULL OR t.state = ?) AND (? IS NULL OR CAST(t.id AS INTEGER) < ?)
+                WHERE (CAST(? AS TEXT) IS NULL OR t.state = ?) AND (CAST(? AS INTEGER) IS NULL OR CAST(t.id AS INTEGER) < ?)
                 ORDER BY CAST(t.id AS INTEGER) DESC LIMIT ?
                 """, (rs, n) -> new TaskRow(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
                         rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getInt(9) == 1,

@@ -450,6 +450,17 @@ public class WorkspaceManager {
     }
 
     private String gitOutput(Path cwd, boolean conflictExit, boolean strictUtf8, String... args) throws WorkspaceException {
+        byte[] bytes = gitBytes(cwd, conflictExit, args);
+        try {
+            if (strictUtf8) return StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+            String out = new String(bytes, StandardCharsets.UTF_8);
+            return List.of(args).contains("-z") ? out : out.trim();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw new WorkspaceException("Git 物件不是有效 UTF-8", e);
+        }
+    }
+
+    private byte[] gitBytes(Path cwd, boolean conflictExit, String... args) throws WorkspaceException {
         List<String> cmd = new ArrayList<>();
         cmd.add("git");
         cmd.addAll(List.of(args));
@@ -461,12 +472,9 @@ public class WorkspaceManager {
             pb.redirectErrorStream(true);
             p = pb.start();
 
-            String out;
+            byte[] bytes;
             try (var in = p.getInputStream()) {
-                byte[] bytes = in.readAllBytes();
-                out = strictUtf8 ? StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-                        : new String(bytes, StandardCharsets.UTF_8);
-                if (!strictUtf8 && !List.of(args).contains("-z")) out = out.trim();
+                bytes = in.readAllBytes();
             }
             if (!p.waitFor(props.gitTimeout().toSeconds(), TimeUnit.SECONDS)) {
                 p.destroyForcibly();
@@ -475,9 +483,9 @@ public class WorkspaceManager {
             if (p.exitValue() != 0 && !(conflictExit && p.exitValue() == 1)) {
                 throw new WorkspaceException(
                         "git 失敗（結束碼 " + p.exitValue() + "）：" + String.join(" ", cmd)
-                      + System.lineSeparator() + out);
+                    + System.lineSeparator() + new String(bytes, StandardCharsets.UTF_8));
             }
-            return out;
+            return bytes;
         } catch (WorkspaceException e) {
             throw e;
         } catch (InterruptedException e) {
@@ -651,17 +659,55 @@ public class WorkspaceManager {
     }
 
     public void requireAncestor(String taskId, String base, String head) throws WorkspaceException {
+        requireAncestor(pathFor(taskId), base, head);
+    }
+
+    public List<String> committedChanges(Path repo, String base, String head) throws WorkspaceException {
+        requireAncestor(repo, base, head);
+        String paths = gitOutput(repo, false, true, "--no-replace-objects", "diff", "--no-ext-diff",
+                "--no-textconv", "--name-only", "-z", "--no-renames", base, head, "--");
+        return java.util.Arrays.stream(paths.split("\0")).filter(p -> !p.isEmpty()).toList();
+    }
+
+    public byte[] committedImage(Path repo, String head, String path, int max) throws WorkspaceException {
+        return committedFile(repo,head,path,max);
+    }
+
+    public byte[] committedFile(Path repo, String head, String path, int max) throws WorkspaceException {
+        if (!head.matches("[0-9a-f]{40}|[0-9a-f]{64}") || !com.zipe.aiteam.flow.FileComparison.safePath(path))
+            throw new WorkspaceException("無效物件版本或路徑");
+        String entry = fileIdentity(repo, head, path, true);
+        if (!entry.startsWith("100644 blob ")) throw new WorkspaceException("缺少一般檔案");
+        String blob = entry.substring("100644 blob ".length());
+        long size = Long.parseLong(gitOutput(repo, "--no-replace-objects", "cat-file", "-s", blob));
+        if (size > max) throw new WorkspaceException("檔案過大");
+        byte[] bytes = gitBytes(repo, false, "--no-replace-objects", "cat-file", "blob", blob);
+        try {
+            var digest=java.security.MessageDigest.getInstance(blob.length()==40?"SHA-1":"SHA-256");
+            digest.update(("blob "+size+"\0").getBytes(StandardCharsets.US_ASCII));
+            if (bytes.length!=size || !java.util.HexFormat.of().formatHex(digest.digest(bytes)).equals(blob))
+                throw new WorkspaceException("檔案與 Git 物件不符");
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new WorkspaceException("無法核對 Git 物件",e);
+        }
+        return bytes;
+    }
+
+    private void requireAncestor(Path repo, String base, String head) throws WorkspaceException {
         if (!base.matches("[0-9a-f]{40}|[0-9a-f]{64}") || !head.matches("[0-9a-f]{40}|[0-9a-f]{64}"))
             throw new WorkspaceException("無效的 Git 比對基準或最終版本");
-        String common = gitOutput(pathFor(taskId), "--no-replace-objects", "merge-base", base, head);
+        String common = gitOutput(repo, "--no-replace-objects", "merge-base", base, head);
         if (!base.equals(common)) throw new WorkspaceException("Git 比對基準不是最終版本的祖先");
     }
 
     /** 只讀 Git 物件，不讀檔案內容、不執行 diff driver，路徑一律按字面值解讀。 */
     public List<FileIdentity> compareFiles(String taskId, String base, String head, List<String> paths) throws WorkspaceException {
+        return compareFiles(pathFor(taskId), base, head, paths);
+    }
+
+    public List<FileIdentity> compareFiles(Path ws, String base, String head, List<String> paths) throws WorkspaceException {
         if (base == null || head == null || !base.matches("[0-9a-f]{40,64}") || !head.matches("[0-9a-f]{40,64}"))
             throw new WorkspaceException("缺少有效的實作前 Git 版本，不能以目前版本補作比較基準");
-        Path ws = pathFor(taskId);
         for (String ref : List.of(base, head))
             if (!"commit".equals(gitOutput(ws, "--no-replace-objects", "cat-file", "-t", ref))) throw new WorkspaceException("比較基準不是 Git commit");
         if (paths.isEmpty() || paths.size() > 100) throw new WorkspaceException("檔案比對須指定 1 到 100 個檔案");

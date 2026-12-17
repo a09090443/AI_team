@@ -8,6 +8,8 @@ description: Slack 上建立與操作任務的指令、按鈕語意，以及維�
 
 派工或真人升級時可在任務稽核搜尋「決策監督」，核對 DISPATCH、INCIDENT 或五問最後送審前的 FINAL_DRAFT 的判定、失敗或略過原因。若出現 `DRIFTING`，依後方類別核對本輪報告、候選資格與歷史退件；舊稽核可能只有判定。派工前先依目標必要操作篩選角色，模型無法放寬資格。
 
+查派工異議時，依序核對決策監督稽核、`escalationHistory` 的 `dispatch/` 紀錄、下一次交接與獨立收據。補查或要求修正不能證明已解決。
+
 查五問爭議時，依需求代次比對 `requirementReviews` 的 `repairs`、逐題 `evidence` 與 `escalationHistory` 的 `review/` 紀錄。監督意見只供查證，`ALIGNED` 不代表審查通過。詳見[五問強制審核](/docs/configurable-team#五問強制審核)。
 
 執行中若反覆失敗，可在任務稽核搜尋 `RECOVERY` 的「執行中監督」。先核對階段、探測位置與收據，再看角色有沒有改用其他驗證。若判定偏離，依同一檔名核對「已收訖」與「已行動」。缺證時查受阻原因，另看正式驗收收據。[設定與限制](/docs/configurable-team#執行中監督)
@@ -433,7 +435,7 @@ Linux 精確 cgroup 清理與獨立 SSH 背景 health 已實測；所有故障�
 
 若同類錯誤重複發生，先核對 [受阻來源與採用紀錄](/docs/data-model#專案經驗表)、配置版本及操作項目。稽核中的「送審前契約衝突」代表系統先退回修正，沒有消耗監督模型額度。用量門檻的本機提醒不代表已呼叫觀察者。
 
-依[設定參考](/agent/configuration#專案長期經驗設定)啟用後由新任務自動使用，無新增 Slack 指令。授權維運者可查[工作、證據與使用結果](/docs/data-model#專案經驗表)。若僅見候選，先核對發布版本與實跑驗證收據。使用 LOW 時，另查兩個工作區節點的角色、最後一次 session 及通過的報告。PR 建立後先等待合併，結案工作 calls 為 0 屬預期。停用設定可停止後續檢索與背景領單，不清除歷史資料。
+依[設定參考](/agent/configuration#專案長期經驗設定)啟用後由新任務自動使用，無新增 Slack 指令。授權維運者可查[工作、證據與使用結果](/docs/data-model#專案經驗表)。若僅見候選，先核對發布版本與指令或純文件驗證收據。已啟用[自動補學習](/docs/configurable-team#結案自動補學習)時，先查 `LEARNING_CHECK` 和最新 AUTO 工作的 `reason.gaps`、`checks` 及 `status`。仍在 PENDING 時等候排程，不必手動補單。若為 PARTIAL，先查原始證據或事件數量上限。若為 EXHAUSTED，查各輪的 `events`、`coverage`、`checks` 及 `gaps`。依事件識別回查來源，未列出的事件仍待核對。已完成但未提取或有遺漏的 LOW 任務可依[歷史補學習](/docs/configurable-team#純文件證據與歷史補學習)重驗，確認額外用量授權後再指定單一版本。已存來源欲補缺項時加 `--incremental`，逐筆查 `experience_source` 的審查、遺漏說明和來源比對。使用 LOW 時，另查兩個工作區節點的角色、最後一次 session 及通過的報告。PR 建立後先等待合併，結案工作 calls 為 0 屬預期。停用設定可停止後續檢索與背景領單，不清除歷史資料。
 
 開啟維護後，先以 [事件查詢](/docs/data-model#專案經驗表) 確認停薦、重驗、替代識別及保存期限。HOLD 表示仍缺證據，後續同專案完成的任務可供自動重驗。停用 maintenance.enabled 可停止後續維護，已封存或淘汰的經驗不會恢復推薦，已刪除的內容無法由事件摘要還原。
 
@@ -446,3 +448,11 @@ Linux 精確 cgroup 清理與獨立 SSH 背景 health 已實測；所有故障�
 ## 工具與 Skill 委託
 
 在任務查核時比對委託 Markdown、版本雜湊、兩份角色審查與測試結果。程式草案不代表可執行操作。核對 execution.json 和 outputs.json 確認隔離產物，依[工具保存與重用](/docs/configurable-team#任務結束後的工具保存與重用)查核分類與跨專案證據。未配置獨立角色 App 時，由主 App 代發。
+
+## 資料庫維護
+
+在安裝目錄執行 `bash database.sh status` 查閱後端，`bash database.sh serve` 單獨啟動管理中心。監控頁維持唯讀。[安裝與搬移](/docs/INSTALL#db-management)及[五個管理畫面](/docs/monitor-dashboard#db-admin)。
+
+## 動態納管與解除
+
+依[管理中心操作](/docs/management-center)新增實例憑證指紋及授權，啟動該實例連接程序。停止服務不會自動解除納管。切換隔離前先核實在途工作，撤銷授權並停用既有監控分享。

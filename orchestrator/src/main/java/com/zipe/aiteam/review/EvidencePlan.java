@@ -180,6 +180,7 @@ public final class EvidencePlan {
         if (!enabled(f) || !f.snapshot.definition().entry().equals(f.node)) return "";
         var findings=open(f);
         var out=new StringBuilder("\n查證時先比較已登錄的操作、角色分工與可組合的產物。只讀查證，不執行候選命令。"
+                +"初稿先按交付物查同版工具輸出與經驗索引，查明能否直接重用，缺件才安排製作。只提與需求有關且有依據的版本敘述。"
                 +"諮詢已有結論時逐項指明沿用或推翻的依據，不能把已知不符的方案延後到執行再確認。先以現有能力重規劃，若需準備工作，在 delivery_checks 說明授權角色、暫存範圍、交接、清理及獨立重驗，"
                 +"核准後才在既有隔離節點實作。能力提案不授權。");
         if (!findings.isEmpty()) {
@@ -192,7 +193,7 @@ public final class EvidencePlan {
                     +"異議須在 method 指出退件與職責、合法值或已查事實的具體衝突，引用 source，列明 recheck。"
                     +"審查者對照原要求與來源獨立重驗，在該題 evidence 回覆採納或駁回的依據。先前退件無優先權，異議不能自行解除退件。");
             history(f).stream().map(RequirementReview.Entry::repairs).filter(Objects::nonNull)
-                    .forEach(r -> out.append("\n歷次修正（未驗證）").append(Diagnostics.clip(r.toString(),1600)));
+                    .reduce((a,b) -> b).ifPresent(r -> out.append("\n最近修正（未驗證）").append(Diagnostics.clip(r.toString(),1600)));
         }
         return Diagnostics.safe(out.toString());
     }

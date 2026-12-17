@@ -26,6 +26,21 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class WorkspaceManagerTest {
 
+    @Test void historyReadsPinnedBinaryAndRejectsWrongBaseOrSize() throws Exception {
+        Path ws=manager.provision(task("1001"));
+        String base=manager.headSha("1001");
+        byte[] original={0,1,-1,0,32};
+        Files.write(ws.resolve("sample.png"),original);
+        run(ws,"git","add","sample.png");
+        run(ws,"git","commit","-qm","sample");
+        String head=manager.headSha("1001");
+        Files.writeString(ws.resolve("sample.png"),"replaced");
+        assertThat(manager.committedChanges(ws,base,head)).containsExactly("sample.png");
+        assertThat(manager.committedImage(ws,head,"sample.png",5)).isEqualTo(original);
+        assertThatThrownBy(()->manager.committedImage(ws,head,"sample.png",4)).hasMessageContaining("過大");
+        assertThatThrownBy(()->manager.committedChanges(ws,head,base)).hasMessageContaining("祖先");
+    }
+
     @Test void sharedPinCheckCannotFallBackToCachedRemoteOrWorkingTree() throws Exception {
         manager.provision(task("1001"));
         String branch = manager.baseBranch("1001");

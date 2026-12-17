@@ -73,6 +73,10 @@ instance_env() {
 }
 
 # ---- 部署時本實例不能有任何東西在跑 ----
+if [[ -f "$root/database.sh" ]]; then
+  engine=$(bash "$root/database.sh" engine) || exit 1
+  [[ $engine == sqlite ]] || { echo '此升級腳本僅支援 SQLite，未變更服務'; exit 1; }
+fi
 running=$(sqlite3 -readonly "$root/ai-team.db" \
   "select group_concat(id||':'||state, ' ') from task where state like '%RUNNING' or state in ('QUEUED','RESUME_QUEUED','TRIAGE_QUEUED');")
 test -z "$running" || { echo "仍有執行中或排隊的任務（$running），停止"; exit 1; }

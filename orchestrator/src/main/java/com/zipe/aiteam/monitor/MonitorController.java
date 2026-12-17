@@ -132,7 +132,7 @@ public class MonitorController {
             }
         } catch (IllegalStateException invalid) { gaps.add("快照無法解析，無法核對當前收據。"); }
         try {
-            var calls = PromptFiles.calls(props.homePath(),id);
+            var calls = queries.inputs.calls(props.homePath(),id);
             result.set("calls",JSON.valueToTree(calls));
             if (calls.isEmpty()) gaps.add("沒有可查閱的派工輸入檔。");
             if (calls.size()==PromptFiles.MAX_CALLS) gaps.add("已達 500 組輸入上限，較早資料可能未列入。");
@@ -171,7 +171,7 @@ public class MonitorController {
         var files = result.putObject("files");
         for (String name : PromptFiles.historyNames(call)) {
             try {
-                var file = PromptFiles.read(props.homePath(),id,revision,call,name,secrets());
+                var file = queries.inputs.read(props.homePath(),id,revision,call,name,secrets());
                 if (file.truncated()) gaps.add(name+" 超過 256 KiB，未收錄");
                 else if (name.endsWith(".json")) files.set(name,JSON.readTree(file.text()));
                 else files.put(name,file.text());
@@ -309,7 +309,7 @@ public class MonitorController {
         Optional<FlowRun> flow = store.flow(id);
         Map<String, String> current = catalog != null && catalog.enabled() ? catalog.snapshot().assets() : Map.of();
         result.put("frozen", flow.map(f -> PromptFiles.frozen(f.snapshot, current, secrets())).orElse(null));
-        result.put("calls", PromptFiles.calls(props.homePath(), id));
+        result.put("calls", queries.inputs.calls(props.homePath(), id));
         return result;
     }
 
@@ -317,7 +317,7 @@ public class MonitorController {
     public PromptFiles.Content promptFile(@PathVariable String id, @PathVariable String revision,
                                           @PathVariable String call, @PathVariable String file) throws Exception {
         task(id);
-        return PromptFiles.read(props.homePath(), id, revision, call, file, secrets());
+        return queries.inputs.read(props.homePath(), id, revision, call, file, secrets());
     }
 
     @GetMapping("/monitor/api/tasks/{id}/memory")

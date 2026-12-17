@@ -44,9 +44,11 @@ public class TaskStore {
 
     /** 啟動時把序號接續到既有最大值，避免重啟後 id 重複。 */
     public void initSequence() {
+        if (!java.util.List.of(1).equals(jdbc.queryForList("SELECT version FROM storage_revision", Integer.class)))
+            throw new IllegalStateException("不相容的儲存版本");
         Long max = jdbc.queryForObject(
                 "SELECT COALESCE(MAX(CAST(id AS INTEGER)), 1000) FROM task", Long.class);
-        jdbc.update("UPDATE task_sequence SET value=MAX(value,?) WHERE id=1", max == null ? 1000 : max);
+        jdbc.update("UPDATE task_sequence SET value=? WHERE id=1 AND value<?", max, max);
         log.info("任務序號接續自 {}", jdbc.queryForObject("SELECT value FROM task_sequence WHERE id=1", Long.class));
     }
 
@@ -184,6 +186,14 @@ public class TaskStore {
                 t.createdAt().toString(), Instant.now().toString());
     }
 
+    public void archiveDispatch(java.nio.file.Path home,String taskId,java.nio.file.Path system) {
+        try {
+            DispatchArchive.save(jdbc,System.getenv("AI_TEAM_ARTIFACT_SCOPE"),home,taskId,system);
+        } catch (Exception e) {
+            log.warn("任務 {} 派工封存未完成，請檢查原檔與備份：{}",taskId,e.getClass().getSimpleName());
+        }
+    }
+
     public void saveStage(String taskId, StageOutcome s) {
         jdbc.update("INSERT INTO stage_attempt(task_id,role,session_id,result,completed_at) VALUES (?,?,?,?,?)",
                 taskId, s.role(), s.sessionId(), s.result() == null ? null : s.result().toString(), Instant.now().toString());
@@ -281,7 +291,7 @@ public class TaskStore {
     public boolean markEventSeen(String eventId) {
         if (eventId == null || eventId.isBlank()) return true;
         return jdbc.update(
-                "INSERT OR IGNORE INTO processed_event (event_id, seen_at) VALUES (?, ?)",
+                "INSERT INTO processed_event (event_id, seen_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
                 eventId, Instant.now().toString()) > 0;
     }
 

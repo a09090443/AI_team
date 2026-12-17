@@ -1,0 +1,75 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Team · 系統管理中心</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#172840;font:15px/1.65 system-ui,"Microsoft JhengHei",sans-serif}
+header{background:#12243b;color:white}header>div,main{max-width:1120px;margin:auto;padding:22px 32px}
+header>div,.row,nav{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header strong{font-size:20px}header b{background:#59dfbf;color:#0e3541;padding:3px 11px;border-radius:9px}
+.push{margin-left:auto}button,select,input{font:inherit;border:1px solid #cfd8e5;border-radius:8px;padding:9px 15px;background:white;color:inherit;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{border-color:#08786e}button:disabled{opacity:.48;cursor:default}button.primary{background:#076d64;color:white;border-color:#076d64}header button{background:none;color:white;border-color:#5d6b80}
+nav{gap:4px;border-bottom:1px solid #d8dfeb}nav button{background:none;border:0;border-radius:0;border-bottom:3px solid transparent;color:#53657a;padding:14px 18px}nav .sel{color:#066c62;border-color:#08786e}
+h1{font-size:28px;margin:24px 0 6px}h2{font-size:18px;margin:0 0 16px}p,small,.muted{color:#53657a}p{margin:4px 0 18px}
+article{padding:24px;border-radius:14px;background:white;border:1px solid #dce2ec;margin:16px 0;overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px}.grid article{margin:0}strong.value{display:block;font-size:26px;letter-spacing:-.5px;margin:8px 0}
+.badge{font-size:14px;background:#d9f6ed;color:#07665a;border-radius:24px;padding:5px 13px}.bad{color:#a62922;background:#ffe9e5}.running{background:#e0edff;color:#285790}
+.log{display:grid;grid-template-columns:175px 110px 90px 1fr;align-items:center;gap:14px;padding:14px 0;border-top:1px solid #e7ebf2;font-size:14px}
+meter{width:100%;height:20px;accent-color:#007d70}#login{max-width:470px;margin:10vh auto}#login input{width:100%;margin-bottom:20px}#notice{color:#a62922}select{font-family:monospace}
+@media(max-width:720px){header>div,main{padding:16px}.log{grid-template-columns:1fr 1fr}.log div:last-child{grid-column:1/-1}nav button{padding:10px}.grid{grid-template-columns:1fr 1fr}article{padding:16px}}
+</style>
+<header><div><b>AI</b><strong>Team</strong> 系統管理中心 <span class="push" id="identity"></span><button hidden id="logout">登出</button></div></header>
+<main><article id="login"><h2>登入管理中心</h2><p>使用這個實例的管理金鑰，權限依金鑰角色而定。</p>
+<form><label>管理金鑰<input type="password" id="key" required autocomplete="off"></label><button class="primary">登入</button></form></article>
+<div id="notice" role="alert"></div><section hidden id="app"><nav></nav><div id="view"></div></section></main>
+<script>
+const $=s=>document.querySelector(s), tabs=['儲存總覽','備份與還原','資料庫遷移','空間與完整性','維運紀錄']
+const names={schedule:'備份排程',backup:'立即備份',verify:'驗證備份',restore:'隔離還原',preflight:'遷移預檢',check:'完整性檢查',import:'匯入派工檔案','to-postgresql':'匯入空白 PostgreSQL'}
+const roles={scheduler:'排程',viewer:'查閱',backup:'備份',operator:'維運'}
+let token='',state,tab=0,timer,selected=''
+const escapeText=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const size=n=>n==null?'—':n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':(n/1048576).toFixed(2)+' MiB'
+const card=(label,value)=>'<article><span class="muted">'+label+'</span><strong class="value">'+value+'</strong></article>'
+const btn=(action,primary=false,blocked=false)=>'<button class="'+(primary?'primary':'')+'" data-action="'+action+'" '+(blocked||state.active||!state.rights.includes(action)?'disabled':'')+'>'+names[action]+'</button>'
+const backups=()=>'<select aria-label="選取備份" id="picker">'+(state.backups.map(n=>'<option '+(n===selected?'selected':'')+'>'+escapeText(n)+'</option>').join('')||'<option>尚無備份</option>')+'</select>'
+function logs(n){
+ return '<article><h2>最近操作</h2>'+(state.history.slice(0,n).map(r=>'<div class="log"><div>'+new Date(r.at).toLocaleString('zh-TW',{hour12:false})+'</div><div>'+escapeText(names[r.action]||r.action)+'</div><div><span class="badge '+(r.state==='failed'?'bad':r.state)+'">'+({failed:'失敗',running:'開始',ok:'完成'}[r.state])+'</span></div><div>'+escapeText(r.message)+' · '+escapeText(roles[r.role])+'</div></div>').join('')||'<p>尚無操作紀錄</p>')+'</article>'
+}
+function render(){
+ const s=state,empty=!s.backups.length,pg=s.engine==='postgresql'
+ if(!s.backups.includes(selected))selected=s.backups[0]||''
+ $('#identity').textContent=roles[s.role]+'權限'
+ $('nav').innerHTML=tabs.map((t,i)=>'<button data-tab="'+i+'" class="'+(tab===i?'sel':'')+'">'+t+'</button>').join('')
+ let html='<div class="row"><h1>'+tabs[tab]+'</h1><span class="push badge '+(s.online?'':'bad')+'">'+(s.online?'● 已連線':'連線或版本異常')+'</span><button id="refresh">重新讀取</button></div>'
+ if(s.active)html+='<p role="status">'+names[s.active]+'執行中，關閉頁面不會取消工作。</p>'
+ if(tab===0)html+='<p>目前實例 · 結構版本 '+(s.version??'未知')+'</p><div class="grid">'+card('資料庫',pg?'PostgreSQL':'SQLite')+card('資料庫大小',size(s.size))+card('歷史任務',s.tasks??'—')+card('備份份數',s.backups.length)+'</div><article><h2>資料保護</h2><p>最新備份　'+(escapeText(s.backups[0]||'尚未建立'))+'</p><div class="row">'+btn('backup',true,!s.online)+btn('check',false,!s.online)+'</div></article>'+logs(4)
+ if(tab===1)html+='<p>備份包含任務資料表與已匯入附件。外部檔案、憑證與工作區需另外保存。</p><article><div class="row"><h2>資料庫快照</h2><div class="push">'+btn('backup',true,!s.online)+'</div></div><div class="row">'+backups()+btn('verify',false,empty)+btn('restore',false,empty)+'</div><p>還原至全新目錄，現行資料庫不會被覆蓋。</p></article>'+logs(4)
+ if(tab===1){
+ const warn=s.schedule.keep&&s.backups.length>s.schedule.keep?' 超過提醒份數，請先確認可用的回復點。':''
+ html+='<article><h2>備份排程</h2><div class="row"><label>週期 <select id="days">'+[0,1,7].map((d,i)=>'<option value="'+d+'" '+(s.schedule.days===d?'selected':'')+'>'+['關閉','每日','每週'][i]+'</option>').join('')+'</select></label><label>保留提醒（份） <input id="keep" type="number" min="0" max="365" value="'+s.schedule.keep+'"></label><button data-action="schedule" '+(s.role==='operator'&&!s.active?'':'disabled')+'>儲存排程</button></div><p>管理服務須持續執行。0 表示不提醒，系統不自動刪除備份。'+warn+'</p></article>'
+ }
+ if(tab===2)html+='<p>以可攜式 SQLite 備份搬移資料。切換前請停止接單並核對在途作業。</p><article><h2>'+(pg?'PostgreSQL → SQLite':'SQLite → PostgreSQL')+'</h2><p>'+(pg?'建立備份後，可在備份與還原頁面執行隔離還原。':'使用伺服器預先設定的目標。請先選擇備份並確認目標庫為空白。')+'</p><div class="row">'+(pg?btn('backup',true):backups()+btn('preflight',true,empty)+btn('to-postgresql',false,!s.approved||empty))+'</div><p>移轉完成後仍使用原連線，請核對結果後再切換服務設定。</p></article>'+logs(4)
+ if(tab===3)html+='<p>下列統計只計算已封存內容，不含索引及外部工作區。</p><div class="grid">'+card('原始內容',size(s.raw))+card('去重後',size(s.unique))+card('壓縮後',size(s.packed))+card('節省比例',s.raw?((1-s.packed/s.raw)*100).toFixed(1)+'%':'—')+'</div><article><h2>封存完整性</h2><p>'+(s.refs??'—')+' 筆引用 · '+(s.blobs??'—')+' 份獨立內容。匯入保留原檔，已存在的相同內容會重用。</p><div class="row">'+btn('check',true,!s.online)+btn('import',false,!s.online)+'</div></article>'+logs(3)
+ if(tab===4)html+='<p>顯示最近 60 筆事件，時間依瀏覽器所在時區顯示。</p>'+logs(60)
+ $('#view').innerHTML=html
+ if($('#picker'))$('#picker').onchange=e=>{selected=e.target.value;if(tab===2){s.approved=false;render()}}
+}
+async function api(path,data){
+ let response=await fetch('/'+path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(data)})
+ if(!response.ok)throw Error(response.status===403?'金鑰或來源驗證失敗':'操作遭拒，請重新讀取並確認權限及預檢結果。')
+ return response.json()
+}
+async function refresh(){
+ clearTimeout(timer)
+ try{state=await api('status',{});$('#login').hidden=true;$('#logout').hidden=false;$('#app').hidden=false;$('#notice').textContent='';render();if(state.active)timer=setTimeout(refresh,1200)}
+ catch(e){$('#notice').textContent=e.message}
+}
+$('form').onsubmit=e=>{e.preventDefault();token=$('#key').value;$('#key').value='';refresh()}
+$('#logout').onclick=()=>location.reload()
+$('#app').onclick=async e=>{
+ const b=e.target
+ if(b.dataset.tab!==undefined){tab=Number(b.dataset.tab);render();return}
+ if(b.id==='refresh')return refresh()
+ const action=b.dataset.action
+ if(!action)return
+ if(action==='to-postgresql'&&!confirm('確認匯入所選備份至預先配置的空白目標？'))return
+ b.disabled=true
+ try{await api('run',{action,name:selected,nonce:state.nonce,...(action==='schedule'?{days:$('#days').value,keep:$('#keep').value}:{})});await refresh()}
+ catch(e){$('#notice').textContent=e.message}
+}
+</script></html>

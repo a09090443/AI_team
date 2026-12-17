@@ -29,6 +29,22 @@ class WorkshopTest {
         f.visits.put(f.node,1);
         assertThat(DecisionHistory.notice(f)).isEmpty();
     }
+    @Test void dispatchAdviceIsBoundToVisitAndSeparateFromEscalation() throws Exception {
+        var f=flow("maven-library");
+        var events=new java.util.ArrayList<DecisionHistory.Entry>();
+        var opinion=DecisionHistory.dispatch(f,new Assessment("NEEDS_EVIDENCE",Concern.NEEDS_EVIDENCE,"請查核 @來源"),events::add);
+        var restored=json.readValue(json.writeValueAsBytes(f),FlowRun.class);
+        assertThat(events).hasSize(1);
+        assertThat(opinion.evidence()).contains(events.getFirst().id()).doesNotContain("@");
+        assertThat(DecisionHistory.notice(restored)).isEmpty();
+        assertThat(DecisionHistory.dispatchNotice(restored)).contains(events.getFirst().id(),"查核");
+        restored.visits.put(f.node,2);
+        assertThat(DecisionHistory.dispatchNotice(restored)).isEmpty();
+        DecisionHistory.dispatch(f,new Assessment("ALIGNED",Concern.OTHER,"收據相符"),events::add);
+        assertThat(DecisionHistory.dispatchNotice(f)).isEmpty();
+        assertThat(f.escalationHistory).hasSize(2);
+    }
+
     @Test void legacyAndBudget() throws Exception {
         var order=json.createObjectNode();
         order.putObject("support_order").put("key","sample").put("markdown","# 目的");

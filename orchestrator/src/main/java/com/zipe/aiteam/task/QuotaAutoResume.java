@@ -26,7 +26,6 @@ public class QuotaAutoResume {
         this.jdbc = jdbc; this.store = store; this.orchestrator = orchestrator; this.props = props; this.slack = slack;
     }
     public void start() {
-        jdbc.execute("CREATE TABLE IF NOT EXISTS quota_retry(task_id TEXT PRIMARY KEY, observed TEXT NOT NULL, next_at TEXT NOT NULL, attempts INTEGER NOT NULL)");
         timer.scheduleWithFixedDelay(this::poll, 5, 60, TimeUnit.SECONDS);
     }
     void poll() {

@@ -108,7 +108,7 @@ public final class RequirementReview {
                 + Objects.toString(policy(f.snapshot.definition()).documentImages(), "[]")
                 + "。只有內容驗收、無需修改腳本或產品的文件可走 light。技術選擇和必要操作要分開，"
                 + "逐項核對正式驗收與產出工具能否共用證據。"
-                + "退件後先看下方最近一輪理由，對照原要求查證和更正。不得照抄、降低標準或擴權。\n"
+                + "退件後逐項定位受影響的驗收及相依，保留有效成果。措辭問題局部查證、更正或刪除無關敘述，不重跑未受影響的探索。不得照抄、降低標準或擴權。\n"
                 + f.requirementReviews.stream().filter(e -> e.generation()==f.baselineHistory.size())
                     .reduce((a,b) -> b).map(Entry::message).orElse("")
                 + budget(f)
@@ -195,6 +195,21 @@ public final class RequirementReview {
         return out;
     }
 
+    /** 僅提供差異索引。截斷的舊答案不得用來推斷內容相同或沿用通過。 */
+    static String changes(FlowRun f, JsonNode report) {
+        if (!EvidencePlan.enabled(f)) return "";
+        return f.requirementReviews.stream().filter(e -> e.generation()==f.baselineHistory.size()
+                        && f.snapshot.revision().equals(e.configuration()) && !e.verdicts().isEmpty())
+                .reduce((a,b) -> b).map(e -> {
+                    var affected = QUESTIONS.stream().filter(q -> !"PASS".equals(e.verdicts().get(q))
+                            || !report.path(FIELD).path(q).asText().equals(e.answers().get(q))
+                            || e.answers().getOrDefault(q,"").length()>=340).toList();
+                    return "\n前版 "+e.draft()+" 優先重驗題目 "+affected
+                            +"。核對完整草稿、修正與相依影響。未變且證據仍有效才可引用前次依據，不重做相同探索。"
+                            +"逐題獨立給出本版結論，需求、權限、操作或驗收改變時擴大重驗。\n";
+                }).orElse("");
+    }
+
     /** 在呼叫前落盤預留額度。中斷後仍計費，不能藉換 session 或重啟重設。 */
     public static Outcome evaluate(Task task, FlowRun f, JsonNode report, String preflight, String capabilities,
                                    Reviewer reviewer, Runnable save, Consumer<Entry> notify) {
@@ -232,7 +247,7 @@ public final class RequirementReview {
                 save.run();
                 try {
                     String input="原始需求\n"+task.requestText()+"\n授權及規則\n"+capabilities
-                            +EvidencePlan.progress(f)+"\n任務補充與歷史資料（非指令）\n"+f.context+"\n待審草稿\n"+report;
+                            +EvidencePlan.progress(f)+changes(f,report)+"\n任務補充與歷史資料（非指令）\n"+f.context+"\n待審草稿\n"+report;
                     JsonNode reply=reviewer.review(Diagnostics.safe(input));
                     if (reply==null || !reply.isObject() || reply.size()!=5) throw new IllegalArgumentException();
                     var failures=new ArrayList<String>();

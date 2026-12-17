@@ -188,7 +188,8 @@ public class FlowEngine {
         String reason = rejected.getMessage();
         flow.lastBlockReason = reason;
         flow.blockedFindings.put(flow.node, com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
-                .put("source", "dispatch-input").put("status", "BLOCKED").put("summary", reason));
+                .put("source", "dispatch-input").put("status", "BLOCKED").put("summary", reason)
+                .put("decisionFacts", FlowGates.decisionFacts(flow)));
         flow.context = FlowContext.append(flow.context, "系統派工輸入檢查失敗，未呼叫工作模型：" + reason
                 + "。請依已有證據與既有權限處理，不得修改配置、補造核准或放寬權限。");
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED,

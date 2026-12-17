@@ -22,11 +22,15 @@ public class ProjectMemory {
     private static final Pattern SECRET = Pattern.compile("(?i)(password|passwd|secret|token|api[_-]?key|密碼|authorization)[\"'\\s]*[:=]\\s*[\"']?[^\\s,;\"']+|://[^/\\s]+:[^/\\s]+@|-----BEGIN [^\\n]*PRIVATE KEY-----");
     private final JdbcTemplate db;
     public final InlineLearning inline;
+    final ArtifactTrace artifacts;
+    @org.springframework.beans.factory.annotation.Autowired
+    com.zipe.aiteam.flow.IndependentVerifier verifier;
     private final TeamCatalog catalog;
     private final AiTeamProperties props;
 
     public ProjectMemory(JdbcTemplate db, TeamCatalog catalog, AiTeamProperties props) {
         this.db = db;
+        this.artifacts = db==null?null:new ArtifactTrace(db,props);
         this.inline = new InlineLearning(db,this);
         this.catalog = catalog;
         this.props = props;
@@ -48,7 +52,7 @@ public class ProjectMemory {
         if (flow.dialogue || p == null || !p.enabled() || !catalog.enabled()) return null;
         var current = catalog.snapshot();
         var live = current.definition().experienceMemory();
-        if (!p.equals(live) || !current.repository().equals(flow.snapshot.repository())) return null;
+        if (!p.compatible(live) || !current.repository().equals(flow.snapshot.repository())) return null;
         return p;
     }
 
@@ -129,8 +133,8 @@ public class ProjectMemory {
             db.update("""
                 INSERT INTO experience_obstacle(id,project,task_id,node,configuration,head,kind,label,terms,proof)
                 VALUES(?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(id) DO UPDATE SET occurrences=occurrences+1,updated=unixepoch(),
-                proof=excluded.proof,followup=NULL WHERE proof<>excluded.proof OR followup IS NOT NULL
+                ON CONFLICT(id) DO UPDATE SET occurrences=experience_obstacle.occurrences+1,updated=unixepoch(),
+                proof=excluded.proof,followup=NULL WHERE experience_obstacle.proof<>excluded.proof OR experience_obstacle.followup IS NOT NULL
                 """,id,key,task.id(),flow.node,revision,head,event.name(),label,words,digest(evidence));
             db.update("DELETE FROM experience_obstacle WHERE project=? AND updated<unixepoch()-2592000",key);
         } catch (Exception e) {
@@ -186,7 +190,7 @@ public class ProjectMemory {
     public record Input(String prompt, String schema, Map<String,Long> offered, String project) {}
     public static final ProjectMemory OFF = new ProjectMemory(null,null,null);
 
-    private List<Match> search(Task task,MemoryPolicy p,String key,Set<String> words) {
+    List<Match> search(Task task,MemoryPolicy p,String key,Set<String> words) {
         return db.query("""
                     SELECT id,revision,content,
                     (SELECT count(DISTINCT task_id) FROM experience_usage u WHERE u.experience_id=experience.id

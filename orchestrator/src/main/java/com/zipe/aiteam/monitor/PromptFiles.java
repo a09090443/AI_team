@@ -77,6 +77,11 @@ public final class PromptFiles {
         return calls.size() > MAX_CALLS ? List.copyOf(calls.subList(0, MAX_CALLS)) : calls;
     }
 
+    static boolean allowed(String revision,String call,String file) {
+        return SAFE.matcher(revision).matches() && SAFE.matcher(call).matches()
+                && CALL.matcher(call).matches() && FILE.matcher(file).matches();
+    }
+
     static List<String> historyNames(String call) {
         var matcher=CALL.matcher(call);
         if (!matcher.matches() || !SAFE.matcher(call).matches()) throw new IllegalArgumentException("呼叫名稱不符");

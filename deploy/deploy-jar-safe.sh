@@ -8,6 +8,10 @@ expected=$2
 root=${3:-$HOME/ai-team}
 jar=$root/orchestrator/target/ai-team-orchestrator-0.1.0.jar
 cd "$root" || exit 1
+if [[ -f "./database.sh" ]]; then
+  engine=$(bash "./database.sh" engine) || exit 1
+  [[ $engine == sqlite ]] || { echo '此升級腳本僅支援 SQLite，未變更服務'; exit 1; }
+fi
 [[ $(sha256sum "$build" | cut -d' ' -f1) == "$expected" ]] || { echo '候選 JAR 雜湊不符，停止'; exit 1; }
 # 只看本實例的 unit：同一台 VM 另一個實例有工作時，不該擋住這裡的部署。
 instance=$(set +u; { source ./env.sh; [[ ! -f team.env ]] || source ./team.env; } >/dev/null 2>&1; printf %s "${AI_TEAM_INSTANCE:-}")

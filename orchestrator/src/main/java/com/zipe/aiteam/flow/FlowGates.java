@@ -61,6 +61,28 @@ public final class FlowGates {
                 && !flow.visits.containsKey(id) && flow.receipts.get(id) == null
                 && (flow.blockedFindings == null || !flow.blockedFindings.containsKey(id));
     }
+    /** 只豁免核准路線的部署相依，不能省略驗收、審查或其他報告。 */
+    static java.util.Optional<String> exemptDependency(FlowRun flow, String head) {
+        var nodes = flow.snapshot.definition().nodes();
+        return SandboxE2e.documentRoute(flow)
+                .filter(id -> SandboxE2e.documentEvidence(flow, head))
+                .filter(id -> PlanApproval.blockingReason(flow, nodes.get(nodes.get(id).next()).plan()) == null);
+    }
+
+    /** 只呈現已存證據，不把歷史 HEAD 充作即時工作區查核。 */
+    public static String decisionFacts(FlowRun flow) {
+        var approvals = flow.planApprovals.keySet().stream()
+                .filter(id -> PlanApproval.blockingReason(flow, id) == null).sorted().toList();
+        return "\n本版有效計畫核准鍵=" + approvals + " 本輪起始 HEAD=" + flow.beforeHead
+                + java.util.Optional.ofNullable(flow.independentEvidence).map(r ->
+                    " 獨立收據 HEAD=" + r.head() + " 需求=" + r.baseline() + " 配置=" + r.configuration()
+                    + " 指令數=" + java.util.Objects.requireNonNullElse(r.commands(), java.util.List.of()).size() + " 文件範圍="
+                    + com.zipe.aiteam.runtime.Diagnostics.clip(String.valueOf(r.docOnlyChanges()), 520)
+                    + " 收據版本免執行的相依=" + exemptDependency(flow, r.head()).orElse("無")
+                    + "。操作前重核實際版本、乾淨工作區與核准，收據不代替驗收。")
+                .orElse(" 尚無獨立收據。") + "\n";
+    }
+
     public static String publicationReason(FlowRun flow, String head) {
         return publicationReason(flow, head, java.util.Set.of());
     }
@@ -82,7 +104,7 @@ public final class FlowGates {
         }
         for (String id : approval.requires()) {
             if (pending.contains(id) || bypassed(flow, id)
-                    || SandboxE2e.documentRoute(flow).filter(id::equals).isPresent() && SandboxE2e.documentEvidence(flow, head)) continue;
+                    || exemptDependency(flow, head).filter(id::equals).isPresent()) continue;
             Node node = flow.snapshot.definition().nodes().get(id);
             String block = blockingReason(node, flow.receipts.get(id), flow);
             if (block != null) return id + "：" + block;

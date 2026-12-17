@@ -181,6 +181,10 @@ agent_team/
 │   │   ├── config/
 │   │   │   └── AiTeamProperties.java # 從環境變數讀取並驗證所有設定
 │   │   ├── experience/               # 專案長期經驗
+│   │   │   ├── ArtifactTrace.java    # 由採用紀錄回查同範圍工具收據、來源檔與 Git 變更物件
+│   │   │   ├── LearningBatch.java    # 多筆提案、逐筆審查與遺漏檢查契約
+│   │   │   ├── LearningEvents.java   # 整理原始事件、核對逐組覆核及檢索依據
+│   │   │   ├── LearningFollowup.java # 結案缺項、檢索重驗、補學習預算與停止通知
 │   │   │   ├── MemoryPolicy.java     # 快照設定與角色、預算驗證
 │   │   │   ├── SkillReads.java       # 從四種 CLI 的本輪工具事件核對專案技能讀取
 │   │   │   ├── SkillLearning.java    # 追蹤專案 skill 版本與使用回饋，組合審查歷史
@@ -340,6 +344,7 @@ agent_team/
 │   │   │   ├── MetricsController.java # 本機逐次呼叫及用量 API
 │   │   │   ├── MetricsProjects.java   # 同機授權實例分組彙總
 │   │   │   ├── QualityEvidence.java   # 按版本關聯返工及重驗
+│   │   │   ├── ArchivedInputs.java # 查閱與驗證資料庫封存的派工輸入
 │   │   │   ├── MonitorQueries.java   # 共用主服務單一連線的唯讀 SQL（皆有上限）
 │   │   │   ├── MonitorEvents.java    # 稽核新增／快照保存的即時事件
 │   │   │   ├── MonitorStream.java    # SSE 推送：有上限佇列、背景送出，不拖慢任務執行緒
@@ -350,7 +355,9 @@ agent_team/
 │   │   │   ├── PromptFiles.java      # 角色提示凍結版／現行版與 flow-assets 實際送出檔（白名單、截斷）
 │   │   │   └── Redaction.java        # 顯示前遮蔽常見 token 樣式與服務持有的秘密值
 │   │   ├── store/
-│   │   │   ├── TaskStore.java        # SQLite 存取：任務、階段產出、去重、快照
+│   │   │   ├── DispatchArchive.java # 依實例範圍壓縮並保存標準派工輸入
+│   │   │   ├── DatabaseSettings.java # 選擇預設 SQLite 或指定 PostgreSQL
+│   │   │   ├── TaskStore.java        # 雙資料庫存取：任務、階段產出、去重、快照
 │   │   │   └── AuditLog.java         # 稽核紀錄（資料庫＋log）
 │   │   ├── task/                     # 任務治理：狀態機、佇列、閘門、額度
 │   │   │   ├── TaskOrchestrator.java # 管線串接、並行控制、狀態機、審批閘門
@@ -384,7 +391,7 @@ agent_team/
 │   │   │       └── assets/
 │   │   │           ├── index-*.js    # 打包後的 React 程式（檔名含內容雜湊）
 │   │   │           └── index-*.css
-│   │   └── schema.sql                # 資料表 DDL 唯一來源（啟動時執行，無遷移機制）
+│   │   └── schema.sql                # 資料表基準 DDL，PostgreSQL 建庫工具據此轉換
 │   ├── src/test/java/com/zipe/aiteam/ # 測試，套件結構同主程式
 │   │   ├── SpringWiringTest.java
 │   │   ├── experience/
@@ -419,7 +426,7 @@ agent_team/
 │   │   │   └── InboundFilesTest.java # 接收附檔：上限、檔名清洗、只送 token 到 Slack、exclude、符號連結、轉檔只做一次
 │   │   ├── monitor/MetricsControllerTest.java # 用量與彙總查詢
 │   │   ├── monitor/QualityEvidenceTest.java # 返工與不明歸屬
-│   │   ├── monitor/                  # 監控 API／指標／遮蔽測試；MonitorDevServer 以假資料啟動監控頁供本機檢查
+│   │   ├── monitor/                  # 監控 API／指標／遮蔽與 DatabaseContractTest.java 遷移測試；MonitorDevServer 以假資料啟動監控頁供本機檢查
 │   │   ├── store/
 │   │   ├── task/
 │   │   └── workspace/
@@ -514,6 +521,28 @@ agent_team/
 │       ├── review-schema.json
 │       ├── triage-schema.json
 │       └── direct-schema.json
+├── management-agent/                # 選用的每實例維運連接程序
+│   ├── agent.py                     # 出站 mTLS、心跳、受限操作與收據補送
+│   ├── ai-team-management@.service   # 使用者 systemd 實例樣板
+│   └── test_fleet.py                # 合成多主機、動態登錄、隔離、撤權與斷線演練
+├── management-center/               # 多主機統一管理中心
+│   ├── ai-team-center.service        # 中心 systemd 使用者服務樣板
+│   ├── pom.xml                      # 獨立 JAR，打包管理 UI
+│   └── src/main/
+│       ├── java/com/zipe/management/
+│       │   ├── Center.java          # 金鑰、憑證及授權檔驗證
+│       │   └── Registry.java        # 實例生命週期、工作佇列、收據與 SSE
+│       └── resources/
+│           ├── application.properties # TLS 與獨立 JDBC 設定
+│           └── schema.sql           # 中心狀態、撤銷、工作與稽核表
+├── management-ui/                   # 多主機管理 React 介面
+│   ├── index.html                   # 網頁入口
+│   ├── package.json                 # 建置命令與依賴
+│   ├── package-lock.json            # 鎖定前端依賴
+│   ├── tsconfig.json                # TypeScript 檢查
+│   └── src/
+│       ├── main.tsx                 # 登入、主機篩選、批次操作與紀錄
+│       └── style.css                # 管理中心版面
 ├── monitor-ui/                       # 唯讀監控頁前端原始碼（React＋Vite）；npm run build 輸出到 orchestrator 靜態資源
 │   ├── .gitignore
 │   ├── package.json                  # 指令：dev、typecheck、build（含寫入 source.sha256）、check
@@ -565,7 +594,13 @@ agent_team/
 │   │   ├── preflight.sh              # 啟動前本機檢查
 │   │   ├── start.sh                  # 載入 env 後啟動 jar
 │   │   ├── service.sh                # 服務 start／stop／status
-│   │   ├── audit.sh                  # 唯讀 SQLite 稽核查詢
+│   │   ├── audit.sh                  # 唯讀稽核查詢，依實例後端選擇資料庫
+│   │   ├── test_database.py         # 資料搬移與備份驗證測試
+│   │   ├── postgresql.sql           # PostgreSQL 查詢相容函式
+│   │   ├── db_admin.html            # 管理介面與維運紀錄
+│   │   ├── db_admin.py              # 獨立本機管理服務與排程
+│   │   ├── database.py              # 備份、還原、派工封存與雙向搬移
+│   │   ├── database.sh              # 讀取實例設定的資料庫管理入口
 │   │   ├── backup.sh                 # 停機備份（排除憑證與 session）
 │   │   ├── restore.sh                # 還原到新目錄
 │   │   ├── sandbox-onboard.sh        # 一個指令讓實例接上沙箱：快取目錄、overlay 沙箱區塊、大小檢查、登錄、重啟
@@ -637,7 +672,7 @@ agent_team/
     │   ├── configuration.md          # 設定參考
     │   ├── contributing.md           # 修改專案的規則
     │   └── ai-tools.md               # 各 AI 工具的規則、skills、MCP 設定與同步
-    ├── docs/                         # 所有原始文件（/docs/），清單見文件目錄，img/monitor/ 收錄監控操作截圖（含 metrics-sessions.png 的 Session 成本）
+    ├── docs/                         # 所有原始文件（/docs/），清單見文件目錄，img/monitor/ 收錄監控操作截圖（含 metrics-sessions.png 與 db-*.png 本機管理與 fleet-*.png 多主機管理畫面）
     │   ├── agent-troubleshooting.md  # 以換圖案例教學多角色自主排錯與重驗
     │   ├── agent-supervision.md  # 監督機制：比對監督時點、反證轉送與階段定義，確認介入是否改變派工。
     │   ├── agent-memory.md  # 記憶機制：從不完整的產物索引回查來源、版本與使用紀錄，驗證重用成效。
