@@ -3,6 +3,7 @@ package com.zipe.aiteam.flow;
 import com.zipe.aiteam.review.RequirementReview;
 import com.zipe.aiteam.experience.ProjectMemory.Event;
 import com.zipe.aiteam.review.EvidencePlan;
+import com.zipe.aiteam.review.SourcePlan;
 import com.zipe.aiteam.review.ResourcePolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zipe.aiteam.config.AiTeamProperties;
@@ -77,7 +78,10 @@ final class FlowReports {
         String detail = "節點 " + flow.node + " 真人升級檢查 " + decision + " " + ResourcePolicy.diagnostic(flow,report) + feedback;
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, detail);
         if (decision == AutonomousResolution.Decision.RECONSIDER) {
-            flow.context = FlowContext.append(flow.context, feedback + check + EvidencePlan.evidenceHelp(flow,
+            String advice = SourcePlan.diagnosis(flow,!feedback.isEmpty(),() -> executor.reviewEscalation(task,flow,node,report,failures,
+                    EvidencePlan.escalation(flow)+"缺少轉交佐證，獨立核對限制來源、可拆分工作及可諮詢角色。不得視為授權。")
+                    .map(reason -> reason.guidance).orElse("無額外指引，仍須自主補查。"));
+            flow.context = FlowContext.append(flow.context, advice + feedback + check + EvidencePlan.evidenceHelp(flow,
                     "resolution[0].evidence 只填單一有效引用。已答諮詢填 consult，權限拒絕填 tool，失敗操作填收據 ID。說明另填 attempt。")
                     + "格式有誤只修正回報。否則在授權內查證、諮詢、改派或重規劃一次。不可重做成功操作、擴權或略過核准。仍須真人時補齊 resolution，無證據就如實說明。");
             store.saveFlow(task.id(), flow);
@@ -329,6 +333,7 @@ final class FlowReports {
         AutonomousResolution.bindProposals(flow,node,report,detail ->
                 audit.record(task.id(),node.role(),AuditLog.ACTION_RECOVERY,detail));
         var preflight = firstFailure(() -> Traceability.requirementsReason(report,flow),
+                () -> SourcePlan.problem(flow,report),
                 () -> AutonomousResolution.draftReason(flow,report,Collaboration.directed(flow)
                         ? executor.eligibility(flow,report) : executor.eligibility(flow)));
         Optional.ofNullable(preflight).ifPresent(reason ->

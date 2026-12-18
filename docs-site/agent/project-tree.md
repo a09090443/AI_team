@@ -293,6 +293,7 @@ agent_team/
 │   │   │   ├── DecisionHistory.java  # 同次到訪反證與改判核對
 │   │   │   ├── ResourcePolicy.java    # 資源清單、補裝規則與真人升級查證契約
 │   │   │   ├── EvidencePlan.java      # 規劃查證來源、退件追蹤及重評證據
+│   │   │   ├── SourcePlan.java        # 需求與附件來源、授權範圍及缺證診斷
 │   │   │   ├── RequirementReview.java # 五問審核、重送額度與版本收據
 │   │   │   └── DocumentImages.java   # 文件附圖的路徑、Git 物件與 PNG 查核
 │   │   ├── runtime/                  # 各 agent CLI 的 adapter

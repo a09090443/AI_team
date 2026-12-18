@@ -146,6 +146,7 @@ public final class EvidencePlan {
     private static final List<String> RESPONSES=List.of("REVISE","DISPUTE");
 
     public static void extend(FlowRun f,ObjectNode props,ObjectNode root) {
+        SourcePlan.extend(f,props,root);
         if (open(f).isEmpty()) return;
         var items=props.putObject("repairs").put("type","array").put("maxItems",20)
                 .putObject("items").put("type","object").put("additionalProperties",false);

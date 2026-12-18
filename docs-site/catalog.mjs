@@ -121,6 +121,7 @@ export const docs = [
       'orchestrator/src/main/java/com/zipe/aiteam/runtime/ResourcePreparation.java',
       'orchestrator/teams/scripts/probe_resource.py', 'orchestrator/teams/scripts/import_artifact.py', 'orchestrator/teams/scripts/share_methods.py', 'orchestrator/teams/scripts/test_resources.py',
       'orchestrator/src/main/java/com/zipe/aiteam/review/EvidencePlan.java',
+      'orchestrator/src/main/java/com/zipe/aiteam/review/SourcePlan.java',
       'orchestrator/src/main/java/com/zipe/aiteam/review/DocumentImages.java',
       'orchestrator/teams/prompts/requirement-review.md', 'orchestrator/teams/schemas/requirement-review.json',
       'orchestrator/src/main/java/com/zipe/aiteam/flow/BranchRetirement.java', 'orchestrator/src/test/java/com/zipe/aiteam/flow/FlowBranchBudgetTest.java', '.github/workflows/flow-guard.yml',

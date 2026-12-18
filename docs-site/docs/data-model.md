@@ -204,6 +204,14 @@ sqlite3 ~/ai-team/ai-team.db "SELECT at,actor,action,detail FROM audit_log WHERE
 
 ## 執行現場：四張 JSON 快照表
 
+### 需求來源紀錄
+
+啟用 `sourcePlanning` 後，需求輸出動態加入 `source_plan`，草稿保留於 `stage_attempt.result`，通過後隨需求節點的 `FlowRun.receipts` 保存並納入五問草稿摘要碼。沒有新增資料表。原始訊息及附件索引維持原位置。
+
+- `context` 記錄專案情境、證據及未知事項。
+- `files[]` 每份原檔一筆。以 `ref`（訊息 ID、斜線、檔名、井字號、SHA-256）綁定附件，另存 `mode`、使用者授權依據 `basis` 及 `scope`。無附件填空陣列。
+- `links[]` 以 `id` 對應需求，`source` 可為 USER_TASK、PROJECT_CONTEXT、PROJECT_RULE、ATTACHMENT、DERIVED、REVIEW。以 `ref` 指向依據，附件須完整對應原檔。以 `reason` 說明必要性及條件。`necessity` 為 REQUIRED 或 CONDITIONAL 時須對應採用的需求，OPTIONAL 或 OUT_OF_SCOPE 另編 ID。每項採用需求至少一筆來源，可有多個來源。只存必要摘要，禁止憑證及附件全文。
+
 `task_checkpoint`、`direct_request`、`flow_run`、`task_remediation` 結構相同：
 
 ```sql

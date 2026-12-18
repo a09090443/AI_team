@@ -6,6 +6,8 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 # 系統全貌
 
+`SourcePlan` 按快照擴充需求 schema、核對來源及原檔引用。`ConfiguredExecutor` 將來源提供給階段、諮詢與監督，`FlowReports` 在既有轉交補查內請求缺證診斷。
+
 獨立 SERVICE 可依需求基準執行[停機與查核](/docs/service-delivery#停止既有沙箱服務)。ServiceDelivery 核對報告，FlowReports 從 OperationJobs 查核固定執行器的收據。
 
 `ConfiguredExecutor` 與舊版 `StageRunner` 在主角色執行期間啟動 [LiveSupervisor](/docs/configurable-team#執行中監督)。背景工作只讀工具事件與授權收據，在本輪專用檔案回饋並留下稽核。`FlowReports` 在節點報告檢查時核對偏離後的收訖及行動證據，缺證交原引擎處理，配置式派工另由 `ConfiguredExecutor` 依 runtime 與操作契約篩選候選、寫入前重驗，並和真人升級檢查共用唯讀監督額度。決策監督依類別傳回查證指引。資源探索啟用後，派工補查共用交接修正額度，`DecisionHistory` 保存同次到訪的異議。`DispatchInput` 與發布共用 `FlowGates.exemptDependency` 檢查同版核准與收據。資源探索和證據規劃均開啟時，`DecisionHistory` 另保存未解五問的監督理由，`ResourcePolicy.stage` 提供雙方同代資料，`EvidencePlan` 核對修正或異議的來源。五問正式送審前，`FlowReports` 由 `RequirementReview.beforeSubmission` 檢查補件及最後一輪決策監督，兩者各限一次重送，正式審核仍獨立執行。重驗退件計畫時，`FlowGates` 將被檢查的計畫節點交給 `Traceability` 查操作資格，分流節點不會取代原計畫。動態工作圖的 `WorkObserver` 保留完工與草稿審閱。

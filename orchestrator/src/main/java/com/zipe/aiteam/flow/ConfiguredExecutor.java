@@ -4,6 +4,7 @@ import com.zipe.aiteam.review.RequirementReview;
 import com.zipe.aiteam.slack.InboundFiles;
 import com.zipe.aiteam.review.DocumentImages;
 import com.zipe.aiteam.review.EvidencePlan;
+import com.zipe.aiteam.review.SourcePlan;
 import com.zipe.aiteam.review.ResourcePolicy;
 import com.zipe.aiteam.review.DecisionHistory;
 import com.zipe.aiteam.support.Workshop;
@@ -173,7 +174,7 @@ public class ConfiguredExecutor {
     }
 
     private String shared(Task task, FlowRun flow, Node node) {
-        return InboundFiles.reference(flow.attachments) + ResourcePolicy.stage(task,flow,node) + FailureReport.STAGE_STATUS + "\n"
+        return InboundFiles.reference(flow.attachments) + SourcePlan.context(flow) + ResourcePolicy.stage(task,flow,node) + FailureReport.STAGE_STATUS + "\n"
                 + Optional.ofNullable(node).filter(n -> ResourcePolicy.active(flow))
                 .map(n -> Workshop.candidates(props.homePath(),flow,n,Consultation.roundsUsed(flow),task.requestText())).orElse("");
     }
@@ -257,7 +258,8 @@ public class ConfiguredExecutor {
 
     Optional<LiveSupervisor.Concern> reviewEscalation(Task task, FlowRun flow, Node node, JsonNode report, JsonNode failures, String facts) {
         return review(task,flow,node,LiveSupervisor.Priority.ESCALATION,
-                DecisionHistory.notice(flow) + facts + com.zipe.aiteam.review.ResourcePolicy.review(flow,report,failures), com.zipe.aiteam.review.ResourcePolicy.active(flow),false);
+                DecisionHistory.notice(flow) + facts + SourcePlan.draft(flow,report)
+                        + ResourcePolicy.review(flow,report,failures), ResourcePolicy.active(flow),false);
     }
 
     private Optional<LiveSupervisor.Concern> review(Task task, FlowRun flow, Node node, LiveSupervisor.Priority priority,
@@ -532,7 +534,8 @@ public class ConfiguredExecutor {
         context.append(ResourcePolicy.stage(task,flow,node)).append(DecisionHistory.notice(flow));
         schema = Workshop.offer(flow, node, schema, context, props.homePath(), Consultation.roundsUsed(flow),task.requestText());
         context.append(com.zipe.aiteam.support.ToolLibrary.outputs(flow,root));
-        context.append(AutonomousResolution.instructions(flow, node)).append(RequirementReview.instructions(flow,node));
+        context.append(SourcePlan.context(flow)).append(AutonomousResolution.instructions(flow, node))
+                .append(RequirementReview.instructions(flow,node));
         if (!flow.dialogue && AgentDispatch.enabled(node) && node.scope() == Scope.WORKSPACE && "codex".equals(role.runtime()))
             context.append("\n本次由系統核對變更後代為 commit；完成修改與品質檢查即可，不要因無法 commit 回報受阻。")
                     .append("禁止修改 .git、角色權限與工具行為設定；summary 列出實際變更與檢查證據。");

@@ -41,7 +41,12 @@ public final class RequirementReview {
                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
                          boolean evidencePlanning,
                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
-                         boolean attachVerifiedImages) {
+                         boolean attachVerifiedImages,
+                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+                         boolean sourcePlanning) {
+        public Policy(String reviewer,int revisions,int retries,List<String> images,boolean evidence,boolean attach) {
+            this(reviewer,revisions,retries,images,evidence,attach,false);
+        }
         public Policy(String reviewer,int maxRevisions,int maxReviewRetries,List<String> documentImages,boolean evidencePlanning) {
             this(reviewer,maxRevisions,maxReviewRetries,documentImages,evidencePlanning,false);
         }
@@ -76,6 +81,8 @@ public final class RequirementReview {
                 || nodes.getFirst().candidateRoles()!=null && nodes.getFirst().candidateRoles().contains(p.reviewer())
                 || p.maxRevisions()<1 || p.maxRevisions()>3 || p.maxReviewRetries()<0 || p.maxReviewRetries()>1)
             throw new IllegalArgumentException("五問審核需要 v2、capabilityPlanning、唯一唯讀需求入口、獨立角色、1～3 次修正及 0～1 次異常重試");
+        if (p.sourcePlanning() && (!p.evidencePlanning() || !d.project().autonomy().autonomousResolution()))
+            throw new IllegalArgumentException("sourcePlanning 需要 evidencePlanning 和 autonomousResolution");
         DocumentImages.validate(p.documentImages());
         if (p.attachVerifiedImages() && (p.documentImages()==null || p.documentImages().isEmpty() || !p.evidencePlanning()))
             throw new IllegalArgumentException("驗收附圖須明列 documentImages 並啟用 evidencePlanning");
@@ -252,6 +259,7 @@ public final class RequirementReview {
         var answers=answers(report);
         JsonNode repairs=Optional.of(report).filter(r -> EvidencePlan.enabled(f))
                 .map(r -> r.get("repairs")).<JsonNode>map(JsonNode::deepCopy).orElse(null);
+        if (preflight==null) preflight=SourcePlan.problem(f,report);
         if (preflight==null) preflight=EvidencePlan.problem(f,report);
         String missing=missingAnswers(answers);
         if (missing!=null) preflight=missing;
