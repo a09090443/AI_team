@@ -8,6 +8,22 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class StageProgressTest {
+    @Test void 任務共用狀態卡且不覆寫等待核准() {
+        var slack = mock(SlackNotifier.class);
+        var store = mock(TaskStore.class);
+        var task = new Task("42", "c", "t", "u", "request");
+        task.statusMessageTs("main");
+        task.state(Task.State.STAGE_RUNNING);
+        when(store.find("42")).thenReturn(Optional.of(task));
+        try (var progress = new StageProgress(slack, store, task, "驗收", 300, true)) {
+            progress.tick();
+            verify(slack, times(2)).update(any(), eq("c"), eq("main"), contains("驗收"), anyList());
+            verifyNoMoreInteractions(slack);
+            task.state(Task.State.AWAIT_HUMAN);
+        }
+        verifyNoMoreInteractions(slack);
+    }
+
     @Test void 任務已不存在時不啟動排程() {
         var slack = mock(SlackNotifier.class); var store = mock(TaskStore.class);
         when(store.find("42")).thenReturn(Optional.empty());
@@ -36,7 +52,7 @@ class StageProgressTest {
         verify(slack).post(any(), eq("c"), eq("t"), contains("任務不會被中止"),
                 argThat(blocks -> blocks != null && blocks.toString().contains(SlackBlocks.ACTION_INTERRUPT)));
         progress.close();
-        verify(slack).update(any(), eq("c"), eq("card"), contains("定期回報已結束"), isNull());
+        verify(slack).update(any(), eq("c"), eq("card"), contains("正在確認本階段結果"), isNull());
     }
     @Test void 中止後停止心跳不宣稱成功() {
         var slack = mock(SlackNotifier.class); var store = mock(TaskStore.class);
@@ -45,7 +61,7 @@ class StageProgressTest {
         when(slack.post(any(), anyString(), anyString(), anyString())).thenReturn("card");
         try (var progress = new StageProgress(slack, store, task, "Backend", 300)) {
             task.state(Task.State.ABORTED); progress.tick();
-            verify(slack).update(any(), eq("c"), eq("card"), contains("定期回報已結束"), isNull());
+            verify(slack).update(any(), eq("c"), eq("card"), contains("正在確認本階段結果"), isNull());
             clearInvocations(slack); progress.tick(); verifyNoInteractions(slack);
         }
     }

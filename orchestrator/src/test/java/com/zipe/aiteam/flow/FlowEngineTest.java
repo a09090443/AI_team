@@ -328,7 +328,7 @@ class FlowEngineTest {
         assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
         verify(slack).post(any(), any(), any(), contains("請核准才會推分支與開 PR"), any());
         // 觀察者（WorkObserver）在工作項轉移時貼出工作圖進度（第 6 點）。
-        verify(slack, atLeastOnce()).post(any(), any(), any(), contains("工作圖 進度 4／4"));
+        verify(slack, never()).post(any(), any(), any(), contains("工作圖 進度 4／4"));
         // 返工直接指向審查時，即使驗收仍有舊收據，也必須先補齊間接依賴的實作。
         done.node = "wr";
         done.receipts.remove("wi");
@@ -367,7 +367,7 @@ class FlowEngineTest {
     }
 
     @Test void browserE2eScreenshotsFromTheIndependentCheckArePostedToTheThread() throws Exception {
-        // #1049：E2E 通過但 PR 與討論串都看不到畫面；截圖要由系統貼到討論串，失敗不影響流程。
+        // #1049：E2E 通過但 PR 與討論串都看不到畫面；截圖不可自動貼到討論串，失敗不影響流程。
         doAnswer(c -> {
             FlowRun f = c.getArgument(1);
             return new IndependentVerifier.Receipt(workspaceHead, f.baselineRevision, f.snapshot.revision(), "start", "end",
@@ -380,7 +380,7 @@ class FlowEngineTest {
         when(verifier.e2eScreenshots(any(), any())).thenReturn(List.of(candidate, video));
         engine.run(task);
 
-        verify(slack).post(any(), any(), any(), argThat((String t) -> t.contains("瀏覽器 E2E 已通過") && t.contains("1 張截圖、1 支影片")));
+        verify(slack, never()).post(any(), any(), any(), argThat((String t) -> t.contains("瀏覽器 E2E 已通過") && t.contains("1 張截圖、1 支影片")));
         verify(slack).uploadSystem(any(), any(), eq(List.of(candidate, video)));
         assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
     }
@@ -392,12 +392,12 @@ class FlowEngineTest {
         engine.run(task);
 
         assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_HUMAN);
-        verify(slack).postConfigured(any(), any(), any(), argThat((String t) ->
-                t.contains("*為什麼停下來*") && t.contains("smtps 這次要一起支援嗎？")
-                && t.contains("A．另開任務處理") && t.contains("重跑實作與驗收") && t.contains("建議另開任務")));
         verify(slack).post(any(), any(), any(), argThat((String t) ->
-                t.contains("需要你決定") && t.contains("請看上方") && t.contains("直接選一個：另開任務處理／這次一起支援")
-                && !t.contains("A．另開任務處理")), any());
+                t.contains("*為什麼停下來*") && t.contains("smtps 這次要一起支援嗎？")
+                && t.contains("A．另開任務處理") && t.contains("重跑實作與驗收") && t.contains("建議另開任務")), any());
+        verify(slack).post(any(), any(), any(), argThat((String t) ->
+                t.contains("需要你決定") && !t.contains("請看上方") && t.contains("直接選一個：另開任務處理／這次一起支援")
+                && t.contains("A．另開任務處理")), any());
     }
 
     // ---- 純詢問的發現開成新需求 ----
@@ -588,7 +588,7 @@ class FlowEngineTest {
         when(workspace.commitPaths(eq("42"), anyList(), anyString())).thenAnswer(c -> { workspaceClean = true; return "head2abcdef"; });
     }
 
-    @Test void continuationWithUncommittedChangesExplainsWhichFilesAndOffersToSaveThem() throws Exception {
+    @Test void continuationWithUncommittedChangesShowsCountAndOffersToSaveAfterReview() throws Exception {
         // #1017：只回「沒有建立承接任務：IllegalArgumentException: 原任務工作區有未提交的修改，請先處理再承接」，沒有出路。
         exhaustAtTriage();
         leaveUncommittedQaTests(List.of("tests/mail-failover.test.js", "tests/mail-timeout.test.js"));
@@ -602,7 +602,8 @@ class FlowEngineTest {
         var text = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(slack, atLeastOnce()).post(any(), eq("c"), eq("t"), text.capture(), any());
         assertThat(text.getAllValues()).anySatisfy(t -> assertThat(t)
-                .contains("還沒有承接").contains("tests/mail-failover.test.js").contains("tests/mail-timeout.test.js")
+                .contains("還沒有承接").contains("2 個檔案").contains("核對變更")
+                .doesNotContain("tests/mail-failover.test.js", "tests/mail-timeout.test.js")
                 .contains("保存未提交的修改並承接").doesNotContain("Exception"));
     }
 
@@ -965,8 +966,8 @@ class FlowEngineTest {
         verifyNoInteractions(executor, publisher);
         // 摘要模式下「看完整報告」是按鈕，所以走帶 blocks 的多載。
         verify(slack, times(2)).post(any(), any(), any(), argThat((String text) ->
-                text.contains("不是 token 或用量不足") && text.contains("QA bwrap:")
-                && text.contains("本次沒有啟動任何 agent") && text.contains("檢視完整報告")
+                text.contains("自動處理已達上限") && !text.contains("QA bwrap:")
+                && !text.contains("token") && !text.contains("agent")
                 && text.length() < 1800 && !text.contains("具體答案")), any());
     }
     @Test void oldBlockedSnapshotCanAutomaticallyReachResponsibleTriageDespiteBothCaps() {
@@ -1015,7 +1016,7 @@ class FlowEngineTest {
         assertThat(calls).isEmpty();
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
         // 額度用完時會附延長授權按鈕，因此走的是帶 blocks 的多載。
-        verify(slack).post(any(), any(), any(), contains("系統自己處理過的問題 6 件，上限 6 件"), any());
+        verify(slack).post(any(), any(), any(), contains("自動處理已達上限"), any());
     }
     @Test void legacyPerHopKeysAreCollapsedBeforeApplyingIncidentBudget() {
         var flow = store.flow(task.id()).orElseThrow();
@@ -1097,7 +1098,7 @@ class FlowEngineTest {
 
         assertThat(calls).isEmpty();
         assertThat(store.flow(task.id()).orElseThrow().automaticHandoffs).isEqualTo(4);
-        verify(slack).post(any(), any(), any(), contains("同一件問題轉手 12 站，上限 12 站"));
+        verify(slack).post(any(), any(), any(), contains("自動處理已達上限"));
     }
     @Test void totalCapDoesNotIncrementNodeVisit() {
         var flow = store.flow(task.id()).orElseThrow();
@@ -2450,7 +2451,7 @@ class FlowEngineTest {
         assertThat(calls.stream().filter("implementation:builder"::equals)).hasSize(2);
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
         assertThat(store.flow("42").orElseThrow().context).contains("改開新對話接手");
-        verify(slack).post(any(), eq("c"), eq("t"), contains("連續 12 分鐘沒有任何回應"));
+        verify(slack, never()).post(any(), eq("c"), eq("t"), contains("連續 12 分鐘沒有任何回應"));
     }
     @Test void modelTimeoutWithoutAutonomyStillStopsForHuman() {
         mode = "modelTimeout";
@@ -2475,7 +2476,7 @@ class FlowEngineTest {
         }).when(verifier).verify(any(), any());
         engine.run(task);
         verify(verifier, times(1)).verify(any(), any());
-        verify(slack).post(any(), eq("c"), eq("t"), contains("自動續驗了 1 輪"));
+        verify(slack, never()).post(any(), eq("c"), eq("t"), contains("自動續驗了 1 輪"));
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
     }
     @Test void verificationTimeoutWithoutProgressStillStops() throws Exception {
@@ -2512,13 +2513,13 @@ class FlowEngineTest {
         assertThat(flow.visits.get("verification")).isEqualTo(1);
         assertThat(flow.issueInventory.get("I1").path("description").asText()).isEqualTo("problem 1");
         assertThat(flow.systemRetries).doesNotContainKey("verification" + IssueTracker.FORMAT_RETRY);
-        verify(slack).post(any(), any(), any(), contains("系統已請它自動修正重送（不計次）"));
+        verify(slack, never()).post(any(), any(), any(), contains("系統已請它自動修正重送（不計次）"));
     }
     @Test void repeatedIssueFormatErrorStopsAfterOneCorrection() {
         enableIssueTracking(); mode = "issueFormatTwice";
         engine.run(task);
         // 第二次仍錯就照原本受阻路線處理，不再自動重送。
-        verify(slack, times(1)).post(any(), any(), any(), contains("系統已請它自動修正重送（不計次）"));
+        verify(slack, never()).post(any(), any(), any(), contains("系統已請它自動修正重送（不計次）"));
         assertThat(calls).contains("verification:tester", "triage:coordinator");
         assertThat(store.flow("42").orElseThrow().issueInventory.get("I1").path("description").asText()).isEqualTo("problem 1");
         verifyNoInteractions(publisher);
@@ -3580,9 +3581,9 @@ class FlowEngineTest {
         assertThat(flow.receipts.get("plan").has("consult")).isFalse();
         assertThat(flow.board.values()).extracting(TeamBoard.Entry::text).containsExactly("plan-2");
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
-        verify(slack).postConfigured(any(), any(), any(), contains("暫停，先向其他角色諮詢"));
-        verify(slack).postConfigured(any(), any(), any(), contains("Backend Agent 回覆 QA Agent 的諮詢"));
-        verify(slack).post(any(), any(), any(), contains("團隊看板"), any());
+        verify(slack, never()).postConfigured(any(), any(), any(), contains("暫停，先向其他角色諮詢"));
+        verify(slack, never()).postConfigured(any(), any(), any(), contains("Backend Agent 回覆 QA Agent 的諮詢"));
+        verify(slack, never()).post(any(), any(), any(), contains("團隊看板"), any());
     }
     @Test void consultQuotaStopsThenResumeAnswersFirstAndReturnsToTheAsker() throws Exception {
         enableCollaboration(); mode = "consultQuota";
@@ -3613,7 +3614,7 @@ class FlowEngineTest {
         assertThat(flow.visits.get("plan")).isEqualTo(1);
         assertThat(flow.board.values()).extracting(TeamBoard.Entry::text).containsExactly("plan-2");
         assertThat(flow.systemRetries).doesNotContainKey("plan" + Consultation.FORMAT_RETRY);
-        verify(slack).post(any(), any(), any(), contains("諮詢（consult）格式不對"));
+        verify(slack, never()).post(any(), any(), any(), contains("諮詢（consult）格式不對"));
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
     }
     @Test void persistentlyInvalidConsultFollowsTheBlockedRoute() throws Exception {
@@ -3697,14 +3698,14 @@ class FlowEngineTest {
         assertThat(flow.systemRetries).doesNotContainKey("plan" + AgentDispatch.FORMAT_RETRY);
         assertThat(flow.assignments.get("implementation").role()).isEqualTo("infrastructure");
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
-        verify(slack).post(any(), any(), any(), contains("交接（handoff）未通過檢查，系統已請它自動修正重送（不計次）"));
+        verify(slack, never()).post(any(), any(), any(), contains("交接（handoff）未通過檢查，系統已請它自動修正重送（不計次）"));
     }
     @Test void persistentlyInvalidHandoffIsResentOnlyOnce() throws Exception {
         // 一直填錯：只重送一次，之後照原受阻路線交給分流／真人。
         enableAgentDispatch(); mode = "dispatchInvalid";
         engine.run(task);
         assertThat(calls.stream().filter(s -> s.startsWith("plan:")).count()).isEqualTo(2);
-        verify(slack, times(1)).post(any(), any(), any(), contains("交接（handoff）未通過檢查"));
+        verify(slack, never()).post(any(), any(), any(), contains("交接（handoff）未通過檢查"));
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_HUMAN);
     }
     @Test void agentDispatchPersistsChoiceAcrossQuotaResume() throws Exception {
@@ -3927,7 +3928,7 @@ class FlowEngineTest {
         assertThat(workspaceHead).isEqualTo("head-qa-tests");
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
         verify(audit).record(eq("42"), eq(AuditLog.ACTOR_SYSTEM), eq(AuditLog.ACTION_RECOVERY), contains("未消耗自動處理額度"));
-        verify(slack).post(any(), eq("c"), eq("t"), contains("系統已代為提交"));
+        verify(slack, never()).post(any(), eq("c"), eq("t"), contains("系統已代為提交"));
     }
     @Test void anUncommittedImplementationReturnsToTheSameAgentBeforeVerification() throws Exception {
         mode = "dirtyImplementation";
@@ -4046,7 +4047,7 @@ class FlowEngineTest {
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
         assertThat(flow.visits.get("implementation")).isEqualTo(1);
         assertThat(flow.systemRetries).doesNotContainKey("implementation" + FlowEngine.REFUSAL_RETRY);
-        verify(slack).post(any(), any(), any(), contains("系統已開新對話重試，這一步不需要你處理"));
+        verify(slack, never()).post(any(), any(), any(), contains("系統已開新對話重試，這一步不需要你處理"));
     }
     /** 開新對話仍被拒：改派同節點另一個 runtime 的候選角色接手。 */
     @Test void providerRefusalTwiceSwitchesToACandidateOnAnotherRuntime() throws Exception {
@@ -5142,7 +5143,7 @@ class FlowEngineTest {
         verify(workspace, times(1)).mergeBase(eq("42"), any(), eq("main"), eq("head1"));
         verify(workspace).finishMerge(eq("42"), eq(List.of("README.md")), contains("動手前同步"));
         verify(workspace).syncProblem("42", "head1", SYNC_BASE, List.of("README.md"));
-        verify(slack).post(any(), eq("c"), eq("t"), contains("動手前已同步最新的 main，有衝突：README.md"));
+        verify(slack, never()).post(any(), eq("c"), eq("t"), contains("動手前已同步最新的 main，有衝突：README.md"));
         FlowRun saved = store.flow(task.id()).orElseThrow();
         assertThat(saved.context).contains("動手前同步最新基準，有衝突").contains("README.md");
         assertThat(saved.comparisonBase).isNotEqualTo(SYNC_BASE);   // 比較起點不是工作區記錄的基準（例如承接任務）時不改
@@ -5230,7 +5231,7 @@ class FlowEngineTest {
         assertThat(calls.stream().filter(s -> s.startsWith("implementation:")).count()).isEqualTo(3);
         assertThat(store.find("42").orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
         assertThat(store.flow("42").orElseThrow().visits.get("implementation")).isEqualTo(1);
-        verify(slack).post(any(), any(), any(), contains("系統已開新對話重試，這一步不需要你處理"));
+        verify(slack, never()).post(any(), any(), any(), contains("系統已開新對話重試，這一步不需要你處理"));
     }
     @Test void interruptedVerificationIsNotSentBackToTheImplementer() throws Exception {
         engine.unitStopper = id -> true;
@@ -5552,7 +5553,8 @@ class FlowEngineTest {
         List<Runnable> jobs = new ArrayList<>(); engine.approve(task, "u", jobs::add); jobs.removeFirst().run();
 
         assertThat(store.find("42").orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
-        verify(slack).post(any(), any(), any(), contains("未設定 AI_TEAM_GITHUB_TOKEN"), any());
+        verify(slack, never()).post(any(), any(), any(), contains("未設定 AI_TEAM_GITHUB_TOKEN"), any());
+        verify(slack).post(any(), any(), any(), contains("查核並排除原因後重新核准"), any());
         verify(explainer, never()).explain(any(), any(), any(), any(), any());
 
         engine.approve(store.find("42").orElseThrow(), "u", jobs::add); jobs.removeFirst().run();
@@ -5694,25 +5696,25 @@ class FlowEngineTest {
      * 交接通知在改成配置式引擎後整批漏掉了。這兩個測試釘住的是：
      * 換角色時要以「上一棒的身分」發言並 tag 下一棒，受阻退回時也一樣。
      */
-    @Test void springHandoffTagsNextRoleWithPreviousRoleIdentity() {
+    @Test void springHandoffKeepsAssignmentInternal() {
         when(slack.mention(any())).thenAnswer(c -> "@" + c.getArgument(0));
         engine.run(task);
         var texts = org.mockito.ArgumentCaptor.forClass(String.class);
         var roles = org.mockito.ArgumentCaptor.forClass(TeamDefinition.Role.class);
         verify(slack, atLeastOnce()).postConfigured(roles.capture(), any(), any(), texts.capture());
-        assertThat(texts.getAllValues()).anyMatch(t -> t.contains("@ARCHITECT") && t.contains("換你接手"));
-        assertThat(texts.getAllValues()).anyMatch(t -> t.contains("@INSPECTOR"));
-        // 交接是以上一棒的身分發的，不是系統代發
+        assertThat(texts.getAllValues()).noneMatch(t -> t.contains("@ARCHITECT") || t.contains("換你接手"));
+        assertThat(texts.getAllValues()).noneMatch(t -> t.contains("@INSPECTOR") || t.contains("工作區="));
+        // 階段摘要由角色身分送出，交接不另外傳送。
         assertThat(roles.getAllValues()).extracting(TeamDefinition.Role::botTokenEnv).doesNotContainNull();
     }
 
-    @Test void blockedHandoffTagsTheRoleThatTakesOverAndTheOwner() {
+    @Test void blockedHandoffOnlyNotifiesTheOwner() {
         mode = "blocked";
         when(slack.mention(any())).thenAnswer(c -> "@" + c.getArgument(0));
         engine.run(task);
         var texts = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(slack, atLeastOnce()).postConfigured(any(), any(), any(), texts.capture());
-        assertThat(texts.getAllValues()).anyMatch(t -> t.contains("@COORDINATOR") && t.contains("受阻"));
+        verify(slack, never()).postConfigured(any(), any(), any(), contains("@COORDINATOR"));
+        verify(slack, never()).postConfigured(any(), any(), any(), contains("工作區="));
         // 停下等人時要 tag 需求提出者，否則沒有人知道輪到自己
         var system = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(slack, atLeastOnce()).post(any(), any(), any(), system.capture());

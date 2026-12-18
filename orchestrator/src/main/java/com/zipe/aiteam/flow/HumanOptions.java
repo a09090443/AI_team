@@ -126,11 +126,11 @@ public final class HumanOptions {
                     "確認新版沒問題後按這個。系統會更新這個任務與服務配置記錄的版本，接著自動部署與驗收；不等於核准 PR。",
                     ScriptPinChange.approveCommand(flow.pendingScriptPin)));
             options.add(new Option(SCRIPT_PIN_DIFF, "看差異",
-                    "貼出驗收腳本這次改了哪些內容，不會改變任務狀態。", ScriptPinChange.DIFF));
+                    "說明如何檢閱驗收腳本，不會改變任務狀態。", ScriptPinChange.DIFF));
             if (canSupplement) options.add(new Option(SUPPLEMENT, "告訴它還缺什麼",
                     "新版不對時用：寫下要怎麼改，會交由分流重新派工；改完會再請你核准。", null));
-            if (briefReports) options.add(new Option(REPORT, "看完整報告",
-                    "只是把完整內容叫出來看，不會改變任務狀態。", "檢視完整報告"));
+            if (briefReports) options.add(new Option(REPORT, "看結果摘要",
+                    "只顯示結果摘要，不會改變任務狀態。", "檢視完整報告"));
             return List.copyOf(options);
         }
 
@@ -151,8 +151,8 @@ public final class HumanOptions {
             options.addAll(issueDecisionOptions(flow, ws));
             String publish = publishHint(flow, ws);
             if (publish != null) options.add(new Option(PUBLISH, "開 PR", publish, PUBLISH_COMMAND));
-            if (briefReports) options.add(new Option(REPORT, "看完整報告",
-                    "只是把完整內容叫出來看，不會改變任務狀態。", "檢視完整報告"));
+            if (briefReports) options.add(new Option(REPORT, "看結果摘要",
+                    "只顯示結果摘要，不會改變任務狀態。", "檢視完整報告"));
             return List.copyOf(options);
         }
 
@@ -181,7 +181,7 @@ public final class HumanOptions {
         // 卡在上限又沒有恢復方式：唯一的出路是管理者部署新配置，部署後要有地方重新檢查。
         else if (stuck && recoverable == null && !configUpdate && !repairScopeBlocked)
             options.add(new Option(STATUS, "重新整理選項",
-                    "管理者部署新配置後按這個，系統會重新檢查並列出可用的選項（例如「檢視配置更新」）；不會啟動 agent。",
+                    "管理者部署新配置後按這個，系統會重新檢查並列出可用的選項（例如「檢視配置更新」）；不會重新執行。",
                     STATUS_COMMAND));
 
         // agent 提出的選擇題放最前面：這是對方停下來最主要要回答的事。卡在上限時選了也不會重新執行。
@@ -262,8 +262,8 @@ public final class HumanOptions {
                             + "次數重新計算，需求與測試計畫依新任務重新確認，開 PR 依新任務設定辦理。", SUCCESSOR_COMMAND));
         }
 
-        if (briefReports) options.add(new Option(REPORT, "看完整報告",
-                "只是把完整內容叫出來看，不會改變任務狀態。", "檢視完整報告"));
+        if (briefReports) options.add(new Option(REPORT, "看結果摘要",
+                "只顯示結果摘要，不會改變任務狀態。", "檢視完整報告"));
 
         return List.copyOf(options);
     }
@@ -513,23 +513,20 @@ public final class HumanOptions {
             out.append("\n\n*需求條件需要核准*\n請需求負責人使用「核准需求變更」。")
                .append("「回覆：…」只把你的選擇交回分流。");
         } else if (stuckAtLimit(flow)) {
-            Node node = flow.snapshot.definition().nodes().get(flow.node);
-            out.append("\n\n*這一步已經重試到上限*\n「").append(flow.node).append("」已經跑了 ")
-               .append(flow.visits.getOrDefault(flow.node, 0)).append(" 次（上限 ").append(node.maxVisits())
-               .append("），再按選項或補充都不會讓它重新執行。");
+            out.append("\n\n*這一步已經重試到上限*\n目前無法直接重跑。");
             if (recoverableNode(flow) != null)
                 out.append("\n新配置已經套用，可以按「重新執行這一步」依新配置再跑一次。");
             else if (configUpdate)
                 out.append("\n管理者已經部署新的配置，請先按「檢視配置更新」確認差異並核准，之後就能重新執行這一步。");
             else
-                out.append("\n目前沒有可用的恢復方式。若 agent 回報需要調整配置、環境或權限，要由管理者修正並部署新配置；")
-                   .append("部署後按「重新整理選項」，就會出現「檢視配置更新」。");
+                out.append("\n目前沒有可用的恢復方式。若有新版設定，請在更新後重新整理選項。")
+                   .append("有可用變更時會出現「檢視配置更新」。");
             if (options.stream().anyMatch(o -> ISSUE_DECISION.equals(o.kind())))
                 out.append("\n不過驗收只差待決問題：按「移出範圍」由你裁定後，會直接往 PR 核准走（不回需求階段），不受這個上限影響。");
         } else if (repeatedDecision(flow) && options.stream().noneMatch(o -> DECISION.equals(o.kind()))) {
             // 還有結案／承接這類由系統直接執行的選項時，不說「光靠選擇解決不了」。
-            out.append("\n\n*這個問題你已經回答過了*\nagent 收到你的選擇後仍停在同一個地方，代表光靠選擇解決不了。")
-               .append("請看 agent 說明裡「另外也需要處理」的項目，那通常需要管理者或維運去做。");
+            out.append("\n\n*這個問題你已經回答過了*\n收到你的選擇後仍停在同一個地方，代表光靠選擇解決不了。")
+               .append("請看說明裡「另外也需要處理」的項目，那通常需要管理者或維運去做。");
         }
         if (options.isEmpty()) return out.toString();
         if (briefReports && !typed) {
@@ -592,19 +589,18 @@ public final class HumanOptions {
                 .append(issueDecisionOptions(flow, ws).isEmpty() ? "。" : "（下方「移出範圍」的裁定除外）。")
                 .append("\n\n*目前的成果都還在*")
                 .append(ws.head() == null ? "\n任務工作區保留原樣。"
-                        : "\n任務工作區保留原樣，最新 commit=" + ws.head() + (ws.clean() ? "（已全部提交）" : ""));
+                        : "\n任務工作區保留原樣，進度已保存" + (ws.clean() ? "（已全部提交）" : ""));
         if (ws.canSaveAndContinue())
-            out.append("\n另外有 ").append(ws.uncommitted().size()).append(" 個檔案改了但還沒 commit（還沒存進版本紀錄）：")
-               .append(ws.listUncommitted(10))
-               .append("\n這通常是某個角色改了檔案，但它沒有 commit 的權限。承接新任務只會帶走已 commit 的內容，")
+            out.append("\n另外有 ").append(ws.uncommitted().size()).append(" 個檔案改了但還沒 commit（還沒存進版本紀錄）。")
+               .append("\n承接新任務只會帶走已 commit 的內容，")
                .append("所以要先把這些修改存起來。")
                .append("\n\n*怎麼繼續*")
-               .append("\n按「保存未提交的修改並承接」：系統先把上面這些檔案 commit 到這個任務，再開一個新任務從那裡接著做，")
+               .append("\n按「保存未提交的修改並承接」：系統先把目前的變更提交到這個任務，再開一個新任務從那裡接著做，")
                .append("並帶入這個任務的交接紀錄與你做過的決定。次數重新計算；新任務會重新驗收與審查這些修改，")
                .append("需求、測試計畫與 PR 仍會請你重新核准。新任務會在頻道開新的討論串。")
                .append(typed ? "\n或輸入：補充 #" + task.id() + " " + SUCCESSOR_SAVE_COMMAND + " " + ws.fingerprint() : "");
         else out.append("\n\n*怎麼繼續*")
-                .append("\n按「承接成新任務」：開一個新任務，工作區從上面這個 commit 接著做，")
+                .append("\n按「承接成新任務」：開一個新任務，工作區從已保存的版本接著做，")
                 .append("並帶入這個任務的交接紀錄與你做過的決定（包含已核准的需求變更）。次數重新計算；")
                 .append("需求、測試計畫與 PR 仍會請你重新核准。新任務會在頻道開新的討論串。")
                 .append(typed ? "\n或輸入：補充 #" + task.id() + " " + SUCCESSOR_COMMAND : "");
@@ -612,7 +608,7 @@ public final class HumanOptions {
         for (Option option : issueDecisionOptions(flow, ws))
             out.append("\n\n*不必承接：驗收只差你的一個決定*\n按「").append(option.label()).append("」：").append(option.hint())
                .append(typed ? "\n或輸入：補充 #" + task.id() + " " + option.command() : "");
-        if (briefReports) out.append(typed ? "\n想先看細節：補充 #" + task.id() + " 檢視完整報告" : "\n想先看細節：按「看完整報告」。");
+        if (briefReports) out.append(typed ? "\n想先看細節：補充 #" + task.id() + " 檢視完整報告" : "\n想先看細節：按「看結果摘要」。");
         return out.toString();
     }
 

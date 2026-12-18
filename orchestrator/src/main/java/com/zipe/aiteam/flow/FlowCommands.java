@@ -76,16 +76,9 @@ final class FlowCommands {
                         : stages.keySet().stream().reduce((a, b) -> b).orElse("");
             }
             var outcome = wanted.isEmpty() ? null : stages.get(wanted);
-            if (outcome == null || outcome.result() == null) {
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                        "找不到節點「" + Diagnostics.safe(wanted) + "」的報告。"
-                      + (stages.isEmpty() ? "這個任務還沒有任何階段結果。"
-                                          : "可查詢的節點：" + String.join("、", stages.keySet())));
-            } else {
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                        "任務 #" + task.id() + "／節點 " + Diagnostics.safe(wanted) + " 的完整報告：\n"
-                      + com.zipe.aiteam.slack.SlackReport.render(outcome.result()));
-            }
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                    "任務 #" + task.id() + "｜" + (outcome == null || outcome.result() == null
+                            ? "尚無可顯示的結果。" : com.zipe.aiteam.slack.SlackAudience.summary(outcome.result())));
             return;
         }
         var current = flow.snapshot.definition().nodes().get(flow.node);
@@ -138,12 +131,12 @@ final class FlowCommands {
     }
 
     private void postOwnerClosed(Task task, FlowRun flow, String inventory) {
-        String text = "任務 #" + task.id() + " 已由 <@" + flow.acceptanceOwner + "> 結案。工作區保留。" + inventory;
+        String text = "任務 #" + task.id() + " 已由 <@" + flow.acceptanceOwner + "> 結案。進度已保留。";
         Instant closedAt = store.updatedAt(task.id()).orElse(null);
         Instant deadline = closedAt == null ? null : closedAt.plus(OWNER_CLOSE_UNDO_WINDOW);
         if (deadline != null && Instant.now().isBefore(deadline)
                 && audit.latestOwnerClose(task.id(), flow.acceptanceOwner).filter(at -> !at.isBefore(closedAt)).isPresent()) {
-            String timestamp = "<!date^" + deadline.getEpochSecond() + "^{date_num} {time_secs}|" + deadline + ">";
+            String timestamp = com.zipe.aiteam.task.TaipeiTime.seconds(deadline) + "（台北時間）";
             text += "驗收負責人可在 " + timestamp + " 前撤銷結案。";
             if (slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), text,
                     HumanGate.single(task.id(), text, HumanOptions.REOPEN_COMMAND,
@@ -183,12 +176,7 @@ final class FlowCommands {
             flowNotices.postHumanOptions(task, flow, "目前沒有等待核准的驗收腳本。\n", true); return;
         }
         if (feedback.equals(ScriptPinChange.DIFF)) {
-            String diff, approvedFrom = flow.approvedPinHeads.get(pending.operation());
-            try { diff = workspaces.fileDiff(task.id(), approvedFrom, pending.head(), pending.script()); }
-            catch (Exception e) { diff = null; audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "無法取得驗收腳本差異：" + Diagnostics.describe(e)); }
-            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), diff == null
-                    ? "暫時無法取得 `" + pending.script() + "` 的差異；可以在工作區或 PR 查看 commit " + pending.head() + "。"
-                    : ScriptPinChange.diffMessage(pending, diff, approvedFrom));
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "請在受限的專案環境檢閱驗收腳本差異，確認版本後再核准。");
             return;
         }
         if (!user.equals(flow.acceptanceOwner)) {
@@ -246,7 +234,7 @@ final class FlowCommands {
         }
         FlowRun flow = store.flow(task.id()).orElseThrow();
         if (command.equals(HumanOptions.STATUS_COMMAND) && task.state() == Task.State.AWAIT_PR_APPROVAL) {
-            flowPublication.postConfiguredApproval(task, flow, "任務 #" + task.id() + " 等待核准 PR。\ncommit=" + flow.approvalHead);
+            flowPublication.postConfiguredApproval(task, flow, "任務 #" + task.id() + " 等待核准 PR。");
             return;
         }
         if (command.startsWith("檢視完整報告") || command.equals("檢視測試計畫")) {
@@ -299,7 +287,7 @@ final class FlowCommands {
                 else if (flow.workspaceReady && workspaces.exists(task.id()) && !workspaces.clean(task.id())) {
                     // 以前丟例外字串「原任務工作區有未提交的修改，請先處理再承接」，沒說是哪些檔案、也沒有可按的出路。
                     flowNotices.postHumanOptions(task, flow, "任務 #" + task.id() + " 還沒有承接：工作區有檔案改了但還沒 commit，"
-                            + "承接只會帶走已 commit 的內容。下面列出是哪些檔案，以及怎麼一起保存後再承接。", false);
+                            + "承接只會帶走已提交的內容。請在受限環境核對變更後再選擇是否保存並承接。", false);
                     return;
                 }
                 flowSuccessors.succeed(task, flow, user, enqueue);
@@ -590,8 +578,7 @@ final class FlowCommands {
             var preview = TeamMigration.preview(flow, target);
             if (preview.changes().isEmpty()) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "沒有可套用的配置差異。"); return true; }
             if (feedback.equals("檢視配置更新")) {
-                String detail = String.join("\n", preview.changes());
-                if (detail.length() > 5000) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "配置差異超過 Slack 可安全完整呈現的長度，請管理者縮小變更；未產生核准指令。"); return true; }
+                String detail = "共 " + preview.changes().size() + " 項變更，請先在受限環境核對完整差異。";
                 String text = "*配置有更新（尚未套用）*\n" + detail
                         + "\n\n套用後保留歷史與工作區，舊的驗收與核准證據會失效，不會自動續跑。"
                         + "\n確認沒問題就按「核准配置更新」。";

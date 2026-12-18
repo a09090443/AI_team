@@ -78,9 +78,7 @@ VM 供授權查核。格式檢查保證欄位存在，不保證 agent 自陳內�
 
 ### Slack 摘要與完整報告
 
-預設 `AI_TEAM_REPORT_DETAIL=brief`。階段訊息顯示結果、主要阻礙與下一步。需要真人選擇時，摘要顯示問題、各選項的主要影響與建議；較長的說明與其他待辦可用「看完整報告」或 `補充 #<id> 檢視完整報告 [節點]` 查閱。
-
-停止卡先說誰需要處理，再用短句說明阻礙與下一步。有按鈕時省去重複的指令與一般選項說明，保留承接、發布、移出範圍等操作的影響。系統問題依任務編號查稽核紀錄。`full` 仍會在系統問題與白話說明失敗時附維護者摘要；按鈕無法送出時，純文字仍提供可用指令。
+配置式流程的 Slack 通知只顯示可公開的結果摘要、退回原因和決策。五問判定、諮詢、角色交接與逐輪修正留在內部紀錄。預設的摘要模式可按「看結果摘要」，舊指令「檢視完整報告」也只回摘要。完整內容請在受限環境查閱。即使設定 full 也會執行[外送檢查](slack-progress.md)。
 
 ### 流程停止也走白話說明、先判斷誰要處理（2026-12-05）
 
@@ -212,7 +210,7 @@ Linux cgroup 與獨立 SSH 背景 health 已實測，真實模型逾時／重啟
 
 | 欄位 | 設定例 | 行為 |
 |---|---|---|
-| `modelTimeoutRecoveries`（0～3） | 2 | 模型逾時（`RuntimeTimedOut`、MODEL 或 STALLED、cleanup=CONFIRMED）且長作業對帳沒有可接續的作業時，自動沿用原 session 接著做（STALLED 改開新 session），等同按「繼續執行」：activeNode 保留、不計節點次數。每任務最多這麼多次；同一節點在同一工作區狀態（HEAD＋未提交指紋）只接續一次，兩輪之間沒有任何變化就停給人。flow.context 會加上「上一輪跑了多久、目前工作區、不要重做已通過步驟」的說明，Slack 貼一則通知。 |
+| `modelTimeoutRecoveries`（0～3） | 2 | 模型逾時（`RuntimeTimedOut`、MODEL 或 STALLED、cleanup=CONFIRMED）且長作業對帳沒有可接續的作業時，自動沿用原 session 接著做（STALLED 改開新 session），等同按「繼續執行」：activeNode 保留、不計節點次數。每任務最多這麼多次；同一節點在同一工作區狀態（HEAD＋未提交指紋）只接續一次，兩輪之間沒有任何變化就停給人。flow.context 會加上「上一輪跑了多久、目前工作區、不要重做已通過步驟」的說明，自動重試只留內部紀錄。 |
 | `maxTimeoutSeconds`（0～3600） | 3600 | 自動接續過的節點之後改用這個時限（不會比節點原值短）。 |
 | `verificationContinuations`（0～3） | 2 | 系統獨立驗證用完 `verification.timeoutSeconds` 時，在**同一個 clone** 從被中止的那條指令重跑，剩下的指令給新的總時限（`IndependentVerifier.verify` 內）。這一輪至少要通過一條，否則停給人；同一 commit 最多續這麼多輪。2026-10-22 第一版改成「開新 clone、重用已通過的指令」，結果 npm ci 被重用、新目錄沒有 node_modules，build 出現 `vue-tsc: not found` 被誤判為程式失敗交回實作；同日改為同一 clone 續跑。基準驗證同樣在同一次執行內續跑剩下的指令，結果的 summary 註記「自動續驗第 N 輪後通過」。 |
 | `requirementChangeOptions` | true | `human_decision` 可提供 `change_requirements`。需求負責人按下會核准畫面上的提案版本，回到需求節點重訂基準。關閉此選項時，停止卡仍可用表單提交需求變更。提示要求範圍變更與一般 `decide` 分開，也不可自行把未解問題改成 `EXCLUDED`。見[計畫核准按鈕](plan-approval-buttons.md)。 |

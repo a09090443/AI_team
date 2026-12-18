@@ -72,7 +72,7 @@ export const docs = [
     title: '互動模型',
     category: 'architecture',
     status: 'current',
-    summary: '每個角色以自己的 Slack 身分發言、交接公開可見但 mention 不觸發、只在真人閘門停下；等待人類時釋放並行槽。',
+    summary: '每個角色以自己的 Slack 身分發言、內部交接保留於任務紀錄、只在真人閘門停下；等待人類時釋放並行槽。',
     readWhen: '理解 Slack 上誰在說話、為什麼主 App 與角色 App 分開。',
     code: ['orchestrator/src/main/java/com/zipe/aiteam/slack/'],
   },
@@ -305,9 +305,9 @@ export const docs = [
     title: 'Slack 階段定期回報',
     category: 'slack',
     status: 'current',
-    summary: '每個執行中階段的狀態卡（預設 300 秒更新）；卡片只表示呼叫尚未返回，不代表健康或進度。',
+    summary: '任務共用的狀態卡（預設 300 秒更新）；卡片只表示呼叫尚未返回，不代表健康或進度。',
     readWhen: '解讀 Slack 上的執行中狀態卡或調整更新間隔。',
-    code: ['orchestrator/src/main/java/com/zipe/aiteam/slack/StageProgress.java'],
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/slack/StageProgress.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/SlackAudience.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/DeveloperMode.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/SlackListener.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/SlackNotifier.java', 'orchestrator/src/test/java/com/zipe/aiteam/slack/RoleRoutingTest.java'],
   },
 
   // 失敗、審查與額度

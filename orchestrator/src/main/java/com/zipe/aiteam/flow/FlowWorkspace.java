@@ -122,9 +122,6 @@ final class FlowWorkspace {
         flow.context = FlowContext.append(flow.context, BaseSync.instruction(flow.baseSync));
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "節點 " + flow.node + " 動手前合併 " + base + "@" + merge.baseSha()
                 + " 進 " + flow.branch + "@" + head + "，衝突檔=" + merge.conflicts() + "，交由本輪角色先解衝突");
-        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + " 動手前已同步最新的 " + base
-                + "，有衝突：" + String.join("、", merge.conflicts().stream().limit(10).toList()) + (merge.conflicts().size() > 10 ? " 等" : "")
-                + "\n由 " + flow.node + " 先解衝突再繼續，系統會核對合併結果。");
     }
     /**
      * 分段改派（{@link ProtectedPathFallback}）：需求要改原角色 runtime 必定寫不了、而且管理者允許改派的路徑時，
@@ -183,11 +180,6 @@ final class FlowWorkspace {
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "受保護路徑分段改派：節點 " + flow.node + " 需修改 "
                 + need.delegated() + "，原角色 " + node.role() + " 的 runtime 無法寫入，先由 " + fb.role() + " 只修改允許範圍 " + fb.paths()
                 + " 內的檔案，其餘由 " + node.role() + " 完成" + outside);
-        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + " 要修改 "
-                + String.join("、", need.delegated()) + "，原實作角色無法寫入這些檔案，依專案設定先由 " + alternate.name() + "（"
-                + alternate.runtime() + "）只修改這些檔案，系統逐檔核對後代為提交；其餘修改與建置測試接著由 " + primaryRole.name() + " 完成。"
-                + (need.outside().isEmpty() ? "" : "需求也提到 " + String.join("、", need.outside())
-                        + "，這些不在可改派範圍內；只是要求維持不變就不影響，真的要修改時流程會停下來請人處理。"));
         Node delegate = node.withRole(fb.role());
         // checkpoint 以節點為單位；兩段的 runtime 不同，只把相符的那一段交給對應角色續跑。
         Checkpoint saved = task.continuation();
@@ -196,7 +188,7 @@ final class FlowWorkspace {
         Map<String, String> leftover = workspaces.uncommittedStates(task.id());
         String segmentHead = workspaces.headSha(task.id());
         AgentRuntime.RuntimeResult result;
-        try (var progress = new StageProgress(slack, store, task, alternate.executionLabel() + "／" + flow.node, props.progressIntervalSeconds(), true)) {
+        try (var progress = new StageProgress(slack, store, task, FlowNotices.stepName(flow), props.progressIntervalSeconds(), true)) {
             flow.dispatchSegment = new CentralDispatch.Segment(delegate.role(), segmentHead, need.delegated());
             result = executor.execute(task, flow, delegate);
         } catch (Exception e) {
@@ -265,7 +257,7 @@ final class FlowWorkspace {
                 null, "\n工作目錄：" + cwd + "\nrules 唯讀提案未接續為實作 session；恢復時走既有受控改派。", head, null));
         AgentRuntime.RuntimeResult result;
         try (var inbox = flowDialogue.stageInbox(task, flow, node);
-             var progress = new StageProgress(slack, store, task, primaryRole.executionLabel() + "／rules 修改提案", props.progressIntervalSeconds(), true)) {
+             var progress = new StageProgress(slack, store, task, FlowNotices.stepName(flow), props.progressIntervalSeconds(), true)) {
             result = executor.proposeRules(task, flow, node, originals);
         }
         if (result != null) audit.record(task.id(), node.role(), AuditLog.ACTION_RUNTIME,
@@ -292,8 +284,6 @@ final class FlowWorkspace {
                 workspaces.headSha(task.id()), files, "原實作角色提出 rules 修改，系統以原文 SHA-256 與允許清單核對後套用；不代表驗收通過", inputDigest));
         store.saveFlow(task.id(), flow);
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "rules 程式套用與逐檔稽核完成：" + need.delegated());
-        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
-                + " 的 rules 修改已由系統核對並套用，接著由原實作角色完成其餘工作；QA、審查與 PR 核准照常。");
         return true;
     }
     private static boolean sameRuntime(Checkpoint checkpoint, Role role) {
@@ -404,9 +394,6 @@ final class FlowWorkspace {
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
                 "驗收補充的測試在允許路徑內，系統代為提交 " + paths.size() + " 個檔案：" + String.join(", ", paths)
                         + "；commit=" + head + "；回到 " + verificationId + " 在新版本重驗，未消耗自動處理額度");
-        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                "任務 #" + task.id() + "：QA 補寫了 " + paths.size() + " 個測試檔，但它沒有 commit 的權限，"
-                        + "系統已代為提交（" + head.substring(0, Math.min(7, head.length())) + "），接著在新版本上重新驗收。這一步不需要你處理。");
         return true;
     }
 }

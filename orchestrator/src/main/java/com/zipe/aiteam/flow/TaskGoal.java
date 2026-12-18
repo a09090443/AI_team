@@ -19,7 +19,7 @@ public final class TaskGoal {
     }
 
     public static String line(Task task, String continuationOf) {
-        String request = task.requestText() == null ? "" : Diagnostics.safe(task.requestText()).replaceAll("\\s+", " ").strip();
+        String request = com.zipe.aiteam.slack.SlackAudience.restricted(task.requestText()) ? "" : Diagnostics.safe(task.requestText()).replaceAll("\\s+", " ").strip();
         if (request.length() > MAX) request = request.substring(0, MAX) + "…";
         if (request.isEmpty()) request = "（沒有需求原文）";
         String from = continuationOf == null ? "" : "（承接自 #" + continuationOf + "）";

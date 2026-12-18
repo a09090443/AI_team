@@ -24,7 +24,8 @@ public final class StageProgress implements AutoCloseable {
     }
 
     public StageProgress(SlackNotifier slack, TaskStore store, Task task, String label, long seconds, boolean interruptible) {
-        this.slack = slack; this.store = store; this.task = task; this.label = label; this.interruptible = interruptible;
+        this.slack = slack; this.store = store; this.task = task; this.label = label;
+        this.messageTs = task.statusMessageTs(); this.interruptible = interruptible;
         scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "stage-progress-" + task.id());
             thread.setDaemon(true); return thread;
@@ -40,10 +41,7 @@ public final class StageProgress implements AutoCloseable {
             if (current.isEmpty() || !current.get().state().isRunning()) {
                 close(); return;
             }
-            publish("執行呼叫尚未結束，等待階段結果；尚未核實完成。\n"
-                    + "這是系統定期狀態回報，不代表最近有工具活動。"
-                    + (interruptible ? "\n需要停下這一輪（例如想換模型或方向錯了）可按下方按鈕；任務不會被中止。" : ""),
-                    interruptible);
+            publish("進行中，尚未核實完成。" + (interruptible ? " 中斷本輪後任務不會被中止。" : ""), interruptible);
         } catch (Exception e) {
             org.slf4j.LoggerFactory.getLogger(StageProgress.class).warn("任務 {} 定期回報失敗：{}",
                     task.id(), e.getClass().getSimpleName());
@@ -66,9 +64,11 @@ public final class StageProgress implements AutoCloseable {
         if (closed) return;
         closed = true;
         scheduler.shutdownNow();
-        if (slack != null && messageTs != null) {
-            try { publish("本次階段定期回報已結束；完成、受阻或中止結果請見任務主狀態與後續報告。", false); }
-            catch (Exception ignored) { /* 通知失敗不得蓋掉原本執行結果。 */ }
-        }
+        try {
+            if (slack != null && messageTs != null && (task.statusMessageTs() == null
+                    || store.find(task.id()).map(t -> t.state().isRunning()).orElse(false))) {
+                publish("正在確認本階段結果。", false);
+            }
+        } catch (Exception ignored) { /* 通知失敗不得蓋掉原本執行結果。 */ }
     }
 }

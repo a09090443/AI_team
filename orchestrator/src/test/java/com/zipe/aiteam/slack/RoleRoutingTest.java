@@ -6,6 +6,9 @@ import com.zipe.aiteam.store.*;
 import com.zipe.aiteam.task.*;
 import org.junit.jupiter.api.*;
 import java.util.Set;
+import com.slack.api.methods.MethodsClient;
+import com.slack.api.methods.request.chat.ChatPostEphemeralRequest;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
@@ -16,6 +19,79 @@ class RoleRoutingTest {
     SlackNotifier slack = mock(SlackNotifier.class);
     SlackListener listener = new SlackListener(props, app, slack, store, mock(AuditLog.class));
     AppMentionEvent event = new AppMentionEvent();
+
+    @Test void personalSettingsNeverDispatchWork() {
+        event.setText("<@SYS> 開發者模式 開啟");
+        listener.handleMention("enable", event, SlackNotifier.Identity.SYSTEM);
+        verify(slack).developerCommand("C1", "U1", "t", "開啟");
+        event.setChannel("C2");
+        listener.handleMention("wrong", event, SlackNotifier.Identity.SYSTEM);
+        event.setChannel("C1"); event.setUser("U2");
+        listener.handleMention("denied", event, SlackNotifier.Identity.SYSTEM);
+        verify(slack, times(1)).developerCommand(any(), any(), any(), any());
+        verifyNoInteractions(app);
+    }
+
+    @Test void personalUpdatesIsolateUsersChannelsAndSessions() throws Exception {
+        when(props.channelId()).thenReturn("");
+        when(props.allowedUsers()).thenReturn(Set.of("U1", "U2"));
+        var client = mock(MethodsClient.class);
+        var response = mock(com.slack.api.methods.response.chat.ChatPostEphemeralResponse.class);
+        when(response.isOk()).thenReturn(true);
+        when(client.chatPostEphemeral(any(ChatPostEphemeralRequest.class))).thenReturn(response);
+        var jobs = new java.util.ArrayDeque<Runnable>();
+        var mode = new DeveloperMode(props, () -> client, jobs::add);
+        mode.command("C1", "U1", "t", "開啟");
+        mode.command("C2", "U2", "t", "開啟");
+        mode.command("C1", "U2", "t", "狀態");
+        mode.command("C1", "U2", "t", "錯誤選項");
+        clearInvocations(client);
+        mode.progress("C1", "parent", () -> "階段統計");
+        jobs.remove().run();
+        verify(client).chatPostEphemeral(argThat((ChatPostEphemeralRequest r) ->
+                "C1".equals(r.getChannel()) && "U1".equals(r.getUser()) && "parent".equals(r.getThreadTs())
+                        && "階段統計".equals(r.getText())));
+        mode.progress("C1", "parent", () -> "之前的通知");
+        mode.command("C1", "U1", "t", "關閉");
+        mode.progress("C1", "parent", () -> "已關閉");
+        mode.command("C1", "U1", "t", "開啟");
+        new DeveloperMode(props, () -> client, jobs::add).progress("C1", "parent", () -> "重啟");
+        clearInvocations(client);
+        jobs.remove().run();
+        assertThat(jobs).isEmpty();
+        verifyNoInteractions(client);
+    }
+
+    @Test void failedEphemeralNeverFallsBackToChannel() throws Exception {
+        var client = mock(MethodsClient.class);
+        when(client.chatPostEphemeral(any(ChatPostEphemeralRequest.class))).thenThrow(new java.io.IOException());
+        var mode = new DeveloperMode(props, () -> client, Runnable::run);
+        mode.command("C1", "U1", "t", "開啟");
+        mode.progress("C1", "parent", () -> "五問與資安");
+        verify(client).chatPostEphemeral(argThat((ChatPostEphemeralRequest r) -> SlackAudience.PRIVATE.equals(r.getText())));
+        verify(client, times(2)).chatPostEphemeral(any(ChatPostEphemeralRequest.class));
+        verifyNoMoreInteractions(client);
+    }
+
+    @Test void developerSummaryOnlyIncludesCounts() {
+        var task = mock(Task.class);
+        when(task.id()).thenReturn("42");
+        when(task.slackChannel()).thenReturn("C1");
+        when(task.slackThreadTs()).thenReturn("parent");
+        var flow = new com.zipe.aiteam.flow.FlowRun();
+        flow.node = "hidden"; flow.visits.put(flow.node, 3); flow.repeats.put(flow.node, 2);
+        var node = mock(com.zipe.aiteam.flow.TeamDefinition.Node.class);
+        when(node.gate()).thenReturn(com.zipe.aiteam.flow.TeamDefinition.Gate.VERIFICATION);
+        var report = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("summary", "資安");
+        report.putArray("scenario_results").addObject().put("status", "PASS").put("name", "五問");
+        SlackAudience.milestone(slack, task, flow, node, report, "秘密", "hidden", true);
+        verify(slack).developerProgress(eq("C1"), eq("parent"), argThat(summary -> {
+            assertThat(summary.get()).contains("驗收重送", "第 3 次", "重試 1 次", "通過 1 項")
+                    .doesNotContain("hidden", "資安", "五問", "秘密");
+            return true;
+        }));
+        verifyNoMoreInteractions(slack);
+    }
 
     @BeforeEach void setup() {
         when(props.allowedUsers()).thenReturn(Set.of("U1", "BOTUSER")); when(props.channelId()).thenReturn("C1");

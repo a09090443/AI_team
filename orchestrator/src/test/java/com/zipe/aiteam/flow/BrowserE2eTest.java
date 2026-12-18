@@ -292,7 +292,7 @@ class BrowserE2eTest {
         ((ObjectNode) tree.path("project")).putObject("browserE2e").put("directory", "web");
         TeamDefinition d = expandAndValidate(tree);
         FlowRun flow = new FlowRun(new Snapshot("rev", d, tmp.toString(), Map.of()));
-        assertThat(Attachments.notice(flow)).contains("web/test-results").contains("由系統統一貼到討論串").contains("不要再把它們列進 attachments");
+        assertThat(Attachments.notice(flow)).contains("web/test-results").contains("由系統保留供內部檢閱").contains("不要再把它們列進 attachments");
 
         flow.dialogue = true;
         assertThat(Attachments.e2eScreenshotNotice(flow)).isEmpty();

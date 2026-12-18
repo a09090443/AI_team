@@ -134,9 +134,7 @@ final class FlowVerification {
         store.saveFlow(task.id(), flow);
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "驗收腳本預審發現 " + outcome.gaps().size() + " 個缺口，交回實作節點 "
                 + owner + "（第 " + (used + 1) + "／" + ScriptPinReview.MAX_SEND_BACKS + " 次）；未請負責人核准、未新增權限：" + pending.script());
-        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + " 修改了驗收腳本 `" + pending.script()
-                + "`。送你核准前，系統先請訂計畫的角色對照測試計畫預審，發現 " + outcome.gaps().size() + " 個缺口，已交回實作修改；"
-                + "改好後會再預審，沒問題才請你核准。不需要你操作。");
+        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "驗收準備尚缺 " + outcome.gaps().size() + " 項，已交回實作修改。");
         engine.run(task);
         return true;
     }
@@ -159,7 +157,7 @@ final class FlowVerification {
                         "QA 配置試跑通過：" + receipt + "；正式驗收仍須取得本任務收據");
             }
         }
-        flowNotices.state(task, Task.State.STAGE_RUNNING, "任務 #" + task.id() + " 節點 " + flow.node + "／角色 " + node.role() + " 處理中");
+        flowNotices.state(task, Task.State.STAGE_RUNNING, "任務 #" + task.id() + " 正在進行" + FlowNotices.stepName(flow));
         if ((node.gate() == Gate.VERIFICATION || node.gate() == Gate.REVIEW)
                 && IndependentVerifier.required(flow)) {
             if (!workspaces.clean(task.id())) {
@@ -168,8 +166,6 @@ final class FlowVerification {
             }
             boolean fresh = flow.independentEvidence == null;
             if (fresh) {
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
-                        + " 正由系統在全新 clone 執行獨立驗證；收據會先交驗收角色核對。");
                 try (var progress = new StageProgress(slack, store, task, "系統獨立驗證", props.progressIntervalSeconds(), true)) {
                     // 自動續驗在 verify 內、同一個 clone 進行（AutonomousRecovery.claimVerificationContinuation）；這裡只回報用了幾輪。
                     String verifiedHead = workspaces.headSha(task.id());
@@ -180,8 +176,6 @@ final class FlowVerification {
                         if (rounds > 0) {
                             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "獨立驗證用完總時限，依 project.autonomy 在同一個 clone 自動續驗 "
                                     + rounds + " 輪（上限 " + AutonomousRecovery.of(flow).verificationContinuations() + "）；已通過的指令不重跑");
-                            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
-                                    + " 系統獨立驗證用完時限後，依管理者授權在同一個環境自動續驗了 " + rounds + " 輪，已通過的指令沒有重跑。");
                         }
                     }
                 } catch (IndependentVerifier.CheckFailed failed) {
@@ -199,9 +193,7 @@ final class FlowVerification {
                             + " 個檔案），依專案設定略過建置與測試；QA 驗收、程式審查與 PR 核准照常。");
                 var decisions = flow.independentEvidence.decisions();
                 if (decisions != null && decisions.stream().anyMatch(d -> d.action() != VerificationPlan.Action.RUN))
-                    slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
-                            + " 系統獨立驗證依變更檔案判定：" + VerificationPlan.summary(decisions)
-                            + "（略過＝變更不在該指令範圍；重用＝相同輸入先前已通過）。QA 驗收、程式審查與 PR 核准照常。");
+                    audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, VerificationPlan.summary(decisions));
                 // 驗證指令全數正常結束才會走到這裡，收據有效可保留；但不再啟動驗收角色。
                 if (engine.stopForInterrupt(task, flow)) return StepAction.STOP;
             }
@@ -269,10 +261,7 @@ final class FlowVerification {
         BranchRetirement.mark(finding, trace, targetId);
         flow.blockedFindings.put(flow.node, finding);
         slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                "任務 #" + task.id() + " 系統驗證沒有通過：已自動交回"
-                        + flow.snapshot.definition().roles().get(target.role()).name()
-                        + "判讀證據，修正後仍須重驗；這一步不需要你處理。\n失敗摘要：\n"
-                        + Diagnostics.clip(failed.summary(), 900));
+                "任務 #" + task.id() + "｜獨立驗證未通過，已自動交回修正，之後須重新驗證。");
         return returnForRepair(task, flow, node, targetId, head, reason,
                 "獨立驗證指令失敗，自動交回節點 " + targetId + "；commit=" + head + "；紀錄=" + failed.log());
     }

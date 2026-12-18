@@ -41,7 +41,7 @@ public final class PlanReview {
         if (plan == null || !plan.isObject() || !plan.path("scenarios").isArray()
                 || plan.path("scenarios").isEmpty()) throw new IllegalArgumentException("尚無完整情境測試計畫，不能核准");
         List<String> bodies = new ArrayList<>();
-        ObjectNode overview = plan.deepCopy(); overview.remove("scenarios");
+        ObjectNode overview = plan.deepCopy(); overview.remove(List.of("scenarios", "baseline_revision", "route", "handoff", "consult", "execution_status", "failure_report"));
         bodies.add(SlackReport.render(overview));
         for (JsonNode scenario : plan.path("scenarios")) bodies.add(SlackReport.render(scenario));
         if (bodies.stream().anyMatch(s -> s.contains("完整報告保留於任務紀錄") || s.contains("詳細內容請見完整任務紀錄")))

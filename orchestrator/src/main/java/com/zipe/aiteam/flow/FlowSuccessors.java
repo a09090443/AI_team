@@ -270,7 +270,7 @@ final class FlowSuccessors {
         }
         AutomaticHandoff.clear(flow);
         store.saveFlow(task.id(), flow);
-        flowNotices.state(task, Task.State.COMPLETED, "任務 #" + task.id() + " 已結束（未發布）" + IssueTracker.summary(flow) + TeamBoard.summary(flow));
+        flowNotices.state(task, Task.State.COMPLETED, "任務 #" + task.id() + " 已結束（未發布）");
         offerSpinoffs(task, flow);
     }
     /**

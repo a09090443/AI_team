@@ -210,11 +210,9 @@ public class FlowEngine {
     /** 一次記錄交接來源與目的地，讓分流者取得本次受阻證據。 */
     void transition(Task task, FlowRun flow, Node node, String next, boolean blocked) throws Exception {
         if (blocked && CentralDispatch.worker(flow, node)) flow.pendingDispatch = flow.node;
-        flowNotices.handoff(task, flow, node, AgentDispatch.effective(flow, next), blocked);
         HandoffContext.recordTransition(flow, next);
         flow.node = next;
         store.saveFlow(task.id(), flow);
-        if (flow.workGraphInstantiated) flowNotices.postWorkGraphProgress(task, flow);
     }
 
     private static void requireRuntimeResult(AgentRuntime.RuntimeResult result,String label) {
@@ -260,7 +258,7 @@ public class FlowEngine {
                 "工作圖已核准並實例化：重生配置 revision=" + newSnapshot.revision() + "；工作項=" + newSnapshot.definition().nodes().keySet()
                         + "；接著執行 " + first);
         slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                "任務 #" + task.id() + "：工作圖已核准，系統依計畫重生流程，接著執行「" + first + "」。");
+                "任務 #" + task.id() + "｜工作計畫已核准，接下來依計畫執行。");
     }
     /** RECHECK 從已更新的流程狀態重新選節點，包含正常轉移與同節點重送。 */
     enum StepAction { PROCEED, RECHECK, STOP }
@@ -530,8 +528,6 @@ public class FlowEngine {
                     audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
                             "自動恢復前置契約 " + dependency + "：先前只被節點閘門否決，原始報告現已重新通過閘門"
                                     + (head == null ? "" : "，commit=" + head + " 與當時相同") + "；未重跑、未重設任何計數或核准");
-                    slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：「" + dependency
-                            + "」先前被否決的原因已經排除，原報告重新檢查通過，系統直接沿用並接著執行「" + flow.node + "」，這一步不需要你處理。");
                     continue;
                 }
                 flowNotices.waitHumanExplained(task, flow, "「" + flow.node + "」要開始前，需要「" + dependency + "」的有效結果，但系統手上沒有。"
@@ -579,8 +575,7 @@ public class FlowEngine {
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
                 "節點 " + flow.node + " 缺少有效前置結果 " + redo + "，自動退回重做；未重設任何計數或核准");
         slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                "任務 #" + task.id() + "：「" + flow.node + "」需要的「" + redo + "」結果不成立，"
-                        + "系統自動退回「" + redo + "」重做，這一步不需要你處理。\n原因：" + Diagnostics.clip(invalid, 400));
+                "任務 #" + task.id() + "｜前一階段的結果未通過核對，系統自動退回重新確認。");
         flow.node = redo;
         store.saveFlow(task.id(), flow);
         return StepAction.RECHECK;
@@ -598,8 +593,6 @@ public class FlowEngine {
             String next = ReceiptReuse.restore(flow, reusedNode, node, reused, reuseHead);
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "沿用節點 " + reusedNode
                     + " 前次結果（commit=" + reuseHead + "，需求基準未變或只刪減、沒有新問題），未重跑；接著 " + next);
-            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：「" + reusedNode
-                    + "」的前次結果仍然有效（同一個 commit，需求沒有新增或修改），直接沿用，不重跑。");
             HandoffContext.recordTransition(flow, next);
             flow.node = next;
             store.saveFlow(task.id(), flow);
@@ -618,8 +611,6 @@ public class FlowEngine {
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "沿用節點 " + carriedNode
                     + " 前次沙箱部署（部署於 commit=" + carry.deployedHead() + "，部署代號不變）：commit=" + reuseHead
                     + " 只改了 serviceTarget.deployUnaffectedPaths 內的檔案：" + files + "；未重新部署；接著 " + next);
-            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：新的 commit 只改了不影響部署的檔案（"
-                    + Diagnostics.clip(files, 400) + "），沙箱上的服務不變，沿用前次部署，直接進入「" + next + "」。這一步不需要你處理。");
             HandoffContext.recordTransition(flow, next);
             flow.node = next;
             store.saveFlow(task.id(), flow);
@@ -639,21 +630,8 @@ public class FlowEngine {
                 || (repeatedInput && flow.repeats.getOrDefault(flow.node, 0) >= node.maxVisits());
         attempt.usedAutomaticHandoff = overLimit && !recoveryPermitted ? AutomaticHandoff.claimForLimitedNode(flow) : null;
         if (overLimit && !recoveryPermitted && attempt.usedAutomaticHandoff == null) {
-            flowNotices.waitHuman(task, flow, "系統自己已經試到上限，不會再自動重跑了。"
-                    + "這是流程的防循環保護，不是 token 或用量不足。"
-                    + "\n本次沒有啟動任何 agent，也沒有增加任何次數。"
-                    + "\n\n目前的計數："
-                    + "\n・這個階段（" + flow.node + "）跑過 " + flow.visits.getOrDefault(flow.node, 0)
-                    + " 次，上限 " + node.maxVisits() + " 次"
-                    + "\n・整個任務換手 " + flow.transitions + " 次，上限 "
-                    + flow.snapshot.definition().maxTransitions() + " 次（受控交接可以越過，不代表次數被重設）"
-                    + "\n・系統自己處理過的問題 " + flow.automaticHandoffs + " 件，上限 "
-                    + AutomaticHandoff.effectiveLimit(flow) + " 件"
-                    + "\n・同一件問題轉手 " + flow.automaticHandoffHops + " 站，上限 "
-                    + AutomaticHandoff.HOP_LIMIT + " 站"
-                    + (flow.lastBlockReason == null ? "\n\n上一次卡住的原因請查閱前一份角色報告。"
-                        : "\n\n上一次卡住的原因：\n" + Diagnostics.clip(flow.lastBlockReason, 700))
-                    + flowNotices.fullReportHint(task, ""), false);
+            flowNotices.waitHuman(task, flow, "自動處理已達上限，尚未完成" + FlowNotices.stepName(flow)
+                    + "。請先確認剩餘問題再決定是否繼續。", false);
             return false;
         }
         flow.transitions++;
@@ -737,7 +715,7 @@ public class FlowEngine {
             if(flowNotices.aborted(task) || stopForInterrupt(task,flow))return StepResult.stop();
             try (var inbox = flowDialogue.stageInbox(task, flow, runner);
                  var progress = new StageProgress(slack, store, task,
-                    runner.executionRole(flow.snapshot.definition()).executionLabel() + "／" + flow.node, props.progressIntervalSeconds(), true)) {
+                    FlowNotices.stepName(flow), props.progressIntervalSeconds(), true)) {
                 var part = flow.delegatedParts.get(flow.node);
                 if (runner == node && part != null && Objects.equals(part.startHead(), flow.beforeHead))
                     flow.dispatchSegment = new CentralDispatch.Segment(runner.role(), workspaces.headSha(task.id()), List.of());
@@ -811,7 +789,7 @@ public class FlowEngine {
             Role role = flow.snapshot.definition().roles().get(question.role());
             long started = System.nanoTime();
             AgentRuntime.RuntimeResult result;
-            try (var progress = new StageProgress(slack, store, task, role.executionLabel() + "／回答 " + asker.name() + " 的諮詢",
+            try (var progress = new StageProgress(slack, store, task, FlowNotices.stepName(flow),
                     props.progressIntervalSeconds(), true)) {
                 result = executor.consult(task, flow, pending, index);
             }
@@ -824,8 +802,6 @@ public class FlowEngine {
             audit.record(task.id(), question.role(), AuditLog.ACTION_RUNTIME, "回答節點 " + pending.node() + " 的諮詢；配置="
                     + flow.snapshot.revision(), result.costEstimate(), result.sessionId());
             store.saveFlow(task.id(), flow);
-            slack.postConfigured(role, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "｜" + role.name()
-                    + com.zipe.aiteam.support.Workshop.summary(flow,asker.name(),answer));
         }
         flow.pendingConsult = null;
         store.saveFlow(task.id(), flow);
@@ -860,8 +836,6 @@ public class FlowEngine {
         store.saveFlow(task.id(), flow);
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
                 "驗收證據重新核對通過，恢復 " + dependency + " 並交 " + flow.node + " 實測；commit=" + head);
-        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                "已核對原本的本機驗收，接續交由部署角色實測沙箱。通過後才會進入審查與 PR 核准。");
     }
     /** 配置中唯一的需求節點；沒有或不唯一時回 null。 */
     /** 經系統路線回到需求節點、只為依負責人回覆確認待決問題（IssueTracker.systemRequirementsRoute）；需求基準不變。 */
@@ -933,8 +907,6 @@ public class FlowEngine {
         if (batch.pending()) {
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
                     "長作業仍在背景執行；釋放模型並等待原job，保留階段與次數。" + initial);
-            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                    "任務 #" + task.id() + " 的工具仍在執行，系統會追蹤原作業並自動接續；不需重送或重啟。");
             try (var progress = new StageProgress(slack, store, task, "長作業執行與結果對帳", props.progressIntervalSeconds(), true)) {
                 while (batch.pending()) {
                     if (flowNotices.aborted(task) || stopForInterrupt(task, flow)) return OperationDisposition.STOP;

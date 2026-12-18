@@ -108,8 +108,8 @@ class HumanOptionsTest {
     }
 
     @Test void mentionsFullReportOnlyInBriefMode() {
-        assertThat(HumanOptions.render(task, flow, true, true, null)).contains("看完整報告");
-        assertThat(HumanOptions.render(task, flow, true, false, null)).doesNotContain("看完整報告");
+        assertThat(HumanOptions.render(task, flow, true, true, null)).contains("看結果摘要");
+        assertThat(HumanOptions.render(task, flow, true, false, null)).doesNotContain("看結果摘要");
     }
 
     @Test void offersRequirementChangeApprovalOnlyWhenPending() {
@@ -424,11 +424,11 @@ class HumanOptionsTest {
 
         String text = HumanOptions.render(task, flow, true, true, "t".repeat(64), new HumanOptions.Workspace("fa96f9f", true));
         assertThat(text).contains("這個任務已經無法再自動往下跑").contains("不是故障")
-                .contains("commit=fa96f9f（已全部提交）").contains("承接成新任務")
+                .contains("已全部提交").doesNotContain("fa96f9f").contains("承接成新任務")
                 .doesNotContain("核准：").doesNotContain("再給系統兩次機會");
     }
 
-    @Test void exhaustedTaskWithUncommittedFilesNamesThemAndOffersToSaveBeforeContinuing() {
+    @Test void exhaustedTaskCountsUncommittedFilesAndOffersToSaveWithoutExposingPaths() {
         exhaust();
         var ws = new HumanOptions.Workspace("f2a7d9b", false,
                 java.util.List.of("src/test/MailFailoverTest.java", "src/test/MailTimeoutTest.java"), "fp123");
@@ -438,8 +438,8 @@ class HumanOptionsTest {
         assertThat(options.getFirst().label()).isEqualTo("保存未提交的修改並承接");
         assertThat(options.getFirst().command()).isEqualTo("承接成新任務 保存 fp123");
         String text = HumanOptions.render(task, flow, true, true, null, ws);
-        assertThat(text).contains("2 個檔案改了但還沒 commit").contains("src/test/MailFailoverTest.java")
-                .contains("沒有 commit 的權限").contains("保存未提交的修改並承接")
+        assertThat(text).contains("2 個檔案改了但還沒 commit").doesNotContain("src/test/MailFailoverTest.java")
+                .doesNotContain("權限").contains("保存未提交的修改並承接")
                 .doesNotContain("承接前請先處理");
     }
 

@@ -460,7 +460,7 @@ public final class DynamicPlan {
     public static String approvalSummary(JsonNode plan) {
         StringBuilder sb = new StringBuilder("最終目標：").append(clip(plan.path("final_goal").asText())).append('\n');
         for (JsonNode item : plan.path("items")) {
-            sb.append("・").append(item.path("id").asText()).append("（").append(item.path("role").asText()).append("）：")
+            sb.append("・").append(item.path("id").asText()).append("：")
               .append(clip(item.path("objective").asText()));
             if (item.path("depends_on").isArray() && !item.path("depends_on").isEmpty()) {
                 List<String> deps = new ArrayList<>();
