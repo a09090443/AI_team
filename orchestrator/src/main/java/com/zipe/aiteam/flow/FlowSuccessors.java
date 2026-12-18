@@ -158,6 +158,7 @@ final class FlowSuccessors {
         FlowRun child = new FlowRun(next);
         child.acceptanceOwner = flow.acceptanceOwner;
         child.continuationOf = task.id();
+        child.internalOnly = flow.internalOnly || com.zipe.aiteam.publish.InternalDelivery.protectedInput(next.definition(),flow.attachments);
         if (flow.githubIssue != null) child.githubIssue = flow.githubIssue.inherit();
         IssueTracker.inherit(flow, child);
         TeamBoard.inherit(flow, child, task.id());
@@ -308,6 +309,7 @@ final class FlowSuccessors {
         FlowRun cf = new FlowRun(next);
         cf.acceptanceOwner = user;
         cf.spinoffOf = task.id();
+        cf.internalOnly = flow.internalOnly;
         cf.issueContext = "本任務只處理來源任務 #" + task.id() + " 的第 " + index + " 項；"
                 + "來源共有 " + items.size() + " 項發現，其他 " + (items.size() - 1) + " 項不代表已完成。";
         cf.context = FlowContext.append("", "【由任務 #" + task.id() + " 的發現開立】原任務是唯讀詢問，"

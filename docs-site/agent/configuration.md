@@ -210,6 +210,8 @@ bash deploy/bootstrap/check-source.sh
 
 選填，null＝停用。欄位 `modelTimeoutRecoveries`（0～3）、`maxTimeoutSeconds`（0～3600）、`verificationContinuations`（0～3）、
 `requirementChangeOptions`、`channelCommandRouting`、`deferUnverifiable`（2026-10-23，缺欄位為 false）、
+`project.autonomy.internalDelivery` 選用，含 requireForAttachments 與 artifacts；內部路線優先於自動 PR。詳見[內部交付](/docs/engineering-workflow#內部交付)。
+
 `autoCreatePullRequest`（缺欄位為 false，啟用後依任務快照通過發布檢查即推分支並首次開 PR，不合併）、`pullRequestSyncRounds`（0～3，缺欄位為 0）、`pullRequestSyncAutoPush`（缺欄位為 false）、`reviewCoverage`（2026-12-08，缺欄位為 false；審查逐項交代所有驗收項目，見 [逐項審查](/docs/review-gate#逐項審查2026-12-08選用)）、`scriptPinReview`（2026-12-08，缺欄位為 false；釘選驗收腳本改版時，停給負責人前先由訂計畫的角色唯讀預審，見 [核准前的 agent 預審](/docs/browser-e2e#核准前的-agent-預審2026-12-08選用)）。各欄位可分別開關，只開部分欄位時其餘行為與未設定相同。
 
 [五問強制審核](/docs/configurable-team#五問強制審核) 設在 `project.autonomy.requirementReview`，省略即關閉。設定獨立 `reviewer`、`maxRevisions`（1 至 3）、`maxReviewRetries`（0 至 1）及選用的 `documentImages`。`evidencePlanning` 預設 false，啟用後共用唯讀查證結果、追蹤退件並核對結構化升級引用。

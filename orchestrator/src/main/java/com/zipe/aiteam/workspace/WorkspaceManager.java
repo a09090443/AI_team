@@ -673,12 +673,24 @@ public class WorkspaceManager {
         return committedFile(repo,head,path,max);
     }
 
+    public record DeliveryFile(String mode, byte[] bytes) {}
+    public DeliveryFile deliveryFile(Path repo, String head, String path, int max) throws WorkspaceException {
+        if (!head.matches("[0-9a-f]{40}|[0-9a-f]{64}") || !com.zipe.aiteam.flow.FileComparison.safePath(path))
+            throw new WorkspaceException("無效交付版本或路徑");
+        String entry = fileIdentity(repo,head,path,true);
+        if (entry.isEmpty()) return new DeliveryFile("deleted",null);
+        return new DeliveryFile(entry.substring(0,6),readBlob(repo,entry.substring("100644 blob ".length()),max));
+    }
+
     public byte[] committedFile(Path repo, String head, String path, int max) throws WorkspaceException {
         if (!head.matches("[0-9a-f]{40}|[0-9a-f]{64}") || !com.zipe.aiteam.flow.FileComparison.safePath(path))
             throw new WorkspaceException("無效物件版本或路徑");
         String entry = fileIdentity(repo, head, path, true);
         if (!entry.startsWith("100644 blob ")) throw new WorkspaceException("缺少一般檔案");
-        String blob = entry.substring("100644 blob ".length());
+        return readBlob(repo,entry.substring("100644 blob ".length()),max);
+    }
+
+    private byte[] readBlob(Path repo, String blob, int max) throws WorkspaceException {
         long size = Long.parseLong(gitOutput(repo, "--no-replace-objects", "cat-file", "-s", blob));
         if (size > max) throw new WorkspaceException("檔案過大");
         byte[] bytes = gitBytes(repo, false, "--no-replace-objects", "cat-file", "blob", blob);

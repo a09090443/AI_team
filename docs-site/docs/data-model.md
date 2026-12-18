@@ -272,6 +272,8 @@ data    TEXT NOT NULL
 
 ### flow_run
 
+選用內部交付時，快照 project.autonomy.internalDelivery 保存附件限制與產物選取規則。需求 source_plan.delivery 納入基準。FlowRun.internalOnly 鎖定禁止發布，internalBuild 保存獨立建置的 head、run 與路徑對應 SHA-256，internalReceipt 保存 head、baseline、revision、file、sha256。舊快照缺欄位時為 false 或 null。ZIP 不寫入資料表。角色諮詢的 responsibility 保存在 stage_attempt.result，問答文字附職責判斷。
+
 v2 配置式流程的整份執行快照，對應 `com.zipe.aiteam.flow.FlowRun`。
 **每次狀態變更整份覆寫**。這是四張表裡欄位最多、也最需要小心的一張。
 選填的 `snapshot.definition.nodes.<id>.model` 保存固定唯讀角色在該節點要求的模型。未設定時省略，舊快照沿用角色設定。正式執行的 checkpoint 保存套用後的模型，續跑仍須一致。無 DDL 變更。含新欄位的快照須使用支援它的版本，回復舊版前先確認快照相容性。

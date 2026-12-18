@@ -57,6 +57,8 @@ QA 的本機固定操作可用 `qaRehearsalOrder` 指定試跑順序。試跑沿
 `["python3", "${teams}/scripts/verify-gradle-jars.py", "target/qa-jars", "examples"]`。
 它從 Git 追蹤與未忽略的新檔案中找到配置根目錄內的 Gradle／Maven 專案，複製到獨立暫存目錄後逐一執行 `gradle --no-daemon jar` 或 `mvn -B package`，
 檢查輸出 ZIP 完整性、至少一個 class，並拒絕 Boot layout。缺專案、缺產物或建置失敗都以非零結束碼停止；不代表已完成上傳或動態呼叫驗證。
+需要保留已驗證 JAR 時，在獨立驗證指令加 `--retain`，工具會在輸出目錄的 verified- 隨機子目錄依子專案保留副本，再驗證保留檔。預設會清除暫存建置目錄。詳見[內部交付](engineering-workflow.md#內部交付)。
+
 QA 操作可在相同 argv 加 `--offline`，並將輸出目錄列入 `writes` 與節點 `writablePaths`；實作先跑可連網版本準備依賴快取。
 `requiredTools` 仍須宣告 python3、git、gradle、mvn，角色工具白名單仍須授權相同固定操作；JDK toolchain 必須滿足各範例建置設定。
 若設 `commandScopes`，範例根目錄對應這條獨立驗證指令，不得只列為 QA 專屬後宣稱封裝已通過。

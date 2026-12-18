@@ -7,6 +7,7 @@ import com.zipe.aiteam.flow.Traceability;
 import com.zipe.aiteam.runtime.Diagnostics;
 import com.zipe.aiteam.slack.InboundFiles;
 
+import com.zipe.aiteam.publish.InternalDelivery;
 import java.util.*;
 import java.util.function.Supplier;
 
@@ -52,6 +53,7 @@ public final class SourcePlan {
         var plan=props.putObject("source_plan").put("type","object").put("additionalProperties",false);
         plan.putObject("properties").putObject("context").put("type","string").put("minLength",1);
         plan.putArray("required").add("context");
+        InternalDelivery.extend(f,plan);
         choices(record(plan,"files","ref","mode","basis","scope"),"mode",MODES);
         var links=record(plan,"links","id","source","ref","necessity","reason");
         choices(links,"source",TYPES);
@@ -65,6 +67,8 @@ public final class SourcePlan {
     public static String problem(FlowRun f,JsonNode report) {
         if (!enabled(f)) return null;
         var plan=report.path("source_plan");
+        String delivery = InternalDelivery.problem(f,plan);
+        if (delivery != null) return delivery;
         if (!valid(plan,"context") || !plan.path("files").isArray() || !plan.path("links").isArray())
             return "請補 source_plan.context、files 與 links，分清使用者原意及推論";
         var files=originals(f);
@@ -104,7 +108,7 @@ public final class SourcePlan {
                         .append(" paths=").append(fallback.paths())
                         .append(" programRules=").append(Boolean.TRUE.equals(fallback.programRules()))
                         .append("。一般候選未列不代表無備援。僅匹配且獲准的路徑可適用，符合程式套用條件時優先核對提案，實際改派仍由系統驗權。\n")));
-        return Diagnostics.safe(out.toString());
+        return Diagnostics.safe(out.append(InternalDelivery.notice(f)).toString());
     }
 
     public static String context(FlowRun f) {

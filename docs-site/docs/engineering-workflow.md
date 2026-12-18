@@ -372,7 +372,7 @@ prepare/start 只有固定執行器 verified 的同 HEAD、同 task／node／tar
 
 :::info
 
-配置式團隊可在 `project.autonomy` 設定 `"autoCreatePullRequest": true`。首次發布通過檢查後直接轉 `PUBLISH_RUNNING`，由系統稽核記錄配置版本與 commit，免按 Slack 核准。未設定、關閉及缺欄位的舊快照保留人工流程。這個開關不授權推回既有 PR 或合併，也不改計畫與工作圖核准。
+若需求已鎖定下列內部交付路線，PR 設定不生效。其餘配置式團隊可在 `project.autonomy` 設定 `"autoCreatePullRequest": true`。首次發布通過檢查後直接轉 `PUBLISH_RUNNING`，由系統稽核記錄配置版本與 commit，免按 Slack 核准。未設定、關閉及缺欄位的舊快照保留人工流程。這個開關不授權推回既有 PR 或合併，也不改計畫與工作圖核准。
 
 推送前再查驗收與審查證據、工作區、commit、遠端、分支與基準。成功後保存 URL 與 `publishedHead`，狀態為 `PR_CREATED`。Slack 更新狀態並在原討論串通知任務已完成、已建立 GitHub PR，附上連結與適用的延後驗收、看板和審查建議。這裡完成的是開發任務，合併、發布及產品驗收另行確認。
 
@@ -531,3 +531,26 @@ PR 是系統自己開的，分支與工作區都還在，因此改由原任務�
 
 2026-09-06 上線時列為待真實環境驗收的項目：Linux 的全新 clone／唯讀釘選／逾時與子行程終結、真實專案的固定驗證指令、
 Slack 的需求變更核准及 PM 返工、額度續跑，以及 PR 人工核准。之後的實測狀態以 [從零重建驗證紀錄](rebuild-verification.md) 為準，未列為通過者不可宣稱已驗收。
+
+## 內部交付
+
+v2 團隊先啟用真人計畫核准、獨立驗證與來源規劃。在 `project.autonomy` 加入以下設定即可允許內部交付。省略時維持舊流程。
+
+```json
+{
+  "internalDelivery": {
+    "requireForAttachments": true,
+    "artifacts": [
+      { "commandIndex": 1, "directory": "dist", "glob": "*.js" }
+    ]
+  }
+}
+```
+
+範例假設第二條獨立驗證指令會在新副本產生 `dist`。索引從 0 起算，目錄相對於驗證副本，檔名 glob 遞迴比對。只交付已提交的變更與報告時設定 `artifacts: []`。產物指令依原驗證範圍決定是否執行，需交付的產物應在計畫明列對應指令。執行時重建實體檔，不能只重用成功紀錄。未命中範圍的指令不交付產物。拒絕連結、空的指定輸出、驗證輪次或雜湊不符。單檔上限 64 MiB，未壓縮內容總計上限 256 MiB。
+
+需求角色在 `source_plan.delivery` 填 `INTERNAL` 或 `PULL_REQUEST`，在 context 和計畫說明用途、接收範圍與驗收方式。內部使用也要具備授權。`requireForAttachments` 啟用時，收到附檔就鎖定內部。即使全部被拒收也只留討論串標記，不下載檔案。發布前再核對新登錄的附檔。關閉此選項時由角色按資料限制選擇。角色一旦在需求回報選擇內部，後續改需求及承接不可解除。內部限制優先於自動開 PR、同步與手動開 PR，也禁止透過 GitHub issue 對外提問。關閉自動 PR 本身只會改為人工核准。
+
+沿用需求基準、計畫核准、獨立驗證、審查及發布前查核。同版通過後原子寫入 ZIP，記錄 SHA-256 和版本後進入 `COMPLETED`。完成通知不附檔。具主機權限的管理者以任務收據定位 `<實例根目錄的上層>/.ai-team-internal/<實例目錄名>/deliveries/<任務編號>-<摘要>.zip`。上層須為服務帳號控制的私有目錄。目錄 0700、ZIP 0600，執行沙箱遮蔽共同保存區，建置副本另存 builds。依內部保存政策管理兩者。先核對 ZIP 與收據摘要，再於空目錄解壓並執行 `sha256sum -c checksums.sha256`。僅限核定收件人使用。
+
+交付包是相對 manifest 所載 base 的變更集。source 保留變更檔原路徑（含文件和範例），manifest 記錄刪除及執行權限。artifacts 收錄指定建置檔，test-reports 與 review 保存驗證及流程收據。封裝成功不代表收件人已下載。既有 Slack 討論串、模型服務、監控與測試環境仍需事先符合資料使用範圍。內部模式未提供額外傳輸授權或獨立作業系統帳號。

@@ -283,6 +283,7 @@ agent_team/
 │   │   ├── publish/
 │   │   │   ├── GitHubIssues.java     # 讀取 GitHub issue／留言、系統留言與關閉 issue（不給 agent）
 │   │   │   ├── GitHubRepo.java       # 由 origin 位址解析 GitHub owner/repo
+│   │   │   ├── InternalDelivery.java # 內部交付限制、獨立產物與封裝收據
 │   │   │   └── PullRequestPublisher.java # 推分支與開 PR、查詢 PR 狀態、推回既有 PR
 │   │   ├── support/                  # 直接委託及隔離工具庫
 │   │   │   ├── SourceSandbox.java    # 受信解譯器與隔離產物收據
@@ -401,6 +402,7 @@ agent_team/
 │   │   ├── agent/
 │   │   ├── flow/
 │   │   │   ├── WorkshopTest.java     # 工具委託、重驗、重用及反證回歸
+│   │   │   ├── InternalDeliveryTest.java # 角色異議、交付限制與竄改回歸
 │   │   │   ├── FlowBranchBudgetTest.java # javac 統計流程分支與新增字串特判
 │   │   │   ├── FlowEngineTest.java   # 流程、重驗、相容分支評估及派工回歸
 │   │   │   ├── RulesProposalTest.java   # rules 提案路徑、原文雜湊、符號／硬連結與 Linux 套用測試

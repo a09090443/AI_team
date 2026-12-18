@@ -202,7 +202,9 @@ public final class InboundFiles {
             anyConvertible |= convertible;
             accepted.add(path + "（" + describe(f) + "）" + (convertible ? "；Markdown 版：" + path + ".md" : ""));
         }
-        if (!entries.isEmpty()) {
+        // Even a rejected upload constrains delivery. Keep only the thread marker, no file or download grant.
+        if (entries.isEmpty()) Files.createDirectories(home.resolve(STORE).resolve(thread + ".rejected"));
+        else {
             Path dir = home.resolve(STORE).resolve(thread).resolve(message);
             Files.createDirectories(dir);
             ObjectNode manifest = JSON.createObjectNode();
@@ -278,6 +280,11 @@ public final class InboundFiles {
     // ------------------------------------------------------------------ 執行前下載與複製
 
     /** 該討論串是否有登錄過附檔；沒有時呼叫端不必解析工作目錄。 */
+    public static boolean hasUpload(Path home, String channel, String threadTs) {
+        return pending(home,channel,threadTs) || home != null && Files.isDirectory(
+                home.resolve(STORE).resolve(threadKey(channel,threadTs) + ".rejected"), LinkOption.NOFOLLOW_LINKS);
+    }
+
     public static boolean pending(Path home, String channel, String threadTs) {
         return home != null && Files.isDirectory(home.resolve(STORE).resolve(threadKey(channel, threadTs)), LinkOption.NOFOLLOW_LINKS);
     }

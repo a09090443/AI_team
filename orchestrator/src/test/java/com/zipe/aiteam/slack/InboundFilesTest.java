@@ -96,6 +96,13 @@ class InboundFilesTest {
         assertThat(r.note()).contains("F9-f9.txt").doesNotContain("F10-f10.txt");
     }
 
+    @Test void rejectedUploadRestrictsDeliveryWithoutMakingContentAvailable() throws Exception {
+        InboundFiles.register(home,"C1","2.2","2.2","SYSTEM",List.of(file("F1","rejected.sh",10)),1024);
+        assertThat(InboundFiles.hasUpload(home,"C1","2.2")).isTrue();
+        assertThat(InboundFiles.pending(home,"C1","2.2")).isFalse();
+        assertThat(InboundFiles.hasUpload(home,"C1","3.3")).isFalse();
+    }
+
     @Test void onlyDocumentFilesAreAccepted() throws Exception {
         File image = file("IMG", "photo.png", 10); image.setMimetype("image/png");
         File fakeDoc = file("FAKE", "shot.pdf", 10); fakeDoc.setMimetype("image/jpeg");

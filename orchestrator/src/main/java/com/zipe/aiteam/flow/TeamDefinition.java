@@ -254,14 +254,15 @@ public record TeamDefinition(int version, String id, Project project, Map<String
                            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean autonomousResolution,
                            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean capabilityPlanning,
                            @JsonInclude(JsonInclude.Include.NON_NULL) RequirementReview.Policy requirementReview,
-                           @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean autoCreatePullRequest) {
+                           @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean autoCreatePullRequest,
+                           @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.publish.InternalDelivery.Policy internalDelivery) {
         public Autonomy(int modelTimeoutRecoveries, int maxTimeoutSeconds, int verificationContinuations,
                         boolean requirementChangeOptions, boolean channelCommandRouting, boolean deferUnverifiable,
                         int pullRequestSyncRounds, boolean pullRequestSyncAutoPush, boolean reviewCoverage,
                         boolean scriptPinReview, boolean autonomousResolution, boolean capabilityPlanning) {
             this(modelTimeoutRecoveries, maxTimeoutSeconds, verificationContinuations, requirementChangeOptions,
                     channelCommandRouting, deferUnverifiable, pullRequestSyncRounds, pullRequestSyncAutoPush,
-                    reviewCoverage, scriptPinReview, autonomousResolution, capabilityPlanning, null, false);
+                    reviewCoverage, scriptPinReview, autonomousResolution, capabilityPlanning, null, false, null);
         }
         public Autonomy(int modelTimeoutRecoveries, int maxTimeoutSeconds, int verificationContinuations,
                         boolean requirementChangeOptions, boolean channelCommandRouting, boolean deferUnverifiable,

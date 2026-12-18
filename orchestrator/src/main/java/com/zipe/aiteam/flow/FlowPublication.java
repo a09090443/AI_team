@@ -3,6 +3,7 @@ package com.zipe.aiteam.flow;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zipe.aiteam.config.AiTeamProperties;
 import com.zipe.aiteam.publish.PullRequestPublisher;
+import com.zipe.aiteam.publish.InternalDelivery;
 import com.zipe.aiteam.runtime.*;
 import com.zipe.aiteam.slack.*;
 import com.zipe.aiteam.slack.SlackNotifier.Identity;
@@ -56,10 +57,22 @@ final class FlowPublication {
 
     void enterPublicationGate(Task task, FlowRun flow) throws Exception {
         AutomaticHandoff.clear(flow);
+        InternalDelivery.protectThread(flow,props.homePath(),task);
         String head = workspaces.headSha(task.id());
         String block = publicationReason(task, flow, head);
         if (block != null || !workspaces.clean(task.id())) {
             flowNotices.waitHumanExplained(task, flow, block == null ? "工作區尚有未提交修改" : block);
+            return;
+        }
+        if (flow.internalOnly) {
+            engine.requireWorkspace(task, flow);
+            flow.internalReceipt = InternalDelivery.finish(props.homePath(), task.id(), flow, head, workspaces);
+            store.saveFlow(task.id(), flow);
+            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
+                    "內部交付完成 commit=" + head + " sha256=" + flow.internalReceipt.sha256());
+            String message = "任務 #" + task.id() + " 已完成內部交付，未推送 Git。請由授權管理者依任務編號及收據於內部主機取件。";
+            flowNotices.state(task, Task.State.COMPLETED, message);
+            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), message);
             return;
         }
         flow.approvalHead = head;
@@ -162,7 +175,7 @@ final class FlowPublication {
             if (byUser != null) slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + " " + text);
         };
         if (byUser != null && !props.allowedUsers().contains(byUser)) return;
-        if (flow == null || flow.dialogue || flow.prUrl == null) { reply.accept("沒有系統開出的 PR，無法同步。"); return; }
+        if (flow == null || flow.internalOnly || flow.dialogue || flow.prUrl == null) { reply.accept("沒有系統開出的 PR，無法同步。"); return; }
         if (byUser != null && !byUser.equals(flow.acceptanceOwner)) { reply.accept("只有需求負責人可以要求同步 PR。"); return; }
         if (task.state() != Task.State.PR_CREATED) { reply.accept("目前為 " + task.state() + "，只有已開 PR 且沒有在處理中的任務可以同步。"); return; }
         boolean tracking = props.pullRequestTracking();
@@ -267,7 +280,7 @@ final class FlowPublication {
      */
     String askOnIssue(Task task, FlowRun flow, Node node, JsonNode report) {
         GitHubIssueFlow.Link link = flow.githubIssue;
-        if (link == null || engine.githubIssues == null || node.gate() != Gate.REQUIREMENTS) return null;
+        if (flow.internalOnly || link == null || engine.githubIssues == null || node.gate() != Gate.REQUIREMENTS) return null;
         List<String> questions = GitHubIssueFlow.questions(report);
         int max = GitHubIssueFlow.maxRounds(flow);
         if (questions.isEmpty() || max == 0) return null;
@@ -301,7 +314,8 @@ final class FlowPublication {
     void checkIssueReply(Task task, Consumer<Runnable> enqueue) {
         if (engine.githubIssues == null || task.state() != Task.State.AWAIT_HUMAN) return;
         FlowRun flow = store.flow(task.id()).orElse(null);
-        GitHubIssueFlow.Link link = flow == null ? null : flow.githubIssue;
+        if (flow == null || flow.internalOnly) return;
+        GitHubIssueFlow.Link link = flow.githubIssue;
         if (link == null || !link.awaitingReply || link.askedTransitions != flow.transitions || flow.successor != null
                 || flow.changeTarget != null || flow.pendingPlanRevision != null) return;
         String reply;
@@ -326,7 +340,7 @@ final class FlowPublication {
     /** PR 合併後關閉來源 issue；失敗不影響任務結案，只提示負責人手動關。 */
     private void closeIssue(Task task, FlowRun flow) {
         GitHubIssueFlow.Link link = flow.githubIssue;
-        if (link == null || link.closed || engine.githubIssues == null) return;
+        if (flow.internalOnly || link == null || link.closed || engine.githubIssues == null) return;
         try {
             engine.githubIssues.comment(link.repository(), link.number, GitHubIssueFlow.closingComment(flow.prUrl));
             engine.githubIssues.close(link.repository(), link.number);
@@ -450,7 +464,7 @@ final class FlowPublication {
     }
 
     private static String prFeedbackTriage(FlowRun flow) {
-        if (flow.snapshot == null || flow.successor != null || flow.prUrl != null || flow.approvalHead == null) return null;
+        if (flow.internalOnly || flow.snapshot == null || flow.successor != null || flow.prUrl != null || flow.approvalHead == null) return null;
         var nodes = flow.snapshot.definition().nodes();
         Node approval = nodes.get(flow.node);
         if (approval == null || approval.kind() != Kind.APPROVAL || approval.requires() == null) return null;
@@ -516,13 +530,6 @@ final class FlowPublication {
     }
 
     void approveFromCard(Task task, String user, int revision, Consumer<Runnable> enqueue) {
-        FlowRun flow = store.flow(task.id()).orElse(null);
-        if (flow == null || !props.allowedUsers().contains(user)) return;
-        if (revision != prFeedbackRevision(flow)) {
-            if (task.state() == Task.State.AWAIT_PR_APPROVAL)
-                postConfiguredApproval(task, flow, "這張 PR 核准卡已過期。請查看目前的版本。\ncommit=" + flow.approvalHead);
-            return;
-        }
         approve(task, user, revision, enqueue);
     }
 
@@ -531,22 +538,26 @@ final class FlowPublication {
     }
 
     private void approve(Task task, String user, Integer revision, Consumer<Runnable> enqueue) {
-        if (!props.allowedUsers().contains(user)) return;
+        FlowRun before = store.flow(task.id()).orElse(null);
+        if (task.state() != Task.State.AWAIT_PR_APPROVAL || before == null || before.internalOnly
+                || !props.allowedUsers().contains(user)) return;
+        if (revision != null && revision != prFeedbackRevision(before)) {
+            postConfiguredApproval(task, before, "這張 PR 核准卡已過期。請查看目前的版本。\ncommit=" + before.approvalHead);
+            return;
+        }
         if (!store.claimState(task.id(), Task.State.AWAIT_PR_APPROVAL, Task.State.PUBLISH_RUNNING)) return;
-        if (revision != null) {
-            FlowRun current = store.flow(task.id()).orElseThrow();
-            if (revision != prFeedbackRevision(current)) {
-                flowNotices.state(task, Task.State.AWAIT_PR_APPROVAL, "任務 #" + task.id() + " 等待人工核准 PR");
-                postConfiguredApproval(task, current, "這張 PR 核准卡已過期。請查看目前的版本。\ncommit=" + current.approvalHead);
-                return;
-            }
+        FlowRun current = store.flow(task.id()).orElseThrow();
+        if (revision != null && revision != prFeedbackRevision(current)) {
+            flowNotices.state(task, Task.State.AWAIT_PR_APPROVAL, "任務 #" + task.id() + " 等待人工核准 PR");
+            postConfiguredApproval(task, current, "這張 PR 核准卡已過期。請查看目前的版本。\ncommit=" + current.approvalHead);
+            return;
         }
         audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "人工核准配置流程的 PR");
         slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
                 "已收到 PR 核准，將安排推分支、開 PR；排隊狀況與開始執行會另行通知，完成後會貼出 PR 連結。");
         FlowEngine.queue(enqueue, task, () -> {
             FlowRun flow = store.flow(task.id()).orElseThrow();
-            publishApproved(task, flow);
+            publishApproved(task, flow); // 排隊後重新核對限制與證據
         });
     }
     private String publicationReason(Task task, FlowRun flow, String head) throws WorkspaceManager.WorkspaceException {
@@ -565,6 +576,8 @@ final class FlowPublication {
             String head = workspaces.headSha(task.id());
             String reason = publicationReason(task, flow, head);
             if (reason != null || !head.equals(flow.approvalHead) || !workspaces.clean(task.id())) throw new IllegalStateException("發布前證據／工作區已變更：" + reason);
+            InternalDelivery.protectThread(flow,props.homePath(),task);
+            InternalDelivery.requirePublicRoute(flow);
             if (!Objects.equals(flow.origin, workspaces.origin(task.id())) || !Objects.equals(flow.branch, workspaces.currentBranch(task.id()))
                     || !flow.snapshot.definition().project().baseBranch().equals(workspaces.baseBranch(task.id()))) throw new SecurityException("Git 發布目標與配置快照不一致");
             if (flow.prUrl != null) { updatePullRequest(task, flow, head); return; }
@@ -704,7 +717,8 @@ final class FlowPublication {
         Task.State from = task.state();
         // 負責人結案（選了「結案，系統外處理」）後改變主意要系統開 PR：工作區有保留，照樣可以開。#1022 就是先結案才有這個指令。
         boolean closed = from == Task.State.ABORTED && engine.closedByOwner(task);
-        String refuse = !user.equals(flow.acceptanceOwner) ? "只有驗收負責人可以命令開 PR。"
+        String refuse = flow.internalOnly ? "內部交付任務禁止推送及開 PR。"
+                : !user.equals(flow.acceptanceOwner) ? "只有驗收負責人可以命令開 PR。"
                 : from == Task.State.AWAIT_PR_APPROVAL || from == Task.State.AWAIT_HUMAN || closed ? null
                 : "任務目前為 " + from + "，只有停下等人、等待核准 PR，或由負責人結案的任務才能開 PR。";
         if (refuse != null) { slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + " " + refuse); return; }

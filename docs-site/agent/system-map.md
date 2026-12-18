@@ -192,6 +192,8 @@ agent 不能自行指定角色或跳到任意節點。
 
 - 測試計畫核准（除非專案設定自動核准且通過機械檢查）
 - 需求變更核准
+- FlowPublication 通過原發布檢查後，內部路線由 InternalDelivery 保存驗證產物與變更集，跳過 PR。詳見[內部交付](/docs/engineering-workflow#內部交付)。
+
 - 首次發布由 `FlowPublication` 讀取快照，`autoCreatePullRequest=true` 時通過檢查即轉 `PUBLISH_RUNNING`，否則等待 PR 核准。**計畫核准不等於 PR 核准**；核准收據綁定配置、需求基準與計畫版本。
   另有已開出的 PR 衝突同步後，若配置開啟 `pullRequestSyncAutoPush` 且證據全部通過，就直接推回同一個 PR（使用者 2026-10-23 同意）
 - `PR_CREATED` 只表示自動開發管線結束，**不代表已合併、發布或產品驗收**；系統查到 PR 已合併時才轉 `COMPLETED`

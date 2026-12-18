@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build configured Gradle/Maven sample roots in an isolated copy and inspect plain JARs.
 
-Usage: python3 verify-gradle-jars.py target/qa-jars restfuls endpoints [--offline]
+Usage: python3 verify-gradle-jars.py target/qa-jars restfuls endpoints [--offline] [--retain]
 All paths are relative to the current Git worktree. No product paths are built in.
 """
 import pathlib
@@ -35,7 +35,8 @@ def check_jar(path):
 
 def main(args):
     offline = "--offline" in args
-    args = [a for a in args if a != "--offline"]
+    retain = "--retain" in args
+    args = [a for a in args if a not in {"--offline", "--retain"}]
     if len(args) < 2:
         raise ValueError("Expected output directory and at least one sample root")
     repo = pathlib.Path.cwd().resolve()
@@ -57,6 +58,7 @@ def main(args):
     if not projects:
         raise ValueError("No Gradle/Maven sample projects found in configured roots")
     output.mkdir(parents=True, exist_ok=True)
+    delivery = pathlib.Path(tempfile.mkdtemp(prefix="verified-", dir=output)) if retain else None
     with tempfile.TemporaryDirectory(prefix="run-", dir=output) as temporary:
         work = pathlib.Path(temporary)
         for path in files:
@@ -81,6 +83,16 @@ def main(args):
             if not jars:
                 raise ValueError("Gradle produced no JAR: " + str(project))
             for jar in jars:
+                if jar.is_symlink() or jar.resolve() != jar or not jar.is_file():
+                    raise ValueError("Invalid JAR path")
+                if delivery:
+                    target = delivery / project / jar.name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if target.resolve() != target:
+                        raise ValueError("Invalid retained path")
+                    with jar.open("rb") as src, target.open("xb") as dest:
+                        shutil.copyfileobj(src, dest)
+                    jar = target
                 check_jar(jar)
     print("SAMPLES_PASS projects=" + str(len(projects)), flush=True)
 

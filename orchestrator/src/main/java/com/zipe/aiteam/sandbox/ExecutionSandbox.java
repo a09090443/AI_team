@@ -97,6 +97,8 @@ public class ExecutionSandbox {
         // ---- 檔案系統 ----
         cmd.add("-p"); cmd.add("ProtectSystem=strict");
         cmd.add("-p"); cmd.add("ProtectHome=read-only");
+        java.util.Optional.ofNullable(props).map(AiTeamProperties::homePath).map(com.zipe.aiteam.publish.InternalDelivery::vault)
+                .ifPresent(root -> { cmd.add("-p"); cmd.add("InaccessiblePaths=" + pathProperty(root.toString())); });
         cmd.add("-p"); cmd.add("PrivateTmp=yes");
         // Never expose the user's actual configuration directory for tool writes.
         if (Boolean.parseBoolean(System.getenv("AI_TEAM_PRIVATE_CONFIG")))

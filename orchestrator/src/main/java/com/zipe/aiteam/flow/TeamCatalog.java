@@ -264,6 +264,7 @@ public class TeamCatalog {
         require(d.project().autonomy() == null || !d.project().autonomy().capabilityPlanning()
                         || d.version() >= 2 && AutonomousResolution.enabled(d),
                 "capabilityPlanning 需要 v2 與 autonomousResolution");
+        com.zipe.aiteam.publish.InternalDelivery.validate(d);
         OperationContract.validate(d);
         SandboxE2e.validate(d);
         if (JsonAdditionsComparison.enabled(d)) require(d.version() >= 2, "JSON 新增比對只支援 v2 驗收流程");

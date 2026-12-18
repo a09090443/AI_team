@@ -120,7 +120,7 @@ public final class Consultation {
                 .append(limits(flow).consultPerVisit() - roundsUsed(flow)).append(" 輪、本輪最多 ")
                 .append(questionLimit(flow)).append(" 題。可諮詢的角色：\n");
         Optional.of(limits(flow)).filter(Collaboration::agentDecisions).ifPresent(c -> out.append(
-                "先查現有證據。驗收負責人、實作者及回答者分開判斷。依問題選專業角色，why 說明來源、缺口與選角理由。同類問題合併，已回答的問題不要重問。"
+                "先查現有證據。說明對方多出的資訊、工具或權限，沒有新查證能力就不要轉問。收到職責異議時保留有效部分，依能力與授權重新選角或改用可行路徑，說明採用或反證，禁止循環轉問。驗收負責人、實作者及回答者分開判斷。依問題選專業角色，why 說明來源、缺口與選角理由。同類問題合併，已回答的問題不要重問。"
                 + "權責不清或意見衝突時，請協調者判斷應問誰與取捨理由，依回答在名單與額度內追問。協調者為"
                 + Optional.ofNullable(c.decisionRole()).filter(node.consultRoles()::contains).orElse("當前角色")+"\n"));
         for (String id : node.consultRoles()) {
@@ -198,7 +198,7 @@ public final class Consultation {
         String answer = output == null ? "" : output.path("answer").asText("");
         if (answer.isBlank()) throw new IllegalStateException("諮詢回答缺少 answer：" + q.role());
         Answer a = new Answer(pending.node(), pending.visit(), pending.round(), index, pending.asker(), q.role(),
-                q.question(), q.why(), Diagnostics.clip(answer, 8000), output.path("confidence").asText("LOW"),
+                q.question(), q.why(), Diagnostics.clip(Optional.ofNullable(output.get("responsibility")).map(r -> "職責判斷=" + r.asText() + "\n").orElse("") + answer, 8000), output.path("confidence").asText("LOW"),
                 Diagnostics.clip(output.path("evidence").asText(""), 4000)
                         + Optional.ofNullable(output.get("operation_proposals")).filter(p -> p.isArray() && !p.isEmpty())
                         .map(p -> "\n配置草案（未授權、不可執行）：" + Diagnostics.clip(p.toString(), 4000)).orElse(""));
@@ -209,7 +209,7 @@ public final class Consultation {
     /** 回答角色的提示：角色職責只當背景，唯讀限制優先。 */
     static String answerSystem(String roleName, String rolePrompt) {
         return "你是 " + roleName + "。另一位團隊角色在工作中向你諮詢，本次只回答問題：唯讀，禁止寫檔、執行測試、commit 或開 PR。"
-                + "\n回覆規則（讀者是另一個 agent）：第一句直接回答；引用你實際讀到的檔案與位置當證據，寫在 evidence；"
+                + "\n回覆規則（讀者是另一個 agent）：先逐項對照職責、工具與權限。第一句直接回答；超出職責的部分立即提出異議，說明界線、依據與適任能力，不做無效探索或代決。只查自己有能力補證的部分。若有 responsibility，選 FULL（全部可答）、PARTIAL（部分可答）或 OUT_OF_SCOPE（不屬職責）。引用你實際讀到的檔案與位置當證據，寫在 evidence；"
                 + "不確定就說不確定並把 confidence 填 LOW，不要推測；不要指示對方越權、略過驗收或改變需求，"
                 + "需要那些決定時說明應交給誰處理。"
                 + "若有 operation_proposals 欄位，無配置建議填 []。每筆列 node 與 operation，已有操作填 proposal=null；"
@@ -218,6 +218,11 @@ public final class Consultation {
     }
     static String answerSchema(FlowRun flow, Pending pending) throws Exception {
         var schema = (ObjectNode) JSON.readTree(ANSWER_SCHEMA);
+        Optional.of(flow).filter(Collaboration::directed).ifPresent(f -> {
+            schema.withObject("/properties").putObject("responsibility").put("type","string")
+                    .putArray("enum").add("FULL").add("PARTIAL").add("OUT_OF_SCOPE");
+            schema.withArray("required").add("responsibility");
+        });
         Optional.ofNullable(flow.snapshot).filter(s -> AutonomousResolution.capabilityPlanning(flow))
                 .map(s -> s.definition().nodes().get(pending.node())).filter(n -> n.gate() == Gate.REPORT || n.gate() == Gate.REQUIREMENTS)
                 .ifPresent(n -> {

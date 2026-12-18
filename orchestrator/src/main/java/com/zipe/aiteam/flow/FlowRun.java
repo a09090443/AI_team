@@ -123,6 +123,9 @@ public class FlowRun {
     public String pendingPlanRevision;
     public boolean changeAuthorized;
     public String prUrl;
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT) public boolean internalOnly;
+    @JsonInclude(JsonInclude.Include.NON_NULL) public com.zipe.aiteam.publish.InternalDelivery.Capture internalBuild;
+    @JsonInclude(JsonInclude.Include.NON_NULL) public com.zipe.aiteam.publish.InternalDelivery.Receipt internalReceipt;
     public String publishedHead;
     /*
      * 已開 PR 與基準衝突的自動同步（{@link PullRequestSync}，#1056）。空值不寫入 JSON，理由同下方協作欄位。

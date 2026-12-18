@@ -199,7 +199,7 @@ public class IndependentVerifier {
             }
             List<String> matched = selection.fullRun() ? List.of() : List.copyOf(selection.matched().get(i));
             VerificationPlan.HistoryEntry previous = reusable(flow, argv, prints.get(i), reuseOnly ? head : null);
-            if (previous != null) decisions.add(new VerificationPlan.Decision(i, argv, VerificationPlan.Action.REUSE,
+            if (previous != null && !com.zipe.aiteam.publish.InternalDelivery.needsOutput(flow, i)) decisions.add(new VerificationPlan.Decision(i, argv, VerificationPlan.Action.REUSE,
                     "相同輸入指紋已於 commit " + previous.head() + " 通過", matched, prints.get(i), previous.log(), previous.sha256(), previous.head()));
             else {
                 decisions.add(new VerificationPlan.Decision(i, argv, VerificationPlan.Action.RUN,
@@ -267,7 +267,8 @@ public class IndependentVerifier {
         }
         requireUnchanged(task,head);
         Media media = saveScreenshots(task.id(), flow, head, repo, decisions);
-        // 收據只依 log 雜湊核對；成功後 clone 與建置產物沒有用途，失敗時才保留給人查。
+        // 獨立副本回收前只保留配置指定的內部產物。
+        com.zipe.aiteam.publish.InternalDelivery.capture(flow, head, run, repo, decisions);
         VerificationScenes.discard(run);
         return new Receipt(head, flow.baselineRevision, flow.snapshot.revision(), started.toString(), Instant.now().toString(),
                 List.copyOf(results), null, fileEvidence, List.copyOf(decisions), changedFiles, task.id(), jsonEvidence,

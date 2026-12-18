@@ -76,6 +76,7 @@ final class FlowDialogue {
     }
 
     InboundFiles.Lease stageInbox(Task task, FlowRun flow, Node node) throws Exception {
+        com.zipe.aiteam.publish.InternalDelivery.protectThread(flow,props.homePath(),task);
         if (!props.slackFiles() || !InboundFiles.pending(props.homePath(), task.slackChannel(), task.slackThreadTs())) return null;
         InboundFiles.Prepared prepared = null;
         try {
@@ -87,6 +88,7 @@ final class FlowDialogue {
                             : null);
             var staged = prepared.staged();
             flow.attachments = prepared.index();
+            com.zipe.aiteam.publish.InternalDelivery.protectAttachments(flow);
             store.saveFlow(task.id(), flow);
             if (!staged.copied().isEmpty())
                 audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "使用者附檔已放入工作目錄：" + String.join("、", staged.copied()));
@@ -159,7 +161,7 @@ final class FlowDialogue {
      * 以任務提出者的身分交給 IssueCommands；白名單、repo 檢查與防重複接單都在那裡，失敗不影響本階段結果。
      */
     void issueRequest(Task task, FlowRun flow, Node node, JsonNode report) {
-        if (!GitHubIssueFlow.offers(flow, node)) return;
+        if (flow.internalOnly || !GitHubIssueFlow.offers(flow, node)) return;
         var request = GitHubIssueFlow.request(report);
         if (request == null) return;
         audit.record(task.id(), node.role(), AuditLog.ACTION_STATE,

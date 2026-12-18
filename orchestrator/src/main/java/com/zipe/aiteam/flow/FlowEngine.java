@@ -90,6 +90,7 @@ public class FlowEngine {
     }
     public void prepare(Task task) {
         FlowRun flow = new FlowRun(catalog.snapshot()); flow.acceptanceOwner = task.requesterUserId();
+        com.zipe.aiteam.publish.InternalDelivery.protectThread(flow,props.homePath(),task);
         store.saveFlow(task.id(), flow);
         audit.record(task.id(), task.requesterUserId(), AuditLog.ACTION_STATE, "固定配置版本 " + catalog.snapshot().revision());
     }
@@ -761,6 +762,7 @@ public class FlowEngine {
         flowWorkspace.auditScope(task, flow, node);
         requireRuntimeResult(result,"");
         JsonNode report = result.structuredOutput();
+        com.zipe.aiteam.publish.InternalDelivery.restrict(flow, node, report);
         store.saveStage(task.id(), new StageOutcome(flow.node, result.sessionId(), report, result.costEstimate(), (System.nanoTime() - started) / 1_000_000_000));
         audit.record(task.id(), node.role(), AuditLog.ACTION_RUNTIME, "節點=" + flow.node + "；配置=" + flow.snapshot.revision()
                 + (executor.lastInputManifest(task.id()) == null ? "" : "；輸入紀錄=" + executor.lastInputManifest(task.id())), result.costEstimate(), result.sessionId());
