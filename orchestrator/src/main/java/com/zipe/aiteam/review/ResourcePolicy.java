@@ -40,7 +40,7 @@ public record ResourcePolicy(boolean enabled, Map<String,String> purposes, Set<S
         return result;
     }
 
-    private static Map<String,TeamDefinition.Node> nodes(TeamDefinition d) {
+    static Map<String,TeamDefinition.Node> nodes(TeamDefinition d) {
         var out=new LinkedHashMap<>(d.nodes());
         if (d.project().dynamicPlan()!=null)
             d.project().dynamicPlan().templates().forEach((id,n)->out.put("template:"+id,n));
@@ -157,7 +157,9 @@ public record ResourcePolicy(boolean enabled, Map<String,String> purposes, Set<S
                 return;
             }
             if (n.kind()==TeamDefinition.Kind.AGENT && d.roles().containsKey(Objects.toString(n.role(),"")))
-                text.append("\n").append(id).append(" 候選（僅靜態）").append(eligible.apply(id,n))
+                text.append("\n").append(id).append(DecisionReview.enabled(f) && n.gate()==TeamDefinition.Gate.IMPLEMENTATION && d.entry().equals(f.node)
+                                ? " 角色選單（資格依草稿另算）"+AgentDispatch.roles(n)
+                                : " 候選（僅靜態）"+eligible.apply(id,n))
                         .append(" scope=").append(n.scope()).append(" 代跑=").append(n.runsSystemOperations())
                         .append(" 本機測試網路=").append(n.localTestNetwork());
         });

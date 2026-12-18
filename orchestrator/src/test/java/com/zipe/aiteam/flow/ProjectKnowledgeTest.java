@@ -165,4 +165,167 @@ class ProjectKnowledgeTest {
                 .isEqualTo(RequirementReview.Outcome.REVISE);
         assertThat(f.requirementReviews.getLast().verdicts()).containsEntry("Q2","NEEDS_EVIDENCE");
     }
+    private ObjectNode adjudication() throws Exception {
+        ObjectNode d=json.valueToTree(f.snapshot.definition());
+        d.withObject("/project/autonomy/knowledgeDiscovery").put("decisionReview",true);
+        d.withObject("/project/autonomy/requirementReview").put("maxReviewRetries",1);
+        f.snapshot=new TeamDefinition.Snapshot("new",json.treeToValue(d,TeamDefinition.class),repo.toString(),f.snapshot.assets());
+        dispatch=ProjectKnowledge.prepare(f,f.snapshot.definition().nodes().get("intake"),git,repo);
+        ((ObjectNode)report.at("/requirements/0")).putArray("acceptance_items").addObject().put("id","A");
+        report.putArray("delivery_checks").addObject().put("acceptance_id","A");
+        report.withObject("/source_plan").putArray("clauses").addObject().put("id","C").put("link","R1")
+                .put("locator","guide.md:2").put("kind","REQUIREMENT").put("condition","public")
+                .put("expected","published").put("counterexample","no drafts")
+                .put("verification","browser").put("fallback","query").put("acceptance","A");
+        assertThat(check()).isNull();
+        var reply=json.createObjectNode();
+        for(int i=1;i<=5;i++) reply.putObject("Q"+i).put("verdict","PASS").put("evidence","[K1] guide.md line 2 confirms publication");
+        reply.putArray("findings");
+        reply.putArray("rulings");
+        return reply;
+    }
+
+    private ObjectNode finding(ObjectNode reply,String id,String... questions) {
+        var r=reply.withArray("findings").addObject().put("id",id).put("claim",id+" test")
+                .put("source","K1").put("expected","published").put("observed","build only").put("location","guide.md:2")
+                .put("recheck","browser").put("withdraw","negative case").put("status","VERIFIED").put("fact","-").put("value","-");
+        r.putArray("acceptances").add("A");
+        for(String q:questions) {
+            r.withArray("questions").add(q);
+            reply.withObject("/"+q).put("verdict","REJECT");
+        }
+        return r;
+    }
+
+    private RequirementReview.Outcome evaluate(RequirementReview.Reviewer reviewer) {
+        var facts=new java.util.HashMap<>(DecisionReview.facts(f,report,repo,(id,n)->java.util.List.of()));
+        facts.put("eligible/build/author","true");
+        return RequirementReview.evaluate(new Task("51","C","1.1","owner","test"),f,report,null,"",facts,reviewer,()->{},e->{});
+    }
+
+    @Test void webReviewRechecksConflictWithoutLosingRealGap() throws Exception {
+        var ok=adjudication();
+        var wrong=ok.deepCopy();
+        finding(wrong,"F1","Q3").put("fact","eligible/build/author").put("value","false");
+        var next=ok.deepCopy();
+        finding(next,"F2","Q3","Q4");
+        next.withArray("rulings").addObject().put("finding","CHECK/F1").put("decision","WITHDRAWN")
+                .put("source","SNAPSHOT").put("proof","scoped operation allowed").put("replacement","-");
+        assertThat(evaluate(input->{
+            if (f.requirementReviews.size()==1) return wrong;
+            assertThat(input).contains("CHECK/F1","eligible/build/author=true");
+            return next;
+        })).isEqualTo(RequirementReview.Outcome.REVISE);
+        assertThat(f.requirementReviews).extracting(RequirementReview.Entry::result).containsExactly("ERROR","REJECT");
+        var key=f.requirementReviews.getLast().draft()+"/F2";
+        assertThat(EvidencePlan.open(f)).containsOnlyKeys(key);
+        report.putArray("repairs").addObject().put("finding",key).put("response","DISPUTE")
+                .put("acceptance_id","A").put("method","see browser check").put("source","new").put("recheck","inspect A");
+        ok.withArray("rulings").addObject().put("finding",key).put("decision","WITHDRAWN")
+                .put("source","C").put("proof","browser negative case verified").put("replacement","-");
+        assertThat(evaluate(input->ok)).isEqualTo(RequirementReview.Outcome.ACCEPT);
+        assertThat(EvidencePlan.open(f)).isEmpty();
+        assertThat(evaluate(input->{throw new AssertionError();})).isEqualTo(RequirementReview.Outcome.ACCEPT);
+    }
+
+    @Test void missingEvidenceNeverBecomesDraftRejectionOrSilentPass() throws Exception {
+        var ok=adjudication();
+        var incomplete=ok.deepCopy();
+        finding(incomplete,"F1","Q4").put("status","UNCERTAIN");
+        assertThat(evaluate(input->f.requirementReviews.size()==1 ? incomplete : ok)).isEqualTo(RequirementReview.Outcome.EXHAUSTED);
+        assertThat(f.requirementReviews).hasSize(2).allMatch(e->e.result().equals("ERROR"));
+        assertThat(EvidencePlan.open(f)).isEmpty();
+        assertThat(evaluate(input->{throw new AssertionError();})).isEqualTo(RequirementReview.Outcome.EXHAUSTED);
+    }
+
+    private boolean needsCompletion() {
+        f.systemRetries.clear();
+        return RequirementReview.beforeSubmission(f,f.snapshot.definition().nodes().get(f.node),report,null,
+                x->java.util.Optional.empty(),s->{});
+    }
+
+    @Test void oneFindingMayCoverTwoChecksButNeitherCanBeSkippedOrDuplicated() throws Exception {
+        var ok=adjudication();
+        var reject=ok.deepCopy();
+        var ac=(ArrayNode)report.at("/requirements/0/acceptance_items");
+        ac.addObject().put("id","B");
+        report.withArray("delivery_checks").addObject().put("acceptance_id","B");
+        var clauses=(ArrayNode)report.at("/source_plan/clauses");
+        clauses.add(((ObjectNode)clauses.get(0)).deepCopy().put("id","C2").put("acceptance","B"));
+        finding(reject,"gap","Q1").withArray("acceptances").add("B");
+        assertThat(evaluate(input->reject)).isEqualTo(RequirementReview.Outcome.REVISE);
+        String key=f.requirementReviews.getLast().draft()+"/gap";
+        var repairs=report.putArray("repairs");
+        var a=repairs.addObject().put("finding",key).put("response","REVISE")
+                .put("acceptance_id","A").put("method","merge").put("source","new").put("recheck","inspect");
+        assertThat(needsCompletion()).isTrue();
+        repairs.add(a.deepCopy());
+        assertThat(needsCompletion()).isTrue();
+        ((ObjectNode)repairs.get(1)).put("acceptance_id","B");
+        assertThat(needsCompletion()).isFalse();
+        ac.remove(1);
+        report.withArray("delivery_checks").remove(1);
+        assertThat(needsCompletion()).isTrue();
+        ((ObjectNode)clauses.get(1)).put("acceptance","A");
+        assertThat(needsCompletion()).isFalse();
+        ok.withArray("rulings").addObject().put("finding",key).put("decision","FIXED")
+                .put("source","C2").put("proof","old and new tests compared").put("replacement","-");
+        assertThat(evaluate(input->{ assertThat(input).contains("前版受影響條款","C2"); return ok; }))
+                .isEqualTo(RequirementReview.Outcome.ACCEPT);
+    }
+
+    @Test void confirmedGapsReturnOnceWhileReviewerRetainsUncertainty() throws Exception {
+        var ok=adjudication();
+        var mixed=ok.deepCopy();
+        finding(mixed,"F1","Q1","Q4");
+        finding(mixed,"F2","Q3").put("status","UNCERTAIN");
+        mixed.withObject("/Q3").put("verdict","NEEDS_EVIDENCE");
+        assertThat(evaluate(input->mixed)).isEqualTo(RequirementReview.Outcome.REVISE);
+        String draft=f.requirementReviews.getLast().draft();
+        assertThat(EvidencePlan.open(f)).containsOnlyKeys(draft+"/F1");
+        report.putArray("repairs").addObject().put("finding",draft+"/F1").put("response","REVISE")
+                .put("acceptance_id","A").put("method","add negative test").put("source","new").put("recheck","read");
+        ok.withArray("rulings").addObject().put("finding",draft+"/F1").put("decision","FIXED")
+                .put("source","C").put("proof","negative test").put("replacement","-");
+        assertThat(evaluate(input->{
+            assertThat(input).contains("RECHECK/"+draft+"/F2");
+            return ok;
+        })).isEqualTo(RequirementReview.Outcome.EXHAUSTED);
+        assertThat(f.requirementReviews.getLast().reason()).contains("RECHECK/");
+    }
+
+    @Test void maskedInputRemainsPrivateAndTentativeRulingCannotPass() throws Exception {
+        var reply=adjudication();
+        ((ObjectNode)report.at("/requirements/0/acceptance_items/0")).put("criterion","Authorization: fictitious-private");
+        finding(reply,"F","Q3").put("status","UNCERTAIN");
+        reply.withObject("/Q3").put("verdict","NEEDS_EVIDENCE");
+        assertThat(evaluate(input->{
+            assertThat(input).contains("主機遮罩影響的驗收或條款 ID [A]").doesNotContain("fictitious-private");
+            if (f.requirementReviews.size()==2) reply.withArray("rulings").addObject().put("finding","CHECK/F")
+                    .put("decision","UNRESOLVED").put("source","A").put("proof","masked").put("replacement","F");
+            return reply;
+        })).isEqualTo(RequirementReview.Outcome.EXHAUSTED);
+        assertThat(f.requirementReviews.getLast().reason()).contains("查證受限");
+        assertThat(EvidencePlan.open(f)).isEmpty();
+    }
+
+    @Test void unboundTemplateIsNotAnIneligibleRole() throws Exception {
+        adjudication();
+        var dynamic=TeamCatalog.load(Path.of("teams/node-web-dynamic.json"),k->repo.toString());
+        ObjectNode d=json.valueToTree(dynamic.definition());
+        d.withObject("/project").set("autonomy",json.valueToTree(f.snapshot.definition().project().autonomy()));
+        f.snapshot=new TeamDefinition.Snapshot("dynamic",json.treeToValue(d,TeamDefinition.class),repo.toString(),dynamic.assets());
+        var facts=DecisionReview.facts(f,report,repo,(id,n)->{throw new AssertionError("template");});
+        assertThat(facts).containsKey("unbound/template:impl-tmpl");
+        assertThat(facts.keySet()).noneMatch(k->k.startsWith("eligible/"));
+    }
+
+    @Test void noCrossRequirementCoverageOrBlankCounterexample() throws Exception {
+        adjudication();
+        var c=(ObjectNode) report.at("/source_plan/clauses/0");
+        c.put("acceptance","B");
+        assertThat(check()).contains("同一需求");
+        c.put("acceptance","A").put("counterexample","");
+        assertThat(check()).contains("欄位");
+    }
 }

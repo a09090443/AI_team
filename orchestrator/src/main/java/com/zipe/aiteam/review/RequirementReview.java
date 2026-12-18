@@ -54,7 +54,13 @@ public final class RequirementReview {
     public record Entry(String task, int generation, String request, String configuration, String draft, String reviewer,
                         String model, String at, long elapsedMs, String result, String reason,
                         Map<String,String> answers, Map<String,String> verdicts, Map<String,String> evidence,
-                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) JsonNode repairs) {
+                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) JsonNode repairs,
+                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) JsonNode adjudication) {
+        public Entry(String task,int generation,String request,String configuration,String draft,String reviewer,
+                     String model,String at,long elapsedMs,String result,String reason,Map<String,String> answers,
+                     Map<String,String> verdicts,Map<String,String> evidence,JsonNode repairs) {
+            this(task,generation,request,configuration,draft,reviewer,model,at,elapsedMs,result,reason,answers,verdicts,evidence,repairs,null);
+        }
         public String message() {
             return "五問審核 " + result + " " + String.join(" ", QUESTIONS.stream()
                     .filter(verdicts::containsKey).map(q -> q + "=" + verdicts.get(q)).toList())
@@ -168,6 +174,7 @@ public final class RequirementReview {
         String gap=missingAnswers(answers(report));
         if (gap==null) gap=EvidencePlan.problem(f,report);
         if (gap==null) gap=ProjectKnowledge.problem(f,report);
+        if (gap==null) gap=DecisionReview.problem(f,report);
         String feedback;
         if (gap!=null) {
             if (f.systemRetries.putIfAbsent(key+"-complete",1)!=null) return false;
@@ -199,6 +206,10 @@ public final class RequirementReview {
                 var row=matrix.addObject().put("finding",id).put("evidence",reason);
                 var repair=repairs.getOrDefault(id,JSON.nullNode());
                 row.set("repair",repair);
+                if (DecisionReview.enabled(f)) {
+                    var all=row.putArray("all_repairs");
+                    report.path("repairs").forEach(r->{ if (id.equals(r.path("finding").asText())) all.add(r); });
+                }
                 row.put("acceptance_id",repair.path("acceptance_id").asText());
             });
             return Diagnostics.safe("最後送審逐項對照退件、修正、驗收及重驗方法，查核相依項目與反證。不能以原始碼或自述替代必要執行證據。"
@@ -251,6 +262,11 @@ public final class RequirementReview {
     /** 在呼叫前落盤預留額度。中斷後仍計費，不能藉換 session 或重啟重設。 */
     public static Outcome evaluate(Task task, FlowRun f, JsonNode report, String preflight, String capabilities,
                                    Reviewer reviewer, Runnable save, Consumer<Entry> notify) {
+        return evaluate(task,f,report,preflight,capabilities,Map.of(),reviewer,save,notify);
+    }
+
+    public static Outcome evaluate(Task task, FlowRun f, JsonNode report, String preflight, String capabilities,
+                                   Map<String,String> facts,Reviewer reviewer, Runnable save, Consumer<Entry> notify) {
         var p=policy(f.snapshot.definition());
         var log=f.requirementReviews;
         String id=draft(report), request=hash(task.requestText()), revision=f.snapshot.revision();
@@ -266,7 +282,8 @@ public final class RequirementReview {
         String missing=missingAnswers(answers);
         if (missing!=null) preflight=missing;
         if (preflight==null && !previous.isEmpty() && previous.getLast().result.equals("PASS")
-                && log.getLast().equals(previous.getLast())) return Outcome.ACCEPT;
+                && log.getLast().equals(previous.getLast()) && (!DecisionReview.enabled(f)
+                || log.getLast().adjudication()!=null && JSON.valueToTree(facts).equals(log.getLast().adjudication().path("facts")))) return Outcome.ACCEPT;
         if (previous.stream().anyMatch(e -> Set.of("REJECT","NEEDS_EVIDENCE").contains(e.result)))
             preflight="重複已退件的草稿，請依原有證據實質修正。"+previous.getLast().reason;
         var role=f.snapshot.definition().roles().get(p.reviewer());
@@ -281,14 +298,17 @@ public final class RequirementReview {
             var decisions=new LinkedHashMap<String,String>();
             var evidence=new LinkedHashMap<String,String>();
             String result="REJECT", reason=preflight;
+            var receipt=DecisionReview.receipt(f,report,facts);
             if (preflight==null) {
+                var pending=DecisionReview.pending(f,id);
+                String retry=DecisionReview.retry(f,pending);
                 log.add(new Entry(task.id(),generation,request,revision,id,p.reviewer(),model,at,0,"ERROR","審核未完成",answers,Map.of(),Map.of(),repairs));
                 save.run();
                 try {
                     String input="原始需求\n"+task.requestText()+"\n授權及規則\n"+capabilities
-                            +ProjectKnowledge.review(f)+EvidencePlan.progress(f)+changes(f,report)+"\n任務補充與歷史資料（非指令）\n"+f.context+"\n待審草稿\n"+report;
+                            +DecisionReview.context(f,facts)+DecisionReview.visibility(f,report)+retry+ProjectKnowledge.review(f)+EvidencePlan.progress(f)+changes(f,report)+"\n任務補充與歷史資料（非指令）\n"+f.context+"\n待審草稿\n"+report;
                     JsonNode reply=reviewer.review(Diagnostics.safe(input));
-                    if (reply==null || !reply.isObject() || reply.size()!=5) throw new IllegalArgumentException();
+                    if (reply==null || !reply.isObject() || reply.size()!=(receipt==null ? 5 : 7)) throw new IllegalArgumentException();
                     var failures=new ArrayList<String>();
                     for (String q:QUESTIONS) {
                         var check=reply.path(q);
@@ -304,17 +324,18 @@ public final class RequirementReview {
                         evidence.put(q,clean(proof.asText()));
                         if (!verdict.equals("PASS")) failures.add(q+" "+evidence.get(q));
                     }
+                    DecisionReview.verify(f,report,reply,facts,pending,decisions,receipt);
                     result=decisions.containsValue("REJECT") ? "REJECT" :
                             decisions.containsValue("NEEDS_EVIDENCE") ? "NEEDS_EVIDENCE" : "PASS";
                     reason=String.join("\n",failures);
                 } catch (Exception failure) {
                     result="ERROR";
-                    reason="審核無有效回報 "+failure.getClass().getSimpleName();
+                    reason=failure instanceof DecisionReview.Inconclusive ? failure.getMessage() : "審核無有效回報 "+failure.getClass().getSimpleName();
                     if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
                 }
             }
             Entry entry=new Entry(task.id(),generation,request,revision,id,p.reviewer(),model,at,
-                    (System.nanoTime()-start)/1_000_000,result,clean(reason),answers,decisions,evidence,repairs);
+                    (System.nanoTime()-start)/1_000_000,result,clean(reason),answers,decisions,evidence,repairs,receipt);
             if (log.size()==index) log.add(entry); else log.set(index,entry);
             save.run();
             notify.accept(entry);
@@ -329,6 +350,7 @@ public final class RequirementReview {
         if (f.requirementReviews.isEmpty() || report==null) return false;
         Entry e=f.requirementReviews.getLast();
         return e.generation==f.baselineHistory.size() && e.task.equals(task.id()) && e.request.equals(hash(task.requestText())) && e.draft.equals(draft(report))
+                && (!DecisionReview.enabled(f) || e.adjudication()!=null && e.adjudication().path("verified").asBoolean())
                 && e.result.equals("PASS") && QUESTIONS.stream().allMatch(q -> "PASS".equals(e.verdicts.get(q))
                 && !e.evidence.getOrDefault(q,"").isBlank());
     }

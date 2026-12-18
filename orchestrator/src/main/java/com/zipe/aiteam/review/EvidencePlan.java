@@ -134,6 +134,13 @@ public final class EvidencePlan {
             if ("PASS".equals(e.result())) issues.clear();
             if (Set.of("REJECT","NEEDS_EVIDENCE").contains(e.result())) {
                 String key=e.draft()+"/";
+                if (e.adjudication()!=null && e.adjudication().path("verified").asBoolean()) {
+                    for (var r:e.adjudication().path("rulings")) issues.remove(r.path("finding").asText());
+                    for (var r:e.adjudication().path("findings"))
+                        if ("VERIFIED".equals(r.path("status").asText()))
+                            issues.put(key+r.path("id").asText(),Diagnostics.safe(r.toString()));
+                    continue;
+                }
                 if (e.verdicts().isEmpty()) issues.put(key+"contract",e.reason());
                 e.verdicts().forEach((q,v) -> {
                     if (!"PASS".equals(v)) issues.put(key+q,e.evidence().get(q));
@@ -148,7 +155,7 @@ public final class EvidencePlan {
     public static void extend(FlowRun f,ObjectNode props,ObjectNode root) {
         SourcePlan.extend(f,props,root);
         if (open(f).isEmpty()) return;
-        var items=props.putObject("repairs").put("type","array").put("maxItems",20)
+        var items=props.putObject("repairs").put("type","array").put("maxItems",DecisionReview.repairLimit(f))
                 .putObject("items").put("type","object").put("additionalProperties",false);
         var fields=items.putObject("properties");
         var required=items.putArray("required");
@@ -156,7 +163,7 @@ public final class EvidencePlan {
             fields.putObject(key).put("type","string");
             required.add(key);
         }
-        if (ResourcePolicy.active(f)) {
+        if (ResourcePolicy.active(f) || DecisionReview.enabled(f)) {
             fields.putObject("response").put("type","string").set("enum",JSON.valueToTree(RESPONSES));
             required.add("response");
         }
@@ -190,9 +197,12 @@ public final class EvidencePlan {
                     .append("source（本次 CONSULTATION 摘要碼或本配置版本 ").append(f.snapshot.revision())
                     .append("）、recheck 獨立重驗方式。諮詢或受阻時可填 []。")
                     .append("審核者核對每一項證據能否排除原缺口，單純改名、重述、沿用已否決方案不可通過。");
-            if (ResourcePolicy.active(f)) out.append("\n逐項用 response=REVISE 修正或 DISPUTE 提出異議。"
+            if (ResourcePolicy.active(f) || DecisionReview.enabled(f)) out.append("\n逐項用 response=REVISE 修正或 DISPUTE 提出異議。"
                     +"異議須在 method 指出退件與職責、合法值或已查事實的具體衝突，引用 source，列明 recheck。"
                     +"審查者對照原要求與來源獨立重驗，在該題 evidence 回覆採納或駁回的依據。先前退件無優先權，異議不能自行解除退件。");
+            if (DecisionReview.enabled(f)) out.append("\n同一發現依 acceptances 各回覆一次，finding 和 acceptance_id 組合不可重複。")
+                    .append("合併或移除驗收時用原 ID 回應 REVISE，保留原條款 id 並連至有效驗收，說明新舊差異供獨立核對。")
+                    .append("待修對應 ").append(DecisionReview.targets(f,findings.keySet()));
             history(f).stream().map(RequirementReview.Entry::repairs).filter(Objects::nonNull)
                     .reduce((a,b) -> b).ifPresent(r -> out.append("\n最近修正（未驗證）").append(Diagnostics.clip(r.toString(),1600)));
         }
@@ -206,14 +216,20 @@ public final class EvidencePlan {
         report.path("delivery_checks").forEach(c -> ids.add(c.path("acceptance_id").asText()));
         var sources=new HashSet<>(answers(f).keySet());
         sources.add(f.snapshot.revision());
+        var targets=DecisionReview.targets(f,findings.keySet());
         int index=0;
         for (var r:report.path("repairs")) {
-            if (ResourcePolicy.active(f) && !RESPONSES.contains(r.path("response").asText()))
+            if ((ResourcePolicy.active(f) || DecisionReview.enabled(f)) && !RESPONSES.contains(r.path("response").asText()))
                 return "repairs["+index+"] 須選 REVISE 或 DISPUTE。";
-            if (!sources.contains(r.path("source").asText()) || !ids.contains(r.path("acceptance_id").asText())
+            String key=r.path("finding").asText(), ac=r.path("acceptance_id").asText();
+            var affected=targets.get(key);
+            boolean valid=ids.contains(ac) || affected!=null && affected.contains(ac)
+                    && "REVISE".equals(r.path("response").asText()) && DecisionReview.migrated(f,report,key,ac,ids);
+            if (!sources.contains(r.path("source").asText()) || !valid || !findings.containsKey(key)
                     || r.path("method").asText().isBlank() || r.path("recheck").asText().isBlank()
-                    || findings.remove(r.path("finding").asText())==null)
+                    || affected!=null && !affected.remove(ac))
                 return "repairs["+index+"] 需引用未重複的本輪發現、驗收 ID 和有效查證來源，逐項列出差異與重驗方法。";
+            if (affected==null || affected.isEmpty()) findings.remove(key);
             index++;
         }
         return findings.isEmpty() ? null : "未回應先前退件："+findings.keySet();

@@ -29,7 +29,7 @@
 
 「工作區仍是舊圖」足以推翻第二列，不能單獨推翻第一列。若要求先改圖才能完成需求審核，實作者又必須等審核通過才能動手，流程就會互相等待。
 
-**如何修正審查機制？** 讓需求角色、審查者與監督者看到相同的階段責任，並把監督理由和反證送回修正者。啟用對應配置時，合理退件用 `REVISE` 修正；若要求與該階段職責衝突，可用 `DISPUTE` 提出依據與重驗方式，仍由獨立審查者裁定。
+**如何修正審查機制？** 讓需求角色、審查者與監督者看到相同的階段責任，並把監督理由和反證送回修正者。啟用對應配置時，合理退件用 `REVISE` 修正；若要求與該階段職責衝突，可用 `DISPUTE` 提出依據與重驗方式，仍由獨立審查者裁定。啟用[條款及異議重驗](configurable-team.md#條款及異議重驗)時，一個缺口可橫跨多題。最後監督可比對本版操作資格，審核方查證失敗使用原有審核重試額度，監督不能代為通過。
 
 > **異議練習範例**\
 > 目前完成的是需求整理，尚未核准寫入。舊圖仍在，與本階段預期一致。請先查四個目的檔、來源收據和實作角色的唯讀核對結果。核准後再以目的檔雜湊及獨立驗圖判斷實作是否完成。
@@ -44,7 +44,7 @@
 
 > 修改後送入的關鍵指示：「COMPLETED 表示角色完成本節點職責，不證明整單、後續實作或驗收通過。」
 
-**設定與輸出契約**　沿用頂層 `resources.enabled: true` 注入階段資訊。再搭配 `project.autonomy.requirementReview.evidencePlanning: true`，`review/EvidencePlan` 在重送草稿的每筆 `repairs` 要求 `response`。以下只列新增欄位與理由，原有退件引用及重驗欄位仍須保留。
+**設定與輸出契約**　沿用頂層 `resources.enabled: true` 注入階段資訊。再搭配 `project.autonomy.requirementReview.evidencePlanning: true`，`review/EvidencePlan` 在重送草稿的每筆 `repairs` 要求 `response`。啟用 `project.autonomy.knowledgeDiscovery.decisionReview` 也會要求 `response`，並逐一核對每個發現和受影響的驗收 ID。以下只列新增欄位與理由，原有退件引用及重驗欄位仍須保留。
 
 ```diff
 - "method": "重寫進度描述"

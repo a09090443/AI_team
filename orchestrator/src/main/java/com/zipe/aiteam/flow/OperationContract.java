@@ -48,7 +48,7 @@ public final class OperationContract {
     }
 
     /** 只縮小實作節點的固定操作集合。舊版、未定義或無法解析之範圍保留全節點檢查。 */
-    static Map<String,Operation> scoped(FlowRun flow,String id,JsonNode baseline) {
+    public static Map<String,Operation> scoped(FlowRun flow,String id,JsonNode baseline) {
         var d=flow.snapshot.definition();
         var all=forNode(d,id);
         if (!Collaboration.directed(flow) || baseline==null || !d.nodes().containsKey(id)

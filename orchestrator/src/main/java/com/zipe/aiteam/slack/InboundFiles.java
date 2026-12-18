@@ -280,6 +280,34 @@ public final class InboundFiles {
     // ------------------------------------------------------------------ 執行前下載與複製
 
     /** 該討論串是否有登錄過附檔；沒有時呼叫端不必解析工作目錄。 */
+    /** Metadata only from the immutable attachment store, never a model path or a workspace copy. */
+    public static Map<String,String> documentFacts(Path home,Index index) {
+        var facts=new TreeMap<String,String>();
+        if (index==null || home==null) return facts;
+        for (var a:index.files()) {
+            if (a.markdown() || !a.name().toLowerCase(Locale.ROOT).endsWith(".pdf")) continue;
+            String key="pages/"+a.sha256();
+            facts.put(key,"UNKNOWN");
+            try {
+                Path path=home.toAbsolutePath().normalize();
+                for (String name:List.of(STORE,index.thread(),a.message(),"files",a.name())) {
+                    if (name.isBlank() || name.equals(".") || name.equals("..") || !Path.of(name).getFileName().toString().equals(name))
+                        throw new IOException();
+                    path=path.resolve(name);
+                    if (Files.isSymbolicLink(path)) throw new IOException();
+                }
+                if (a.bytes()>HARD_MAX_BYTES || !Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS)
+                        || !describeSource(path,a.message(),false).equals(a)) continue;
+                try (var pdf=org.apache.pdfbox.Loader.loadPDF(path.toFile(),org.apache.pdfbox.io.IOUtils.createTempFileOnlyStreamCache())) {
+                    int count=0;
+                    for (var ignored:pdf.getPages()) if (++count>10000) throw new IOException();
+                    if (count>0 && count==pdf.getNumberOfPages()) facts.put(key,Integer.toString(count));
+                }
+            } catch (IOException | RuntimeException unavailable) { /* retain UNKNOWN */ }
+        }
+        return facts;
+    }
+
     /** Re-read the registered originals without downloading. A later upload cannot inherit an earlier review. */
     public static boolean matchesReviewed(Path home,String task,String channel,String threadTs,Index index) throws IOException {
         if (home==null) return false;

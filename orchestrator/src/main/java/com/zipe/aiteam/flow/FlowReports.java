@@ -340,8 +340,9 @@ final class FlowReports {
                         ? executor.eligibility(flow,report) : executor.eligibility(flow)));
         Optional.ofNullable(preflight).ifPresent(reason ->
                 executor.remember(task,flow,Event.PREFLIGHT,Traceability.digest(report),reason));
+        var factsByDraft=executor.decisionFacts(flow,report);
         if (RequirementReview.beforeSubmission(flow,node,report,preflight,
-                facts -> executor.reviewDecision(task,flow,node,LiveSupervisor.Priority.FINAL_DRAFT,facts),
+                facts -> executor.reviewDecision(task,flow,node,LiveSupervisor.Priority.FINAL_DRAFT,facts+com.zipe.aiteam.review.DecisionReview.context(flow,factsByDraft)),
                 detail -> {
                     store.saveFlow(task.id(),flow);
                     audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,detail);
@@ -357,7 +358,7 @@ final class FlowReports {
                 routes+EvidencePlan.consultationContext(flow, () -> " 固定操作 "+OperationContract.planning(d))
                         +" 驗收條件 "+d.project().verification()+" 文件圖片 "+RequirementReview.policy(d).documentImages()+" 需求角色規則 "
                         +flow.snapshot.assets().getOrDefault(Objects.toString(node.instructions(),""),""),
-                input -> executor.reviewRequirements(task,flow,input),
+                factsByDraft,input -> executor.reviewRequirements(task,flow,input),
                 () -> store.saveFlow(task.id(),flow), entry -> {
                     executor.rememberReview(task,flow,entry);
                     String message = "第 "+flow.requirementReviews.size()+" 筆 "+entry.message();

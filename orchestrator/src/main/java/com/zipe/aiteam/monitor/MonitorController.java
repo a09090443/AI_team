@@ -340,7 +340,7 @@ public class MonitorController {
             var reviews=result.putArray("reviews");
             for (var entry:flow.path("requirementReviews")) {
                 var summary=reviews.addObject();
-                for (String field:List.of("at","result","draft","elapsedMs","evidence","verdicts"))
+                for (String field:List.of("at","result","draft","elapsedMs","evidence","verdicts","adjudication","reason"))
                     summary.set(field,entry.path(field));
             }
             result.put("baseline",flow.path("requirementSeal").path("draft").asText());

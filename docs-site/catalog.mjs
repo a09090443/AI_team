@@ -122,6 +122,7 @@ export const docs = [
       'orchestrator/teams/scripts/probe_resource.py', 'orchestrator/teams/scripts/import_artifact.py', 'orchestrator/teams/scripts/share_methods.py', 'orchestrator/teams/scripts/test_resources.py',
       'orchestrator/src/main/java/com/zipe/aiteam/review/EvidencePlan.java',
       'orchestrator/src/main/java/com/zipe/aiteam/review/SourcePlan.java',
+      'orchestrator/src/main/java/com/zipe/aiteam/review/DecisionReview.java',
       'orchestrator/src/main/java/com/zipe/aiteam/review/ProjectKnowledge.java',
       'orchestrator/src/main/resources/knowledge-index.txt',
       'orchestrator/src/test/java/com/zipe/aiteam/flow/ProjectKnowledgeTest.java',

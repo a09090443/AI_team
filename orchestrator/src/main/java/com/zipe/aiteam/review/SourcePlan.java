@@ -74,6 +74,8 @@ public final class SourcePlan {
             return "請補 source_plan.context、files 與 links，分清使用者原意及推論";
         String missing=ProjectKnowledge.problem(f,report);
         if (missing!=null) return missing;
+        missing=DecisionReview.problem(f,report);
+        if (missing!=null) return missing;
         var files=originals(f);
         var seen=new HashSet<String>();
         for (var file:plan.path("files")) {
@@ -98,7 +100,7 @@ public final class SourcePlan {
     }
 
     // Keep publication and conditional routes outside the clipped workspace/operation catalog.
-    private static String boundaries(FlowRun f) {
+    static String boundaries(FlowRun f) {
         var team = f.snapshot.definition();
         var policy = team.project().autonomy();
         var out = new StringBuilder("\n【本次配置快照，非授權】").append(f.snapshot.revision())
@@ -106,7 +108,7 @@ public final class SourcePlan {
                 .append(" pullRequestSyncAutoPush=").append(policy.pullRequestSyncAutoPush())
                 .append("。首次發布檢查通過後，前者 true 可自動推分支開 PR，false 須另核准。後者只管同步輪。")
                 .append("計畫核准、開 PR、合併分開。受限內容須先查實際外傳路徑、許可或隔離證據，不能假設發布前有人攔截。\n");
-        team.nodes().forEach((id,node) -> Optional.ofNullable(node.protectedPathFallback()).ifPresent(fallback ->
+        (DecisionReview.enabled(f) ? ResourcePolicy.nodes(team) : team.nodes()).forEach((id,node) -> Optional.ofNullable(node.protectedPathFallback()).ifPresent(fallback ->
                 out.append(id).append(" protectedPathFallback role=").append(fallback.role())
                         .append(" paths=").append(fallback.paths())
                         .append(" programRules=").append(Boolean.TRUE.equals(fallback.programRules()))

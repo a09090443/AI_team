@@ -25,6 +25,24 @@ class InboundFilesTest {
         return f;
     }
 
+    @Test void pageEvidenceUsesOriginalDigestAndRejectsChanges() throws Exception {
+        var dir=Files.createDirectories(home.resolve("slack-files/abc/123/files"));
+        var file=dir.resolve("spec.pdf");
+        try (var doc=new org.apache.pdfbox.pdmodel.PDDocument()) {
+            doc.addPage(new org.apache.pdfbox.pdmodel.PDPage());
+            doc.addPage(new org.apache.pdfbox.pdmodel.PDPage());
+            doc.save(file.toFile());
+        }
+        var digest=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
+        var a=new InboundFiles.Attachment("123","spec.pdf",Files.size(file),digest,false);
+        var index=new InboundFiles.Index("1","abc",List.of(a),0);
+        assertThat(InboundFiles.documentFacts(home,index)).containsEntry("pages/"+digest,"2");
+        Files.writeString(file,"changed");
+        assertThat(InboundFiles.documentFacts(home,index)).containsEntry("pages/"+digest,"UNKNOWN");
+        assertThat(InboundFiles.documentFacts(home,new InboundFiles.Index("1","../abc",List.of(a),0)))
+                .containsEntry("pages/"+digest,"UNKNOWN");
+    }
+
     @Test void pinnedCopiesSurviveReloadAndNestedCallsButNotForeignReaders() throws Exception {
         InboundFiles.register(home,"C","1","2","SYSTEM",List.of(file("F","sample.pdf",3)),1024,true);
         var first = InboundFiles.prepare(home,"42","C","1",work,work,null,

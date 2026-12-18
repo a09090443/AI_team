@@ -295,6 +295,7 @@ agent_team/
 │   │   │   ├── DecisionHistory.java  # 同次到訪反證與改判核對
 │   │   │   ├── ResourcePolicy.java    # 資源清單、補裝規則與真人升級查證契約
 │   │   │   ├── EvidencePlan.java      # 規劃查證來源、退件追蹤及重評證據
+│   │   │   ├── DecisionReview.java  # 草稿操作資格、條款追溯與異議重驗
 │   │   │   ├── ProjectKnowledge.java  # 需求前探索、版控引用核對與跨角色知識交接
 │   │   │   ├── SourcePlan.java        # 需求與附件來源、授權範圍及缺證診斷
 │   │   │   ├── RequirementReview.java # 五問審核、重送額度與版本收據

@@ -12,7 +12,7 @@ description: Slack 上建立與操作任務的指令、按鈕語意，以及維�
 
 查派工異議時，依序核對決策監督稽核、`escalationHistory` 的 `dispatch/` 紀錄、下一次交接與獨立收據。補查或要求修正不能證明已解決。
 
-啟用[專案知識探索](/docs/configurable-team#專案知識探索)後，可在[專案知識分頁](/docs/monitor-dashboard#專案知識)比對草稿、來源版本、未命中的引用與審核反證。
+啟用[專案知識探索](/docs/configurable-team#專案知識探索)後，可在[專案知識分頁](/docs/monitor-dashboard#專案知識)比對草稿、來源版本、未命中的引用與審核反證。啟用 `decisionReview` 時，展開各版五問查看條款、撤銷、補正及未決結果。
 
 查五問爭議時，依需求代次比對 `requirementReviews` 的 `repairs`、逐題 `evidence` 與 `escalationHistory` 的 `review/` 紀錄。監督意見只供查證，`ALIGNED` 不代表審查通過。詳見[五問強制審核](/docs/configurable-team#五問強制審核)。
 
