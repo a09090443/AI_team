@@ -216,6 +216,8 @@ bash deploy/bootstrap/check-source.sh
 
 [五問強制審核](/docs/configurable-team#五問強制審核) 設在 `project.autonomy.requirementReview`，省略即關閉。設定獨立 `reviewer`、`maxRevisions`（1 至 3）、`maxReviewRetries`（0 至 1）及選用的 `documentImages`。`evidencePlanning` 預設 false，啟用後共用唯讀查證結果、追蹤退件並核對結構化升級引用。
 同層 `attachVerifiedImages` 預設 false，須啟用 `evidencePlanning` 並明列 `documentImages`。只在允許將指定圖片提交給 Codex 驗收模型時啟用。
+可選的 `project.autonomy.knowledgeDiscovery.enabled` 預設關閉，需下述 `sourcePlanning`。可設定入口、引用數、摘要長度與重用方式，詳見[專案知識探索](/docs/configurable-team#專案知識探索)。
+
 同層 `sourcePlanning` 預設 false。開啟[任務與附件來源](/docs/configurable-team#任務與附件來源)需 `evidencePlanning` 及 `project.autonomy.autonomousResolution`。只影響新快照。
 
 [交付核對](/docs/configurable-team#必要驗收與操作核對) 的 `capabilityPlanning` 預設 false，需 v2 與 `autonomousResolution`，只能在新任務切換。其餘自主恢復設定可原地配置遷移。PR 衝突同步的兩個欄位讀**目前**配置（舊任務快照沒有），見 [已開 PR 的衝突同步](/docs/engineering-workflow#已開-pr-的衝突同步2026-10-23)。

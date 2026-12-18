@@ -295,6 +295,7 @@ agent_team/
 │   │   │   ├── DecisionHistory.java  # 同次到訪反證與改判核對
 │   │   │   ├── ResourcePolicy.java    # 資源清單、補裝規則與真人升級查證契約
 │   │   │   ├── EvidencePlan.java      # 規劃查證來源、退件追蹤及重評證據
+│   │   │   ├── ProjectKnowledge.java  # 需求前探索、版控引用核對與跨角色知識交接
 │   │   │   ├── SourcePlan.java        # 需求與附件來源、授權範圍及缺證診斷
 │   │   │   ├── RequirementReview.java # 五問審核、重送額度與版本收據
 │   │   │   └── DocumentImages.java   # 文件附圖的路徑、Git 物件與 PNG 查核
@@ -394,6 +395,7 @@ agent_team/
 │   │   │       └── assets/
 │   │   │           ├── index-*.js    # 打包後的 React 程式（檔名含內容雜湊）
 │   │   │           └── index-*.css
+│   │   ├── knowledge-index.txt       # 跨專案知識導航候選檔名，啟用時固定於團隊快照
 │   │   └── schema.sql                # 資料表基準 DDL，PostgreSQL 建庫工具據此轉換
 │   ├── src/test/java/com/zipe/aiteam/ # 測試，套件結構同主程式
 │   │   ├── SpringWiringTest.java
@@ -403,6 +405,7 @@ agent_team/
 │   │   ├── agent/
 │   │   ├── flow/
 │   │   │   ├── WorkshopTest.java     # 工具委託、重驗、重用及反證回歸
+│   │   │   ├── ProjectKnowledgeTest.java # 知識來源、過期、偽造與獨立審核回歸
 │   │   │   ├── DeliveryPolicyTest.java # 分類、混合來源及審查效力回歸
 │   │   │   ├── InternalDeliveryTest.java # 角色異議、交付限制與竄改回歸
 │   │   │   ├── FlowBranchBudgetTest.java # javac 統計流程分支與新增字串特判
@@ -559,9 +562,10 @@ agent_team/
 │   │   ├── history.test.mjs          # 歷程分頁、資料缺口與匯出安全回歸
 │   │   ├── replay.test.mjs           # 回歸測試：重播倒退、配置版本與返工辨識
 │   │   └── stamp.mjs                 # 計算原始碼戳記；--check 核對產物是否過期
-│   └── src/                          # 監控總覽、任務列表、任務詳情與十個分頁
+│   └── src/                          # 監控總覽、任務列表、任務詳情與十一個分頁
 │       ├── Metrics.tsx               # 效能、Session 成本、用量、比較與跨專案彙總
 │       ├── history.ts                # 彙整任務事件、標明資料缺口與產生離線報告
+│       ├── tabs/KnowledgeTab.tsx     # 專案知識來源、需求對應與五問審核
 │       ├── tabs/HistoryTab.tsx       # 執行歷程、查詢篩選與 HTML / JSON 下載
 │       ├── replay.ts                 # 合併稽核與階段回報，依重播位置還原節點紀錄
 │       ├── tabs/Replay.tsx           # 工作圖播放控制、事件時間軸與單步明細

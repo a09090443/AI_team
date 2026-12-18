@@ -206,6 +206,19 @@ sqlite3 ~/ai-team/ai-team.db "SELECT at,actor,action,detail FROM audit_log WHERE
 
 ### 需求來源紀錄
 
+啟用 [專案知識探索](configurable-team.md#專案知識探索) 時，`snapshot.definition.project.autonomy.knowledgeDiscovery` 固定探索設定，`snapshot.assets` 保存候選檔名清單。
+`stage_attempt.result.source_plan.knowledge` 隨草稿保存，核准的需求收據沿用 `flow_run.data.receipts`，無 DDL 異動。
+
+| 欄位 | 意義 |
+|---|---|
+| `discovery / entry / fallback` | 查過的導航、查詢及選擇理由。entry 指向被其他項目引用的入口 id。無入口時留空並提供 fallback 查證經過。 |
+| `conflicts / gaps` | 矛盾、重驗、仍無法確認的條件與替代證據。 |
+| `sources[]` | id（1–40 個英數、底線或連字號）、kind、path、anchor、finding、requirements、depends_on。相依只可指向前列 id，合計需涵蓋全部需求。知識 id 不取代交付分類的來源 id。 |
+| `checks` | 系統覆寫。head 是派工及回報時相符的 Git 版本，candidates 與 edges 為候選入口和解析出的相對連結數。proofs 依引用順序存 id、matched，命中時另存首個匹配行 line 與以 Traceability.digest 計算的 UTF-8 文字 JSON 摘要碼 digest。binding 綁定知識本體及核對結果。 |
+
+每筆 anchor 應為 8–120 字的單行非敏感原文。只支援同一 Git 版本內 1 MiB 以內的一般 UTF-8 檔案，不接受路徑跳脫、符號連結或子模組。未啟用的快照不補寫知識資料。
+
+
 啟用 `sourcePlanning` 後，需求輸出動態加入 `source_plan`，草稿保留於 `stage_attempt.result`，通過後隨需求節點的 `FlowRun.receipts` 保存並納入五問草稿摘要碼。沒有新增資料表。原始訊息及附件索引維持原位置。
 
 - `context` 記錄專案情境、證據及未知事項。

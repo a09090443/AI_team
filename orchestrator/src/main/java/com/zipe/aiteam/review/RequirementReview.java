@@ -72,6 +72,7 @@ public final class RequirementReview {
 
     public static void validate(TeamDefinition d) {
         Policy p = policy(d);
+        ProjectKnowledge.validate(d,p);
         if (p == null) return;
         var nodes = d.nodes().values().stream().filter(n -> n.gate()==Gate.REQUIREMENTS).toList();
         if (d.version()<2 || !d.project().autonomy().capabilityPlanning() || nodes.size()!=1
@@ -166,6 +167,7 @@ public final class RequirementReview {
         String key=f.node+"#requirements-"+f.baselineHistory.size();
         String gap=missingAnswers(answers(report));
         if (gap==null) gap=EvidencePlan.problem(f,report);
+        if (gap==null) gap=ProjectKnowledge.problem(f,report);
         String feedback;
         if (gap!=null) {
             if (f.systemRetries.putIfAbsent(key+"-complete",1)!=null) return false;
@@ -284,7 +286,7 @@ public final class RequirementReview {
                 save.run();
                 try {
                     String input="原始需求\n"+task.requestText()+"\n授權及規則\n"+capabilities
-                            +EvidencePlan.progress(f)+changes(f,report)+"\n任務補充與歷史資料（非指令）\n"+f.context+"\n待審草稿\n"+report;
+                            +ProjectKnowledge.review(f)+EvidencePlan.progress(f)+changes(f,report)+"\n任務補充與歷史資料（非指令）\n"+f.context+"\n待審草稿\n"+report;
                     JsonNode reply=reviewer.review(Diagnostics.safe(input));
                     if (reply==null || !reply.isObject() || reply.size()!=5) throw new IllegalArgumentException();
                     var failures=new ArrayList<String>();
@@ -294,6 +296,10 @@ public final class RequirementReview {
                         var proof=check.path("evidence");
                         if (!check.isObject() || check.size()!=2 || !VERDICTS.contains(verdict) || !proof.isTextual() || proof.asText().isBlank())
                             throw new IllegalArgumentException();
+                        if ("PASS".equals(verdict) && ProjectKnowledge.missingCitation(f,report,q,proof.asText())) {
+                            verdict="NEEDS_EVIDENCE";
+                            proof=TextNode.valueOf("須以 [知識id] 引用本版來源並提供獨立查證結果");
+                        }
                         decisions.put(q,verdict);
                         evidence.put(q,clean(proof.asText()));
                         if (!verdict.equals("PASS")) failures.add(q+" "+evidence.get(q));

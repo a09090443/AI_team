@@ -1,3 +1,15 @@
+.knowledge { overflow-wrap: anywhere; }
+.knowledge h2 { margin: 0; font-size: 16px; }
+.knowledge .meta { margin-top: 12px; }
+.knowledge select { max-width: 100%; padding: 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--fg); background: var(--panel); }
+.knowledge-scroll { overflow-x: auto; }
+.knowledge table { min-width: 620px; table-layout: fixed; }
+.knowledge th:first-child { width: 33%; }
+.knowledge th:last-child { width: 22%; }
+.knowledge td { vertical-align: top; line-height: 1.65; white-space: normal; }
+.knowledge details { margin: 6px 0; }
+.knowledge summary { color: var(--accent); cursor: pointer; }
+
 :root {
   --bg: #f7f7f5;
   --panel: #ffffff;

@@ -1,6 +1,6 @@
 ---
 title: 唯讀監控頁
-description: 選用、預設關閉、只綁本機的監控網頁：總覽與十個分頁的資料來源、驗收證據、安全邊界與已知限制。
+description: 選用、預設關閉、只綁本機的監控網頁：總覽與十一個分頁的資料來源、驗收證據、安全邊界與已知限制。
 ---
 
 # 唯讀監控頁
@@ -11,7 +11,7 @@ description: 選用、預設關閉、只綁本機的監控網頁：總覽與十�
 
 :::info[驗證狀態]
 
-下方總覽與十個任務分頁的操作畫面以模擬資料在 Chrome 或 Edge 擷取。原有六個分頁與 SSE 即時更新曾使用本機假資料開發伺服器（`MonitorDevServer`）在瀏覽器逐頁實測。總覽的任務統計已在瀏覽器對照實際資料。各實例另行授權啟用，驗證範圍見本機部署紀錄。
+下方總覽與十一個任務分頁的操作畫面以模擬資料在 Chrome 或 Edge 擷取。原有六個分頁與 SSE 即時更新曾使用本機假資料開發伺服器（`MonitorDevServer`）在瀏覽器逐頁實測。總覽的任務統計已在瀏覽器對照實際資料。各實例另行授權啟用，驗證範圍見本機部署紀錄。
 
 :::
 
@@ -160,6 +160,20 @@ ssh -N -L 8787:127.0.0.1:8787 agent@<vm>
 
 *範例資料｜現行版新增了核對清單筆數的指示。下方的本輪任務提示可用來查證該次呼叫的輸入。*
 
+### 專案知識
+
+啟用[專案知識探索](configurable-team.md#專案知識探索)後，點「專案知識」查看最近 20 份有知識紀錄的草稿。候選入口與文件連結來自系統探索，採用理由由角色提供。展開「內容摘要碼」可比對來源，展開下方的歷次五問可查看反證。五問清單涵蓋整個任務，審核草稿摘要碼與上方的資料列編號用途不同。
+
+![專案知識來源與需求對應，第三筆測試引用第二筆實作，展開審核可讀取補證理由。](./img/monitor/knowledge.png)
+
+*模擬資料驅動實際監控頁。新草稿的三筆引用均命中，上次審核要求補查測試，尚未建立基準。*
+
+切換上方選單，核對退回前的引用、查證缺口與替代方式。片段命中不代表已通過獨立審核。沒有紀錄時請核對快照開關及需求階段是否已回報。
+
+![切換到補查前的草稿，顯示兩筆命中及一筆待查證的測試來源。](./img/monitor/knowledge-gap.png)
+
+*模擬資料驅動實際監控頁。舊草稿的測試來源未命中，可與上一張補件後的結果比較。*
+
 ### 記憶分層
 
 在共同記憶的「交接紀錄」按「查看內容」，核對角色交接時可見的資訊。
@@ -259,7 +273,7 @@ ssh -N -L 8787:127.0.0.1:8787 agent@<vm>
 - **需求驗收**（`#/task/<id>/acceptance`）依凍結配置的 gate 取得現存需求、計畫與驗收收據。需求 ID 對照問題和情境，原子驗收 ID 對照工作單與情境。沒有原子項目的舊版每項需求計一次。計畫需符合目前 `baselineRevision`，驗收收據需同時符合基準與所屬計畫的 `Traceability.digest`，不採用歷史收據或受阻報告。
 - 「只看缺口」列出沒有情境，或任一對應情境缺結果、未 PASS、缺指令、實際結果或證據的項目。情境報告 PASS 只表示已有上述欄位，不能證明目前 HEAD 已獨立重驗、所有驗收節點已完成或已獲核准。獨立收據與變更檔案僅以任務為單位顯示，未逐檔歸屬到需求。缺需求基準時不推算覆蓋率。
 
-## 十個任務分頁
+## 十一個任務分頁
 
 | 分頁 | 資料來源 | 呈現 |
 |---|---|---|
@@ -270,6 +284,7 @@ ssh -N -L 8787:127.0.0.1:8787 agent@<vm>
 | 工作圖 | 任務凍結快照的配置 → `WorkGraph.fromDefinition`，狀態用 `WorkObserver.statuses(graph, flow)`；`migrationHistory` 保留重生前的版本 | DAG（dagre 排版），節點顏色＝狀態；點節點看工作單、receipt、blockedFinding、visits。分流節點的控制邊預設隱藏，可勾選顯示 |
 | 任務內容 | `task.request_text`、`flow.context` 中的真人補充、`workPlan`、`workOrders`（每節點最新一張）、`assignmentHistory`、`assignments` | 原始需求 → 工作計畫 → 工作單對照 |
 | 提示詞 | 凍結版：快照 `assets[role.prompt()]`＋`sharedInstructions`；現行版：`TeamCatalog.snapshot().assets()`；實際送出：`AI_TEAM_HOME/flow-assets/<task>/<rev>/<node>-call-*/` 的 `system.md`、`prompt.md`、`schema.json`、`input.json`、`rejected.json` | 依角色看凍結版／現行版與逐行差異；依呼叫時間列出實際送出的檔案 |
+| 專案知識 | `stage_attempt.result.source_plan.knowledge`、`requirementReviews`、`requirementSeal` | 顯示版本、引用與相依，切換草稿查看補件差異，不回傳逐字引用 |
 | 記憶分層 | 共同記憶：`context`（顯示對 `FlowContext.MAX` 的使用量）、`workPlan`、`workOrders`、`receipts`、`blockedFindings`、`issueInventory`、`issueEvidence`、`board`、`consultations`；角色私有記憶：`stage_attempt.session_id`、`task_checkpoint` 的 runtime／model／session | 兩層分區。私有層**只列 session 中繼資料**：內容在各 CLI 自己的 session，系統不保存，換 CLI 不延續 |
 | 模型用量 | agent_execution、agent_model_usage、agent_outcome_event | 逐次呼叫、覆蓋率與驗收追溯 |
 | 來回次數 | 見下節 | 五個指標卡、角色×角色交接矩陣、各節點返工長條、執行序列 |
@@ -307,6 +322,7 @@ ssh -N -L 8787:127.0.0.1:8787 agent@<vm>
 | `GET /tasks/{id}/graph?history=` | 工作圖（`history` 指定 `migrationHistory` 的第幾版） |
 | `GET /tasks/{id}/brief` | 任務內容 |
 | `GET /tasks/{id}/prompts`、`/prompts/{revision}/{call}/{file}` | 提示詞列表與單一實際送出檔 |
+| `GET /tasks/{id}/knowledge` | 專案知識與五問紀錄，移除 anchor 並遮蔽敏感值 |
 | `GET /tasks/{id}/memory` | 記憶分層 |
 | `GET /metrics?task=<id>` | 本機效能與呼叫，task 選填，無資料回空陣列，省略時附最近 300 筆配置觀察 |
 | `GET /metrics/projects?days=30` | 本機及授權來源分組統計，期間 0、7、30、90 天，0 為全部 |

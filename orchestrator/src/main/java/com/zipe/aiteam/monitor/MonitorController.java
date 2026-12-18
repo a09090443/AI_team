@@ -320,6 +320,34 @@ public class MonitorController {
         return queries.inputs.read(props.homePath(), id, revision, call, file, secrets());
     }
 
+    @GetMapping("/monitor/api/tasks/{id}/knowledge")
+    public JsonNode knowledge(@PathVariable String id) {
+        task(id);
+        var result=JSON.createObjectNode();
+        var attempts=result.putArray("attempts");
+        for (var row:queries.knowledgeReports(id)) {
+            try {
+                var knowledge=JSON.readTree(row.report());
+                if (!knowledge.isObject()) continue;
+                for (var source:knowledge.path("sources"))
+                    if (source instanceof com.fasterxml.jackson.databind.node.ObjectNode object) object.remove("anchor");
+                attempts.addObject().put("id",row.id()).put("node",row.node()).put("at",row.at())
+                        .set("knowledge",knowledge);
+            } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) { /* older free-form report */ }
+        }
+        var flow=tree(id);
+        if (flow!=null) {
+            var reviews=result.putArray("reviews");
+            for (var entry:flow.path("requirementReviews")) {
+                var summary=reviews.addObject();
+                for (String field:List.of("at","result","draft","elapsedMs","evidence","verdicts"))
+                    summary.set(field,entry.path(field));
+            }
+            result.put("baseline",flow.path("requirementSeal").path("draft").asText());
+        }
+        return Redaction.history(result,secrets());
+    }
+
     @GetMapping("/monitor/api/tasks/{id}/memory")
     public MemoryLayers.Result memory(@PathVariable String id) {
         task(id);

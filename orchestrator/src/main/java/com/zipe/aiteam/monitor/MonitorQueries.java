@@ -76,6 +76,14 @@ public class MonitorQueries {
                 c -> "PostgreSQL".equals(c.getMetaData().getDatabaseProductName())));
     }
 
+    public List<StageReport> knowledgeReports(String id) {
+        String extract=postgres() ? "(result::jsonb #> '{source_plan,knowledge}')::text"
+                : "json_extract(result,'$.source_plan.knowledge')";
+        return jdbc.query("SELECT id,role,completed_at,part FROM (SELECT id,role,completed_at,CASE WHEN json_valid(result) THEN "
+                +extract+" END AS part FROM stage_attempt WHERE task_id=?) k WHERE part IS NOT NULL ORDER BY id DESC LIMIT 20",
+                (rs,n) -> new StageReport(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getString(4)),id);
+    }
+
     public List<StageReport> recentReports(String id) {
         if (postgres()) return jdbc.query("""
                 SELECT id, role, completed_at, CASE WHEN json_valid(result) THEN json_build_object(

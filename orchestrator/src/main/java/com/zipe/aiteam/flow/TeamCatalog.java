@@ -84,6 +84,7 @@ public class TeamCatalog {
             readAsset(root, RequirementReview.PROMPT, assets);
             readAsset(root, RequirementReview.SCHEMA, assets);
             mapper.readTree(assets.get(RequirementReview.SCHEMA));
+            com.zipe.aiteam.review.ProjectKnowledge.pin(definition,assets);
         }
         String repository = env.apply(definition.project().repositoryEnv());
         require(repository != null && !repository.isBlank(), "未設定專案 repositoryEnv");

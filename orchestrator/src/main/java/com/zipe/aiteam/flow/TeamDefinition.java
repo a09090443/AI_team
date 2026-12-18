@@ -255,7 +255,15 @@ public record TeamDefinition(int version, String id, Project project, Map<String
                            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean capabilityPlanning,
                            @JsonInclude(JsonInclude.Include.NON_NULL) RequirementReview.Policy requirementReview,
                            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean autoCreatePullRequest,
-                           @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.publish.InternalDelivery.Policy internalDelivery) {
+                           @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.publish.InternalDelivery.Policy internalDelivery,
+                           @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.review.ProjectKnowledge.Policy knowledgeDiscovery) {
+        public Autonomy(int recoveries, int timeout, int continuations, boolean change, boolean routing,
+                        boolean defer, int rounds, boolean sync, boolean coverage, boolean pin, boolean resolution,
+                        boolean capability, RequirementReview.Policy review, boolean autoPr,
+                        com.zipe.aiteam.publish.InternalDelivery.Policy delivery) {
+            this(recoveries,timeout,continuations,change,routing,defer,rounds,sync,coverage,pin,resolution,
+                    capability,review,autoPr,delivery,null);
+        }
         public Autonomy(int modelTimeoutRecoveries, int maxTimeoutSeconds, int verificationContinuations,
                         boolean requirementChangeOptions, boolean channelCommandRouting, boolean deferUnverifiable,
                         int pullRequestSyncRounds, boolean pullRequestSyncAutoPush, boolean reviewCoverage,

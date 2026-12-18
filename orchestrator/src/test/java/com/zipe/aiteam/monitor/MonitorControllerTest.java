@@ -83,6 +83,19 @@ class MonitorControllerTest {
         mvc = MockMvcBuilders.standaloneSetup(controller).addFilters(new LoopbackOnlyFilter()).build();
     }
 
+    @Test void knowledgeExcludesRawTextAndMasksSecrets() throws Exception {
+        var report=JSON.readTree("""
+                {"source_plan":{"knowledge":{"discovery":"xoxb-1234567890-abcdefghij","sources":[{"id":"K1","anchor":"private fragment"}]}}}
+                """);
+        store.saveStage("1001",new com.zipe.aiteam.task.StageOutcome("intake","session",report,null,1));
+        mvc.perform(get("/monitor/api/tasks/1001/knowledge")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.attempts[0].knowledge.sources[0].id").value("K1"))
+                .andExpect(content().string(not(containsString("private fragment"))))
+                .andExpect(content().string(not(containsString("xoxb-"))));
+        mvc.perform(get("/monitor/api/tasks/1002/knowledge")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.attempts").isEmpty());
+    }
+
     @AfterEach void close() { stream.close(); }
 
     @Test void listsTasksNewestFirstWithFlowPosition() throws Exception {

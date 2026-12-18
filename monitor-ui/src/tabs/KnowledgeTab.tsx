@@ -1,0 +1,81 @@
+import { useState } from 'react';
+import { formatTime, useApi } from '../api';
+import { Empty } from '../ui';
+
+interface Source {
+  id: string; kind: string; path: string; finding: string;
+  requirements: string[]; depends_on: string[];
+}
+interface Proof { id: string; matched: boolean; line?: number; digest?: string }
+interface Attempt {
+  id: number; node: string; at: string;
+  knowledge: {
+    discovery: string; conflicts: string; gaps: string; sources: Source[];
+    entry?: string; fallback?: string;
+    checks?: { head?: string; proofs?: Proof[]; candidates?: number; edges?: number };
+  };
+}
+interface Review {
+  at: string; result: string; draft: string; elapsedMs: number;
+  evidence: Record<string, string>; verdicts: Record<string, string>;
+}
+interface Knowledge { attempts: Attempt[]; reviews?: Review[]; baseline?: string }
+
+export function KnowledgeTab({ taskId, refresh }: { taskId: string; refresh: number }) {
+  const { data, error } = useApi<Knowledge>(`/tasks/${taskId}/knowledge`, refresh);
+  const [chosen, choose] = useState<number>();
+  if (error) return <p className="error">讀取失敗：{error}</p>;
+  if (!data) return <Empty>載入中…</Empty>;
+  const attempt = data.attempts.find(a => a.id === chosen) ?? data.attempts[0];
+  if (!attempt) return <Empty>尚無專案知識紀錄。未啟用探索的舊任務不會回填。</Empty>;
+  const k = attempt.knowledge;
+  const sources = Array.isArray(k.sources) ? k.sources : [];
+  const proofs = k.checks?.proofs ?? [];
+  const reviews = data.reviews ?? [];
+  const matched = sources.filter((s,i) => proofs[i]?.matched && proofs[i].id === s.id);
+  const covered = new Set(matched.flatMap(s => s.requirements));
+  return <div className="knowledge">
+    <div className="card">
+      <div className="summary-head">
+        <h2>知識來源</h2>
+        <select aria-label="切換需求草稿" value={attempt.id} onChange={e => choose(Number(e.target.value))}>
+          {data.attempts.map(a => <option key={a.id} value={a.id}>草稿 #{a.id} · {a.node} · {formatTime(a.at)}</option>)}
+        </select>
+      </div>
+      <div className="meta">
+        <span>專案版本 <code>{k.checks?.head?.slice(0,12) || '未確認'}</code></span>
+        {k.checks?.candidates != null && <span>候選入口 {k.checks.candidates} 個 · 文件連結 {k.checks.edges} 條</span>}
+        <span>引用命中 {matched.length} / {sources.length}</span>
+        <span>對應需求 {covered.size} 項</span>
+        <span>待查證 {sources.length - matched.length} 筆</span>
+      </div>
+      <p>{k.discovery}</p>
+      {k.fallback && <p><strong>替代入口　</strong>{k.fallback}</p>}
+      {k.conflicts && <p><strong>矛盾與查證　</strong>{k.conflicts}</p>}
+      {k.gaps && <p><strong>缺口與替代方案　</strong>{k.gaps}</p>}
+      <div className="knowledge-scroll"><table>
+        <thead><tr><th>來源與版本核對</th><th>判斷依據</th><th>需求與相依來源</th></tr></thead>
+        <tbody>{sources.map((s,i) => {
+          const proof = proofs[i];
+          const ok = proof?.matched && proof.id === s.id;
+          return <tr key={i}>
+            <td><strong>{s.id} · {s.kind}{s.id === k.entry && ' · 入口'}</strong><br/><code>{s.path}{ok && ':' + proof.line}</code><br/>
+              <span style={{ color: ok ? 'var(--good)' : 'var(--warn)' }}>{ok ? '片段命中' : '待查證'}</span>
+              {ok && <details><summary>內容摘要碼</summary><code>{proof.digest}</code></details>}
+            </td>
+            <td>{s.finding}</td>
+            <td>{s.requirements?.join('、') || '背景資料'}<br/>{s.depends_on?.length > 0 && '依據 ' + s.depends_on.join('、')}</td>
+          </tr>;
+        })}</tbody>
+      </table></div>
+      <p className="muted">片段命中表示該版本含有引用文字。請另查五問審核，確認結論與驗收方式。</p>
+    </div>
+    <div className="card"><h2>任務歷次五問審核</h2>
+      <p>共 {reviews.length} 次 · 審核累計 {Math.round(reviews.reduce((n,r) => n + r.elapsedMs, 0)/1000)} 秒 · {data.baseline ? '已建立需求基準' : '尚未建立需求基準'}</p>
+      {reviews.map((r,i) => <details key={i}>
+        <summary>{formatTime(r.at)}　{r.result}　草稿摘要碼 {r.draft.slice(0,12)}</summary>
+        {Object.entries(r.verdicts ?? {}).map(([q,v]) => <p key={q}><strong>{q} · {v}</strong>　{r.evidence[q]}</p>)}
+      </details>)}
+    </div>
+  </div>;
+}

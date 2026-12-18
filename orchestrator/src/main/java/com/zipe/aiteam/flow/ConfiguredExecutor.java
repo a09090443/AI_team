@@ -5,6 +5,7 @@ import com.zipe.aiteam.slack.InboundFiles;
 import com.zipe.aiteam.review.DocumentImages;
 import com.zipe.aiteam.review.EvidencePlan;
 import com.zipe.aiteam.review.SourcePlan;
+import com.zipe.aiteam.review.ProjectKnowledge;
 import com.zipe.aiteam.review.ResourcePolicy;
 import com.zipe.aiteam.review.DecisionHistory;
 import com.zipe.aiteam.support.Workshop;
@@ -333,6 +334,7 @@ public class ConfiguredExecutor {
         AgentRuntime runtime = runtimes.require(role.runtime());
         Path cwd = checkedDirectory(task,flow,node,!flow.dialogue);
         String remoteNotice = remoteFreshness(flow, cwd);
+        var discovery=ProjectKnowledge.prepare(flow,node,workspaces,cwd);
         SandboxPolicy selectedPolicy = policy(flow, node, runtime, cwd);
         // 新契約專案才啟用；舊快照不因更新程式被暗中加上新派工條件。
         OperationPreflight.Evidence evidence = null;
@@ -354,6 +356,7 @@ public class ConfiguredExecutor {
             system += skillInstructions(flow.snapshot, node);
             if (node.instructions() != null) system += "\n\n【本次階段指示，優先於角色的一般工作說明】\n" + flow.snapshot.assets().get(node.instructions());
         }
+        system += discovery.instructions();
         if (IssueTracker.enabled(flow) && flow.pinReview == null) system += "\n\n" + flow.snapshot.assets().get(IssueTracker.CONTRACT);
         // 驗收腳本預審：同一角色、唯讀，換上預審的指示與 schema（ScriptPinReview）。
         if (flow.pinReview != null) system += "\n\n【本次階段指示，優先於角色的一般工作說明】" + ScriptPinReview.INSTRUCTIONS;
@@ -535,7 +538,7 @@ public class ConfiguredExecutor {
         context.append(ResourcePolicy.stage(task,flow,node)).append(DecisionHistory.notice(flow));
         schema = Workshop.offer(flow, node, schema, context, props.homePath(), Consultation.roundsUsed(flow),task.requestText());
         context.append(com.zipe.aiteam.support.ToolLibrary.outputs(flow,root));
-        context.append(SourcePlan.context(flow)).append(AutonomousResolution.instructions(flow, node))
+        context.append(SourcePlan.context(flow)).append(discovery.context()).append(AutonomousResolution.instructions(flow, node))
                 .append(RequirementReview.instructions(flow,node));
         if (!flow.dialogue && AgentDispatch.enabled(node) && node.scope() == Scope.WORKSPACE && "codex".equals(role.runtime()))
             context.append("\n本次由系統核對變更後代為 commit；完成修改與品質檢查即可，不要因無法 commit 回報受阻。")
@@ -636,6 +639,7 @@ public class ConfiguredExecutor {
         inspection.problem(Optional.ofNullable(result).map(AgentRuntime.RuntimeResult::structuredOutput).orElse(null),
                         workspaces,task.id())
                 .ifPresent(reason -> supervision.putIfAbsent(task.id(), reason));
+        discovery.record(Optional.ofNullable(result).map(AgentRuntime.RuntimeResult::structuredOutput).orElse(null));
         skillLearning.capture(task, flow, skills, result);
         memory.inline.capture(task, flow, inline, result);
         memory.feedback(task, flow, experience, result);
@@ -857,7 +861,7 @@ public class ConfiguredExecutor {
         Path prompt = root.resolve(stage + ".md");
         Files.writeString(prompt, DispatchInput.system(system));
         var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt, shared(task,flow,AgentDispatch.effective(flow,flow.node))
-                + context + planningFacts(flow,cwd) + resources(flow,roleId) + memory.reference(task,flow)
+                + ProjectKnowledge.handoff(flow,workspaces,cwd) + context + planningFacts(flow,cwd) + resources(flow,roleId) + memory.reference(task,flow)
                 + Workshop.reviewOutputs(flow,root),
                 List.of("Read", "Grep", "Glob").stream().filter(tool -> !RequirementReview.intake(flow,current)
                         || role.tools()!=null && role.tools().contains(tool)).toList(), schema, null, 10, Duration.ofSeconds(300),

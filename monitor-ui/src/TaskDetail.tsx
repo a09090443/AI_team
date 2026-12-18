@@ -9,6 +9,7 @@ import { Recovery, Acceptance } from './tabs/Trace';
 import { GraphTab } from './tabs/GraphTab';
 import { BriefTab } from './tabs/BriefTab';
 import { PromptsTab } from './tabs/PromptsTab';
+import { KnowledgeTab } from './tabs/KnowledgeTab';
 import { MemoryTab } from './tabs/MemoryTab';
 import { RoundTripsTab } from './tabs/RoundTripsTab';
 
@@ -21,6 +22,7 @@ export const TABS = [
   { id: 'brief', label: '任務內容' },
   { id: 'prompts', label: '提示詞' },
   { id: 'memory', label: '記憶分層' },
+  { id: 'knowledge', label: '專案知識' },
   { id: 'usage', label: '模型用量' },
   { id: 'roundtrips', label: '來回次數' },
 ] as const;
@@ -81,6 +83,7 @@ export function TaskDetail({ taskId, tab }: { taskId: string; tab: TabId }) {
         {tab === 'graph' && <GraphTab key={taskId} taskId={taskId} refresh={refresh} />}
         {tab === 'brief' && <BriefTab taskId={taskId} refresh={refresh} />}
         {tab === 'prompts' && <PromptsTab taskId={taskId} refresh={refresh} />}
+        {tab === 'knowledge' && <KnowledgeTab key={taskId} taskId={taskId} refresh={refresh} />}
         {tab === 'memory' && <MemoryTab taskId={taskId} refresh={refresh} />}
         {tab === 'usage' && <Metrics key={taskId} taskId={taskId} refresh={refresh} />}
         {tab === 'roundtrips' && <RoundTripsTab taskId={taskId} refresh={refresh} />}

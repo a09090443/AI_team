@@ -590,9 +590,13 @@ public class WorkspaceManager {
      * 用已提交的物件而不是工作目錄檔案，未提交或被忽略的產物不影響指紋。
      */
     public List<String> treeEntries(String taskId, String commit) throws WorkspaceException {
+        return treeEntries(pathFor(taskId),commit);
+    }
+
+    public List<String> treeEntries(Path cwd, String commit) throws WorkspaceException {
         if (commit == null || !commit.matches("[0-9a-f]{40,64}")) throw new WorkspaceException("無效 commit：" + commit);
         List<String> entries = new ArrayList<>();
-        for (String raw : gitOutput(pathFor(taskId), "ls-tree", "-r", "-z", "--full-tree", commit).split("\u0000")) {
+        for (String raw : gitOutput(cwd, "--no-replace-objects", "ls-tree", "-r", "-z", "--full-tree", commit).split("\u0000")) {
             if (raw.isEmpty()) continue;
             int tab = raw.indexOf('\t');
             String[] meta = tab < 0 ? new String[0] : raw.substring(0, tab).split(" ");
@@ -642,6 +646,10 @@ public class WorkspaceManager {
         String ref = "refs/heads/" + branch;
         git(repository, "fetch", "--quiet", "--no-tags", "origin", "+" + ref + ":refs/remotes/origin/" + branch);
         return gitOutput(repository, "rev-parse", "--verify", "refs/remotes/origin/" + branch + "^{commit}");
+    }
+
+    public String knowledgeHead(Path ws) throws WorkspaceException {
+        return gitOutput(ws, "--no-replace-objects", "rev-parse", "--verify", "HEAD^{commit}");
     }
 
     public String readCommittedText(Path ws, String commit, String path, int maxBytes) throws WorkspaceException {
