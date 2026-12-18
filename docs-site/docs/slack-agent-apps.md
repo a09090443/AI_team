@@ -16,10 +16,10 @@
 | App | manifest | 用途 |
 |---|---|---|
 | 主 App `zipe-ai-team` | `deploy/slack-app-manifest.yaml` | 接收需求、排程、按鈕與流程控制、佇列狀態與錯誤訊息 |
-| PM／Architecture／Backend／QA／Code Reviewer | `deploy/agent-manifests/*.yaml` | 以角色身分發言、交接時真正 @ 到對方、接收對該角色的直接提問 |
+| PM／Architecture／Backend／QA／Code Reviewer | `deploy/agent-manifests/*.yaml` | 以角色身分發言、接收對該角色的直接提問 |
 
 角色 App 不做也能運作——角色會退回「主 App 換名字」的模式，差別是不會出現在成員清單，
-**交接訊息裡的 mention 會變成粗體文字而 tag 不到人**，也不能直接 @ 角色提問。
+由主 App 代發，也不能直接 @ 角色提問。
 
 上表是現行預設團隊，不是配置式模式的角色上限。要在 `orchestrator/teams/*.json` 新增第六個以上的角色，
 依下方「新增配置式角色」辦理；不要把新角色硬加進 legacy role switch。
@@ -60,7 +60,7 @@ token 只寫進權限 600 的 `env.sh`；**不要貼進聊天、shell 指令歷�
 | QA Agent | `SLACK_BOT_TOKEN_QA` | `SLACK_APP_TOKEN_QA` |
 | Code Reviewer | `SLACK_BOT_TOKEN_CODE_REVIEW` | `SLACK_APP_TOKEN_CODE_REVIEW` |
 
-角色缺 Bot Token 時發言退回主 App 名稱覆寫；缺 App-Level Token 且未設定 HTTP 時直接 @ 該角色不會有反應，其餘功能不受影響。
+角色缺 Bot Token 時發言使用主 App 本身名稱；缺 App-Level Token 且未設定 HTTP 時直接 @ 該角色不會有反應，其餘功能不受影響。
 
 :::warning
 
@@ -142,7 +142,7 @@ App ID 可直接開 `https://api.slack.com/apps/<App ID>`：Bot Token 在 **OAut
 **Basic Information → App-Level Tokens**（名稱 `socket`、scope `connections:write`）。
 
 - 變數名稱與其他實例相同，但填進**該實例自己的** `env.sh`（例如 `~/ai-team-<實例>/env.sh`），值是這組 App 的 token。
-- 分段改派段的 Codex 角色（例如 `builder_codex`）通常不另建 App，Bot Token 留空時由主 App 以原角色名稱代發。
+- 分段改派段的 Codex 角色（例如 `builder_codex`）通常不另建 App，Bot Token 留空時由主 App 以主 App 身分代發。
 - 這組 App 都要 `/invite` 進該實例的頻道，`AI_TEAM_CHANNEL_ID` 填該頻道 ID；不要把其他實例的 App 留在這個頻道。
 - 建立後以 auth.test 確認身分，服務啟動 log 應顯示各角色為獨立帳號、選定的 Socket Mode 或 HTTP 皆啟動；直接 @ 與流程身分仍要以真實訊息驗證。
 - `SLACK_INGRESS_READY sockets=N` 表示已配置的 HTTP 入口完成本機綁定，且主 App 和所有已啟用的角色 Socket Mode 在同一輪通過 SDK 連線檢查（最多三輪）。N 包含主 App，不含 HTTP 角色。這個訊號無法證明公開 HTTPS 轉送或 Slack 事件已送達。
@@ -170,7 +170,7 @@ App ID 可直接開 `https://api.slack.com/apps/<App ID>`：Bot Token 在 **OAut
 
 ### 既有 App 補上傳檔案權限
 
-2026-11-03 起 manifest 內含 `files:write`，供團隊配置啟用 `attachments` 後上傳附件（見[附件上傳到討論串](configurable-team.md#附件上傳到討論串2026-11-03)）。
+manifest 保留 `files:write`，目前外送規則不傳送未經獨立內容核可的檔案。
 2026-11-06 起另含 `files:read`，供系統下載使用者在 @訊息附上的檔案（見[接收使用者附檔](configurable-team.md#接收使用者附檔2026-11-06)）。
 之前建立的 App 要由管理者本人逐一補上（OAuth 授權無法自動化）：
 
@@ -194,7 +194,7 @@ App ID 可直接開 `https://api.slack.com/apps/<App ID>`：Bot Token 在 **OAut
 
 :::warning
 
-交接訊息中的 mention 是**通知**，不是**觸發**；實際執行順序由 orchestrator 驅動，
+內部交接不再發出 mention；實際執行順序由 orchestrator 驅動，
 理由見 [互動模型](interaction-model.md)。
 
 :::

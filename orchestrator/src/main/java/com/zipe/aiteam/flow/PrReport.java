@@ -95,7 +95,7 @@ final class PrReport {
         if (shots == 0 && videos == 0)
             return "- **沙箱 E2E 截圖與影片**：沒有取回（Runner 未把畫面放進 AI_TEAM_E2E_ARTIFACTS）\n";
         return "- **沙箱 E2E 截圖與影片**：" + shots + " 張截圖、" + videos
-                + " 支影片，已由系統貼在 Slack 任務討論串（GitHub 沒有上傳檔案的 API，無法放進 PR）\n";
+                + " 支影片，請於受限環境檢閱\n";
     }
 
     /** 在行邊界截斷，避免切斷清單或行內程式碼。 */
@@ -131,11 +131,11 @@ final class PrReport {
         }
         if (receipt.e2eScreenshots() != null)
             out.append("- 瀏覽器 E2E 截圖：").append(receipt.e2eScreenshots() > 0
-                    ? receipt.e2eScreenshots() + " 張，已由系統貼在 Slack 任務討論串（GitHub 沒有上傳圖片的 API，無法放進 PR）"
+                    ? receipt.e2eScreenshots() + " 張，請於受限環境檢閱"
                     : "測試沒有留下截圖（專案 playwright.config 的 use 未設 screenshot: 'on'）").append('\n');
         if (receipt.e2eVideos() != null)
             out.append("- 瀏覽器 E2E 影片：").append(receipt.e2eVideos() > 0
-                    ? receipt.e2eVideos() + " 支，已由系統貼在 Slack 任務討論串（GitHub 沒有上傳檔案的 API，無法放進 PR）"
+                    ? receipt.e2eVideos() + " 支，請於受限環境檢閱"
                     : "測試沒有留下影片（專案 playwright.config 的 use 未設 video: 'on'）").append('\n');
         if (receipt.decisions() != null) {
             out.append("- 指令決定（").append(VerificationPlan.summary(receipt.decisions())).append("，系統依變更檔案判定）：\n");

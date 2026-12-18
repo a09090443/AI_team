@@ -335,6 +335,8 @@ agent_team/
 │   │   │   ├── DocumentMarkdown.java # 附檔 PDF／docx／xlsx／xls／pptx 轉 Markdown 輔助版本（pdf2md、PDFBox、POI）
 │   │   │   ├── SlackLinks.java       # 發言前把裸網址包成 <url>，避免全形標點被連進網址
 │   │   │   ├── SlackBlocks.java      # 訊息版面與按鈕 action_id
+│   │   │   ├── DeveloperMode.java    # 個人開發者模式與僅本人可見的統計通知
+│   │   │   ├── SlackAudience.java    # Slack 使用者摘要、重複通知及外送內容限制
 │   │   │   ├── SlackReport.java      # 階段報告的 Slack 呈現
 │   │   │   ├── HumanGate.java        # 停下等人時的白話說明與選項按鈕
 │   │   │   ├── HumanInput.java       # 要填內容的選項：按鈕打開 Slack 輸入視窗

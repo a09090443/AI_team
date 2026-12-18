@@ -6,6 +6,8 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 # 系統全貌
 
+Slack 通知由 `SlackAudience` 檢查摘要與版面，派工、諮詢與五問另存於任務紀錄。詳見[進度通知](/docs/slack-progress)。
+
 `SourcePlan` 按快照擴充需求 schema、核對來源及原檔引用。`ConfiguredExecutor` 將來源提供給階段、諮詢與監督，`FlowReports` 在既有轉交補查內請求缺證診斷。`DecisionHistory` 只交接本輪新裁定的遮蔽摘要。發布與備援資料由 `SourcePlan` 直接讀取快照，執行時仍須另行驗權。
 
 獨立 SERVICE 可依需求基準執行[停機與查核](/docs/service-delivery#停止既有沙箱服務)。ServiceDelivery 核對報告，FlowReports 從 OperationJobs 查核固定執行器的收據。
@@ -69,7 +71,7 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 
 有授權 `serviceTarget` 時由 `SandboxE2e` 優先要求部署後真實 E2E 與同次部署收據，缺 Runner 不降成本機；開啟 `autonomy.reviewCoverage` 時由 `ReviewCoverage` 要求審查逐項交代所有驗收項目並帶入上一輪判定；釘選驗收腳本改版時 `ScriptPinChange` 停給負責人核准，開啟 `autonomy.scriptPinReview` 時先由 `ScriptPinReview` 請訂計畫的角色唯讀預審，有缺口交回實作（`#pin-review`）；新提交只改 `serviceTarget.deployUnaffectedPaths` 時由 `SandboxE2e.carryDeployment` 沿用前次部署，QA 沒對目前部署跑 E2E 時系統請它補跑一次（`#sandbox-e2e-missing`）；獨立驗證只保留非本機 E2E 指令。
 `FlowEngine` 在這條路線啟動部署前核對已提交 Runner 與工作區檔案；已提交內容改版時由 `ScriptPinChange` 停下請負責人核准，核准後只修改 `FlowRun.taskPins` 與任務快照。`FlowSuccessors` 對承接版本重新查證，`FlowPublication` 收到 PR 合併證據後重查發布條件，再由 `PinnedConfigUpdater` 比對遠端基準、同步寫回 overlay 與線上 teams，`TeamCatalog.reload` 確認版本後才提供給新任務（見[釘選腳本改版的核准](/docs/browser-e2e#釘選腳本改版的核准)）。QA 選用的本機固定操作由 `IndependentVerifier` 在隔離副本試跑，成功證據可按配置重用。詳見 [QA 配置試跑](/docs/baseline-verification#接入部署後-qa-時的試跑)。
-由 `SlackNotifier.uploadConfigured` 以角色身分上傳到討論串，失敗不影響流程。詳見[附件上傳到討論串](/docs/configurable-team#附件上傳到討論串2026-11-03)。
+未經獨立內容核可時，`SlackNotifier.uploadConfigured` 不傳送附件，不影響驗收收據。詳見[附件上傳到討論串](/docs/configurable-team#附件上傳到討論串2026-11-03)。
 反方向：使用者 @訊息的附檔由 `SlackListener` 經 `InboundFiles` 登錄（不連網），`FlowDialogue.stageInbox` 在執行 agent 前以 `SlackNotifier.downloadFile` 下載並放進工作目錄的 `.ai-team-inbox/`（git exclude），PDF／Office 另由 `DocumentMarkdown` 轉出 `.md` 輔助版本。附件索引保存在 `FlowRun.attachments`。`ConfiguredExecutor.invoke` 透過 `InboundFiles.acquire` 為獨立審核、諮詢及一般派工核對版本並補回副本。Linux 可讓 PDF 優先在隔離環境使用本機 `pdf2md`，失敗回退 PDFBox。詳見[接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06)。
 
 設定了 `project.dynamicPlan` 的團隊採任務導向動態拆解：planner 節點產出工作計畫（`DynamicPlan` 驗證），`FlowEngine` 在 planner 完成後停下請真人核准工作圖（`GraphApproval`），核准後以管理者範本把工作項實例化成全新 v2 定義（`DynamicPlan.instantiate`／`regenerate`，通過完整 `TeamCatalog.validate`）並重生該任務快照，之後原樣驅動；權限只來自範本，重生後 `dynamicPlan` 清空。動態工作項在建立工作單前由 `WorkGraph.prerequisites` 列出核准計畫內所有上游，再由 `FlowEngine.checkNodeDependencies` 核對契約；同一輪續跑不重複派工。工作圖模型與排程判斷在 `WorkGraph`／`WorkItem`／`WorkScheduler`；觀察者（`WorkObserver`）在驅動期回報工作圖進度（第 6 點），並在 `observeDriftBudget`&gt;0 時以唯讀 AI（有界 budget）判斷工作項是否偏離目標，偏離則循既有 `blocked` 路由交 triage，不自行擴權。記憶採兩層：共同記憶（`flow_run` 快照裡的看板、問題清單、交接、報告收據、工作計畫與觀察者狀態）持久且跨 CLI／角色／session，是唯一交接面；角色私有記憶（各 CLI 的對話 session）僅限單次會話、非交接面。未設定＝停用、既有配置不變。已在隔離 Slack 實例驗證工作圖核准、實例化、範本固定操作綁定與專用語意觀察者呼叫。詳見[任務導向動態拆解](/docs/configurable-team#任務導向動態拆解2026-12-10)與其中的[記憶分層](/docs/configurable-team#記憶分層)。
@@ -223,7 +225,7 @@ agent 不能自行指定角色或跳到任意節點。
 | `flow/` | 配置式流程引擎與 v2 契約 | `FlowEngine`、`TeamDefinition`、`TeamCatalog`、`FlowLimits`、`AutomaticHandoff`、`Traceability`、`IndependentVerifier`、`VerificationPlan`、`OperationContract`、`OperationJobs`、`PlanApproval`、`ToolTrust`；動態拆解：`WorkGraph`、`WorkItem`、`WorkScheduler`、`DynamicPlan`、`GraphApproval`、`WorkObserver` |
 | `runtime/` | 各 CLI adapter、typed timeout 與診斷 | `AgentRuntime`、`RuntimeRegistry`、`ClaudeCodeRuntime`、`CodexRuntime`、`OpenCodeRuntime`、`RuntimeTimedOut`、`QuotaExceeded`、`ProviderAccessDenied`、`ProviderRefusal` |
 | `sandbox/` | systemd 執行沙箱與政策 | `ExecutionSandbox`、`SandboxPolicy`、`SandboxUnitCleanup`、`TaskUnits` |
-| `slack/` | Slack 進入點、發言身分、按鈕、進度卡 | `SlackListener`、`SlackEvents`（選用的角色 HTTP 簽章驗證與事件分流）、`SlackNotifier`、`SlackLinks`、`HumanGate`、`HumanInput`、`PlanReview`、`SpinoffButtons`、`StageProgress` |
+| `slack/` | Slack 進入點、發言身分、按鈕、進度卡 | `SlackListener`、`SlackEvents`（選用的角色 HTTP 簽章驗證與事件分流）、`SlackNotifier`、`SlackAudience`、`DeveloperMode`（個人統計）、`SlackLinks`、`HumanGate`、`HumanInput`、`PlanReview`、`SpinoffButtons`、`StageProgress` |
 | `store/` | 預設 SQLite、實驗性 PostgreSQL 存取與稽核；寫入成功後發監控事件（選配） | `TaskStore`、`AuditLog` |
 | `monitor/` | 選用的唯讀監控頁後端（預設關閉、只綁本機）：查詢、指標、SSE | `MonitorController`、`MonitorQueries`、`MonitorStream`、`RoundTripMetrics`、`WorkGraphView`、`PromptFiles`、`Redaction` |
 | `workspace/` | 每任務獨立 clone；磁碟不足或閒置時回收建置產物 | `WorkspaceManager`、`WorkspaceReclaimer` |

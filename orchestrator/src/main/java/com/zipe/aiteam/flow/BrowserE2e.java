@@ -399,7 +399,7 @@ public final class BrowserE2e {
                 + "1. " + (p.isEmpty() ? "" : dir + "/") + "package.json 的 devDependencies 加入 @playwright/test，scripts 加入 \"test:e2e\": \"playwright test\"。\n"
                 + "2. 新增 " + p + "playwright.config.ts：只用 chromium；workers 設 1；用 webServer 啟動前端的預覽或開發伺服器，"
                 + "綁定 127.0.0.1 的固定埠，reuseExistingServer 設 false；use 設 screenshot: 'on' 與 video: 'on'，通過的測試也留下畫面與操作錄影，"
-                + "系統會把截圖與影片貼到任務討論串給人檢視。\n"
+                + "截圖與影片只供內部檢閱。\n"
                 + "3. 測試不得連到真正的後端、資料庫或外部網站：前端呼叫的 API 一律用 page.route 攔截並回傳固定的假資料。\n"
                 + "4. 為主要頁面寫基本 E2E 測試：頁面能開啟、主要資料能顯示，以及一個主要操作的成功與失敗情況。\n"
                 + "5. " + p + "test-results 與 " + p + "playwright-report 加進 .gitignore。\n"

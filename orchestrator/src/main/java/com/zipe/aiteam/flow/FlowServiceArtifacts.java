@@ -131,7 +131,7 @@ final class FlowServiceArtifacts {
         if(node.gate()!=Gate.SERVICE && !ServiceSupport.serviceDialogue(flow))return;
         if(!flow.dialogue && engine.operationBatch(task,flow).pending())return;
         String generation=supportGeneration(task,flow);
-        try(var progress=new StageProgress(slack,store,task,"服務入口診斷與既有版本修復（尚未呼叫模型）",props.progressIntervalSeconds(),true)) {
+        try(var progress=new StageProgress(slack,store,task,"檢查並修復服務",props.progressIntervalSeconds(),true)) {
             audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,"模型前固定診斷開始，generation="+generation);
             String outcome=ServiceSupport.collect(props.homePath(),task.id(),flow.dialogue?flow.parentId:task.id(),target.name(),generation,
                     () -> flowNotices.aborted(task)||engine.interruptRequests.containsKey(task.id()));

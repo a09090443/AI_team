@@ -80,7 +80,7 @@ public final class Attachments {
         var policy = BrowserE2e.policy(flow);
         if (policy == null) return "";
         return "瀏覽器 E2E 的截圖與影片（" + BrowserE2e.prefix(policy.directory()) + BrowserE2e.OUTPUTS.getFirst()
-                + "）會在系統獨立驗證跑完後由系統統一貼到討論串，不要再把它們列進 attachments，避免同一批畫面重複出現。";
+                + "）會在系統獨立驗證跑完後由系統保留供內部檢閱，不要再把它們列進 attachments，避免同一批畫面重複出現。";
     }
 
     /** 逐一檢查 agent 宣告的檔案；不通過的列出原因，不影響階段結果。 */

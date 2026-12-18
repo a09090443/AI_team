@@ -101,10 +101,10 @@ final class FlowRecovery {
         if (quota != null && store.checkpoint(task.id()).isPresent()) {
             store.saveFlow(task.id(), flow);
             store.saveCheckpoint(store.checkpoint(task.id()).orElseThrow().withReason(quota.getMessage()));
-            flowNotices.state(task, Task.State.WAITING_QUOTA, "任務 #" + task.id() + " 等待額度，原節點與配置已保存");
+            flowNotices.state(task, Task.State.WAITING_QUOTA, "任務 #" + task.id() + " 等待額度，進度已保存");
             String message = "任務 #" + task.id() + " 已因額度停止。\n"
                     + com.zipe.aiteam.task.QuotaMessage.resetLine(quota.getMessage(), java.time.Instant.now())
-                    + "系統將安排自動續跑並另行回報嘗試時間，也可手動按繼續。沿用原角色、runtime 與配置。"
+                    + "系統將安排自動續跑並另行回報嘗試時間，也可手動按繼續。"
                     + "\n（技術細節已記錄在稽核紀錄。）";
             // 額度用完時不呼叫說明 agent：同一個帳號的額度也用完了，只會白等逾時。
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "額度停止：" + Diagnostics.describe(e));
@@ -162,11 +162,6 @@ final class FlowRecovery {
                         "模型拒答自動恢復（第 " + retry + "／" + REFUSAL_RECOVERIES + " 次）：節點 " + refusalNode
                                 + (switched ? "，改派 " + current + " → " + nextRole : "，同角色開新 session")
                                 + "；已還原本輪計數與一次性授權。" + Diagnostics.describe(e));
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：「" + FlowNotices.stepName(flow)
-                        + "」的 AI 模型被供應商的安全機制拒答，沒有做任何修改。"
-                        + (switched ? "系統已改由 " + roles.get(nextRole).name() + "（" + roles.get(nextRole).runtime() + "）接手"
-                                    : "系統已開新對話重試")
-                        + "，這一步不需要你處理。");
                 engine.run(task);
             }
         } else if (com.zipe.aiteam.runtime.ProviderAccessDenied.find(e) != null) {
@@ -177,7 +172,7 @@ final class FlowRecovery {
                 flow.activeNode = null; task.continuation(null);
             }
             flowNotices.waitHumanForError(task, flow, attempt.countedNode == null ? ""
-                    : "這一步（" + attempt.countedNode + "）的重跑次數"
+                    : "本階段的重跑次數"
                       + (attempt.usedRecovery ? "與一次性受控恢復授權" : "")
                       + (attempt.usedAutomaticHandoff != null ? "及自動處理額度" : "")
                       + "已還原，這次不算一次失敗。", e);
@@ -237,10 +232,6 @@ final class FlowRecovery {
                 (stalled ? "模型串流停滯自動重試" : "模型逾時自動接續") + "（project.autonomy）：節點 " + flow.node + "，第 " + attempt + "／" + limit
                         + (stalled ? " 次，改開新 session" : " 次，沿用原 session") + "，時限 " + next + " 分鐘；未重設計數、未新增權限或核准。"
                         + Diagnostics.describe(timedOut));
-        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：「" + FlowNotices.stepName(flow)
-                + (stalled ? "」的模型連續 " + elapsed + " 分鐘沒有任何回應，系統已提早中止，工作區修改沒有遺失。依管理者授權的自主恢復，系統改開新對話重試"
-                        : "」跑了約 " + elapsed + " 分鐘碰到時限，工作沒有遺失。依管理者授權的自主恢復，系統自動接著做")
-                + "（第 " + attempt + "／" + limit + " 次，時限 " + next + " 分鐘），這一步不需要你處理。");
         engine.run(task);
         return true;
     }
@@ -311,7 +302,7 @@ final class FlowRecovery {
         String message = "已依負責人確認沿用同一提交的 QA 報告與核實的獨立驗證收據，直接送審；commit=" + head;
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, message);
         if (enqueue != null) FlowEngine.queue(enqueue, task, () -> engine.run(store.find(task.id()).orElseThrow()));
-        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "：" + message);
+        slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id() + "｜已確認原驗收結果有效，接下來進行審查。");
         return true;
     }
 

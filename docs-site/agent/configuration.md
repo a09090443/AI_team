@@ -25,7 +25,7 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 | 變數 | 用途 |
 |---|---|
 | `SLACK_APP_TOKEN`、`SLACK_BOT_TOKEN` | 主 App 的 `xapp-`（Socket Mode）與 `xoxb-` token |
-| `SLACK_BOT_TOKEN_<角色>` | 角色 App 的 Bot Token；留空則以主 token 改名代發，無法被 @ |
+| `SLACK_BOT_TOKEN_<角色>` | 角色 App 的 Bot Token；留空則以主 App 原身分代發，無法被 @ |
 | `SLACK_HTTP_<後綴>` | 配置式角色 HTTP 模式，含本機埠、App ID、工作區與簽章密鑰。後綴取自 appTokenEnv，與該角色 App-Level Token 互斥，預設關閉。見[自動註冊](/docs/slack-agent-apps#選用自動註冊工具) |
 | `SLACK_APP_TOKEN_<角色>` | 角色 App 自己的 App-Level Token，啟用直接對角色提問；不可共用主 App 的 |
 | `AI_TEAM_ALLOWED_USERS` | 允許觸發的 Slack user ID，逗號分隔（不是顯示名稱） |
@@ -46,7 +46,7 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 | `AI_TEAM_RESUME_CONFIRMED_REVIEW_TASK` | 可在一次啟動指定一個數字任務編號。只接回已收到負責人確認、舊版停在需求問答路由且原 QA 可核實的任務。系統以原配置、原計畫及同一提交的驗證紀錄排入審查。此變數僅供該次啟動使用 |
 | `AI_TEAM_TASK_TIMEOUT_SECONDS`、`AI_TEAM_GIT_TIMEOUT_SECONDS` | 全域逾時覆寫（0＝用各階段設定）與 git 逾時 |
 | `AI_TEAM_PROGRESS_INTERVAL_SECONDS` | 進度卡更新秒數，預設 300、最小 30；**不能設成空字串** |
-| `AI_TEAM_REPORT_DETAIL` | `brief`（預設）只顯示階段與停止重點，維護細節依任務編號查稽核；`full` 隨訊息附詳細說明。兩種模式都可用 `補充 #<id> 檢視完整報告 [節點]` 查詢階段報告 |
+| `AI_TEAM_REPORT_DETAIL` | 預設 `brief` 精簡停止說明，`full` 也受 Slack 外送限制，無法取出完整階段紀錄。此設定不會開啟個人開發者模式。 |
 | `AI_TEAM_BASELINE_VERIFY` | `on`（預設）或 `off`。on 時服務啟動會在「目前驗證指令／工具鏈＋基準分支最新 commit」還沒有結果時自動跑一次（只改提示詞、角色或流程不會觸發）[基準驗證](/docs/baseline-verification)；off 只關掉自動觸發，Slack「基準驗證」指令照樣可用 |
 | `AI_TEAM_SLACK_FILES`、`AI_TEAM_SLACK_FILES_MAX_BYTES`、`AI_TEAM_SLACK_FILES_CONVERT` | 接收使用者附檔（2026-11-06 起）。`on`（預設）時 @訊息附上的檔案在 agent 執行前下載到工作目錄的 `.ai-team-inbox/`（不進 git／PR）；`off` 時附檔不交給 agent 並在討論串說明。單檔上限預設 20971520（20 MiB），最多 50 MiB；每則訊息最多 10 個，只收文件類檔案（文字／資料格式、PDF、Office）。`AI_TEAM_SLACK_FILES_CONVERT`（預設 `on`）另把 PDF、docx、xlsx、xls、pptx 轉出同名加 `.md` 的純文字輔助版本（原檔保留），`off` 只放原檔。Slack App 需要 `files:read`，見 [接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06) |
 | `AI_TEAM_SLACK_PDF2MD_PATH` | 選用 Linux 本機 `pdf2md` 的絕對路徑。空白（預設）使用 PDFBox。設定後未加密 PDF 優先在 Bubblewrap 內以 `pdf2md` 轉成 Markdown，失敗回退 PDFBox。見 [安裝方式](/docs/INSTALL#選用-pdf-轉換器) |
@@ -117,10 +117,10 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 |---|---|---|
 | `maxFiles` | 1～10 | 每份報告最多上傳幾個檔案 |
 | `maxBytes` | 1～52428800 | 單檔大小上限（位元組） |
-| `allow` | 選填，最多 20 條 | 相對工作目錄的 glob；有設定時只上傳符合的檔案 |
+| `allow` | 選填，最多 20 條 | 相對工作目錄的 glob；有設定時只接受符合的檔案 |
 | `deny` | 選填，最多 20 條 | 額外禁止的 glob；系統內建的機密檔清單不能由配置放寬 |
 
-沒設定時整個功能關閉，revision 不變。Slack App 需要 `files:write`。行為與檢查規則見[附件上傳到討論串](/docs/configurable-team#附件上傳到討論串2026-11-03)。
+沒設定時整個功能關閉，revision 不變。目前未核可內容不外送，`files:write` 不會啟用外送。行為與檢查規則見[附件上傳到討論串](/docs/configurable-team#附件上傳到討論串2026-11-03)。
 
 `githubIssues` 是選填欄位，開啟 GitHub issue 接單（2026-11-08 起）：`{ "clarifyRounds": 3 }`。`clarifyRounds`（1～5）是同一任務最多在 issue 上提問幾輪；
 repo 由主 repo 的 `origin` 判斷，token 需要 **Issues: Read and write**。沒設定時整個功能關閉，revision 不變。詳見 [GitHub issue 接單](/docs/github-issues)。

@@ -867,9 +867,6 @@ public class TaskOrchestrator {
             // ---- Architecture ----
             StageOutcome arch = null;
             if (needsRole(pm, "architecture")) {
-                handoff(task, Identity.PM, Identity.ARCHITECTURE,
-                        "需求已經拆解完成，這次需要先定案架構再動手。"
-                      + modulesNote(pm) + "我的分析在上一則。");
                 arch = runStage(task, StageSpec.ARCHITECTURE, summarise(pm), progressTs);
                 postStageResult(task, StageSpec.ARCHITECTURE, arch);
             } else {
@@ -891,8 +888,6 @@ public class TaskOrchestrator {
 
             StageOutcome plan = null;
             if (needsRole(pm, "qa")) {
-                handoff(task, arch != null ? Identity.ARCHITECTURE : Identity.PM, Identity.QA,
-                        "請先依需求與驗收條件制定情境、測試方式、資料與預期結果，再交給 Backend 實作。");
                 plan = runStage(task, StageSpec.QA_PLAN, upstreamFor(pm, arch), progressTs);
                 postStageResult(task, StageSpec.QA_PLAN, plan);
             }
@@ -910,17 +905,6 @@ public class TaskOrchestrator {
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
                     "工作區已備妥：" + ws + "（分支 " + workspaces.branchFor(task.id()) + "）");
 
-            if (plan != null) {
-                handoff(task, Identity.QA, Identity.BACKEND,
-                        "情境測試計畫已完成，請依需求實作並完成單元測試；交接時提供執行方式、環境需求與已知限制。");
-            } else if (arch != null) {
-                handoff(task, Identity.ARCHITECTURE, Identity.BACKEND,
-                        "實作邊界與驗收條件已經定好了，請照著做。邊界外的需求不要自行擴大，回報給我們。");
-            } else {
-                handoff(task, Identity.PM, Identity.BACKEND,
-                        "這次不需要架構決策，請直接實作。" + modulesNote(pm));
-            }
-
             StageOutcome be = runStage(task, StageSpec.BACKEND,
                     upstreamFor(pm, arch) + (plan == null ? "" : "\n【實作前的 QA 測試計畫】\n" + summarise(plan)), progressTs);
             postStageResult(task, StageSpec.BACKEND, be);
@@ -934,9 +918,6 @@ public class TaskOrchestrator {
                         ? task.continuation().qaHead() : workspaces.headSha(task.id());
                 if (headBeforeQa == null) throw new IllegalStateException("缺少 QA 起始 commit，拒絕略過越權檢查");
                 task.qaBaseline(headBeforeQa);
-                handoff(task, Identity.BACKEND, Identity.QA,
-                        "實作完成" + commitNote(be) + "，請驗收。"
-                      + "請依實作前的情境測試計畫執行驗證，記錄實際結果與證據；環境不足請明確向上回報。");
                 qa = runStage(task, StageSpec.QA, qaUpstream(pm, arch, be)
                         + "\n【已保存的測試計畫；不可刪除情境或降低預期結果】\n" + summarise(plan), progressTs);
                 postStageResult(task, StageSpec.QA, qa);
@@ -1359,10 +1340,7 @@ public class TaskOrchestrator {
                                        StageOutcome be, StageOutcome qa, String progressTs) {
         if (!props.codeReviewEnabled()) return null;
 
-        Identity from = qa != null ? Identity.QA : Identity.BACKEND;
         try {
-            handoff(task, from, Identity.CODE_REVIEW,
-                    "工作區裡就是即將開 PR 的最終狀態，麻煩你看過一遍。");
             StageOutcome review = runStage(task, StageSpec.CODE_REVIEW,
                     reviewUpstream(pm, arch, be, qa)
                             + task.stage("qa_plan").map(p -> "\n【實作前測試計畫】\n" + summarise(p)).orElse(""), progressTs);
@@ -1703,38 +1681,8 @@ public class TaskOrchestrator {
         return outcome.result().toPrettyString();
     }
 
-    /**
-     * 交接訊息：由剛完成的角色以自己的身分 tag 下一棒。
-     *
-     * mention 是真的 —— 對方會收到通知、名字會 highlight。
-     * 但它只是「看得見的交接」，不是觸發機制：實際的執行順序仍由這個類別驅動。
-     * 這樣做的理由是，讓管線在 Slack 上讀起來像四個同事在交接工作，
-     * 同時不把去重、佇列、狀態機、稽核這些東西攤成分散式問題。
-     *
-     * 角色沒有獨立 Slack 帳號時，mention 會退成粗體名稱（tag 不到，但讀得懂）。
-     */
-    private void handoff(Task task, Identity from, Identity to, String note) {
-        slack.post(from, task.slackChannel(), task.slackThreadTs(),
-                slack.mention(to) + " " + note);
-    }
-
-    /** 交接訊息裡帶上受影響模組，讓下一棒不必回頭翻上一則。 */
-    private static String modulesNote(StageOutcome pm) {
-        JsonNode mods = pm.result().get("affected_modules");
-        if (mods == null || !mods.isArray() || mods.isEmpty()) return "";
-        List<String> names = new java.util.ArrayList<>();
-        mods.forEach(m -> names.add("`" + m.asText() + "`"));
-        return "受影響模組：" + String.join("、", names) + "。";
-    }
-
-    private static String commitNote(StageOutcome be) {
-        JsonNode commits = be.result().get("commits");
-        if (commits == null || !commits.isArray() || commits.isEmpty()) return "";
-        return "（commit `" + commits.get(0).path("sha").asText() + "`）";
-    }
-
     private void postStageResult(Task task, StageSpec stage, StageOutcome outcome) {
-        String text = SlackBlocks.renderStage(task, stage, outcome);
+        String text = "任務 #" + task.id() + "｜" + com.zipe.aiteam.slack.SlackAudience.summary(outcome.result());
         slack.post(stage.identity(), task.slackChannel(), task.slackThreadTs(), text);
     }
 

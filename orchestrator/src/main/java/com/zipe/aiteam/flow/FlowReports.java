@@ -298,8 +298,6 @@ final class FlowReports {
                     store.saveFlow(task.id(), flow);
                     audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
                             "實作尚未提交，交回原角色 " + runner.role() + " 補交 commit 一次，不計節點次數");
-                    slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                            "實作變更已完成核對流程，系統請原實作角色提交後再交給驗收。");
                     return StepResult.recheck();
                 }
             }
@@ -362,7 +360,6 @@ final class FlowReports {
                     executor.rememberReview(task,flow,entry);
                     String message = "第 "+flow.requirementReviews.size()+" 筆 "+entry.message();
                     audit.record(task.id(),entry.reviewer(),AuditLog.ACTION_RECOVERY,message);
-                    slack.post(Identity.SYSTEM,task.slackChannel(),task.slackThreadTs(),message);
                 });
         if (outcome==RequirementReview.Outcome.ACCEPT) return StepAction.PROCEED;
         String guidance=EvidencePlan.repeated(flow,outcome==RequirementReview.Outcome.REVISE,preflight!=null)
@@ -394,11 +391,6 @@ final class FlowReports {
                 store.saveFlow(task.id(), flow);
                 audit.record(task.id(), node.role(), AuditLog.ACTION_STATE, "節點 " + flow.node + " 暫停諮詢："
                         + questions.stream().map(q -> q.role() + "：" + Diagnostics.clip(q.question(), 200)).toList());
-                StringBuilder asked = new StringBuilder("任務 #" + task.id() + "｜" + flow.snapshot.definition().roles().get(node.role()).name()
-                        + "（" + flow.node + "）暫停，先向其他角色諮詢：");
-                for (var q : questions) asked.append("\n・問 ").append(flow.snapshot.definition().roles().get(q.role()).name())
-                        .append("：").append(Diagnostics.clip(q.question(), 500));
-                slack.postConfigured(flow.snapshot.definition().roles().get(node.role()), task.slackChannel(), task.slackThreadTs(), asked.toString());
                 // 提問者這次確實送達模型；回答途中出錯不得被當成「未送達」而還原次數或整段重跑。
                 attempt.countedNode = null;
                 if (!engine.runConsultations(task, flow)) return StepResult.stop();
@@ -412,8 +404,6 @@ final class FlowReports {
                 store.saveFlow(task.id(), flow);
                 audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
                         "諮詢請求格式不合格，請節點 " + flow.node + " 以原 session 修正一次，不計次：" + problem);
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                        "上一份回報的諮詢（consult）格式不對，系統已請它自動修正重送（不計次）。");
                 return StepResult.recheck();
             }
             return StepResult.ready("諮詢請求不合格：" + problem);
@@ -457,10 +447,6 @@ final class FlowReports {
                 && decision.consultBlock() == null && flowRecovery.resumeConfirmedReview(task, flow, null))
             return StepAction.RECHECK;
         String summary = flowNotices.describe(report, flow, node);
-        slack.postConfigured(flow.snapshot.definition().roles().get(node.role()), task.slackChannel(), task.slackThreadTs(),
-                "任務 #" + task.id() + "｜" + flow.snapshot.definition().roles().get(node.role()).name()
-              + "（" + flow.node + "）\n" + (props.briefReports() && block != null ? SlackReport.blocked(report, block) : summary)
-              + flowNotices.fullReportHint(task, flow.node));
         flowNotices.attach(task, flow, node, flow.snapshot.definition().roles().get(node.role()), report);
         // 經系統路線回到需求節點只為依負責人的回覆結案待決問題：沿用原需求基準，新報告只用來更新問題清單。
         JsonNode keptBaseline = node.gate() == Gate.REQUIREMENTS
@@ -470,6 +456,7 @@ final class FlowReports {
         String next = blocked == null ? acceptNodeReport(task, flow, node, report, keptBaseline, decision.route())
                 : blocked.next();
         boolean resend = blocked != null && blocked.resend();
+        SlackAudience.milestone(slack, task, flow, node, report, block, next, resend);
         executor.recordDecision(flow, task.id(), report, block == null, resend,
                 decision.consultBlock() != null, Objects.equals(block, decision.gateReason()), next);
         // 看板只收最終報告：重送的草稿與諮詢暫停不算。寫錯的項目只告知，不擋流程。
@@ -485,12 +472,7 @@ final class FlowReports {
             String asked = flowPublication.askOnIssue(task, flow, node, report);
             if (asked != null) { flowNotices.waitHuman(task, flow, asked); return StepAction.STOP; }
             if (SlackReport.hasDecision(report)) {
-                // 問題與選項影響已由角色貼出，摘要停止卡只需指向說明與按鈕。
-                String role = flow.snapshot.definition().roles().get(node.role()).name();
-                flowNotices.waitHuman(task, flow, props.briefReports() ? "請依上方「" + role + "」的說明選擇。"
-                        : "*" + role + " 需要你決定*\n"
-                        + Diagnostics.clip(report.path("human_decision").path("question").asText(), 600)
-                        + "\n（為什麼停下來、每個選項會怎樣，請看上方 " + role + " 的說明）");
+                flowNotices.waitHuman(task, flow, SlackAudience.decision(report));
                 return StepAction.STOP;
             }
             flowNotices.waitHumanExplained(task, flow, block == null ? summary
@@ -512,9 +494,6 @@ final class FlowReports {
                 if (order != null) flowNotices.auditDispatch(task, flow, order.node());
             }
             audit.record(task.id(), node.role(), AuditLog.ACTION_STATE, "自主派工：" + assignment);
-            slack.postConfigured(flow.snapshot.definition().roles().get(node.role()), task.slackChannel(), task.slackThreadTs(),
-                    "指派 " + flow.snapshot.definition().roles().get(assignment.role()).name() + " 負責「" + next + "」\n原因："
-                    + assignment.reason() + "\n交接工作：" + assignment.instruction());
         }
         if (block == null && decision.route().selected()) BranchRetirement.decided(audit, task, flow);
         engine.transition(task, flow, node, next, block != null);
@@ -593,8 +572,6 @@ final class FlowReports {
                 attempt.restore(flow, true);
                 audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
                         "節點 " + flow.node + " " + recovery.problem() + "，請同節點重送一次；已還原本輪計數：" + block);
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                        "任務 #" + task.id() + "：「" + flow.node + "」" + recovery.problem() + "，系統已請它自動修正重送（不計次）。");
                 return new BlockedRoute(flow.node, true);
             }
         }

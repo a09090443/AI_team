@@ -70,7 +70,7 @@ final class FlowNotices {
     void waitHumanForError(Task task, FlowRun flow, String lead, Throwable e) {
         String explained = explainer.explain(task, "任務在「" + stepName(flow) + "」這一步執行時", e,
                 optionHints(task, flow), stopContext(task, flow));
-        waitHuman(task, flow, (lead == null || lead.isBlank() ? "" : lead + "\n\n") + explained);
+        waitHuman(task, flow, (lead == null || lead.isBlank() ? "" : lead + "\n\n") + SlackAudience.answer(explained));
     }
     /**
      * 流程規則或角色回報停給人：reason 是系統產生的原始原因（內部代號、規則字串、角色報告），
@@ -138,9 +138,9 @@ final class FlowNotices {
         String waitingFor = HumanOptions.awaitsVerificationMaintenance(task, flow)
                 ? "請依上方的驗證指引處理。" : "請看下方說明。";
         String heading = "任務 #" + task.id() + (props.briefReports()
-                ? " 已暫停" : " 停下來了，現在沒有任何 agent 在跑，" + waitingFor);
+                ? " 已暫停" : " 已暫停，" + waitingFor);
         postHumanOptions(task, flow, (flow.acceptanceOwner == null ? "" : "<@" + flow.acceptanceOwner + "> ")
-                + heading + "\n" + Diagnostics.clip(reason, 7000), canSupplement);
+                + heading + "\n" + SlackAudience.answer(Diagnostics.clip(reason, 7000)), canSupplement);
     }
 
     /**
@@ -244,9 +244,14 @@ final class FlowNotices {
     void presentPlan(Task task, FlowRun flow, String plan, boolean pending) {
         try {
             var pages = PlanReview.pages(task.id(), plan, flow.receipts.get(plan), pending);
+            if (pages.subList(0, pages.size() - 1).stream().anyMatch(SlackAudience::restricted)) {
+                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
+                        "任務 #" + task.id() + "｜測試計畫須在受限環境完整審閱，未提供部分內容或核准按鈕。");
+                return;
+            }
             for (String page : pages) {
                 String sent = pending && page.equals(pages.getLast())
-                        ? slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), page,
+                        ? slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), page.lines().findFirst().orElseThrow(),
                             PlanReview.buttons(new PlanReview.Decision(task.id(), plan, Traceability.digest(flow.receipts.get(plan)), flow.snapshot.revision(), flow.baselineRevision)))
                         : slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), page);
                 if (sent == null) {
@@ -258,29 +263,6 @@ final class FlowNotices {
             slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), e.getMessage());
         }
     }
-    /**
-     * 交接通知：以剛跑完的角色身分 tag 下一棒。
-     *
-     * 舊版管線每次換手都會發，改成配置式引擎後漏掉了 —— 少了它，討論串裡看不出
-     * 是誰把工作交給誰，被交接的角色也收不到通知。
-     *
-     * 這是「可見的交接」而不是觸發機制：實際執行順序仍然由這個引擎決定，
-     * 被 tag 的角色不會因為這則訊息而自己動起來。
-     */
-    void handoff(Task task, FlowRun flow, Node from, Node to, boolean blocked) throws Exception {
-        if (to == null || to.kind() != Kind.AGENT || from.role().equals(to.role())) return;
-        var roles = flow.snapshot.definition().roles();
-        Role fromRole = roles.get(from.role()), toRole = roles.get(to.role());
-        if (fromRole == null || toRole == null) return;
-        slack.postConfigured(fromRole, task.slackChannel(), task.slackThreadTs(),
-                slack.mention(Identity.of(to.role(), toRole.name())) + " "
-              + (blocked ? "我這邊受阻，系統已自動交給你分析與分派。" : "我這邊完成了，換你接手。")
-              + "（節點 " + from.role() + " → " + to.role() + "）"
-              + "\n配置=" + flow.snapshot.revision()
-              + (blocked && flow.lastBlockReason != null ? "\n原因=" + Diagnostics.clip(flow.lastBlockReason, 900) : "")
-              + (flow.workspacePath == null ? "\n尚未建立任務工作區" : "\n工作區=" + flow.workspacePath + "\ncommit=" + workspaces.headSha(task.id())));
-    }
-
     /** 工作圖待核准時貼出計畫摘要與核准按鈕；摘要內容由 {@link DynamicPlan#approvalSummary} 產生。 */
     void presentGraph(Task task, FlowRun flow, String plannerNode, JsonNode plan) {
         String command = "核准工作圖 " + plannerNode + " " + Traceability.digest(plan);
@@ -296,22 +278,8 @@ final class FlowNotices {
                     text + "\n（按鈕無法顯示時可輸入：補充 #" + task.id() + " " + command + "）");
     }
 
-    /** 動態任務每個工作項轉移後，由觀察者（{@link WorkObserver}）貼出工作圖進度；回報失敗不影響流程。 */
-    void postWorkGraphProgress(Task task, FlowRun flow) {
-        try {
-            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                    "任務 #" + task.id() + " 工作圖 " + WorkObserver.planProgress(flow));
-        } catch (RuntimeException e) {
-            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "工作圖進度回報略過：" + Diagnostics.clip(e.getMessage(), 200));
-        }
-    }
-
-    /** 依設定決定貼摘要或完整報告；預設摘要。 */
     String describe(JsonNode report, FlowRun flow, Node node) {
-        var routes = routeLabels(flow, node, report);
-        return props.briefReports()
-                ? com.zipe.aiteam.slack.SlackReport.brief(report, routes)
-                : com.zipe.aiteam.slack.SlackReport.render(report, routes);
+        return SlackAudience.summary(report);
     }
 
     /**
@@ -348,15 +316,8 @@ final class FlowNotices {
         };
     }
 
-    /** 摘要模式才需要告訴使用者完整報告怎麼拿；full 模式加這句只是雜訊。 */
-    String fullReportHint(Task task, String node) {
-        return props.briefReports()
-                ? "\n\n完整報告：補充 #" + task.id() + " 檢視完整報告"
-                  + (node == null || node.isBlank() ? "" : " " + node)
-                : "";
-    }
     /**
-     * 獨立驗證本輪跑了瀏覽器 E2E 時，把保留的截圖以主 App 貼到討論串給人看（2026-11-15）。
+     * 獨立驗證本輪跑了瀏覽器 E2E 時，依外送限制記錄截圖處置。
      * 截圖不是判定依據；任何失敗只留說明與稽核，不改變收據與流程。
      */
     void shareE2eScreenshots(Task task, FlowRun flow) {
@@ -365,21 +326,17 @@ final class FlowNotices {
         try {
             var shots = verifier.e2eScreenshots(task.id(), receipt.head());
             int videos = (int) shots.stream().filter(c -> BrowserE2e.isVideo(c.file())).count();
-            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                    BrowserE2e.screenshotNote(task.id(), receipt.head(), shots.size() - videos, videos));
             if (shots.isEmpty()) return;
             String error = slack.uploadSystem(task.slackChannel(), task.slackThreadTs(), shots);
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, error == null ? AuditLog.ACTION_STATE : AuditLog.ACTION_ERROR,
                     "瀏覽器 E2E 截圖與影片" + (error == null ? "已上傳 " + (shots.size() - videos) + " 張截圖、" + videos + " 支影片"
                             : "上傳失敗（" + error + "）"));
-            if (error != null) slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                    Attachments.note(new Attachments.Selection(shots, List.of()), error));
         } catch (Exception e) {
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR, "瀏覽器 E2E 截圖處理失敗：" + Diagnostics.describe(e));
         }
     }
     /**
-     * 沙箱 E2E 收據核對通過後，把固定執行器取回的截圖與影片以主 App 貼到討論串（2026-12-04）。
+     * 沙箱 E2E 收據核對通過後，依外送限制記錄截圖與影片處置。
      * 不是判定依據；任何失敗只留說明與稽核，不改變收據與流程。
      */
     void shareSandboxMedia(Task task, JsonNode report) {
@@ -389,20 +346,16 @@ final class FlowNotices {
             var media = SandboxE2e.media(props.homePath(), task.id(), job);
             int videos = (int) media.stream().filter(c -> BrowserE2e.isVideo(c.file())).count();
             String head = report.path("_sandbox_e2e_receipt").path("head").asText("");
-            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                    SandboxE2e.mediaNote(task.id(), head, media.size() - videos, videos));
             if (media.isEmpty()) return;
             String error = slack.uploadSystem(task.slackChannel(), task.slackThreadTs(), media);
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, error == null ? AuditLog.ACTION_STATE : AuditLog.ACTION_ERROR,
                     "沙箱 E2E 截圖與影片" + (error == null ? "已上傳 " + (media.size() - videos) + " 張截圖、" + videos + " 支影片"
                             : "上傳失敗（" + error + "）"));
-            if (error != null) slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                    Attachments.note(new Attachments.Selection(media, List.of()), error));
         } catch (Exception e) {
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR, "沙箱 E2E 截圖與影片處理失敗：" + Diagnostics.describe(e));
         }
     }
-    /** 報告宣告的附件：系統驗證後上傳到討論串。任何失敗只留說明與稽核，不改變階段結果。 */
+    /** 報告宣告的附件：系統驗證後套用外送限制。任何失敗只留說明與稽核，不改變階段結果。 */
     void attach(Task task, FlowRun flow, Node node, Role role, JsonNode report) {
         if (!Attachments.enabled(flow) || !report.path("attachments").isArray() || report.path("attachments").isEmpty()) return;
         try {
@@ -416,7 +369,7 @@ final class FlowNotices {
             if (!selection.rejected().isEmpty())
                 audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED,
                         "節點 " + flow.node + " 附件未通過檢查：" + String.join("；", selection.rejected()));
-            String note = Attachments.note(selection, error);
+            String note = error != null || !selection.rejected().isEmpty() ? "附件未傳送，請在受限環境檢閱。" : "";
             if (!note.isEmpty()) slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), note);
         } catch (Exception e) {
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR, "附件處理失敗：" + Diagnostics.describe(e));

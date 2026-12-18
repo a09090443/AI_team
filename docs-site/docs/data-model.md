@@ -380,7 +380,7 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `migrationHistory` | List&lt;Snapshot&gt; | 歷次配置遷移前的完整舊快照（含核准新版釘選腳本前的快照） |
 | `pendingScriptPin` | ScriptPinChange.Pending | 等負責人核准的釘選腳本改版：`operation`、`script`、`expected`（舊雜湊）、`actual`（新雜湊）、`head`；空值不寫入 JSON（2026-12-04） |
 | `taskPins` | Map&lt;操作,ScriptPinChange.Pending&gt; | 任務專屬的已核准腳本。保留首次共用雜湊 `expected`、最後核准雜湊 `actual`、操作、路徑與核准提交 `head`。回復原值時移除，配置遷移時移除不再相符的候選。僅作版本紀錄，共用發布結果看稽核。舊快照預設空，不從歷史推定核准。空集合不寫入，已有此欄位的快照不可交給不認得欄位的舊版讀取。 |
-| `approvedPinHeads` | Map&lt;操作,commit&gt; | 各釘選操作上次由負責人核准的 commit；核准卡與「看差異」從這裡算起。空值不寫入 JSON（2026-12-08） |
+| `approvedPinHeads` | Map&lt;操作,commit&gt; | 各釘選操作上次由負責人核准的 commit；核准卡的差異統計從這裡算起，Slack 不傳送原始差異。空值不寫入 JSON（2026-12-08） |
 | `pinReviewed` | Set&lt;String&gt; | 已預審過的釘選腳本版本（`操作@新雜湊`），同一版本不重審。空值不寫入 JSON（2026-12-08，`autonomy.scriptPinReview`） |
 | `pinReviewOutcome` | ScriptPinReview.Outcome | 最近一次預審結果（`ready`、`summary`、`gaps`、`coverage`），附在核准卡上；核准後清除。空值不寫入 JSON（2026-12-08） |
 | `dialogue` / `dialogueRole` / `parentId` | boolean / String / String | 對話模式旗標與目標角色、母任務 |

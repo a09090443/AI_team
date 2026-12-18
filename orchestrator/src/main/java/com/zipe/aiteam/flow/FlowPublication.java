@@ -109,9 +109,7 @@ final class FlowPublication {
         flowNotices.state(task, Task.State.AWAIT_PR_APPROVAL, "任務 #" + task.id() + " 等待人工核准 PR");
         String message = "任務 #" + task.id() + " 已完成配置中的檢查，"
                 + (flow.prUrl != null ? "請核准才會把解完衝突的 commit 推回既有 PR " + flow.prUrl : "請核准才會推分支與開 PR")
-                + "（不代表產品已交付）。\ncommit=" + head
-                + "\n需求基準=" + flow.baselineRevision + "\n需求／驗收負責人=<@" + flow.acceptanceOwner + ">"
-                + IssueTracker.summary(flow) + DeferredAcceptance.summary(flow) + TeamBoard.summary(flow) + reviewSuggestions(flow, 8);
+                + "（不代表產品已交付）。" + DeferredAcceptance.summary(flow);
         postConfiguredApproval(task, flow, message);
     }
     /**
@@ -543,14 +541,14 @@ final class FlowPublication {
         if (task.state() != Task.State.AWAIT_PR_APPROVAL || before == null || before.internalOnly
                 || !props.allowedUsers().contains(user)) return;
         if (revision != null && revision != prFeedbackRevision(before)) {
-            postConfiguredApproval(task, before, "這張 PR 核准卡已過期。請查看目前的版本。\ncommit=" + before.approvalHead);
+            postConfiguredApproval(task, before, "這張 PR 核准卡已過期，請重新確認目前的版本。");
             return;
         }
         if (!store.claimState(task.id(), Task.State.AWAIT_PR_APPROVAL, Task.State.PUBLISH_RUNNING)) return;
         FlowRun current = store.flow(task.id()).orElseThrow();
         if (revision != null && revision != prFeedbackRevision(current)) {
             flowNotices.state(task, Task.State.AWAIT_PR_APPROVAL, "任務 #" + task.id() + " 等待人工核准 PR");
-            postConfiguredApproval(task, current, "這張 PR 核准卡已過期。請查看目前的版本。\ncommit=" + current.approvalHead);
+            postConfiguredApproval(task, current, "這張 PR 核准卡已過期，請重新確認目前的版本。");
             return;
         }
         audit.record(task.id(), user, AuditLog.ACTION_BUTTON, "人工核准配置流程的 PR");
@@ -592,9 +590,9 @@ final class FlowPublication {
             flow.prUrl = result.prUrl(); flow.publishedHead = head; store.saveFlow(task.id(), flow);
             String completed = "✅ 任務 #" + task.id() + " 已完成，已建立 GitHub PR：" + result.prUrl()
                     + "\n等待 GitHub 審查與合併，尚未確認發布或產品驗收。";
-            flowNotices.state(task, Task.State.PR_CREATED, completed + IssueTracker.summary(flow));
+            flowNotices.state(task, Task.State.PR_CREATED, completed);
             slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), completed
-                    + DeferredAcceptance.summary(flow) + TeamBoard.summary(flow) + reviewSuggestions(flow, 8));
+                    + DeferredAcceptance.summary(flow));
             openSkillProposal(task, flow);
             Consumer<Runnable> queue = engine.taskQueue;
             if (engine.retirement != null && queue != null)
@@ -823,8 +821,7 @@ final class FlowPublication {
 
     /**
      * 推送或開 PR 本身失敗（token、權限、網路）：成果與證據都沒變，留在等待核准 PR，修好設定後再按一次即可。
-     * 錯誤原文是系統寫給管理者的操作說明（缺哪個變數、填在哪），直接貼出，不交給 agent 改寫 ——
-     * #1015 改寫後只剩「缺少認證憑證」，看不出是 GitHub token、也不知道去哪裡設定。
+     * 原始診斷只留稽核。
      * 證據或工作區有變的失敗不走這裡，照樣停給人。
      */
     private void publishFailed(Task task, FlowRun flow, PullRequestPublisher.PublishException e) {
@@ -833,8 +830,7 @@ final class FlowPublication {
         flowNotices.state(task, Task.State.AWAIT_PR_APPROVAL, "任務 #" + task.id() + " 開 PR 失敗，等待重新核准 PR");
         String message = "任務 #" + task.id() + (flow.prUrl != null ? " 推回既有 PR " + flow.prUrl + " 沒有完成" : " 推分支、開 PR 沒有完成")
                 + "，任務還沒有發布出去；實作、驗收與審查結果都保留。\n"
-                + "原因：" + Diagnostics.clip(Diagnostics.safe(e.getMessage()), 1500)
-                + "\n修正上面的原因後，直接再按一次核准即可，不必重跑任何步驟（核准前仍會重新檢查證據與 commit）。\ncommit=" + flow.approvalHead;
+                + "請在受限環境查核並排除原因後重新核准，系統會先檢查版本與證據。";
         postConfiguredApproval(task, flow, message);
     }
 }

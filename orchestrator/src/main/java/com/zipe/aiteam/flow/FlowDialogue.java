@@ -117,12 +117,12 @@ final class FlowDialogue {
 
     void runDialogue(Task task, FlowRun flow, Node node) throws Exception {
         Role role = flow.snapshot.definition().roles().get(flow.dialogueRole);
-        flowNotices.state(task, Task.State.STAGE_RUNNING, role.name() + " 唯讀對話處理中");
+        flowNotices.state(task, Task.State.STAGE_RUNNING, "正在處理提問");
         flowServiceArtifacts.collectServiceSupport(task,flow,node);
         if(flowNotices.aborted(task) || engine.stopForInterrupt(task,flow))return;
         task.continuation(store.checkpoint(task.id()).filter(c -> c.role().equals(flow.node)).orElse(null));
         AgentRuntime.RuntimeResult result;
-        try (var progress = new StageProgress(slack, store, task, role.executionLabel() + "／唯讀對話", props.progressIntervalSeconds())) {
+        try (var progress = new StageProgress(slack, store, task, "處理提問", props.progressIntervalSeconds())) {
             result = executor.execute(task, flow, node);
         }
         if (flowNotices.aborted(task)) return;
@@ -151,7 +151,7 @@ final class FlowDialogue {
             var delivered=((com.fasterxml.jackson.databind.node.ObjectNode)result.structuredOutput()).deepCopy().put("answer",answer);
             store.saveStage(task.id(),new StageOutcome(flow.node,result.sessionId(),delivered,result.costEstimate(),0));
         }
-        slack.postConfigured(role, task.slackChannel(), task.slackThreadTs(), answer + "\n（原任務驗收與發布未改動；系統診斷或修復結果如上。）");
+        slack.postConfigured(role, task.slackChannel(), task.slackThreadTs(), SlackAudience.answer(answer));
         flowNotices.attach(task, flow, node, role, result.structuredOutput());
         issueRequest(task, flow, node, result.structuredOutput());
         flowNotices.state(task, Task.State.COMPLETED, "角色對話已完成");

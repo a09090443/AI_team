@@ -233,6 +233,12 @@ public class SlackListener {
             return;
         }
 
+        if (text.startsWith("開發者模式")) {
+            if (role == SlackNotifier.Identity.SYSTEM)
+                notifier.developerCommand(e.getChannel(), e.getUser(), threadTs, text.substring("開發者模式".length()).strip());
+            return;
+        }
+
         // 與按鈕同一條路：只停這一輪、任務保留。沒有按鈕可按時（例如進度訊息還沒貼出）用打字的。
         var interrupt = Pattern.compile("^中斷\\s+#(\\d+)\\s*$").matcher(text);
         if (interrupt.matches()) {

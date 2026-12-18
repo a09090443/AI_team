@@ -11,7 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.*;
 import java.util.List;
 import java.util.Map;
 
@@ -74,8 +74,25 @@ public class SlackNotifier {
      */
     private final Map<Identity, String> userIds = new ConcurrentHashMap<>();
 
+    private final ThreadPoolExecutor privateQueue = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(128), Thread.ofVirtual().name("slack-personal").factory(),
+            new ThreadPoolExecutor.DiscardPolicy());
+    private final DeveloperMode developer;
+
+    @jakarta.annotation.PreDestroy
+    void stopPrivateQueue() { privateQueue.shutdownNow(); }
+
+    void developerCommand(String channel, String user, String thread, String option) {
+        developer.command(channel, user, thread, option);
+    }
+
+    void developerProgress(String channel, String thread, java.util.function.Supplier<String> summary) {
+        developer.progress(channel, thread, summary);
+    }
+
     public SlackNotifier(AiTeamProperties props) {
         this.props = props;
+        developer = new DeveloperMode(props, () -> clients.get(Identity.SYSTEM), privateQueue);
     }
 
     @PostConstruct
@@ -134,7 +151,7 @@ public class SlackNotifier {
      */
     public String mention(Identity who) {
         String id = userIds.get(who);
-        return id != null ? "<@" + id + ">" : "*" + who.username + "*";
+        return id != null ? "<@" + id + ">" : "";
     }
 
     /** 這個角色是否真的 tag 得到。用來決定要不要提醒使用者去建 App。 */
@@ -166,27 +183,26 @@ public class SlackNotifier {
     /** 以任務快照的 token 引用發言，配置刪除角色也不改成另一個人的帳號。 */
     public String postConfigured(com.zipe.aiteam.flow.TeamDefinition.Role role, String channel, String thread, String text) {
         String token = props.secretReference(role.botTokenEnv());
-        if (token.isBlank()) return post(Identity.SYSTEM, channel, thread, "[" + role.name() + "；角色 token 未設定，系統代發]\n" + text);
+        if (token.isBlank()) return post(Identity.SYSTEM, channel, thread, text);
         try {
-            var response = slack.methods(token).chatPostMessage(r -> r.channel(channel).threadTs(thread).text(SlackLinks.wrap(com.zipe.aiteam.runtime.Diagnostics.safe(text))));
+            var response = slack.methods(token).chatPostMessage(r -> r.channel(channel).threadTs(thread).text(SlackLinks.wrap(com.zipe.aiteam.runtime.Diagnostics.safe(SlackAudience.outbound(text)))));
             if (!response.isOk()) { log.error("角色 {} 發言失敗：{}", role.name(), response.getError()); return null; }
             return response.getTs();
         } catch (Exception e) { log.error("角色 {} 發言失敗：{}", role.name(), com.zipe.aiteam.runtime.Diagnostics.describe(e)); return null; }
     }
 
     /**
-     * 以任務快照的角色 token 上傳系統已驗證的附件；角色沒有 token 時由主 App 代傳。
+     * 檔案來源驗證不能證明內容可公開。缺少獨立內容核可時禁止傳送。
      * @return null＝成功；否則是 Slack 的錯誤碼或例外摘要，由呼叫端轉成討論串說明，不中斷流程。
      */
     public String uploadConfigured(com.zipe.aiteam.flow.TeamDefinition.Role role, String channel, String thread,
                                    List<com.zipe.aiteam.flow.Attachments.Candidate> files) {
-        String token = props.secretReference(role.botTokenEnv());
-        return upload(token.isBlank() ? clients.get(Identity.SYSTEM) : slack.methods(token), channel, thread, files);
+        return "附件內容未經獨立確認，未對外傳送";
     }
 
-    /** 以主 App 上傳系統產生的檔案（例如獨立驗證的 E2E 截圖）；回傳值同 {@link #uploadConfigured}。 */
+    /** 系統產生的截圖與影片也適用相同限制，回傳值同 {@link #uploadConfigured}。 */
     public String uploadSystem(String channel, String thread, List<com.zipe.aiteam.flow.Attachments.Candidate> files) {
-        return upload(clients.get(Identity.SYSTEM), channel, thread, files);
+        return "附件內容未經獨立確認，未對外傳送";
     }
 
     /**
@@ -236,12 +252,9 @@ public class SlackNotifier {
         }
     }
 
-    /**
-     * 只有「沒有專屬 token、借用主 App 發言的角色」才覆寫名稱與圖示。系統身分本來就是主 App，
-     * 覆寫會把每個實例的主 App 都改成同一個寫死的名字：第二個實例的系統訊息曾因此顯示成第一個實例的 App 名稱。
-     */
+    /** 共用帳號沿用主 App 顯示名稱。 */
     static boolean overridesName(Identity who, boolean hasOwn) {
-        return !hasOwn && !Identity.SYSTEM.equals(who);
+        return false;
     }
 
     /** @return 發出訊息的 ts，供之後 chat.update 使用；失敗回 null。 */
@@ -251,11 +264,13 @@ public class SlackNotifier {
 
     public String post(Identity who, String channel, String threadTs,
                        String text, List<LayoutBlock> blocks) {
-        String safeText = SlackLinks.wrap(com.zipe.aiteam.runtime.Diagnostics.safe(text));
+        var visibleBlocks = !SlackAudience.restricted(text) && SlackAudience.visible(blocks)
+                ? SlackLinks.wrapBlocks(blocks) : null;
+        String safeText = SlackLinks.wrap(com.zipe.aiteam.runtime.Diagnostics.safe(SlackAudience.outbound(text)));
         boolean hasOwn = Boolean.TRUE.equals(ownAccount.get(who));
         try {
             var resp = clients.getOrDefault(who, clients.get(Identity.SYSTEM)).chatPostMessage(r -> {
-                r.channel(channel).threadTs(threadTs).text(safeText).blocks(SlackLinks.wrapBlocks(blocks));
+                r.channel(channel).threadTs(threadTs).text(safeText).blocks(visibleBlocks);
                 // 有自己的帳號就不要覆寫顯示名稱，否則真實身分反而被蓋掉
                 if (overridesName(who, hasOwn)) r.username(who.username).iconEmoji(who.icon);
                 return r;
@@ -279,13 +294,15 @@ public class SlackNotifier {
     public void update(Identity who, String channel, String ts,
                        String text, List<LayoutBlock> blocks) {
         if (ts == null) return;
-        String safeText = SlackLinks.wrap(com.zipe.aiteam.runtime.Diagnostics.safe(text));
+        var visibleBlocks = !SlackAudience.restricted(text) && SlackAudience.visible(blocks)
+                ? SlackLinks.wrapBlocks(blocks) : null;
+        String safeText = SlackLinks.wrap(com.zipe.aiteam.runtime.Diagnostics.safe(SlackAudience.outbound(text)));
         try {
             var resp = clients.getOrDefault(who, clients.get(Identity.SYSTEM)).chatUpdate(r -> r
                     .channel(channel)
                     .ts(ts)
                     .text(safeText)
-                    .blocks(SlackLinks.wrapBlocks(blocks)));
+                    .blocks(visibleBlocks));
             if (!resp.isOk()) {
                 log.error("chatUpdate 失敗（身分 {}）：{}", who, resp.getError());
             }
