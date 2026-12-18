@@ -22,6 +22,21 @@ public final class RequirementReview {
     public static final String FIELD = "five_questions";
     static final List<String> QUESTIONS = List.of("Q1","Q2","Q3","Q4","Q5");
     private static final Set<String> VERDICTS = Set.of("PASS","REJECT","NEEDS_EVIDENCE");
+    /** 指令失敗只能保留補件或退回意見，不能作為通過依據。未知拒絕一律封鎖。 */
+    public static JsonNode checkedReply(com.zipe.aiteam.runtime.AgentRuntime.RuntimeResult result) {
+        var failures = result.permissionDenials();
+        var reply = result.structuredOutput();
+        if (result.isError()) throw new IllegalStateException("審核執行失敗");
+        if (failures == null || failures.isEmpty()) return reply;
+        if (!failures.isArray()) throw new SecurityException("未知審核拒絕");
+        for (var failure : failures)
+            if (!"COMMAND_FAILURE".equals(failure.path("failure_kind").asText()))
+                throw new SecurityException("審核工具權限遭拒");
+        if (reply != null && QUESTIONS.stream().map(q -> reply.path(q).path("verdict").asText())
+                .anyMatch(Set.of("REJECT", "NEEDS_EVIDENCE")::contains)) return reply;
+        throw new IllegalStateException("審核指令失敗，不能採用通過判定");
+    }
+
     public record Policy(String reviewer, int maxRevisions, int maxReviewRetries, List<String> documentImages,
                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
                          boolean evidencePlanning,

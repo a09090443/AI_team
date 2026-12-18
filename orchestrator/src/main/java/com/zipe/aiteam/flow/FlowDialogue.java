@@ -72,30 +72,22 @@ final class FlowDialogue {
     void runDialogue(Task task, FlowRun flow) throws Exception {
         Node node = new Node(Kind.AGENT, flow.dialogueRole, null, Scope.READ_ONLY, Gate.REPORT, false, List.of(), null,
                 "end", "human", Map.of(), List.of(), 1, 900, 20, null);
-        Path staged = stageInbox(task, flow, node);
-        try { runDialogue(task, flow, node); }
-        finally { releaseInbox(task, flow, staged); }
+        try (var inbox = stageInbox(task, flow, node)) { runDialogue(task, flow, node); }
     }
 
-    /** 工作目錄是共用的主 repo（無原任務的對話、還沒建工作區的節點）：執行完就移除這個討論串的附檔副本。 */
-    void releaseInbox(Task task, FlowRun flow, Path staged) {
-        if (staged == null || !staged.equals(Path.of(flow.snapshot.repository()).toAbsolutePath().normalize())) return;
-        try { InboundFiles.remove(staged, task.slackChannel(), task.slackThreadTs()); }
-        catch (Exception e) { audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR, "移除主 repo 的附檔副本失敗：" + Diagnostics.describe(e)); }
-    }
-
-    /**
-     * 使用者附檔（InboundFiles）：執行 agent 前下載並放進工作目錄的 .ai-team-inbox/。
-     * 失敗只留一行說明、稽核與 context，不改變階段結果。@return 放入的工作目錄；沒有附檔時回 null。
-     */
-    Path stageInbox(Task task, FlowRun flow, Node node) {
+    InboundFiles.Lease stageInbox(Task task, FlowRun flow, Node node) throws Exception {
         if (!props.slackFiles() || !InboundFiles.pending(props.homePath(), task.slackChannel(), task.slackThreadTs())) return null;
+        InboundFiles.Prepared prepared = null;
         try {
             Path dir = executor.workingDirectory(task, flow, node).toAbsolutePath().normalize();
-            var staged = InboundFiles.stage(props.homePath(), task.slackChannel(), task.slackThreadTs(), dir,
+            prepared = InboundFiles.prepare(props.homePath(), task.id(), task.slackChannel(), task.slackThreadTs(), dir,
+                    Path.of(flow.snapshot.repository()), flow.attachments,
                     slack::downloadFile, props.slackFilesMaxBytes(), props.slackFilesConvert()
                             ? (source, target, name) -> DocumentMarkdown.convert(source, target, name, props.slackPdf2mdPath())
                             : null);
+            var staged = prepared.staged();
+            flow.attachments = prepared.index();
+            store.saveFlow(task.id(), flow);
             if (!staged.copied().isEmpty())
                 audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "使用者附檔已放入工作目錄：" + String.join("、", staged.copied()));
             if (!staged.failed().isEmpty()) {
@@ -112,11 +104,12 @@ final class FlowDialogue {
                 flow.context = FlowContext.append(flow.context, "系統：下列使用者附檔沒能轉成 Markdown，請直接讀原檔：" + unconverted);
                 store.saveFlow(task.id(), flow);
             }
-            return dir;
+            return prepared.lease();
         } catch (Exception e) {
-            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR, "使用者附檔準備失敗：" + Diagnostics.describe(e));
-            slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "附檔沒能放進工作目錄，agent 這次拿不到檔案；流程照常進行。");
-            return null;
+            try (var ignored = Optional.ofNullable(prepared).map(InboundFiles.Prepared::lease).orElse(null)) {
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR, "使用者附檔準備失敗：" + Diagnostics.describe(e));
+                throw e;
+            }
         }
     }
 

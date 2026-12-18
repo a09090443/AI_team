@@ -257,7 +257,6 @@ final class FlowWorkspace {
             return false;
         }
         String head = workspaces.headSha(task.id());
-        flowDialogue.stageInbox(task, flow, node);
         Map<String, String> leftover = workspaces.uncommittedStates(task.id());
         // No active continuation was allowed above. Replace the previous stage's checkpoint with a
         // fresh current-node marker so quota/interrupt recovery never resumes that previous stage.
@@ -265,7 +264,8 @@ final class FlowWorkspace {
         store.saveCheckpoint(new Checkpoint(task.id(), flow.node, primaryRole.runtime(), Objects.toString(primaryRole.model(), ""),
                 null, "\n工作目錄：" + cwd + "\nrules 唯讀提案未接續為實作 session；恢復時走既有受控改派。", head, null));
         AgentRuntime.RuntimeResult result;
-        try (var progress = new StageProgress(slack, store, task, primaryRole.executionLabel() + "／rules 修改提案", props.progressIntervalSeconds(), true)) {
+        try (var inbox = flowDialogue.stageInbox(task, flow, node);
+             var progress = new StageProgress(slack, store, task, primaryRole.executionLabel() + "／rules 修改提案", props.progressIntervalSeconds(), true)) {
             result = executor.proposeRules(task, flow, node, originals);
         }
         if (result != null) audit.record(task.id(), node.role(), AuditLog.ACTION_RUNTIME,

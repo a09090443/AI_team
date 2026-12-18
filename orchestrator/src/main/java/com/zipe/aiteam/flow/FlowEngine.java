@@ -734,8 +734,8 @@ public class FlowEngine {
             if (node.gate() == Gate.SERVICE) flowServiceArtifacts.restoreServiceArtifacts(task, flow);
             flowServiceArtifacts.collectServiceSupport(task,flow,runner);
             if(flowNotices.aborted(task) || stopForInterrupt(task,flow))return StepResult.stop();
-            Path inbox = flowDialogue.stageInbox(task, flow, runner);
-            try (var progress = new StageProgress(slack, store, task,
+            try (var inbox = flowDialogue.stageInbox(task, flow, runner);
+                 var progress = new StageProgress(slack, store, task,
                     runner.executionRole(flow.snapshot.definition()).executionLabel() + "／" + flow.node, props.progressIntervalSeconds(), true)) {
                 var part = flow.delegatedParts.get(flow.node);
                 if (runner == node && part != null && Objects.equals(part.startHead(), flow.beforeHead))
@@ -744,7 +744,7 @@ public class FlowEngine {
             }
             catch (DispatchInput.Rejected rejected) { return routeRejectedInput(task, flow, node, attempt, rejected); }
             catch (Exception e) { flowWorkspace.auditScope(task, flow, node); flowWorkspace.auditFallback(task, flow, node, runner); throw e; }
-            finally { flow.dispatchSegment = null; flowDialogue.releaseInbox(task, flow, inbox); }
+            finally { flow.dispatchSegment = null; }
             flowWorkspace.auditFallback(task, flow, node, runner);
         }
         if (flowNotices.aborted(task)) return StepResult.stop();

@@ -44,6 +44,49 @@ class ConfiguredExecutorTest {
         assertThat(flow.assignments).isEmpty();
     }
 
+    @Test void reviewReadsPinnedTextAfterIntakeAndOnlyAcceptsNegativeFeedbackOnCommandFailure() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var def = (com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(flow.snapshot.definition());
+        var role = flow.snapshot.definition().nodes().get("intake").role();
+        def.withObject("/project/autonomy/requirementReview").put("reviewer","inspector")
+                .put("maxRevisions",3).put("maxReviewRetries",1);
+        def.withObject("/roles").set("inspector",def.at("/roles/"+role).deepCopy());
+        var assets = new TreeMap<>(flow.snapshot.assets());
+        assets.put(com.zipe.aiteam.review.RequirementReview.PROMPT,"請核對附件");
+        assets.put(com.zipe.aiteam.review.RequirementReview.SCHEMA,"{}");
+        flow.snapshot = new TeamDefinition.Snapshot("test",json.treeToValue(def,TeamDefinition.class),repo.toString(),assets);
+        flow.node="intake";
+        var file = new com.slack.api.model.File();
+        file.setId("F"); file.setName("input.txt"); file.setSize(6);
+        file.setUrlPrivateDownload("https://files.slack.com/files-pri/T-F/input.txt");
+        when(props.slackFiles()).thenReturn(true);
+        var home=props.homePath();
+        com.zipe.aiteam.slack.InboundFiles.register(home,"c","t","m","SYSTEM",List.of(file),1024);
+        var initial=com.zipe.aiteam.slack.InboundFiles.prepare(home,"42","c","t",repo,repo,null,
+                (a,b,c,d,target)->Files.writeString(target,"sample"),1024,null);
+        flow.attachments=initial.index();
+        initial.lease().close();
+        var task = new Task("42","c","t","u","核對");
+        var reply=json.createObjectNode();
+        for(int i=1;i<=5;i++) reply.putObject("Q"+i).put("verdict","REJECT").put("evidence","缺少驗收");
+        var failed=json.createArrayNode();
+        failed.addObject().put("failure_kind","COMMAND_FAILURE");
+        when(runtime.execute(any(),any())).thenAnswer(call -> {
+            AgentRuntime.RuntimeRequest req=call.getArgument(0);
+            assertThat(req.prompt()).contains(".ai-team-inbox/c-t/m/F-input.txt","SHA-256=");
+            assertThat(Files.readString(req.workingDirectory().resolve(".ai-team-inbox/c-t/m/F-input.txt"))).isEqualTo("sample");
+            return new AgentRuntime.RuntimeResult("s","",reply,null,false,null,"test",failed);
+        });
+        assertThat(executor.reviewRequirements(task,flow,"核對原件")).isEqualTo(reply);
+        assertThat(repo.resolve(".ai-team-inbox")).doesNotExist();
+        for(int i=1;i<=5;i++) reply.withObject("/Q"+i).put("verdict","PASS");
+        assertThatThrownBy(() -> executor.reviewRequirements(task,flow,"重驗")).isInstanceOf(IllegalStateException.class);
+        failed.addObject().put("failure_kind","DENIED");
+        reply.withObject("/Q1").put("verdict","REJECT");
+        assertThatThrownBy(() -> executor.reviewRequirements(task,flow,"拒絕")).isInstanceOf(SecurityException.class);
+        assertThat(repo.resolve(".ai-team-inbox")).doesNotExist();
+    }
+
     @Test void handoffFiltersIneligibleRuntimesAndRechecksForgedRole() throws Exception {
         var snapshot = TeamCatalog.load(Path.of("teams/gradle-fullstack.json"), k -> repo.toString());
         var json = new com.fasterxml.jackson.databind.ObjectMapper();

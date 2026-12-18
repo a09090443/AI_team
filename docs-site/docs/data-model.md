@@ -320,6 +320,7 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `automaticHandoffHops` | int | 同一受阻事件已經過的節點數；固定上限 12，避免同一事件在節點間循環 |
 | `automaticHandoffKeys` | Set&lt;String&gt; | 已使用的事件證據鍵，防止同一受阻事件重複消耗事件額度 |
 | `automaticHandoffExtensionKeys` | Set&lt;String&gt; | 已使用的人工延長授權碼；綁定配置、受阻證據與 HEAD，永久保留以防重放 |
+| `attachments` | InboundFiles.Index | 選填的任務附件索引，含 task、thread、unavailable 與 files（message、name、bytes、sha256、markdown）。不含下載網址、憑證或全文。舊快照未設時為 null，下一次一般節點或對話準備附件時才建立。已寫入此欄位的任務回滾前需確認舊版可解析。 |
 | `workspaceReady` / `workspacePath` | boolean / String | 工作區是否已備妥、路徑 |
 | `context` | String | 滾動交接紀錄，預設空字串。上限 20000 字元，單筆事件上限 6000 字元；**超量時淘汰最舊的段落而不是截斷新內容**，並在開頭標示已淘汰。舊版以留頭截尾的 `clip` 累加，context 一旦飽和就永久凍結，之後的受阻報告與使用者補充都會被靜默丟棄 |
 | `incomingHandoff` | `{source,target}` | 啟用 `project.focusedHandoffs` 時，記錄正常流程換手或沿用有效報告時的來源與目的節點。只在目的節點與本輪相符時用於挑選交接報告；沒有值時省略。僅影響提示內容，不參與報告、核准或權限判定 |
