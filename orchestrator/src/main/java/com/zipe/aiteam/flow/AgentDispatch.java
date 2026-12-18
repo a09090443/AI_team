@@ -64,7 +64,7 @@ public final class AgentDispatch {
     }
 
     static boolean enabled(Node node) { return node != null && node.candidateRoles() != null && !node.candidateRoles().isEmpty(); }
-    static Set<String> roles(Node node) {
+    public static Set<String> roles(Node node) {
         return enabled(node) ? new LinkedHashSet<>(node.candidateRoles()) : Set.of(node.role());
     }
     static void validate(TeamDefinition d) {

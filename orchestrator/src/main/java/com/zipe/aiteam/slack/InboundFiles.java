@@ -280,6 +280,36 @@ public final class InboundFiles {
     // ------------------------------------------------------------------ 執行前下載與複製
 
     /** 該討論串是否有登錄過附檔；沒有時呼叫端不必解析工作目錄。 */
+    /** Re-read the registered originals without downloading. A later upload cannot inherit an earlier review. */
+    public static boolean matchesReviewed(Path home,String task,String channel,String threadTs,Index index) throws IOException {
+        if (home==null) return false;
+        String thread=threadKey(channel,threadTs);
+        Path store=home.resolve(STORE), root=store.resolve(thread);
+        if (Files.isSymbolicLink(store) || Files.isSymbolicLink(root) || Files.exists(store.resolve(thread+".rejected"),LinkOption.NOFOLLOW_LINKS))
+            return false;
+        if (index==null) return Files.notExists(root,LinkOption.NOFOLLOW_LINKS);
+        if (!task.equals(index.task()) || !thread.equals(index.thread()) || index.unavailable()!=0) return false;
+        var pending=new HashSet<>(index.files().stream().filter(a -> !a.markdown()).toList());
+        try (var dirs=Files.list(root)) {
+            for (var dir:dirs.toList()) {
+                Path manifest=dir.resolve("manifest.json");
+                if (!Files.isDirectory(dir,LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(manifest,LinkOption.NOFOLLOW_LINKS)
+                        || !Files.isDirectory(dir.resolve("files"),LinkOption.NOFOLLOW_LINKS)) return false;
+                JsonNode data=JSON.readTree(manifest.toFile());
+                String message=dir.getFileName().toString();
+                if (!channel.equals(data.path("channel").asText()) || !threadTs.equals(data.path("thread").asText())
+                        || !message.equals(key(data.path("message").asText())) || !data.path("files").isArray()
+                        || data.path("files").isEmpty()) return false;
+                for (var entry:data.path("files")) {
+                    String name=entry.path("stored").asText();
+                    if (entry.hasNonNull("error") || name.isBlank() || !name.equals(Path.of(name).getFileName().toString())
+                            || !pending.remove(describeSource(dir.resolve("files").resolve(name),message,false))) return false;
+                }
+            }
+        }
+        return pending.isEmpty();
+    }
+
     public static boolean hasUpload(Path home, String channel, String threadTs) {
         return pending(home,channel,threadTs) || home != null && Files.isDirectory(
                 home.resolve(STORE).resolve(threadKey(channel,threadTs) + ".rejected"), LinkOption.NOFOLLOW_LINKS);

@@ -161,7 +161,7 @@ final class FlowDialogue {
      * 以任務提出者的身分交給 IssueCommands；白名單、repo 檢查與防重複接單都在那裡，失敗不影響本階段結果。
      */
     void issueRequest(Task task, FlowRun flow, Node node, JsonNode report) {
-        if (flow.internalOnly || !GitHubIssueFlow.offers(flow, node)) return;
+        if (com.zipe.aiteam.publish.DeliveryPolicy.suppressExternalQuestion(flow) || !GitHubIssueFlow.offers(flow, node)) return;
         var request = GitHubIssueFlow.request(report);
         if (request == null) return;
         audit.record(task.id(), node.role(), AuditLog.ACTION_STATE,

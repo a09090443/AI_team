@@ -531,6 +531,7 @@ public class ConfiguredExecutor {
         }
         schema = CentralDispatch.schema(schema, flow, node);
         schema = AutonomousResolution.schema(schema, flow, node);
+        schema = com.zipe.aiteam.publish.DeliveryPolicy.reviewSchema(flow,node,schema,context);
         context.append(ResourcePolicy.stage(task,flow,node)).append(DecisionHistory.notice(flow));
         schema = Workshop.offer(flow, node, schema, context, props.homePath(), Consultation.roundsUsed(flow),task.requestText());
         context.append(com.zipe.aiteam.support.ToolLibrary.outputs(flow,root));

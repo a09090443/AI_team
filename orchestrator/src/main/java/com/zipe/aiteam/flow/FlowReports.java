@@ -150,7 +150,9 @@ final class FlowReports {
         // 下面幾種檢查自己會記 REJECTED；受阻出口只補記其餘的，否則同一次退回記兩筆，停止說明會誤判「同一原因出現 2 次」。
         boolean blockAudited = false;
         // 逐項審查（ReviewCoverage）：漏列驗收項目或逐項判定不一致時，同節點補齊重送；只在沒有其他系統原因時套用。
-        String coverage = block == null || block.equals(gateReason) ? ReviewCoverage.reason(flow, node, report) : null;
+        String coverage = block == null || block.equals(gateReason) ? firstFailure(
+                () -> ReviewCoverage.reason(flow, node, execution.report()),
+                () -> com.zipe.aiteam.publish.DeliveryPolicy.reviewProblem(flow,runner,execution.report())) : null;
         if (coverage != null) block = coverage;
         else if (node.gate() == Gate.REVIEW) {
             flow.systemRetries.remove(flow.node + ReviewCoverage.RETRY); // 這輪逐項判定完整：之後的輪次仍可補齊一次

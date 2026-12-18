@@ -20,18 +20,23 @@ public final class InternalDelivery {
     private static final int FILE_LIMIT = 64 * 1024 * 1024;
     private static final long TOTAL_LIMIT = 256L * 1024 * 1024;
     private static final String INTERNAL = "INTERNAL", PR = "PULL_REQUEST";
-    public record Policy(boolean requireForAttachments, List<Output> artifacts) {}
+    public record Policy(boolean requireForAttachments, List<Output> artifacts,
+                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                         DeliveryPolicy deliveryPolicy) {
+        public Policy(boolean requireForAttachments,List<Output> artifacts) { this(requireForAttachments,artifacts,null); }
+    }
     public record Output(int commandIndex, String directory, String glob) {}
     public record Capture(String head, String run, Map<String,String> hashes) {}
     public record Receipt(String head, String baseline, String revision, String file, String sha256) {}
 
-    private static Policy policy(TeamDefinition d) {
+    static Policy policy(TeamDefinition d) {
         return Optional.ofNullable(d.project().autonomy()).map(TeamDefinition.Autonomy::internalDelivery).orElse(null);
     }
 
     public static void validate(TeamDefinition d) {
         Policy p = policy(d);
         if (p == null) return;
+        if (p.deliveryPolicy()!=null) p.deliveryPolicy().validate(d,p.requireForAttachments());
         var review = RequirementReview.policy(d);
         if (d.version() < 2 || review == null || !review.sourcePlanning() || d.project().verification() == null
                 || !d.project().requirePlanApproval() || p.artifacts() == null)
@@ -62,20 +67,25 @@ public final class InternalDelivery {
 
     public static void restrict(FlowRun f, TeamDefinition.Node node, JsonNode report) {
         if (node.gate() == TeamDefinition.Gate.REQUIREMENTS && policy(f.snapshot.definition()) != null
-                && report != null && INTERNAL.equals(report.at("/source_plan/delivery").asText())) f.internalOnly = true;
+                && report != null && (INTERNAL.equals(report.at("/source_plan/delivery").asText())
+                || DeliveryPolicy.active(f) && DeliveryPolicy.problem(f,report.path("source_plan"))==null
+                && DeliveryPolicy.restricted(f,report.path("source_plan")))) f.internalOnly = true;
     }
 
     public static void extend(FlowRun f, ObjectNode plan) {
         if (policy(f.snapshot.definition()) == null) return;
         plan.withArray("required").add("delivery");
         var routes = plan.withObject("/properties").putObject("delivery").put("type","string").putArray("enum").add(INTERNAL);
-        if (!f.internalOnly) routes.add(PR);
+        if (DeliveryPolicy.canPlanPublic(f)) routes.add(PR);
+        DeliveryPolicy.extend(f,plan);
     }
 
     public static String problem(FlowRun f, JsonNode plan) {
         if (policy(f.snapshot.definition()) == null) return f.internalOnly ? "缺少內部交付配置，不得轉公開" : null;
         String route = plan.path("delivery").asText();
-        return INTERNAL.equals(route) || (!f.internalOnly && PR.equals(route)) ? null : "請依授權填寫 source_plan.delivery，內部交付不得改為公開";
+        if (!INTERNAL.equals(route) && !(PR.equals(route) && (!f.internalOnly || DeliveryPolicy.active(f))))
+            return "請依授權填寫 source_plan.delivery，內部交付不得改為公開";
+        return DeliveryPolicy.problem(f,plan);
     }
 
     public static String notice(FlowRun f) {
@@ -85,7 +95,7 @@ public final class InternalDelivery {
                 "source_plan.delivery 可選 INTERNAL 或 PULL_REQUEST。受限、禁止散布、發布授權不明或要求內部交付時選 INTERNAL，選定後不可放寬。")
                 + "在 context 與計畫交代依據。INTERNAL 只在已授權的隔離環境實作、驗收及審查，通過後由系統保存內部交付包，"
                 + "不推送、不開 PR、不發布網站、不外傳附件或介面細節。無須為此取得公開授權或再問發布設定。仍須查證內部用途及環境獲准。"
-                + "保留已提交變更、文件、範例、測試與審查紀錄，獨立驗證產物配置=" + p.artifacts() + "。\n";
+                + "保留已提交變更、文件、範例、測試與審查紀錄，獨立驗證產物配置=" + p.artifacts() + "。\n" + DeliveryPolicy.notice(f);
     }
 
     public static void requirePublicRoute(FlowRun f) {
@@ -95,7 +105,7 @@ public final class InternalDelivery {
     }
 
     public static boolean needsOutput(FlowRun f, int index) {
-        return f.internalOnly && Objects.requireNonNull(policy(f.snapshot.definition()),"缺少內部交付配置")
+        return (f.internalOnly || DeliveryPolicy.active(f)) && Objects.requireNonNull(policy(f.snapshot.definition()),"缺少內部交付配置")
                 .artifacts().stream().anyMatch(o -> o.commandIndex() == index);
     }
 
@@ -149,7 +159,7 @@ public final class InternalDelivery {
 
     /** Only the fresh, independent clone is eligible. The writable tree is discarded immediately afterwards. */
     public static void capture(FlowRun f, String head, Path run, Path repo, List<VerificationPlan.Decision> decisions) throws Exception {
-        if (!f.internalOnly) return;
+        if (!f.internalOnly && !DeliveryPolicy.active(f)) return;
         var hashes = new TreeMap<String,String>();
         long size = 0;
         for (Output o : policy(f.snapshot.definition()).artifacts()) {
@@ -202,7 +212,7 @@ public final class InternalDelivery {
         if (!id.matches("[0-9]+") || !f.internalOnly || policy(f.snapshot.definition()) == null
                 || f.prUrl != null || f.pullRequestSync != null || f.independentEvidence == null
                 || !id.equals(f.independentEvidence.taskId()) || !head.equals(f.independentEvidence.head())
-                || !INTERNAL.equals(Traceability.baseline(f).at("/source_plan/delivery").asText()))
+                || !DeliveryPolicy.active(f) && !INTERNAL.equals(Traceability.baseline(f).at("/source_plan/delivery").asText()))
             throw new IllegalStateException("內部交付缺少同版需求或驗證收據");
         Path root = privateDirectory(store(home).resolve("deliveries"));
         Path tmp = Files.createTempFile(root, id + "-", ".tmp", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));

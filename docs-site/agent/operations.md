@@ -39,6 +39,7 @@ description: Slack 上建立與操作任務的指令、按鈕語意，以及維�
 
 - 只有 `AI_TEAM_ALLOWED_USERS`（Slack user ID 白名單）內的真人可以觸發；bot 與團隊 agent 身分一律拒絕。
 - 只在 `AI_TEAM_CHANNEL_ID` 指定的頻道生效；不支援 DM。
+- 已啟用[內容判斷](/docs/engineering-workflow#依內容決定交付方式)時，可在需求中指定「只做內部交付」。要公開時也請提供授權依據。上傳文件本身不決定交付方式。
 - 內部交付任務不能開 PR，完成通知由授權主機管理者依交付收據取件。詳見[內部交付](/docs/engineering-workflow#內部交付)。
 
 - 新任務快照啟用 `project.autonomy.autoCreatePullRequest` 時，發布檢查通過即推分支，無須按 Slack 的「核准 PR」。建立成功後，狀態訊息和原討論串會顯示「任務 #… 已完成，已建立 GitHub PR」與連結。請到 GitHub 審查與合併。發布失敗時，修正原因後用重試卡重新核准。

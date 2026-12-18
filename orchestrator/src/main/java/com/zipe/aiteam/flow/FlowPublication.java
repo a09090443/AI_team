@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.zipe.aiteam.config.AiTeamProperties;
 import com.zipe.aiteam.publish.PullRequestPublisher;
 import com.zipe.aiteam.publish.InternalDelivery;
+import com.zipe.aiteam.publish.DeliveryPolicy;
 import com.zipe.aiteam.runtime.*;
 import com.zipe.aiteam.slack.*;
 import com.zipe.aiteam.slack.SlackNotifier.Identity;
@@ -280,7 +281,7 @@ final class FlowPublication {
      */
     String askOnIssue(Task task, FlowRun flow, Node node, JsonNode report) {
         GitHubIssueFlow.Link link = flow.githubIssue;
-        if (flow.internalOnly || link == null || engine.githubIssues == null || node.gate() != Gate.REQUIREMENTS) return null;
+        if (DeliveryPolicy.suppressExternalQuestion(flow) || link == null || engine.githubIssues == null || node.gate() != Gate.REQUIREMENTS) return null;
         List<String> questions = GitHubIssueFlow.questions(report);
         int max = GitHubIssueFlow.maxRounds(flow);
         if (questions.isEmpty() || max == 0) return null;
@@ -565,7 +566,8 @@ final class FlowPublication {
         String reason = FlowGates.publicationReason(flow, head);
         if (reason == null && flow.finalDelivery != null)
             reason = StagedDelivery.journalReason(flow, head, new OperationJobs(props.homePath()),task.id());
-        return reason == null && IndependentVerifier.required(flow) ? verifier.blockingReason(flow, head) : reason;
+        return DeliveryPolicy.publicationProblem(flow,head,
+                reason == null && IndependentVerifier.required(flow) ? verifier.blockingReason(flow, head) : reason);
     }
 
     /** 已在 PUBLISH_RUNNING：重新檢查證據與工作區後推分支、開 PR。核准按鈕與負責人「開 PR」共用。 */
@@ -577,12 +579,16 @@ final class FlowPublication {
             String reason = publicationReason(task, flow, head);
             if (reason != null || !head.equals(flow.approvalHead) || !workspaces.clean(task.id())) throw new IllegalStateException("發布前證據／工作區已變更：" + reason);
             InternalDelivery.protectThread(flow,props.homePath(),task);
+            DeliveryPolicy.verifyInputs(flow,props.homePath(),task);
             InternalDelivery.requirePublicRoute(flow);
             if (!Objects.equals(flow.origin, workspaces.origin(task.id())) || !Objects.equals(flow.branch, workspaces.currentBranch(task.id()))
                     || !flow.snapshot.definition().project().baseBranch().equals(workspaces.baseBranch(task.id()))) throw new SecurityException("Git 發布目標與配置快照不一致");
             if (flow.prUrl != null) { updatePullRequest(task, flow, head); return; }
-            var result = publisher.publish(task.id(), "任務 #" + task.id() + " " + Diagnostics.clip(task.requestText().replace('\n', ' '), 90),
-                    prBody(task, flow), flow.branch);
+            String title = "任務 #" + task.id();
+            var result = publisher.publish(task.id(), DeliveryPolicy.publicText(flow,title,
+                    () -> title + " " + Diagnostics.clip(task.requestText().replace('\n', ' '), 90)),
+                    DeliveryPolicy.publicText(flow,title + " 已完成同版驗收與獨立審查。commit=" + head,
+                            () -> prBody(task, flow)), flow.branch);
             flow.prUrl = result.prUrl(); flow.publishedHead = head; store.saveFlow(task.id(), flow);
             String completed = "✅ 任務 #" + task.id() + " 已完成，已建立 GitHub PR：" + result.prUrl()
                     + "\n等待 GitHub 審查與合併，尚未確認發布或產品驗收。";

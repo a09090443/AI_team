@@ -128,6 +128,8 @@ export const docs = [
       'orchestrator/src/main/java/com/zipe/aiteam/flow/FlowNotices.java',
       'orchestrator/src/main/java/com/zipe/aiteam/flow/FlowCommands.java',
       'orchestrator/src/main/java/com/zipe/aiteam/flow/FlowPublication.java',
+      'orchestrator/src/main/java/com/zipe/aiteam/publish/DeliveryPolicy.java',
+      'orchestrator/src/test/java/com/zipe/aiteam/flow/DeliveryPolicyTest.java',
       'orchestrator/src/main/java/com/zipe/aiteam/publish/InternalDelivery.java',
       'orchestrator/src/test/java/com/zipe/aiteam/flow/InternalDeliveryTest.java',
       'orchestrator/src/main/java/com/zipe/aiteam/flow/FlowWorkspace.java',

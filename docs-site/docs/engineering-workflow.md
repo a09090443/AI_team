@@ -554,3 +554,37 @@ v2 團隊先啟用真人計畫核准、獨立驗證與來源規劃。在 `projec
 沿用需求基準、計畫核准、獨立驗證、審查及發布前查核。同版通過後原子寫入 ZIP，記錄 SHA-256 和版本後進入 `COMPLETED`。完成通知不附檔。具主機權限的管理者以任務收據定位 `<實例根目錄的上層>/.ai-team-internal/<實例目錄名>/deliveries/<任務編號>-<摘要>.zip`。上層須為服務帳號控制的私有目錄。目錄 0700、ZIP 0600，執行沙箱遮蔽共同保存區，建置副本另存 builds。依內部保存政策管理兩者。先核對 ZIP 與收據摘要，再於空目錄解壓並執行 `sha256sum -c checksums.sha256`。僅限核定收件人使用。
 
 交付包是相對 manifest 所載 base 的變更集。source 保留變更檔原路徑（含文件和範例），manifest 記錄刪除及執行權限。artifacts 收錄指定建置檔，test-reports 與 review 保存驗證及流程收據。封裝成功不代表收件人已下載。既有 Slack 討論串、模型服務、監控與測試環境仍需事先符合資料使用範圍。內部模式未提供額外傳輸授權或獨立作業系統帳號。
+
+### 依內容決定交付方式
+
+公開文件可以經由附件上傳，受限資料也可能只出現在文字訊息。要依實際使用範圍判斷，將 `project.autonomy.internalDelivery.requireForAttachments` 設為 `false`，並在同一個 `internalDelivery` 物件加入 `deliveryPolicy`。保留已核准的 `artifacts` 清單。以下範例不收集額外建置檔。
+
+```json
+{
+  "internalDelivery": {
+    "requireForAttachments": false,
+    "artifacts": [],
+    "deliveryPolicy": {
+      "mode": "AGENT_DECISION",
+      "allowedDestinations": [
+        "PULL_REQUEST",
+        "INTERNAL"
+      ],
+      "unknownClassification": "INTERNAL",
+      "requireClassificationEvidence": true,
+      "requireIndependentReview": true,
+      "allowAutomaticRestriction": true,
+      "allowAutomaticDeclassification": false
+    }
+  }
+}
+```
+
+缺少 `deliveryPolicy` 時沿用原快照規則。只關閉 `requireForAttachments` 不會開啟逐項分類。新模式必須允許內部交付，可移除 `PULL_REQUEST` 限縮為僅限內部。其餘政策值固定如上，不接受取消查證、放寬既有限制或同時啟用附件強制分流。需求角色與審查角色的候選名單不得重疊。
+
+1. 需求角色依使用者訊息、補充及附件原件，在 `source_plan.disclosure` 記錄交付意願、內部處理授權與接收範圍。逐項分類需求、附件、來源連結及預計交付成果。每項說明依據及使用範圍。使用者可要求僅內部使用。要求公開仍須查證適用授權。
+2. 納入的來源及成果均為 `PUBLIC` 才能提議公開。若納入資料為 `INTERNAL`、`CONFIDENTIAL` 或 `UNKNOWN`，或使用者指定內部，會鎖定內部交付。內部使用沒有授權依據時須先補查。未使用的來源要列為 `EXCLUDED` 並交代如何隔離。角色不能自行解除已鎖定的限制。
+3. 審查角色依同版需求與實際提交重新查核。公開文件夾帶私有範例時，須證實該部分未進入變更、建置產物及待推送的任何提交。若有憑證殘留，須退回修正並重驗。正式判定改為內部時，沿用同輪獨立驗證保留的指定產物。有效的技術審查、核准和驗收仍為必要條件。
+4. 發布前核對需求摘要、同版審查、來源逐項判斷及原件。收到未審附件、拒收標記、缺件或原件雜湊不符會阻止推送。已有 PR 的任務若新增內部限制會停止後續推送，既有公開內容不會自動撤回。啟用新模式時不自動在 GitHub issue 轉貼釐清問題，PR 標題及內文只帶系統產生的任務編號、完成說明與 commit。
+
+例如公開授權允許重製的 API 文件可以走 PR。只在 Slack 文字提供的內部規格即使沒有附檔，也能在獲准的環境完成內部交付。模型負責解讀授權與實際內容，系統核對欄位、引用完整性、版本與一致性，無法自動證明外部授權文件的真偽。

@@ -272,6 +272,8 @@ data    TEXT NOT NULL
 
 ### flow_run
 
+選用 `internalDelivery.deliveryPolicy` 時，需求收據增加 `source_plan.disclosure`。intent 為 PUBLIC、INTERNAL 或 UNSPECIFIED，internal_use 為 AUTHORIZED 或 UNCONFIRMED，internal_basis 記錄依據。inputs 每列含 ref（REQUEST、原件完整 ref 或 LINK:來源 ID）、use（INCLUDED／EXCLUDED）、classification、evidence、scope；output 另列後三欄。審查收據 disclosure_review 綁 baseline，記錄 classification、scope、evidence、decision（PULL_REQUEST／INTERNAL／BLOCKED）、sources、changes、artifacts、history；verified_inputs 逐項列 ref、finding（PUBLIC／EXCLUDED／INTERNAL／UNKNOWN）與 evidence。沿用 heads 與 internalOnly，審查可收緊需求原先建議的交付路線。無 DDL 異動。
+
 選用內部交付時，快照 project.autonomy.internalDelivery 保存附件限制與產物選取規則。需求 source_plan.delivery 納入基準。FlowRun.internalOnly 鎖定禁止發布，internalBuild 保存獨立建置的 head、run 與路徑對應 SHA-256，internalReceipt 保存 head、baseline、revision、file、sha256。舊快照缺欄位時為 false 或 null。ZIP 不寫入資料表。角色諮詢的 responsibility 保存在 stage_attempt.result，問答文字附職責判斷。
 
 v2 配置式流程的整份執行快照，對應 `com.zipe.aiteam.flow.FlowRun`。

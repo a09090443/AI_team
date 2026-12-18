@@ -23,7 +23,7 @@ public final class SourcePlan {
     }
 
     // Bind to message and digest, not model-supplied paths. Converted copies inherit the original scope.
-    private static Set<String> originals(FlowRun f) {
+    public static Set<String> originals(FlowRun f) {
         var refs = new LinkedHashSet<String>();
         Optional.ofNullable(f.attachments).map(InboundFiles.Index::files).orElse(List.of()).stream()
                 .filter(a -> !a.markdown()).forEach(a -> refs.add(a.message()+"/"+a.name()+"#"+a.sha256()));

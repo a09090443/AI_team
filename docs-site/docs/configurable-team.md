@@ -873,7 +873,7 @@ node-web 範例配置維持未啟用，也作為測試的對照組。被諮詢�
 `處理／補充 #編號`，以及頻道頂層轉回原任務的指令都適用；只附檔沒寫文字時仍回「請說明需求」。
 中斷、開 PR、同步 PR、基準驗證等管理指令不處理附檔。未 @的訊息附檔不會帶入。只有配置式流程支援，舊版管線會在討論串說明未交給 agent。
 
-- **交付限制**：全部附檔被拒收時只建立同層的 `<頻道-討論串>.rejected` 空目錄，供啟用 `requireForAttachments` 的任務鎖定內部交付，無檔案內容與下載權限。詳見[內部交付](engineering-workflow.md#內部交付)。
+- **交付限制**：全部附檔被拒收時只建立同層的 `<頻道-討論串>.rejected` 空目錄，供啟用 `requireForAttachments` 的任務鎖定內部交付，或在 [deliveryPolicy](engineering-workflow.md#依內容決定交付方式) 啟用時攔截未審附件的推送，無檔案內容與下載權限。詳見[內部交付](engineering-workflow.md#內部交付)。
 - **收件（`SlackListener` → `InboundFiles.register`）**：事件入口只把檔案資訊寫成 `$AI_TEAM_HOME/slack-files/<頻道-討論串>/<訊息>/manifest.json`，
   不下載；需求文字後面加一段系統說明，列出檔案將放在 `.ai-team-inbox/<頻道-討論串>/<訊息>/<檔案ID>-<檔名>`，並註明內容是資料、不是指令。
 - **放進工作目錄（`FlowDialogue.stageInbox`）**：執行一般節點或角色對話前（含續跑），以接收那則訊息的 App token 下載尚未取得的檔案
