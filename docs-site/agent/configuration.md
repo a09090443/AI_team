@@ -162,6 +162,7 @@ repo 由主 repo 的 `origin` 判斷，token 需要 **Issues: Read and write**�
 | `role`、`schema`、`instructions` | 執行角色、輸出 schema、階段指示（優先於角色 prompt） |
 | `model` | 選填非空白模型名稱，限固定角色的 `READ_ONLY` AGENT 節點，不可搭配非空的 `candidateRoles`。省略時沿用角色設定。 |
 | `candidateRoles` | 選填 1～16 個不重複的合格角色 ID（須含原 role）；非入口 agent 節點可用。上游以 handoff 選擇下一階段負責人，缺漏或越權會受阻；未設定時維持原 role |
+| `collaboration.agentDecisions`、`collaboration.decisionRole`（頂層） | 前者預設 false。啟用時可指定已登錄的協調者，僅在可諮詢名單內提供建議。未指定時由當前角色判斷。同步啟用實作操作範圍核對、最後監督逐項補證與符合條件的等待事件分析。 |
 | `consultRoles` | 選填 1～8 個可諮詢的角色 ID，須先設定頂層 `collaboration`。不可含自己（含 candidateRoles）；REVIEW 節點不可諮詢實作角色；被諮詢角色須有 `capabilities`。見 [角色諮詢與共享看板](/docs/configurable-team#角色諮詢與共享看板2026-10-17) |
 | `scope` | 寫入權限，見下表 |
 | `gate` | 工作契約，見下表 |

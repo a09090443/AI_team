@@ -182,6 +182,20 @@ public final class RequirementReview {
     }
 
     private static String finalFacts(FlowRun f,JsonNode report) {
+        if (Collaboration.directed(f)) {
+            var repairs=new LinkedHashMap<String,JsonNode>();
+            report.path("repairs").forEach(r -> repairs.put(r.path("finding").asText(),r));
+            var matrix=JSON.createArrayNode();
+            EvidencePlan.open(f).forEach((id,reason) -> {
+                var row=matrix.addObject().put("finding",id).put("evidence",reason);
+                var repair=repairs.getOrDefault(id,JSON.nullNode());
+                row.set("repair",repair);
+                row.put("acceptance_id",repair.path("acceptance_id").asText());
+            });
+            return Diagnostics.safe("最後送審逐項對照退件、修正、驗收及重驗方法，查核相依項目與反證。不能以原始碼或自述替代必要執行證據。"
+                    +"草稿 "+draft(report)+" 五問 "+report.path(FIELD)+" 待解對照 "+matrix
+                    +" 驗收 "+report.path("delivery_checks")+" 諮詢 "+EvidencePlan.references(f));
+        }
         String facts="最後一次送審前，核對本版是否回應歷次發現、重複無效方法、缺少權限或獨立重驗途徑。草稿 "
                     +draft(report)+" 歷次退件 "+f.requirementReviews.stream()
                     .filter(e -> e.generation()==f.baselineHistory.size()).map(Entry::message).toList()

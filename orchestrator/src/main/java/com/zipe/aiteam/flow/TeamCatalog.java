@@ -206,9 +206,7 @@ public class TeamCatalog {
                 require(d.roles().containsKey(n.role()), "節點引用不存在角色：" + id);
                 require(n.scope() != null && n.gate() != null, "節點缺權限或驗證政策：" + id);
                 if (n.scope() != Scope.READ_ONLY) {
-                    var assigned = new HashSet<>(AgentDispatch.roles(n));
-                    if (n.protectedPathFallback() != null) assigned.add(n.protectedPathFallback().role());
-                    require(assigned.stream().map(d.roles()::get).filter(Objects::nonNull)
+                    require(AgentDispatch.assigned(n).stream().map(d.roles()::get).filter(Objects::nonNull)
                             .noneMatch(role -> "antigravity".equals(role.runtime())),
                             "antigravity 只能指派到唯讀節點：" + id);
                 }

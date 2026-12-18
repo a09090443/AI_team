@@ -235,7 +235,7 @@ final class AutonomousResolution {
 
     /** 需求草稿與分流交真人前，合併同一負責人的缺口。沿用唯讀諮詢的名單、額度與中斷恢復。 */
     static JsonNode repairConsultation(FlowRun flow, Node node, JsonNode report) {
-        if (!capabilityPlanning(flow) || !applies(flow, node) || !report.isObject()
+        if (!capabilityPlanning(flow) || Collaboration.directed(flow) || !applies(flow, node) || !report.isObject()
                 || !Consultation.offers(flow, node) || Consultation.requested(flow, report)
                 || !(node.gate() == Gate.REQUIREMENTS || node.gate() == Gate.REPORT
                 && (escalates(flow, node, report) || !rejectedPlans(flow).isEmpty()))) return report;
@@ -313,7 +313,7 @@ final class AutonomousResolution {
                 .orElse("");
     }
 
-    private static Set<String> targets(FlowRun flow, String id, String node) {
+    static Set<String> targets(FlowRun flow, String id, String node) {
         Set<String> targets = new LinkedHashSet<>(Set.of(node));
         // 動態圖在需求基準之後才展開，依核准工作項的範本和驗收 ID 解析。
         if (flow.workPlan != null) for (var item : flow.workPlan.path("items")) {

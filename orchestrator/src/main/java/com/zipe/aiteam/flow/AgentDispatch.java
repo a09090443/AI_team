@@ -23,7 +23,9 @@ public final class AgentDispatch {
      * 只在合格角色之間比對：ID、顯示名稱、去掉括號或結尾 Agent 的名稱、文字中的完整 ID；兩個以上符合就不猜。
      */
     static String resolveRole(FlowRun flow, Node target, String raw) {
-        Set<String> eligible = roles(target);
+        return resolveRole(flow,roles(target),raw,true);
+    }
+    static String resolveRole(FlowRun flow,Collection<String> eligible,String raw,boolean handoff) {
         if (raw == null) return null;
         String text = raw.strip();
         if (eligible.contains(text)) return text;
@@ -34,8 +36,8 @@ public final class AgentDispatch {
             Role role = flow.snapshot.definition().roles().get(id);
             String name = role == null || role.name() == null ? "" : role.name().strip();
             String shortName = name.replaceFirst("(?i)\\s*agent$", "").strip();
-            if (id.equalsIgnoreCase(bare) || tokens.contains(id.toLowerCase(Locale.ROOT))
-                    || (!name.isEmpty() && (name.equalsIgnoreCase(text) || name.equalsIgnoreCase(bare)))
+            if (id.equalsIgnoreCase(bare) || handoff && tokens.contains(id.toLowerCase(Locale.ROOT))
+                    || (!name.isEmpty() && (handoff && name.equalsIgnoreCase(text) || name.equalsIgnoreCase(bare)))
                     || (!shortName.isEmpty() && shortName.equalsIgnoreCase(bare))) hits.add(id);
         }
         return hits.size() == 1 ? hits.iterator().next() : null;
@@ -81,13 +83,20 @@ public final class AgentDispatch {
                         "可寫節點候選角色缺寫入工具：" + role);
             }
         });
-        Set<String> writers = new HashSet<>();
-        d.nodes().values().stream().filter(n -> n.gate() == Gate.IMPLEMENTATION).forEach(n -> {
-            writers.addAll(roles(n));
-            if (n.protectedPathFallback() != null) writers.add(n.protectedPathFallback().role());
-        });
+        Set<String> writers = writers(d);
         d.nodes().values().stream().filter(n -> n.gate() == Gate.REVIEW).forEach(n ->
                 TeamCatalog.require(Collections.disjoint(writers, roles(n)), "獨立審查候選角色不可包含實作角色"));
+    }
+    static Set<String> assigned(Node node) {
+        var assigned=new LinkedHashSet<>(roles(node));
+        if (node.protectedPathFallback()!=null) assigned.add(node.protectedPathFallback().role());
+        return assigned;
+    }
+    static Set<String> writers(TeamDefinition d) {
+        Set<String> writers=new HashSet<>();
+        d.nodes().values().stream().filter(n -> n.gate()==Gate.IMPLEMENTATION)
+                .forEach(n -> writers.addAll(assigned(n)));
+        return writers;
     }
     static Node effective(FlowRun flow, String id) {
         Node node = flow.snapshot.definition().nodes().get(id);

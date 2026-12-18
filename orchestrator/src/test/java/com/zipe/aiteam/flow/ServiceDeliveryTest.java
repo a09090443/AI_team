@@ -648,4 +648,62 @@ class ServiceDeliveryTest {
             assertThat(ServiceDelivery.sensitivePath(p)).isTrue();
         assertThat(ServiceDelivery.sensitivePath("docs/docker/sit/.env.sit.example")).isFalse();
     }
+    @Test void scopedExecutionAndExplicitConsultationAreIndependentOfOwner() throws Exception {
+        var f=flow(true);
+        f.node="intake";
+        ObjectNode d=mapper.valueToTree(f.snapshot.definition());
+        var report=mapper.createObjectNode().put("route","implementation");
+        var ops=report.putArray("delivery_checks").addObject().put("acceptance_id","A").put("essential",true)
+                .put("owner","infrastructure").putArray("operations");
+        ops.addObject().put("node","implementation").put("operation","backend-compile");
+        assertThat(OperationContract.scoped(f,"implementation",report)).containsKey("ui-build");
+        d.withObject("/collaboration").put("agentDecisions",true).put("decisionRole","architect");
+        var def=mapper.treeToValue(d,TeamDefinition.class);
+        TeamCatalog.validate(def);
+        f.snapshot=new TeamDefinition.Snapshot("new",def,"/repo",java.util.Map.of());
+        var node=def.nodes().get("intake");
+        assertThat(Consultation.notice(f,node)).contains("協調者為architect");
+        assertThat(OperationContract.scoped(f,"implementation",report)).containsOnlyKeys("backend-compile");
+        assertThat(OperationContract.scoped(f,"implementation",null)).containsKey("ui-build");
+        f.receipts.put("intake",report);
+        f.node="implementation";
+        assertThat(OperationContract.forExecution(f)).containsOnlyKeys("backend-compile");
+        f.node="intake";
+        ops.addObject().put("node","implementation").put("operation","undeclared");
+        assertThat(OperationContract.scoped(f,"implementation",report)).containsKey("ui-build").doesNotContainKey("undeclared");
+        assertThat(AutonomousResolution.repairConsultation(f,node,report)).isSameAs(report);
+        report.putArray("consult").addObject().put("role","tester").put("question","驗收入口？").put("why","需獨立證據");
+        assertThat(Consultation.parse(f,node,report).getFirst().role()).isEqualTo("tester");
+        d.withObject("/collaboration").put("decisionRole","missing");
+        assertThatIllegalArgumentException().isThrownBy(() -> TeamCatalog.validate(mapper.treeToValue(d,TeamDefinition.class)));
+    }
+
+    @Test void nodeWebWithoutPmUsesCurrentRoleAndDoesNotRequireAConsultant() throws Exception {
+        var d=(ObjectNode)mapper.readTree(Files.readString(Path.of("teams/node-web.json")));
+        d.putObject("collaboration").put("agentDecisions",true).put("consultPerVisit",1)
+            .put("consultPerTask",2).put("questionsPerRound",1).put("boardMaxEntries",10);
+        var roles=d.withObject("/roles");
+        roles.remove("coordinator");
+        d.withObject("/nodes/triage").put("role","builder");
+        d.withObject("/nodes/service_triage").put("role","builder");
+        d.withObject("/nodes/intake").put("role","builder").putArray("consultRoles").add("tester");
+        roles.withObject("/tester").put("capabilities","獨立驗收");
+        var f=new FlowRun(new TeamDefinition.Snapshot("web",mapper.treeToValue(d,TeamDefinition.class),"/repo",java.util.Map.of()));
+        TeamCatalog.validate(f.snapshot.definition());
+        var node=f.snapshot.definition().nodes().get(f.node);
+        assertThat(Consultation.notice(f,node)).contains("協調者為當前角色");
+        var checks=mapper.readTree("""
+                {"delivery_checks":[{"acceptance_id":"web","operations":[{"node":"template:code","operation":"build"}]}]}
+                """);
+        f.workPlan=mapper.readTree("""
+                {"items":[{"id":"implementation","template":"code","acceptance_ids":["web"]}]}
+                """);
+        assertThat(OperationContract.scoped(f,"implementation",checks)).containsOnlyKeys("build");
+        assertThat(Consultation.parse(f,node,mapper.readTree("""
+                {"consult":[{"role":"tester","question":"如何重驗？","why":"需要驗收依據"}]}
+                """)).getFirst().role()).isEqualTo("tester");
+        d.withObject("/nodes/intake").remove("consultRoles");
+        f.snapshot=new TeamDefinition.Snapshot("solo",mapper.treeToValue(d,TeamDefinition.class),"/repo",java.util.Map.of());
+        assertThat(Consultation.offers(f,f.snapshot.definition().nodes().get(f.node))).isFalse();
+    }
 }

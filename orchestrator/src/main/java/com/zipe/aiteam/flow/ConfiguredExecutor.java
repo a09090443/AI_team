@@ -182,13 +182,51 @@ public class ConfiguredExecutor {
         return ResourcePolicy.catalog(flow,props.homePath(),actor,eligibility(flow)::eligible);
     }
 
+    private String planningCandidates(FlowRun flow) {
+        var node=flow.snapshot.definition().nodes().get(flow.node);
+        var context=new StringBuilder();
+        if (Collaboration.directed(flow) && !flow.dialogue && node!=null && node.gate()==Gate.REQUIREMENTS) {
+            context.append("\n需求階段的實作派工選單僅確認 runtime，整節點預檢結果僅供參考。依專業與本次操作選角，不要因無關操作排除角色。"
+                    +"在 delivery_checks 逐項列出實作需要的全部固定操作。範圍未定仍核對整節點。"
+                    +"缺少入口先查替代方法，必要時自主填 consult；系統不再按 owner 代問。\n");
+            flow.snapshot.definition().nodes().forEach((id,target) -> {
+                if (target.gate()==Gate.IMPLEMENTATION) {
+                    var all=OperationContract.forNode(flow.snapshot.definition(),id);
+                    AgentDispatch.roles(target).forEach(candidate -> {
+                        var missing=missingOperations(flow,candidate,all.entrySet());
+                        var allowed=new TreeSet<>(all.keySet());
+                        allowed.removeAll(missing);
+                        context.append(id).append(" ").append(candidate).append(" 可用操作 ").append(allowed)
+                                .append(" 缺少 ").append(missing).append('\n');
+                    });
+                }
+            });
+        }
+        return context.toString();
+    }
+
     private String planningFacts(FlowRun flow,Path cwd) {
-        return EvidencePlan.facts(flow,eligibility(flow)::eligible,
+        return planningCandidates(flow)+EvidencePlan.facts(flow,eligibility(flow)::eligible,
                 (id,op) -> OperationPreflight.preview(cwd,id,op));
     }
 
     AgentDispatch.Eligibility eligibility(FlowRun flow) {
-        return (node, role) -> missingOperations(flow, role, OperationContract.forNode(flow.snapshot.definition(), node).entrySet());
+        return eligibility(flow,Traceability.baseline(flow));
+    }
+
+    AgentDispatch.Eligibility eligibility(FlowRun flow,JsonNode baseline) {
+        return (node,role) -> missingOperations(flow,role,OperationContract.scoped(flow,node,baseline).entrySet());
+    }
+
+    // 需求角色同時提交操作範圍與派工建議。此處只產生選單，採用前另核對同版完整草稿。
+    private AgentDispatch.Eligibility suggestions(FlowRun flow,Node source) {
+        var check=eligibility(flow);
+        return (id,role) -> {
+            var target=flow.snapshot.definition().nodes().get(id);
+            if (Collaboration.directed(flow) && source.gate()==Gate.REQUIREMENTS && target.gate()==Gate.IMPLEMENTATION)
+                return missingOperations(flow,role,List.of());
+            return check.missing(id,role);
+        };
     }
 
     void reviewAssignment(Task task, FlowRun flow, Node source, AgentDispatch.Assignment assignment, JsonNode report) {
@@ -197,7 +235,7 @@ public class ConfiguredExecutor {
         Node target = d.nodes().get(id);
         boolean incident = flow.blockedFindings.containsKey(id) || flow.lastBlockReason != null;
         if (!incident && target.scope() == Scope.READ_ONLY) return;
-        var eligible = eligibility(flow).eligible(id, target);
+        var eligible = eligibility(flow,source.gate()==Gate.REQUIREMENTS ? report : Traceability.baseline(flow)).eligible(id,target);
         String facts = "本輪已通過節點檢查，尚未採納。報告摘要碼 " + Traceability.digest(report)
                 + "，本輪情境操作 " + Diagnostics.clip(report.path("scenarios").findValues("operation_ids").toString(), 1400)
                 + "，本輪摘要 " + Diagnostics.clip(report.path("summary").asText(), 600)
@@ -233,9 +271,11 @@ public class ConfiguredExecutor {
             Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
             var subject = new LiveSupervisor.Subject(task.id(), flow.node, workingDirectory(task, flow, node),
                     Objects.toString(role.model(), ""), role.reasoningEffort());
-            String handoff = EvidencePlan.workspaceFacts(flow,eligibility(flow)::eligible)
+            String handoff = planningCandidates(flow)+EvidencePlan.workspaceFacts(flow,eligibility(flow)::eligible)
                     + com.zipe.aiteam.support.ToolLibrary.outputs(flow,root);
-            var result = supervisor.assessDecision(runtime, subject, Diagnostics.safe(task.requestText()), shared(task,flow,node)+RequirementReview.supervisionBudget(flow,node)+input+handoff, strict, dispatch, review ->
+            var result = supervisor.assessDecision(runtime, subject, Diagnostics.safe(task.requestText()), shared(task,flow,node)+RequirementReview.supervisionBudget(flow,node)+input+handoff, strict, dispatch,
+                    Optional.of(priority).filter(p -> p==LiveSupervisor.Priority.FINAL_DRAFT && Collaboration.directed(flow))
+                            .map(p -> EvidencePlan.open(flow).keySet()).orElse(Set.of()), review ->
                     invoke(task, flow, "LIVE_REVIEW", node.role(), runtime,
                             DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {}));
             java.util.function.Consumer<DecisionHistory.Entry> remember = entry ->
@@ -246,7 +286,11 @@ public class ConfiguredExecutor {
     }
 
     public void validateAssignment(FlowRun flow, AgentDispatch.Assignment assignment) {
-        var check = eligibility(flow);
+        validateAssignment(flow,assignment,Traceability.baseline(flow));
+    }
+
+    void validateAssignment(FlowRun flow,AgentDispatch.Assignment assignment, JsonNode baseline) {
+        var check=eligibility(flow,baseline);
         var missing = check.missing(assignment.node(), assignment.role());
         if (missing.isEmpty()) return;
         var target = flow.snapshot.definition().nodes().get(assignment.node());
@@ -339,7 +383,7 @@ public class ConfiguredExecutor {
                 + "\n指定角色：" + role.name() + "\n工作目錄：" + cwd + "\n本階段契約：" + node.gate() + "；權限：" + node.scope() + "\n使用者需求：\n" + task.requestText()
                 + "\n建置規範：" + (ServiceDelivery.serviceStage(flow, node) ? "依需求基準與核准操作達成指定服務狀態。" : flow.snapshot.definition().project().buildInstructions())
                 + "\n測試規範：" + (ServiceDelivery.serviceStage(flow, node) ? "啟動用 serviceTarget.checks，停止用 stop、stopped，失敗自修並重驗；不套用開發 QA 計畫。" : flow.snapshot.definition().project().testInstructions()));
-        context.append(AgentDispatch.notice(flow, node, eligibility(flow)));
+        context.append(AgentDispatch.notice(flow, node, suggestions(flow,node)));
         context.append("\n補充與已知阻礙：\n").append(focused ? FlowContext.withoutRepeatedFindings(flow.context) : flow.context);
         context.append(executionFacts(task, flow, node));
         context.append(remoteNotice);
@@ -463,7 +507,7 @@ public class ConfiguredExecutor {
         context.append("\nroute 欄位只可選擇下列配置好的流程分支：")
                 .append(node.routes() == null ? Set.of() : node.routes().keySet());
         context.append(ServiceDelivery.graphDeploymentRetryNotice(flow, node));
-        schema = AgentDispatch.schema(schema, flow, node, eligibility(flow));
+        schema = AgentDispatch.schema(schema, flow, node, suggestions(flow,node));
         schema = IssueTracker.schema(schema, node, flow);
         context.append(IssueTracker.notice(flow));
         // 協作區塊只在 collaboration 啟用的快照出現；舊快照的提示與 schema 維持逐字不變。
@@ -526,7 +570,10 @@ public class ConfiguredExecutor {
         var skills = skillLearning.prepare(task, flow, skillProposals, offeredSkills, inline.schema());
         schema = skills.schema();
         var watch = supervisor.prepare(task.id(), flow.node, runtime.id());
-        Optional.ofNullable(watch).ifPresent(w -> w.holdLastReview(RequirementReview.reserveFinal(flow,node)));
+        Optional.ofNullable(watch).ifPresent(w -> {
+            w.holdLastReview(RequirementReview.reserveFinal(flow,node));
+            w.preferIncidents(Collaboration.directed(flow) && RequirementReview.reserveFinal(flow,node));
+        });
         var inspection = DocumentImages.prepare(flow,node,workspaces,task.id(),call,runtime.id());
         String completePrompt = context + InboundFiles.reference(flow.attachments) + inspection.prompt() + experience.prompt() + inline.prompt() + skills.prompt() + LiveSupervisor.instructions(watch) + FailureReport.INSTRUCTIONS
                         + (requirementChange ? FailureReport.REQUIREMENT_CHANGE_INSTRUCTIONS : "")

@@ -227,7 +227,9 @@ final class FlowReports {
                         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
                                 "節點 " + flow.node + " 的 " + selector + ".role 填「" + Diagnostics.clip(written, 200)
                                         + "」，系統對應為唯一合格角色 " + assignment.role());
-                    executor.validateAssignment(flow, assignment);
+                    if (Collaboration.directed(flow) && node.gate()==Gate.REQUIREMENTS)
+                        executor.validateAssignment(flow,assignment,report);
+                    else executor.validateAssignment(flow,assignment);
                     executor.reviewAssignment(task, flow, node, assignment, report);
                 }
             } catch (IllegalArgumentException e) {
@@ -327,7 +329,8 @@ final class FlowReports {
         AutonomousResolution.bindProposals(flow,node,report,detail ->
                 audit.record(task.id(),node.role(),AuditLog.ACTION_RECOVERY,detail));
         var preflight = firstFailure(() -> Traceability.requirementsReason(report,flow),
-                () -> AutonomousResolution.draftReason(flow,report,executor.eligibility(flow)));
+                () -> AutonomousResolution.draftReason(flow,report,Collaboration.directed(flow)
+                        ? executor.eligibility(flow,report) : executor.eligibility(flow)));
         Optional.ofNullable(preflight).ifPresent(reason ->
                 executor.remember(task,flow,Event.PREFLIGHT,Traceability.digest(report),reason));
         if (RequirementReview.beforeSubmission(flow,node,report,preflight,

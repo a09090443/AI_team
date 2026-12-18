@@ -103,6 +103,10 @@ public class ExperienceLearner {
             Task task = store.find(id).orElseThrow();
             FlowRun flow = store.flow(id).orElseThrow();
             var p = memory.policy(task,flow);
+            if ("WAITING".equals(row.get("phase"))) {
+                tx.executeWithoutResult(status -> diagnose(job,id,live.projectId()));
+                return;
+            }
             if (p==null || !p.learning() || !current(job,task,flow)) {
                 finish(job,"SKIPPED","過期或停用");
                 return;
@@ -157,6 +161,61 @@ public class ExperienceLearner {
             tx.executeWithoutResult(status -> followup.failed(job,task,p,ex.getClass().getSimpleName()));
         }
         return true;
+    }
+
+    /** 僅使用已保存的角色診斷和獨立退件，逐題比對修正與下一輪結果。沒有模型、執行或發布權。 */
+    private void diagnose(String job,String id,String projectId) {
+        var task=store.find(id).orElseThrow();
+        var flow=store.flow(id).orElseThrow();
+        var policy=memory.policy(task,flow);
+        if (policy==null || !policy.learning() || !policy.projectId().equals(projectId)
+                || task.state()!=Task.State.AWAIT_HUMAN || !waitingKey(task,flow).equals(job)
+                || !TeamDefinition.Collaboration.directed(flow) || !com.zipe.aiteam.review.ResourcePolicy.active(flow)) {
+            finish(job,"SKIPPED","原等待事件已變更或學習停用");
+            return;
+        }
+        var lessons=waitingLessons(flow);
+        try {
+            for (var entry:lessons.entrySet())
+                memory.recordObservation(task,flow,Event.DIAGNOSIS,job+"/"+entry.getKey(),entry.getValue());
+        } catch (Exception ex) {
+            throw new IllegalStateException("受阻分析保存失敗",ex);
+        }
+        finish(job,"DONE","待驗分析 "+lessons.size()+" 筆，諮詢 "+flow.consultations.size()
+                +"，監督 "+flow.escalationHistory.size()+"，未新增模型呼叫或驗收收據");
+    }
+
+    static Map<String,String> waitingLessons(FlowRun flow) {
+        var out=new LinkedHashMap<String,String>();
+        var rounds=flow.requirementReviews.stream()
+                .filter(e -> e.generation()==flow.baselineHistory.size() && flow.snapshot.revision().equals(e.configuration()))
+                .filter(e -> flow.node.equals(flow.snapshot.definition().entry())).toList();
+        if (!rounds.isEmpty()) {
+            var last=rounds.getLast();
+            var advice=flow.escalationHistory.values().stream()
+                    .filter(a -> a.id().endsWith("/FINAL_DRAFT")).reduce((a,b)->b);
+            last.verdicts().forEach((q,v) -> {
+                if ("PASS".equals(v)) return;
+                var attempts=rounds.stream().filter(e -> e.evidence().containsKey(q) && !"PASS".equals(e.verdicts().get(q))).toList();
+                var fixes=new ArrayList<JsonNode>();
+                if (last.repairs()!=null) last.repairs().forEach(r -> {
+                    if (r.path("finding").asText().endsWith("/"+q)) fixes.add(r);
+                });
+                var repair=fixes.isEmpty()?JSON.nullNode():fixes.getLast();
+                String ref=last.draft()+"/"+q;
+                out.put(ref,q+" 同題未通過 "+attempts.size()+" 輪，最後監督 "+advice.map(a -> a.verdict()).orElse("未記錄")
+                        +"。末輪 "+v+" "+Diagnostics.clip(last.evidence().getOrDefault(q,last.reason()),105)
+                        +"；前次修正 "+Diagnostics.clip(repair.path("acceptance_id").asText()+" "+repair.path("method").asText("未記錄"),58)
+                        +"；重驗 "+Diagnostics.clip(repair.path("recheck").asText("回查原始要求與獨立證據"),48));
+            });
+        }
+        if (out.isEmpty()) {
+            var failures=flow.blockedFindings.get(flow.node);
+            out.put(flow.node,"受阻待查 "+Diagnostics.clip(flow.lastBlockReason,130)
+                    +"；同節點反證 "+Diagnostics.clip(Objects.toString(failures,"未記錄"),60)
+                    +"。先核對當時角色權限、替代方案與原始收據，依原驗收獨立重驗。");
+        }
+        return out;
     }
 
     private boolean current(String job,Task task,FlowRun flow) {

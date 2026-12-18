@@ -74,7 +74,7 @@ public class ProjectMemory {
     }
 
     /** 只記系統事實或明確標為待驗的回報。不同於可升級、分享的成功經驗。 */
-    public enum Event { PREFLIGHT, REVIEW, OPERATION, BLOCKED, WAITING, ADVANCED, EXECUTED, INDEXED, ADVISORY, DISPUTE }
+    public enum Event { PREFLIGHT, REVIEW, OPERATION, BLOCKED, WAITING, ADVANCED, EXECUTED, INDEXED, ADVISORY, DISPUTE, DIAGNOSIS }
 
     public void review(Task task, FlowRun flow, com.zipe.aiteam.review.RequirementReview.Entry entry) {
         if (entry.verdicts().isEmpty()) return;
@@ -110,36 +110,52 @@ public class ProjectMemory {
         }
     }
 
+    static String waitingKey(Task task,FlowRun flow) {
+        var last=flow.requirementReviews.stream().map(e -> e.draft()+"/"+e.at()).toList();
+        return task.id()+":WAITING:"+digest(Arrays.asList(flow.snapshot.revision(),flow.node,flow.transitions,
+                flow.visits.get(flow.node),flow.lastBlockReason,last).toString());
+    }
+
     public void observe(Task task, FlowRun flow, Event event, String evidence, String detail) {
         try {
-            if (!com.zipe.aiteam.review.ResourcePolicy.active(flow)) return;
-            var p=policy(task,flow);
-            if (p==null || !p.learning()) return;
-            String key=project(flow.snapshot,task.slackChannel());
-            String revision=flow.snapshot.revision();
-            if (event==Event.ADVANCED) {
-                db.update("""
-                    UPDATE experience_obstacle SET followup=? WHERE project=? AND task_id=? AND node=?
-                    AND configuration=? AND followup IS NULL
-                    """,digest(evidence),key,task.id(),flow.node,revision);
-                return;
-            }
-            String head=flow.attemptHeads.getOrDefault(flow.node,flow.beforeHead);
-            String label=com.zipe.aiteam.runtime.Diagnostics.clip(clean(com.zipe.aiteam.runtime.Diagnostics.safe(
-                    Objects.toString(detail,"")).replaceAll("[\\p{Cntrl}]+"," ")),280);
-            String id="obs-"+digest(JSON.writeValueAsString(Arrays.asList(key,task.id(),flow.node,revision,head,event,label)));
-            String words=String.join(" ",terms(clean(task.requestText()+" "+label)).stream()
-                    .limit(96).map(ProjectMemory::digest).toList());
-            db.update("""
-                INSERT INTO experience_obstacle(id,project,task_id,node,configuration,head,kind,label,terms,proof)
-                VALUES(?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(id) DO UPDATE SET occurrences=experience_obstacle.occurrences+1,updated=unixepoch(),
-                proof=excluded.proof,followup=NULL WHERE experience_obstacle.proof<>excluded.proof OR experience_obstacle.followup IS NOT NULL
-                """,id,key,task.id(),flow.node,revision,head,event.name(),label,words,digest(evidence));
-            db.update("DELETE FROM experience_obstacle WHERE project=? AND updated<unixepoch()-2592000",key);
+            recordObservation(task,flow,event,evidence,detail);
         } catch (Exception e) {
             LOG.warn("任務 {} 受阻紀錄略過 {}",task.id(),e.getClass().getSimpleName());
         }
+    }
+
+    void recordObservation(Task task,FlowRun flow,Event event,String evidence,String detail) throws Exception {
+        if (!com.zipe.aiteam.review.ResourcePolicy.active(flow)) return;
+        var p=policy(task,flow);
+        if (p==null || !p.learning()) return;
+        String key=project(flow.snapshot,task.slackChannel());
+        String revision=flow.snapshot.revision();
+        if (event==Event.ADVANCED) {
+            db.update("""
+                UPDATE experience_obstacle SET followup=? WHERE project=? AND task_id=? AND node=?
+                AND configuration=? AND followup IS NULL
+                """,digest(evidence),key,task.id(),flow.node,revision);
+            return;
+        }
+        String head=flow.attemptHeads.getOrDefault(flow.node,flow.beforeHead);
+        String label=com.zipe.aiteam.runtime.Diagnostics.clip(clean(com.zipe.aiteam.runtime.Diagnostics.safe(
+                Objects.toString(detail,"")).replaceAll("[\\p{Cntrl}]+"," ")),280);
+        String id="obs-"+digest(JSON.writeValueAsString(Arrays.asList(key,task.id(),flow.node,revision,head,event,label)));
+        String words=String.join(" ",terms(clean(task.requestText()+" "+label)).stream()
+                .limit(96).map(ProjectMemory::digest).toList());
+        db.update("""
+            INSERT INTO experience_obstacle(id,project,task_id,node,configuration,head,kind,label,terms,proof)
+            VALUES(?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET occurrences=experience_obstacle.occurrences+1,updated=unixepoch(),
+            proof=excluded.proof,followup=NULL WHERE experience_obstacle.proof<>excluded.proof OR experience_obstacle.followup IS NOT NULL
+            """,id,key,task.id(),flow.node,revision,head,event.name(),label,words,digest(evidence));
+        if (event==Event.WAITING && task.state()==Task.State.AWAIT_HUMAN && TeamDefinition.Collaboration.directed(flow)) {
+            db.update("""
+                INSERT INTO experience_job(job,task_id,phase,project) VALUES(?,?,'WAITING',?)
+                ON CONFLICT DO NOTHING
+                """,waitingKey(task,flow),task.id(),p.projectId());
+        }
+        db.update("DELETE FROM experience_obstacle WHERE project=? AND updated<unixepoch()-2592000",key);
     }
 
     private List<Match> recall(Task task, FlowRun flow, MemoryPolicy p,String key,Set<String> words) {
@@ -169,7 +185,7 @@ public class ProjectMemory {
                     +" 任務 #"+rs.getString("task_id")+" HEAD="+com.zipe.aiteam.runtime.Diagnostics.clip(head,12)
                     +" 證據摘要="+com.zipe.aiteam.runtime.Diagnostics.clip(rs.getString("proof"),12);
             return new Match(rs.getString("id"),0,type+context+source+" "+status+" 次數="+rs.getInt("occurrences")+" "+label,
-                    overlap*10+(same?1:0)+(aligned?1:0),label,progress);
+                    overlap*10+(same?1:0)+(aligned?1:0)+(Event.DIAGNOSIS.name().equals(rs.getString("kind"))?2:0),label,progress);
         },key,task.id()).stream().filter(m->m.score()>=10)
                 .sorted(Comparator.comparingInt(Match::score).reversed())
                 .filter(m -> seen.add(m.identity()))

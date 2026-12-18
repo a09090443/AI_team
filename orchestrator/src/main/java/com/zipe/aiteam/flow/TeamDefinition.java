@@ -73,7 +73,15 @@ public record TeamDefinition(int version, String id, Project project, Map<String
      * 序列化時省略 null，未啟用的配置 revision 與舊版逐字相同。見 {@link Consultation}、{@link TeamBoard}。
      */
     public record Collaboration(int consultPerVisit, int consultPerTask, int questionsPerRound, int boardMaxEntries,
-            @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.support.Workshop.Policy workshop) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.support.Workshop.Policy workshop,
+            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean agentDecisions,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String decisionRole) {
+        public Collaboration(int visits,int total,int questions,int board,com.zipe.aiteam.support.Workshop.Policy workshop) {
+            this(visits,total,questions,board,workshop,false,null);
+        }
+        public static boolean directed(FlowRun f) {
+            return java.util.Optional.ofNullable(f.snapshot.definition().collaboration()).map(Collaboration::agentDecisions).orElse(false);
+        }
         public Collaboration(int consultPerVisit, int consultPerTask, int questionsPerRound, int boardMaxEntries) {
             this(consultPerVisit,consultPerTask,questionsPerRound,boardMaxEntries,null);
         }

@@ -287,6 +287,7 @@ snapshot.definition.project.operations 的 `isolatedBuild` 為選填布林值，
 | `pendingConsult` | 還沒答完的一輪，型別是 `Consultation.Pending` |
 | `consultUsed` | 整個任務已用掉的諮詢額度，含工具委託、審查、測試及選用分類。snapshot.definition.collaboration.workshop 可含 lifecycle、runnerSha256、instructions 和 imports，省略時沿用舊設定。產物與使用紀錄存於檔案，見[工具委託](configurable-team.md#工具與-skill-委託) |
 | `serviceCommittedPaths` | 只部署的 service 由系統提交的部署檔路徑（2026-10-31）；service_triage 改派開發時據此移出，空值不寫入 |
+| `snapshot.definition.collaboration.agentDecisions`、`decisionRole` | 選用布林開關與協調角色 ID。false 與 null 分別省略，舊快照沿用既有處理。 |
 | `snapshot.definition.collaboration`、`nodes.*.consultRoles` | 對應的配置欄位 |
 
 `snapshot.definition.sharedInstructions`（2026-10-23）在 null 時不寫入。內附的 `node-web`、`gradle-fullstack`、`maven-library` 有設定，動態工作圖與唯讀範例未設定。
@@ -636,7 +637,8 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 七張表隨 schema.sql 建立，不回填舊快照。快照新增選填 `snapshot.definition.experienceMemory`，null 不序列化，缺欄位停用。含新欄位的任務不可直接換回不認識欄位的舊 JAR，升級前備份並保護新增任務與核准資料。
 
 - `experience_inline` 每個 task_id 最多一筆，project 為專案範圍摘要，evidence 為獨立收據摘要。draft、review 為限長且過濾的 JSON，新格式含 `items`、`trace` 或 `decisions`、`omissions` 與 `confirmedUsage`，對應的 _node 與 _session 欄位分別保存節點及 session 雜湊，updated 為 Unix 秒。重新提案覆蓋舊審查。PR 等待合併時暫留。啟用學習的掃描會刪除超過 30 天的暫存。快照 experienceMemory.learningMode 缺欄位時沿用 BACKGROUND。LOW 不另存 CLI 對話。
-- `experience_job` 的 job 鍵由 task_id、phase、發布 HEAD 組成，project 為設定的 projectId。state 從 READY 到 RUNNING，再到 DONE、SKIPPED 或 EXHAUSTED。attempts、calls 計嘗試與已保留呼叫，lease 為到期秒數，reason 記結果，updated 為更新時間。
+- `experience_job` 的 WAITING 鍵由任務、階段名 WAITING 和事件摘要組成，摘要涵蓋配置版本、節點、轉移及到訪次數、受阻原因與審核版本及時間。沿用租約與兩次嘗試，過期、已離開等待或停用時 SKIPPED。DONE 僅表示完成資料比對，calls 為零。`experience_obstacle.kind=DIAGNOSIS` 保存遮蔽後待驗摘要，proof 對應工作與退件題號或節點。不得升格為驗收證據。
+- 一般結案 `experience_job` 的 job 鍵由 task_id、phase、發布 HEAD 組成，project 為設定的 projectId。state 從 READY 到 RUNNING，再到 DONE、SKIPPED 或 EXHAUSTED。attempts、calls 計嘗試與已保留呼叫，lease 為到期秒數，reason 記結果，updated 為更新時間。
 - 自動補學習以 `auto:<輪次>:<task_id>:COMPLETED:<HEAD>` 為鍵，phase 為 AUTO。每任務至多兩輪，每輪保留 calls=2，租約 900 秒，中斷不重領同輪。啟用時結案和補學習的 reason JSON 記錄 round、proof、configuration、checks、gaps 和 status（PENDING、VERIFIED、PARTIAL、EXHAUSTED），補學習完成另列 requested，失敗時保留請求及原因。依最高輪次查核，另見 audit_log 的 LEARNING_CHECK。工作 state 記錄排程是否結束，AUTO 停止時即使 state 是 EXHAUSTED 也要讀 reason.status 區分證據不足與預算耗盡。
 - `reason.events` 以 A 加 audit_log.id、S 加 stage_attempt.id、U 加 experience_usage.id 保存事件與遮蔽摘要的 SHA-256。A 選 RECOVERY、REJECTED、ERROR、TOOL_DENIED、BRANCH_DECIDED、BRANCH_VERIFIED。S 取非空 JSON summary，排除本次覆核 session。U 只取同專案範圍的 APPLIED、ADAPTED。依識別排序，單項超過 800 字取前 500 及後 290 字。來源查詢逾 128 列、非空事件逾 96 項或文字總計逾 30,000 字時保留 overflow 缺項。
 - `reason.coverage` 保存事件組、topic、reason、query、status、提案 index 或 existingId、系統解析的 experience 與 passed。NEW 對應已核准提案，EXISTING 重查既有經驗，SKIP 需具體理由，UNCERTAIN 表示證據不足，MISSING 表示遺漏或部分涵蓋。rechecked 記錄已用另一查詢補驗的檢索缺項。提案的 events 另存於 experience_source.review。

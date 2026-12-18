@@ -1,6 +1,8 @@
 package com.zipe.aiteam.flow;
 
 import java.nio.file.*;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.zipe.aiteam.review.ResourcePolicy;
 import java.util.*;
 import static com.zipe.aiteam.flow.TeamDefinition.*;
 
@@ -15,9 +17,13 @@ public final class OperationContract {
     public static final String INSPECT_CONTENT = "inspect-content";
     static final String TEMPLATE_PREFIX = "template:";
     public static boolean inspectAvailable(TeamDefinition definition) { return definition.version() >= 2; }
+    /** 無操作的舊快照共用唯讀空目錄。不得回填授權。 */
+    static Map<String,Operation> declared(TeamDefinition definition) {
+        return Objects.requireNonNullElse(definition.project().operations(),Map.of());
+    }
     public static Map<String, Operation> forNode(TeamDefinition definition, String node) {
         Map<String, Operation> selected = new LinkedHashMap<>();
-        if (definition.project().operations() != null) definition.project().operations().forEach((id, operation) -> {
+        declared(definition).forEach((id, operation) -> {
             if (operation.nodes().contains(node)) selected.put(id, operation);
         });
         return selected;
@@ -25,7 +31,7 @@ public final class OperationContract {
     /** 給規劃、諮詢和審核的路線視圖，不修改快照或擴充實際授權。 */
     public static Map<String, Operation> planning(TeamDefinition d) {
         var result = new LinkedHashMap<String,Operation>();
-        Optional.ofNullable(d.project().operations()).orElse(Map.of()).forEach((id,op) -> {
+        declared(d).forEach((id,op) -> {
             var nodes = op.nodes().stream().filter(n -> compatible(d,n,id)).toList();
             result.put(id,new Operation(nodes,op.directory(),op.argv(),op.writes(),op.scriptSha256(),
                     op.qaRehearsalOrder(),op.isolatedBuild()));
@@ -41,10 +47,28 @@ public final class OperationContract {
                 .filter(target -> SandboxE2e.compatible(d,target,operation)).isPresent();
     }
 
+    /** 只縮小實作節點的固定操作集合。舊版、未定義或無法解析之範圍保留全節點檢查。 */
+    static Map<String,Operation> scoped(FlowRun flow,String id,JsonNode baseline) {
+        var d=flow.snapshot.definition();
+        var all=forNode(d,id);
+        if (!Collaboration.directed(flow) || baseline==null || !d.nodes().containsKey(id)
+                || d.nodes().get(id).gate()!=Gate.IMPLEMENTATION) return all;
+        var names=new LinkedHashSet<String>();
+        for (var check:baseline.path("delivery_checks"))
+            for (var op:check.path("operations"))
+                if (AutonomousResolution.targets(flow,check.path("acceptance_id").asText(),
+                        op.path("node").asText()).contains(id)) names.add(op.path("operation").asText());
+        var preparations=ResourcePolicy.preparations(flow);
+        new ArrayList<>(names).stream().map(preparations::get).filter(Objects::nonNull)
+                .forEach(p -> names.addAll(List.of(p.probe(),p.install())));
+        if (!names.isEmpty() && all.keySet().containsAll(names)) all.keySet().retainAll(names);
+        return all;
+    }
+
     /** 執行期沿用固定執行器的服務目標。規劃、配置驗證仍可檢視完整宣告。 */
     static Map<String, Operation> forExecution(FlowRun flow) {
         var team = flow.snapshot.definition();
-        var selected = forNode(team, flow.node);
+        var selected = scoped(flow,flow.node,Traceability.baseline(flow));
         var node = team.nodes().get(flow.node);
         if (node != null && node.gate() == Gate.SERVICE) {
             boolean stopping = ServiceDelivery.stopping(flow, node);
@@ -56,13 +80,11 @@ public final class OperationContract {
     /** 所有固定操作宣告的輸出目錄（writes）；舊快照沒有操作時為空。 */
     public static Set<String> outputDirs(TeamDefinition definition) {
         Set<String> dirs = new TreeSet<>();
-        if (definition.project().operations() != null)
-            definition.project().operations().values().forEach(op -> { if (op.writes() != null) dirs.addAll(op.writes()); });
+        declared(definition).values().forEach(op -> { if (op.writes() != null) dirs.addAll(op.writes()); });
         return dirs;
     }
     public static void validate(TeamDefinition definition) {
-        var operations = definition.project().operations();
-        if (operations == null) return; // 舊快照不自動補權限。
+        var operations = declared(definition);
         TeamCatalog.require(operations.size() <= 30, "操作契約數量超過上限");
         Map<String, Set<Integer>> rehearsalOrders = new HashMap<>();
         operations.forEach((id, op) -> {

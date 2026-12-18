@@ -127,8 +127,7 @@ final class FlowCommands {
             var dirty = workspaces.uncommittedPaths(id);
             changed.addAll(dirty);
             var affected = new TreeSet<String>();
-            var operations = flow.snapshot.definition().project().operations();
-            if (operations != null) operations.forEach((key, op) -> {
+            OperationContract.declared(flow.snapshot.definition()).forEach((key, op) -> {
                 if (op.scriptSha256() != null && changed.contains(OperationContract.scriptRelative(op))) affected.add(key);
             });
             return note + "相對任務基準有 " + workspaces.commitsSinceBase(id).size() + " 筆提交，未提交檔案 "

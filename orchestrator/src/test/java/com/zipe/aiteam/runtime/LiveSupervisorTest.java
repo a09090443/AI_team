@@ -316,4 +316,18 @@ class LiveSupervisorTest {
         assertThat(monitor(false).decision("94","stage",incident,"off",false,true,
                 f->{throw new AssertionError();})).contains(LiveSupervisor.Concern.UNAVAILABLE);
     }
+    @Test void finalReviewNeedsEveryFindingExactlyOnce() throws Exception {
+        var findings=Set.of("d/Q1","d/Q2");
+        var reply=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("verdict","ALIGNED");
+        var checks=reply.putArray("checks");
+        checks.addObject().put("finding","d/Q1").put("verdict","ALIGNED").put("reason","重驗甲");
+        assertThat(LiveSupervisor.coverage(findings,reply).orElseThrow().evidence()).contains("Q2");
+        var second=checks.addObject().put("finding","d/Q2").put("reason","缺乙");
+        second.put("verdict","NEEDS_EVIDENCE");
+        assertThat(LiveSupervisor.coverage(findings,reply).orElseThrow().concern()).isEqualTo(LiveSupervisor.Concern.NEEDS_EVIDENCE);
+        second.put("verdict","ALIGNED");
+        assertThat(LiveSupervisor.coverage(findings,reply)).isEmpty();
+        checks.add(second);
+        assertThat(LiveSupervisor.coverage(findings,reply)).isPresent();
+    }
 }

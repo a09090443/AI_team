@@ -930,4 +930,32 @@ class ProjectMemoryTest {
         db.update("insert into experience_usage(project,task_id,node,experience_id,revision,decision) select project,'103','n',id,revision,'CONTRADICTED' from experience");
         assertThat(memory.reference(next,flow)).isEmpty();
     }
+    @Test void waitingEventIsScopedDurableAndNeverSpendsOrPromotes() throws Exception {
+        lowMode();
+        var team=(com.fasterxml.jackson.databind.node.ObjectNode)JSON.valueToTree(flow.snapshot.definition());
+        team.putObject("resources").put("enabled",true);
+        team.putObject("collaboration").put("agentDecisions",true);
+        team.withObject("/experienceMemory").remove("maintenance");
+        flow.snapshot=new TeamDefinition.Snapshot("revision",JSON.treeToValue(team,TeamDefinition.class),home.toString(),Map.of());
+        when(catalog.snapshot()).thenReturn(flow.snapshot);
+        flow.lastBlockReason="缺少獨立收據";
+        save(Task.State.AWAIT_HUMAN);
+        learner.tick();
+        assertThat(one("select count(*) from experience_job")).isEqualTo("0");
+        for (int i=0;i<2;i++) memory.observe(task,flow,Event.WAITING,"stop",flow.lastBlockReason);
+        db.update("update experience_job set state='RUNNING',lease=0,attempts=1");
+        learner.tick();
+        learner.tick();
+        assertThat(one("select state from experience_job")).isEqualTo("DONE");
+        assertThat(one("select count(*) from experience_obstacle where kind='DIAGNOSIS'")).isEqualTo("1");
+        assertThat(one("select count(*) from experience")).isEqualTo("0");
+        assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_HUMAN);
+        flow.transitions++;
+        save(Task.State.AWAIT_HUMAN);
+        memory.observe(task,flow,Event.WAITING,"stop2",flow.lastBlockReason);
+        save(Task.State.RESUME_QUEUED);
+        learner.tick();
+        assertThat(one("select count(*) from experience_job where state='SKIPPED'")).isEqualTo("1");
+        assertThat(calls).isZero();
+    }
 }
