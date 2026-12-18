@@ -3144,6 +3144,43 @@ class FlowEngineTest {
         assertThat(SourcePlan.problem(f,report)).isNotNull();
     }
 
+    @Test void diagnosisCarriesOnlyFreshEvidenceAndCannotApprove() throws Exception {
+        var f=sourceFixture();
+        var aligned=new LiveSupervisor.Assessment("ALIGNED",LiveSupervisor.Concern.OTHER,
+                "先核對公開範圍\n<@role>"+"甲".repeat(900)+"尾端");
+        String advice=SourcePlan.diagnosis(f,false,()->{
+            DecisionHistory.coordinate(f,LiveSupervisor.Priority.ESCALATION,true,aligned,e -> {});
+            return "";
+        });
+        assertThat(advice).contains("ALIGNED","先核對公開範圍","consult","替代查證")
+                .doesNotContain("<@role>","尾端","沒有新增診斷");
+        assertThat(SourcePlan.diagnosis(f,false,()->LiveSupervisor.Concern.UNAVAILABLE.guidance))
+                .contains("沒有新增診斷","未完成監督").doesNotContain("先核對公開範圍");
+        assertThat(SourcePlan.diagnosis(f,false,()->{
+            DecisionHistory.capture(f,true,new LiveSupervisor.Assessment("DRIFTING",
+                    LiveSupervisor.Concern.ALTERNATIVE,"先重驗替代方案"));
+            return LiveSupervisor.Concern.ALTERNATIVE.guidance;
+        })).contains("DRIFTING","先重驗替代方案").doesNotContain("先核對公開範圍");
+        assertThat(f.receipts).isEmpty();
+        assertThat(f.planApprovals).isEmpty();
+    }
+
+    @Test void snapshotSeparatesFallbackFromPublicationAndRegularCandidates() throws Exception {
+        var f=sourceFixture();
+        assertThat(SourcePlan.context(f)).contains("autoCreatePullRequest=false");
+        ObjectNode json=mapper.valueToTree(f.snapshot);
+        json.withObject("/definition/project/autonomy").put("autoCreatePullRequest",true);
+        var fallback=json.withObject("/definition/nodes/"+f.node).putObject("protectedPathFallback");
+        fallback.put("role","alternate").put("programRules",true).putArray("paths").add("rules/**");
+        f.snapshot=mapper.treeToValue(json,TeamDefinition.Snapshot.class);
+        assertThat(SourcePlan.context(f)).contains("autoCreatePullRequest=true","role=alternate",
+                "rules/**","programRules=true","隔離證據","一般候選");
+        json.withObject("/definition/project/autonomy/requirementReview").remove("sourcePlanning");
+        f.snapshot=mapper.treeToValue(json,TeamDefinition.Snapshot.class);
+        assertThat(SourcePlan.context(f)).isEmpty();
+        assertThat(SourcePlan.diagnosis(f,false,()->{throw new AssertionError();})).isEmpty();
+    }
+
     @Test void procedureAndFullNeverOverrideAuthorityOrEvidence() throws Exception {
         var f=sourceFixture();
         var schema=mapper.createObjectNode();
