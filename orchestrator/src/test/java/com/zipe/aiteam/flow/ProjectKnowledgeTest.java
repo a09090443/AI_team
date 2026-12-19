@@ -68,6 +68,13 @@ class ProjectKnowledgeTest {
         return SourcePlan.problem(f,report);
     }
 
+    @Test void invalidReferenceReturnsOriginalChoicesAndRequiresCorrection() {
+        row.withArray("requirements").add("LINK:R1");
+        assertThat(check()).contains("K1.requirements","LINK:R1","可用 [R1]");
+        row.putArray("requirements").add("R1");
+        assertThat(check()).isNull();
+    }
+
     @Test void discoveryAndReuse() throws Exception {
         var schema=json.createObjectNode();
         SourcePlan.extend(f,schema.putObject("properties"),schema);
