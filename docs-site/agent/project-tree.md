@@ -296,6 +296,8 @@ agent_team/
 │   │   │   ├── ResourcePolicy.java    # 資源清單、補裝規則與真人升級查證契約
 │   │   │   ├── EvidencePlan.java      # 規劃查證來源、退件追蹤及重評證據
 │   │   │   ├── DecisionReview.java  # 草稿操作資格、條款追溯與異議重驗
+│   │   │   ├── AgentInquiry.java # 全流程來源引用、異議與裁定契約
+│   │   │   ├── ReviewFields.java # 當版五問候選欄位與局部補正
 │   │   │   ├── ProjectKnowledge.java  # 需求前探索、版控引用核對與跨角色知識交接
 │   │   │   ├── SourcePlan.java        # 需求與附件來源、授權範圍及缺證診斷
 │   │   │   ├── RequirementReview.java # 五問審核、重送額度與版本收據
@@ -398,6 +400,8 @@ agent_team/
 │   │   │       └── assets/
 │   │   │           ├── index-*.js    # 打包後的 React 程式（檔名含內容雜湊）
 │   │   │           └── index-*.css
+│   │   ├── agent-inquiry.txt # 快照固定的共用角色查證指引
+│   │   ├── task-purpose.txt # 任務用途、交付範圍及反證指引
 │   │   ├── knowledge-index.txt       # 跨專案知識導航候選檔名，啟用時固定於團隊快照
 │   │   └── schema.sql                # 資料表基準 DDL，PostgreSQL 建庫工具據此轉換
 │   ├── src/test/java/com/zipe/aiteam/ # 測試，套件結構同主程式
@@ -408,6 +412,7 @@ agent_team/
 │   │   ├── agent/
 │   │   ├── flow/
 │   │   │   ├── WorkshopTest.java     # 工具委託、重驗、重用及反證回歸
+│   │   │   ├── AgentInquiryTest.java # 查證、額度、版本與舊快照回歸
 │   │   │   ├── ProjectKnowledgeTest.java # 知識來源、過期、偽造與獨立審核回歸
 │   │   │   ├── DeliveryPolicyTest.java # 分類、混合來源及審查效力回歸
 │   │   │   ├── InternalDeliveryTest.java # 角色異議、交付限制與竄改回歸

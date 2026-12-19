@@ -6,6 +6,7 @@ import com.zipe.aiteam.config.AiTeamProperties;
 import com.zipe.aiteam.flow.*;
 import com.zipe.aiteam.monitor.Redaction;
 import com.zipe.aiteam.task.Task;
+import com.zipe.aiteam.review.AgentInquiry;
 import com.zipe.aiteam.support.ToolLibrary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -34,6 +35,63 @@ public class ProjectMemory {
         this.inline = new InlineLearning(db,this);
         this.catalog = catalog;
         this.props = props;
+    }
+
+    /** Share only configured codes. Never relay text, identity or locators from another task. */
+    public String methods(Task task, FlowRun flow) {
+        if (db==null || verifier==null || task==null || !AgentInquiry.enabled(flow) || flow.dialogue) return "";
+        var target=AgentInquiry.policy(flow.snapshot.definition());
+        if (target.pool()==null || target.methods().isEmpty()) return "";
+        var hits=new TreeSet<String>();
+        try {
+            db.query("""
+                SELECT t.id,f.data FROM task t JOIN flow_run f ON f.task_id=t.id
+                WHERE t.state='COMPLETED' AND t.id<>? AND t.slack_channel=? AND length(f.data)<=2000000
+                ORDER BY t.updated_at DESC,t.id DESC LIMIT 12
+                """, (org.springframework.jdbc.core.RowCallbackHandler) rs->{
+                    try {
+                        var source=JSON.readValue(rs.getString(2),FlowRun.class);
+                        var candidates=confirmedMethods(target,source,rs.getString(1));
+                        if (!candidates.isEmpty() && verifier.blockingReason(source,source.independentEvidence.head())==null)
+                            hits.addAll(candidates);
+                    } catch (Exception ignored) { LOG.debug("略過不可重驗的方法來源"); }
+                }, task.id(),task.slackChannel());
+        } catch (RuntimeException ignored) { LOG.debug("查證方法讀取不可用"); return ""; }
+        return hits.isEmpty() ? "" : "\n已有雙角色使用及系統驗收紀錄的方法代碼 "+hits+"。僅為線索，依本次證據重驗。\n";
+    }
+
+    static Set<String> confirmedMethods(AgentInquiry.Policy target,FlowRun source,String taskId) {
+        var proof=source.independentEvidence;
+        var policy=AgentInquiry.policy(source.snapshot.definition());
+        if (policy==null || target.pool()==null || !target.pool().equals(policy.pool()) || !target.enabled()
+                || proof==null || !taskId.equals(proof.taskId()) || proof.head()==null || proof.head().isBlank()
+                || proof.docOnly() || proof.commands()==null || proof.commands().isEmpty()
+                || proof.baseline()==null || !proof.baseline().equals(source.baselineRevision)
+                || !source.snapshot.revision().equals(proof.configuration())) return Set.of();
+        if (target.purposeReview()) {
+            var baseline=Traceability.baseline(source);
+            if (!policy.purposeReview() || baseline==null || !baseline.at("/inquiry/purpose").isObject()
+                    || source.requirementReviews.isEmpty()) return Set.of();
+            var last=source.requirementReviews.getLast();
+            if (!"PASS".equals(last.result()) || !source.snapshot.revision().equals(last.configuration())
+                    || last.adjudication()==null || !last.adjudication().path("verified").asBoolean()
+                    || !Traceability.digest(baseline.at("/inquiry/purpose"))
+                    .equals(last.adjudication().path("purposeRevision").asText())) return Set.of();
+        }
+        var votes=new HashMap<String,Set<String>>();
+        source.receipts.forEach((id,report)->{
+            var node=source.snapshot.definition().nodes().get(id);
+            String code=report.at("/inquiry/method").asText();
+            if (node==null || !proof.head().equals(source.heads.get(id)) || !target.methods().containsKey(code)
+                    || !target.methods().get(code).equals(policy.methods().get(code))
+                    || !"SUBMIT".equals(report.at("/inquiry/decision").asText())) return;
+            String role=source.roleOverrides.getOrDefault(id,Optional.ofNullable(source.assignments.get(id))
+                    .map(AgentDispatch.Assignment::role).orElse(node.role()));
+            if (role!=null && source.snapshot.definition().roles().containsKey(role))
+                votes.computeIfAbsent(code,k->new HashSet<>()).add(role);
+        });
+        votes.values().removeIf(roles->roles.size()<2);
+        return votes.keySet();
     }
 
     static String digest(String text) {

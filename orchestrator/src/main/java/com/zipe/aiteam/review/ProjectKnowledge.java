@@ -43,8 +43,9 @@ public final class ProjectKnowledge {
     private static final String INDEX="knowledge-index.txt";
 
     public static void pin(TeamDefinition team,Map<String,String> assets) throws java.io.IOException {
-        var p=team.project().autonomy().knowledgeDiscovery();
-        if (p==null || !p.enabled()) return;
+        var p=Optional.ofNullable(team.project()).map(TeamDefinition.Project::autonomy)
+                .map(TeamDefinition.Autonomy::knowledgeDiscovery).orElse(null);
+        if ((p==null || !p.enabled()) && AgentInquiry.policy(team)==null) return;
         try (var in=ProjectKnowledge.class.getResourceAsStream("/"+INDEX)) {
             assets.put(INDEX,new String(Objects.requireNonNull(in).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
         }
@@ -57,7 +58,7 @@ public final class ProjectKnowledge {
     private static Navigation candidates(FlowRun f,WorkspaceManager git,Path cwd,String head) {
         var p=policy(f);
         var edges=new LinkedHashMap<String,Set<String>>();
-        var found=new LinkedHashSet<>(p.entrypoints());
+        var found=new LinkedHashSet<>(p==null ? List.<String>of() : p.entrypoints());
         try {
             var files=git.treeEntries(cwd,head).stream().filter(s->s.startsWith("100"))
                     .map(s->s.substring(s.indexOf('\t')+1)).filter(FileComparison::safePath)
@@ -95,7 +96,15 @@ public final class ProjectKnowledge {
 
     public static Discovery prepare(FlowRun f,TeamDefinition.Node node,WorkspaceManager git,Path cwd) {
         String rules=instructions(f,node);
-        if (rules.isEmpty()) return new Discovery("",handoff(f,git,cwd),r->{});
+        if (rules.isEmpty()) {
+            String context=handoff(f,git,cwd);
+            if (context.isEmpty() && AgentInquiry.enabled(f) && git!=null && cwd!=null) {
+                String revision=head(git,cwd);
+                if (revision!=null && !revision.isBlank())
+                    context=Diagnostics.clip(inventory(candidates(f,git,cwd,revision).entries()),2400);
+            }
+            return new Discovery("",context,r->{});
+        }
         String start=head(git,cwd);
         var paths=candidates(f,git,cwd,start);
         String links="同版文件關聯（僅供定位，務必以工具讀取需求追蹤表和對應的設計原文後才做判斷）"

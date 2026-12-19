@@ -133,10 +133,11 @@ public final class Consultation {
     static boolean requested(FlowRun flow, JsonNode report) {
         if (!enabled(flow) || report == null) return false;
         JsonNode consult = report.get("consult");
-        return com.zipe.aiteam.support.Workshop.requested(flow,report) || consult != null && !consult.isNull() && !(consult.isArray() && consult.isEmpty());
+        return com.zipe.aiteam.review.AgentInquiry.needsAttention(flow,report) || com.zipe.aiteam.support.Workshop.requested(flow,report) || consult != null && !consult.isNull() && !(consult.isArray() && consult.isEmpty());
     }
 
-    static List<Question> parse(FlowRun flow, Node node, JsonNode report) {
+    static List<Question> parse(FlowRun flow, Node node, JsonNode raw) {
+        JsonNode report=com.zipe.aiteam.review.AgentInquiry.route(flow,node,raw);
         return com.zipe.aiteam.support.Workshop.order(flow,node,report,roundsUsed(flow))
                 .map(q -> List.of(new Question(q.role(),q.markdown(),q.key())))
                 .orElseGet(() -> parseQuestions(flow,node,report));
@@ -174,7 +175,7 @@ public final class Consultation {
         return "系統修正要求：上一份回報的 consult 不合格（" + problem + "）。"
                 + (offers(flow, node) ? "role 逐字填角色 ID，可填：" + ids + "；本輪最多 " + questionLimit(flow) + " 題。"
                                       : "諮詢額度已用完，consult 填 null，依目前掌握的資訊完成本階段；不確定處寫進 summary 或看板。")
-                + "其他欄位照你的判斷完成本階段。";
+                + com.zipe.aiteam.review.AgentInquiry.context(flow)+"其他欄位照你的判斷完成本階段。";
     }
 
     /** 開始一輪諮詢：額度在此扣除，之後無論回答成功與否都不退還，避免重複提問繞過上限。 */

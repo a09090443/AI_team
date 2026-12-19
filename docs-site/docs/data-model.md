@@ -206,6 +206,8 @@ sqlite3 ~/ai-team/ai-team.db "SELECT at,actor,action,detail FROM audit_log WHERE
 
 ### 需求來源紀錄
 
+啟用[全流程查證](configurable-team.md#全流程查證)時，`snapshot.definition.collaboration.inquiry` 保存 enabled、pool、methods 與選填的 `purposeReview`，固定查證指引，啟用用途審查時再固定用途指引。`inquiry.purpose` 保存 project、outcome、scope、sources、challenge，下游 `inquiry.purposeRevision` 引用其摘要。五問的 `adjudication` 可含 `purposeRevision`、原回覆摘要 `originalReply`、錯誤路徑 `invalidFields` 及補正路徑 `repairedFields`。節點回報的 `inquiry` 保存 sources、coverage、resolutions 與方法代碼。`consultations` 的 why 以 `inquiry/` 加摘要碼識別異議。啟用逐項裁定時 `requirementReviews[].adjudication.inventory` 記錄獨立來源對照。舊快照不補欄位，無新資料表。
+
 啟用 [專案知識探索](configurable-team.md#專案知識探索) 時，`snapshot.definition.project.autonomy.knowledgeDiscovery` 固定探索設定，`snapshot.assets` 保存候選檔名清單。
 啟用 `decisionReview` 時，`source_plan.clauses[]` 記錄條款、來源與驗收。`requirementReviews[].adjudication` 保存該版 clauses、facts、findings、rulings 及 verified。facts 含版本、完整報告摘要碼、操作和資格，附件頁數以原檔摘要碼識別。contradicted 記錄與系統值相反的查證鍵。verified 只表示審核回應通過結構和已申報事實核對，仍要看 result 及個別 finding 的 status。舊快照不需要這些欄位。
 

@@ -39,6 +39,8 @@ description: Slack 上建立與操作任務的指令、按鈕語意，以及維�
 
 :::
 
+啟用[全流程查證](/docs/configurable-team#全流程查證)後，從回報的 `inquiry`、同輪諮詢與獨立收據比對異議處理。若啟用 `purposeReview`，先核對用途、交付範圍與來源，再追查五問的新增要求、反證、撤回條件及修正前後欄位。核准入口不變。
+
 ## 誰可以操作
 
 - 只有 `AI_TEAM_ALLOWED_USERS`（Slack user ID 白名單）內的真人可以觸發；bot 與團隊 agent 身分一律拒絕。

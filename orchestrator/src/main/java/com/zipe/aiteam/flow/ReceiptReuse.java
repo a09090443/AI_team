@@ -67,7 +67,7 @@ final class ReceiptReuse {
         if (flow.baselineRevision == null || head == null || !clean) return null;
         // 只有在工作區執行的節點會讀到程式碼；它們的結果綁定當時的 HEAD。
         if (node.workspace() && !head.equals(prior.path("head").asText(null))) return null;
-        if (!sameInputs(flow, node, prior)) return null;
+        if (!sameInputs(flow, node, prior) || !com.zipe.aiteam.review.AgentInquiry.reusable(flow,prior.path("report"))) return null;
         boolean sameBaseline = flow.baselineRevision.equals(prior.path("baseline").asText(null));
         switch (node.gate()) {
             case REPORT -> {
