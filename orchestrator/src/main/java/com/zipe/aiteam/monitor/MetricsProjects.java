@@ -18,7 +18,7 @@ public class MetricsProjects {
     public MetricsProjects(MetricsController metrics) { this.metrics=metrics; }
     public record Group(String role,String node,String runtime,String model,String effort,String kind) {}
     public record Total(Group key,int calls,int ended,int ok,int known,long tokens,int timed,long ms,
-                        int priced,double usd,int items,int first,int judged,int rework) {}
+                        int priced,double usd,int estimated,double estimateUsd,int items,int first,int judged,int rework) {}
     public record Summary(boolean truncated,List<Total> rows) {}
     public record Project(String name,Summary summary) {}
 
@@ -36,9 +36,9 @@ public class MetricsProjects {
         }
         var totals=new ArrayList<Total>();
         groups.forEach((k,rows)->{
-            int ended=0,ok=0,known=0,timed=0,priced=0,items=0,first=0,judged=0,rework=0;
+            int ended=0,ok=0,known=0,timed=0,priced=0,estimated=0,items=0,first=0,judged=0,rework=0;
             long tokens=0,ms=0;
-            double usd=0;
+            double usd=0,estimateUsd=0;
             for (var r:rows) {
                 if (Set.of("OK","ERROR","TIMEOUT","CANCELLED","INTERRUPTED").contains(r.get("status"))) ended++;
                 if ("OK".equals(r.get("status"))) ok++;
@@ -47,12 +47,13 @@ public class MetricsProjects {
                 }
                 if (r.get("ms") instanceof Number n) { timed++; ms+=n.longValue(); }
                 if (r.get("cost") instanceof Number n) { priced++; usd+=n.doubleValue(); }
+                if (r.get("estimate") instanceof Number n) { estimated++; estimateUsd+=n.doubleValue(); }
                 if (r.containsKey("firstAccepted")) items++;
                 if (Boolean.TRUE.equals(r.get("firstAccepted"))) first++;
                 if (Boolean.TRUE.equals(r.get("judged"))) judged++;
                 if (Boolean.TRUE.equals(r.get("qualityRework"))) rework++;
             }
-            totals.add(new Total(k,rows.size(),ended,ok,known,tokens,timed,ms,priced,usd,items,first,judged,rework));
+            totals.add(new Total(k,rows.size(),ended,ok,known,tokens,timed,ms,priced,usd,estimated,estimateUsd,items,first,judged,rework));
         });
         return new Summary(Boolean.TRUE.equals(data.get("truncated")),totals);
     }

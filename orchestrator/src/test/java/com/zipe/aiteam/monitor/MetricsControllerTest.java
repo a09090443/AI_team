@@ -45,8 +45,15 @@ class MetricsControllerTest {
             assertThat(calls.toString()).doesNotContain("private-session");
             assertThat(calls.get(0).path("inp").asInt()).isEqualTo(7);
             assertThat(calls.get(0).path("firstAccepted").asBoolean()).isTrue();
+            assertThat(new MetricsProjects(api).summarize(0).rows().getFirst().estimated()).isZero();
+            db.update("INSERT INTO agent_price_estimate VALUES(?,?,?)",calls.get(0).path("id").asText(),"demo",0.25);
             var summary=new MetricsProjects(api).summarize(0);
-            assertThat(summary.rows().getFirst().tokens()).isEqualTo(14);
+            var total=summary.rows().getFirst();
+            assertThat(total.priced()).isOne();
+            assertThat(total.usd()).isEqualTo(0.1);
+            assertThat(total.estimated()).isOne();
+            assertThat(total.estimateUsd()).isEqualTo(0.25);
+            assertThat(total.tokens()).isEqualTo(14);
             assertThat(new ObjectMapper().writeValueAsString(summary)).doesNotContain("task","reportSha","revision","private");
             assertThat(calls.toString()).doesNotContain("private");
             assertThatThrownBy(()->api.metrics("bad")).isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
