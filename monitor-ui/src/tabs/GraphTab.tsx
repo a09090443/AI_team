@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Background, Controls, MarkerType, ReactFlow, type Edge, type Node } from '@xyflow/react';
 import dagre from '@dagrejs/dagre';
-import { useApi } from '../api';
+import { formatTime, getJson, useApi } from '../api';
 import type { GraphEdge, GraphNode, GraphResult } from '../types';
 import { JsonBlock } from '../ui';
 import { ReplayControls, ReplayDetail, useReplay } from './Replay';
@@ -39,18 +39,105 @@ function edgeStyle(e: GraphEdge): Partial<Edge> {
   }
 }
 
+type Call = { id: number; at: string; node: string; visit: number; actor: string; call_type: string; status: string; config_revision: string };
+type Visit = { first: Call; calls: Call[]; route?: string };
+type Manifest = { revision: string; bounds: { execution: number }; evidence?: { receipts?: Record<string, { route?: string }>; visits?: Record<string, number> } };
+
+async function readVisits(taskId: string, signal: AbortSignal) {
+  const base = '/tasks/' + taskId + '/history';
+  const { bounds, evidence, revision } = await getJson<Manifest>(base);
+  const stages: Call[] = [];
+  let after = 0;
+  while (after < bounds.execution) {
+    signal.throwIfAborted();
+    const page = await getJson<Call[]>(base + '/execution?after=' + after + '&until=' + bounds.execution);
+    if (!page.length) throw new Error('執行紀錄不完整');
+    for (const call of page) {
+      if (!(call.id > after && call.id <= bounds.execution)) throw new Error('執行紀錄順序異常');
+      after = call.id;
+      if (call.call_type === 'STAGE' && call.node) stages.push(call);
+    }
+  }
+  stages.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id);
+  const visits: Visit[] = [];
+  for (const call of stages) {
+    const prev = visits[visits.length - 1];
+    const first = prev?.first;
+    if (first && call.visit > 0 && first.visit === call.visit && first.node === call.node
+      && first.actor === call.actor && first.config_revision === call.config_revision) prev.calls.push(call);
+    else visits.push({ first: call, calls: [call] });
+  }
+  // 現存收據只代表最後一次造訪，不回填到先前的返工輪次。
+  const seen = new Set<string>();
+  for (let i = visits.length - 1; i >= 0; i--) {
+    const { node, visit } = visits[i].first;
+    if (!seen.has(node) && revision && visits[i].first.config_revision === revision && evidence?.visits?.[node] === visit) {
+      const route = evidence?.receipts?.[node]?.route;
+      if (typeof route === 'string') visits[i].route = route;
+    }
+    seen.add(node);
+  }
+  return visits;
+}
+
+function ExecutionPath({ taskId, refresh, graph }: { taskId: string; refresh: number; graph: GraphResult }) {
+  const [visits, setVisits] = useState<Visit[]>();
+  const [error, setError] = useState('');
+  const [selected, select] = useState<number>();
+  useEffect(() => {
+    const controller = new AbortController();
+    readVisits(taskId, controller.signal).then(result => {
+      if (!controller.signal.aborted) { setVisits(result); setError(''); }
+    }).catch(e => { if (!controller.signal.aborted) setError(String(e)); });
+    return () => controller.abort();
+  }, [taskId, refresh]);
+  if (error) return <p className="error">無法確認執行順序，請重新整理。{error}</p>;
+  if (!visits) return <p>讀取執行紀錄中…</p>;
+  const active = visits.find(v => v.first.id === selected) ?? visits[visits.length - 1];
+  if (!active) return <p>尚無階段執行紀錄。可切換至完整配置圖查看可能路徑。</p>;
+  const roles = new Map(graph.nodes.map(n => [n.role, n.roleName]));
+  return <>
+    <p className="muted small">依階段呼叫開始時間排列，僅列有紀錄的步驟。箭頭表示先後順序，呼叫成功不代表驗收通過。</p>
+    <div className="graph-layout">
+      <ol className="execution-path">
+        {visits.map((v, i) => {
+          const { first, calls } = v;
+          const last = calls[calls.length - 1];
+          const role = first.config_revision === graph.revision && roles.get(first.actor);
+          return <li key={first.id}>
+            <button aria-pressed={active === v} onClick={() => select(first.id)}>
+              <b>{i + 1}</b>
+              <span><strong className="mono">{first.node}</strong> · 第 {first.visit} 次<br />
+                {role || first.actor}{v.route && <em>選路 {v.route}</em>}</span>
+              <span className="small">{formatTime(first.at)}<br />{calls.length} 次呼叫 · <strong>{last.status}</strong></span>
+            </button>
+          </li>;
+        })}
+      </ol>
+      <aside className="graph-side">
+        <h3>{active.first.node} · 第 {active.first.visit} 次</h3>
+        <p>執行角色　{active.first.actor}</p>
+        {active.route && <p>收據選路　{active.route}</p>}
+        <h4>呼叫紀錄</h4>
+        {active.calls.map(c => <p key={c.id}>#{c.id} · {c.status}<br />{formatTime(c.at)}</p>)}
+      </aside>
+    </div>
+  </>;
+}
+
 export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number }) {
   const [history, setHistory] = useState<number | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  // 分流節點通常有通往每個節點的分支，預設只畫依賴與下一步，需要時再打開。
-  const [showControl, setShowControl] = useState(false);
+  const [configured, setConfigured] = useState(false);
+  const [showControl, setShowControl] = useState(true);
   const path = `/tasks/${taskId}/graph${history == null ? '' : `?history=${history}`}`;
   const replay = useReplay(taskId);
   const { view } = replay;
   const live = useApi<GraphResult>(replay.graph ? null : path, refresh);
   const data = replay.graph ?? live.data;
   const error = !view && live.error;
-  const position = useMemo(() => data && layout(data), [data]);
+  const showGraph = configured || !!view;
+  const position = useMemo(() => data && showGraph && layout(data), [data, showGraph]);
 
   const flow = useMemo(() => {
     if (!data || !position) return { nodes: [] as Node[], edges: [] as Edge[] };
@@ -97,13 +184,19 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
       {error && <p className="error">讀取失敗：{error}</p>}
       {data && (
         <div className="toolbar">
+          {!view && <>
+            <button className={configured ? 'chip' : 'chip active'} aria-pressed={!configured}
+              onClick={() => { setHistory(null); setConfigured(false); }}>實際執行順序</button>
+            <button className={configured ? 'chip active' : 'chip'} aria-pressed={configured}
+              onClick={() => setConfigured(true)}>完整配置圖</button>
+          </>}
           {!view && <button className="chip active" disabled={live.loading || !!error} onClick={() => replay.load(data)}>重播工作圖</button>}
-          <span className="mono small">{view ? '配置 ' + data.revision.slice(0, 10) : data.progress}</span>
+          {(view || configured) && <span className="mono small">{view ? '配置 ' + data.revision.slice(0, 10) : data.progress}</span>}
           {data.warning && <span className="error">{data.warning}</span>}
-          <label className="small">
+          {(view || configured) && <label className="small">
             <input type="checkbox" checked={showControl} onChange={(e) => setShowControl(e.target.checked)} /> 顯示受阻與分支邊
-          </label>
-          {!view && data.history.length > 0 && (
+          </label>}
+          {!view && configured && data.history.length > 0 && (
             <select value={history ?? ''} onChange={(e) => setHistory(e.target.value === '' ? null : Number(e.target.value))}>
               <option value="">目前配置 {data.revision.slice(0, 10)}</option>
               {data.history.map((rev, i) => (
@@ -116,6 +209,7 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
         </div>
       )}
       {view && <ReplayControls p={replay} />}
+      {!view && !configured ? data && <ExecutionPath taskId={taskId} refresh={refresh} graph={data} /> : <>
       <div className={view ? 'graph-layout replay-layout' : 'graph-layout'}>
         <div className="graph">
           {data && (
@@ -156,6 +250,7 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
         <span className="dot status-done" />完成 <span className="dot status-running" />執行中 <span className="dot status-blocked" />受阻
         <span className="dot status-ready" />可開始 <span className="dot status-pending" />未開始 ｜ 虛線＝依賴、實線＝下一步、紅虛線＝受阻去處、藍線＝分支
       </p>}
+      </>}
     </div>
   );
 }

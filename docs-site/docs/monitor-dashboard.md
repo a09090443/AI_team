@@ -119,11 +119,23 @@ ssh -N -L 8787:127.0.0.1:8787 agent@<vm>
 
 ### 工作圖
 
-點選 `build` 節點，右側會顯示執行角色、造訪次數、收據及工作單。沿著連線找到接手的 `verify` 節點。
+預設開啟「實際執行順序」。沿編號往下讀，點選步驟可查看執行角色、呼叫編號、時間與結果。
+同一配置、節點、造訪次數和角色的連續呼叫合併顯示，重試明細留在右側。返工再次造訪會另列一步。
+最後一次造訪與現存收據相符時才顯示選路。清單上的狀態取自該步驟最後一次呼叫，`OK` 不保證驗收通過。
 
-![工作圖選取已完成的 build 節點，右側列出工作單，下一個 verify 節點正在執行。](./img/monitor/graph.png)
+![實際執行順序選取 intake，右側列出選路與呼叫紀錄，下方直接接到 plan。](./img/monitor/graph-order.png)
 
-*範例資料｜前端開發已執行 2 次且有收據。測試節點仍在執行，整體進度為 4 個節點中完成 2 個。*
+*模擬資料。PM 選擇 light 後由 QA 制定計畫，接著執行 build、verify。*
+
+箭頭表示有紀錄的階段呼叫開始順序，不能用來推論並行步驟的相依性。未呼叫模型的系統操作、真人核准、諮詢和監督不列為步驟。
+缺少階段紀錄時請對照執行歷程，畫面不會用配置補猜路徑。
+
+切換「完整配置圖」可查看所有可選分支與依賴，取消勾選「顯示受阻與分支邊」可簡化畫面。
+「可開始」只表示前置依賴已滿足。點選節點可查配置角色、造訪次數、收據和工作單。
+
+![完整配置圖保留 design 與分支連線，選取 build 後右側可查工作單。](./img/monitor/graph.png)
+
+*同一組模擬資料。設計節點雖顯示可開始，這次沒有執行。*
 
 #### 重播工作圖
 
@@ -283,7 +295,7 @@ ssh -N -L 8787:127.0.0.1:8787 agent@<vm>
 | 需求驗收 | 凍結節點、`receipts`、`workOrders`、`issueInventory`、`independentEvidence` | 逐項情境、證據、版本及缺口 |
 | 執行歷程 | `audit_log`、`stage_attempt`、`agent_execution`、`agent_model_usage`、快照選定欄位與 `flow-assets` | 輸入、回報、監督、審核、用量、收據及離線報告 |
 | 動態流程 | `audit_log`（依 id 遞增，`after` 游標分頁，單次上限 500）、`task.state`、`flow_run` 的 `node`／`activeNode`／`lastBlockReason` | 時間軸，可依 action 篩選；SSE 有新事件時自動補拉 |
-| 工作圖 | 任務凍結快照的配置 → `WorkGraph.fromDefinition`，狀態用 `WorkObserver.statuses(graph, flow)`；`migrationHistory` 保留重生前的版本 | DAG（dagre 排版），節點顏色＝狀態；點節點看工作單、receipt、blockedFinding、visits。分流節點的控制邊預設隱藏，可勾選顯示 |
+| 工作圖 | 預設取歷程的 `execution` 分頁中 `STAGE` 呼叫，搭配 `evidence.visits`、`receipts`。完整配置圖取 `WorkGraph.fromDefinition` 和 `WorkObserver.statuses(graph, flow)` | 實際順序依開始時間排列，同時以紀錄編號排序。配置圖以 dagre 排版，可切換 `migrationHistory` 的舊版 |
 | 任務內容 | `task.request_text`、`flow.context` 中的真人補充、`workPlan`、`workOrders`（每節點最新一張）、`assignmentHistory`、`assignments` | 原始需求 → 工作計畫 → 工作單對照 |
 | 提示詞 | 凍結版：快照 `assets[role.prompt()]`＋`sharedInstructions`；現行版：`TeamCatalog.snapshot().assets()`；實際送出：`AI_TEAM_HOME/flow-assets/<task>/<rev>/<node>-call-*/` 的 `system.md`、`prompt.md`、`schema.json`、`input.json`、`rejected.json` | 依角色看凍結版／現行版與逐行差異；依呼叫時間列出實際送出的檔案 |
 | 專案知識 | `stage_attempt.result.source_plan.knowledge`、`requirementReviews`、`requirementSeal` | 顯示版本、引用與相依，切換草稿查看補件差異，不回傳逐字引用 |
@@ -362,7 +374,7 @@ java -cp "target/test-classes:target/classes:$(cat target/cp.txt)" \
 - **內嵌主服務而非獨立程式**：可直接共用單一 SQLite 連線、即時事件與 `TeamCatalog`，不必處理跨程序鎖；代價是主服務多了 servlet 依賴（未開啟時不啟動 web server）。
 - 遮蔽規則另建 `Redaction`，沒有把 `PullRequestPublisher.redact` 抽成共用：兩者用途不同（PR 內文 vs 顯示任意檔案），避免改動發布路徑。
 - 前端用 hash 路由，沒有引入 react-router。
-- 工作圖顯示的是**任務凍結快照**的配置；現行磁碟配置只在提示詞分頁比對差異。
+- 完整配置圖使用**任務凍結快照**。現行磁碟配置只在提示詞分頁比對差異。
 - 任務明細限單一實例。跨專案只讀取選配的同機統計彙總。
 - 指標只反映有稽核的事件：舊任務的派工數是推估；諮詢以外的輔助呼叫不列入角色切換。
 
