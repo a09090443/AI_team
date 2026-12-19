@@ -26,7 +26,34 @@ interface Review {
     rulings?: { finding: string; decision: string; proof: string; replacement: string }[];
   };
 }
-interface Knowledge { attempts: Attempt[]; reviews?: Review[]; baseline?: string }
+interface Understanding {
+  role:string; kind:string; stage:string; at:string; head:string; status:string; problem?:string;
+  purpose?:string; scope?:string; recheck?:string; input:string; output:string;
+  sources?:{path:string;line:number;finding:string;digest:string}[];
+}
+interface Knowledge { attempts: Attempt[]; reviews?: Review[]; baseline?: string; understanding?:Understanding[] }
+
+function UnderstandingHistory({rows}:{rows:Understanding[]}) {
+  const [role,setRole]=useState('');
+  if (!rows.length) return null;
+  const roles=Array.from(new Set(rows.map(r=>r.role)));
+  const selected=rows.filter(r=>!role||r.role===role).reverse();
+  return <section className="card">
+    <div className="summary-head"><h2>Q0 專案理解</h2>
+      <select aria-label="篩選查證角色" value={role} onChange={e=>setRole(e.target.value)}>
+        <option value="">全部角色</option>{roles.map(r=><option key={r}>{r}</option>)}
+      </select>
+    </div>
+    <p className="meta">共 {selected.length} 次查證 · 引文命中 {selected.filter(r=>r.status==='CITED').length} 次。命中只表示原文存在，請另核對判斷與五問結果。</p>
+    {selected.map(r=><details key={r.at+r.input}>
+      <summary>{r.role} · {r.stage} · {r.kind}　{r.status==='CITED'?'引文命中':'待補查'}　{formatTime(r.at)}</summary>
+      {r.problem&&<p className="error">{r.problem}</p>}
+      <p>專案用途　{r.purpose || '未提供'}<br/>負責範圍　{r.scope || '未提供'}<br/>反證與重查　{r.recheck || '未提供'}</p>
+      {r.sources?.map((s,i)=><p key={i}><code>{s.path} · L{s.line}</code>　{s.finding}　<small>內容 {s.digest.slice(0,12)}</small></p>)}
+      <p className="meta">版本 {r.head?.slice(0,12)}　輸入 {r.input.slice(0,12)}　輸出 {r.output.slice(0,12)}</p>
+    </details>)}
+  </section>;
+}
 
 export function KnowledgeTab({ taskId, refresh }: { taskId: string; refresh: number }) {
   const { data, error } = useApi<Knowledge>(`/tasks/${taskId}/knowledge`, refresh);
@@ -34,7 +61,8 @@ export function KnowledgeTab({ taskId, refresh }: { taskId: string; refresh: num
   if (error) return <p className="error">讀取失敗：{error}</p>;
   if (!data) return <Empty>載入中…</Empty>;
   const attempt = data.attempts.find(a => a.id === chosen) ?? data.attempts[0];
-  if (!attempt) return <Empty>尚無專案知識紀錄。未啟用探索的舊任務不會回填。</Empty>;
+  const history=<UnderstandingHistory rows={data.understanding ?? []}/>;
+  if (!attempt) return <div className="knowledge">{history}<Empty>尚無專案知識草稿。未啟用探索的舊任務不會回填。</Empty></div>;
   const k = attempt.knowledge;
   const sources = Array.isArray(k.sources) ? k.sources : [];
   const proofs = k.checks?.proofs ?? [];
@@ -42,6 +70,7 @@ export function KnowledgeTab({ taskId, refresh }: { taskId: string; refresh: num
   const matched = sources.filter((s,i) => proofs[i]?.matched && proofs[i].id === s.id);
   const covered = new Set(matched.flatMap(s => s.requirements));
   return <div className="knowledge">
+    {history}
     <div className="card">
       <div className="summary-head">
         <h2>知識來源</h2>

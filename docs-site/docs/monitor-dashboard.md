@@ -174,6 +174,12 @@ ssh -N -L 8787:127.0.0.1:8787 agent@<vm>
 
 ### 專案知識
 
+啟用 [Q0](project-understanding.md) 後，可先篩選角色，再展開每次查證，核對來源、缺口與重查條件。引文命中與五問通過分開判讀。
+
+![篩選 inspector 後展開兩次查證，先前引文未命中，後續紀錄顯示檔案位置與查證理由。](./img/monitor/q0.png)
+
+*模擬資料驅動實際監控頁。上方選單只顯示所選角色，最新一次在前。*
+
 啟用[專案知識探索](configurable-team.md#專案知識探索)後，點「專案知識」查看最近 20 份有知識紀錄的草稿。候選入口與文件連結來自系統探索，採用理由由角色提供。展開「內容摘要碼」可比對來源，展開下方的歷次五問可查看反證。五問清單涵蓋整個任務，審核草稿摘要碼與上方的資料列編號用途不同。
 
 ![專案知識來源與需求對應，第三筆測試引用第二筆實作，展開審核可讀取撤銷理由與驗收反例。](./img/monitor/knowledge.png)
@@ -264,6 +270,12 @@ ssh -N -L 8787:127.0.0.1:8787 agent@<vm>
 
 ### 任務模型用量
 
+Codex 輸入及快取讀取量完整且相容時，展開逐次呼叫的「證據」可查看非快取輸入及輸入快取占比。
+
+![模型用量的證據展開後顯示 Codex 非快取輸入與快取占比。](./img/monitor/q0-usage.png)
+
+*模擬資料驅動實際監控頁。輸入 18,000，快取讀取 13,500，非快取輸入 4,500。*
+
 ![任務用量分頁展開單次呼叫，顯示配置、報告雜湊及證據入口](./img/monitor/metrics-task.png)
 
 *模擬資料。從任務詳情選「模型用量」，展開「證據」查看快取、推理、配置、HEAD 及時間軸等連結。指定值和實際回報分欄，後者未知時不以目前設定補值。*
@@ -298,7 +310,7 @@ ssh -N -L 8787:127.0.0.1:8787 agent@<vm>
 | 工作圖 | 預設取歷程的 `execution` 分頁中 `STAGE` 呼叫，搭配 `evidence.visits`、`receipts`。完整配置圖取 `WorkGraph.fromDefinition` 和 `WorkObserver.statuses(graph, flow)` | 實際順序依開始時間排列，同時以紀錄編號排序。配置圖以 dagre 排版，可切換 `migrationHistory` 的舊版 |
 | 任務內容 | `task.request_text`、`flow.context` 中的真人補充、`workPlan`、`workOrders`（每節點最新一張）、`assignmentHistory`、`assignments` | 原始需求 → 工作計畫 → 工作單對照 |
 | 提示詞 | 凍結版：快照 `assets[role.prompt()]`＋`sharedInstructions`；現行版：`TeamCatalog.snapshot().assets()`；實際送出：`AI_TEAM_HOME/flow-assets/<task>/<rev>/<node>-call-*/` 的 `system.md`、`prompt.md`、`schema.json`、`input.json`、`rejected.json` | 依角色看凍結版／現行版與逐行差異；依呼叫時間列出實際送出的檔案 |
-| 專案知識 | `stage_attempt.result.source_plan.knowledge`、`requirementReviews`、`requirementSeal` | 顯示版本、引用與相依，切換草稿查看補件差異，不回傳逐字引用 |
+| 專案知識 | `understanding`、`stage_attempt.result.source_plan.knowledge`、`requirementReviews`、`requirementSeal` | 顯示版本、引用與相依，切換草稿查看補件差異，不回傳逐字引用 |
 | 記憶分層 | 共同記憶：`context`（顯示對 `FlowContext.MAX` 的使用量）、`workPlan`、`workOrders`、`receipts`、`blockedFindings`、`issueInventory`、`issueEvidence`、`board`、`consultations`；角色私有記憶：`stage_attempt.session_id`、`task_checkpoint` 的 runtime／model／session | 兩層分區。私有層**只列 session 中繼資料**：內容在各 CLI 自己的 session，系統不保存，換 CLI 不延續 |
 | 模型用量 | agent_execution、agent_model_usage、agent_outcome_event | 逐次呼叫、覆蓋率與驗收追溯 |
 | 來回次數 | 見下節 | 五個指標卡、角色×角色交接矩陣、各節點返工長條、執行序列 |

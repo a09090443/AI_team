@@ -1,5 +1,7 @@
 # 全角色具體失敗回報契約
 
+啟用 [Q0](project-understanding.md) 的配置式唯讀節點若引文未通過，可使用原諮詢格式修正機會補查。寫入節點與獨立複核不因 Q0 自動重做副作用，缺證時拒用該次判斷。
+
 適用所有角色（legacy 五角色與配置式流程的每個節點）。
 一般階段由 StageRunner（legacy）或 ConfiguredExecutor（配置式流程）在送出前擴充角色 schema 並附加共用指示，包含 resume。
 磁碟中的角色 schema 保持各角色職責；實際傳給 runtime 的 schema 另外包含：

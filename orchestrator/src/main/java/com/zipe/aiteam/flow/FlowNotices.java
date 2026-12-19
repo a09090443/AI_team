@@ -140,7 +140,8 @@ final class FlowNotices {
         String heading = "任務 #" + task.id() + (props.briefReports()
                 ? " 已暫停" : " 已暫停，" + waitingFor);
         postHumanOptions(task, flow, (flow.acceptanceOwner == null ? "" : "<@" + flow.acceptanceOwner + "> ")
-                + heading + "\n" + SlackAudience.answer(Diagnostics.clip(reason, 7000)), canSupplement);
+                + heading + "\n" + SlackAudience.answer(Diagnostics.clip(reason, 7000))
+                + com.zipe.aiteam.review.ProjectUnderstanding.summary(flow), canSupplement);
     }
 
     /**

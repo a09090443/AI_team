@@ -161,7 +161,7 @@ public final class DraftRevision {
     }
 
     public void merge(FlowRun f,JsonNode reply) {
-        if (!active || !(reply instanceof ObjectNode r)) return;
+        if (!active || !(reply instanceof ObjectNode r) || (ProjectUnderstanding.enabled(f) && r.has("q0Correction"))) return;
         var reused=new TreeSet<String>();
         var input=r.deepCopy();
         for (String key:defaults) if (!input.hasNonNull(key)) input.put(key,"KEEP");

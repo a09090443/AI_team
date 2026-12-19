@@ -90,6 +90,7 @@ final class DispatchInput {
     }
 
     static RuntimeRequest readOnly(Task task, FlowRun flow, String roleId, RuntimeRequest request, Path root) throws Exception {
+        request = com.zipe.aiteam.review.ProjectUnderstanding.prepare(flow, roleId, request);
         Path directory = Files.createTempDirectory(root, request.role() + "-call-");
         String system = Files.readString(request.systemPromptFile());
         var problems = new ArrayList<Problem>();

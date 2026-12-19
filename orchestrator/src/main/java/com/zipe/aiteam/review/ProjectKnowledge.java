@@ -14,7 +14,13 @@ public final class ProjectKnowledge {
     public record Policy(boolean enabled, Boolean reuseVerifiedEvidence, Integer maxSources,
                          Integer maxContextChars, List<String> entrypoints,
                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
-                         boolean decisionReview) {
+                         boolean decisionReview,
+                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                         Understanding projectUnderstanding) {
+        public record Understanding(boolean enabled) {}
+        public Policy(boolean enabled,Boolean reuse,Integer max,Integer chars,List<String> paths,boolean decision) {
+            this(enabled,reuse,max,chars,paths,decision,null);
+        }
         public Policy(boolean enabled,Boolean reuse,Integer max,Integer chars,List<String> paths) {
             this(enabled,reuse,max,chars,paths,false);
         }
@@ -39,6 +45,9 @@ public final class ProjectKnowledge {
                 .map(TeamDefinition.Autonomy::knowledgeDiscovery).orElse(null);
         if (p!=null && p.enabled() && (review==null || !review.sourcePlanning()))
             throw new IllegalArgumentException("knowledgeDiscovery 需要 requirementReview.sourcePlanning");
+        if (p!=null && p.projectUnderstanding()!=null && p.projectUnderstanding().enabled()
+                && (!p.enabled() || !p.decisionReview() || AgentInquiry.policy(team)==null || !AgentInquiry.policy(team).purposeReview()))
+            throw new IllegalArgumentException("Q0 需要知識探索、逐項裁定及用途審查");
     }
     private static final String INDEX="knowledge-index.txt";
 
@@ -49,6 +58,7 @@ public final class ProjectKnowledge {
         try (var in=ProjectKnowledge.class.getResourceAsStream("/"+INDEX)) {
             assets.put(INDEX,new String(Objects.requireNonNull(in).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
         }
+        ProjectUnderstanding.pin(p,assets);
     }
 
     /** Only names from the pinned tree, never arbitrary file contents. */

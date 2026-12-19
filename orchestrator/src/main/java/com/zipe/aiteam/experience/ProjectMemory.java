@@ -289,6 +289,43 @@ public class ProjectMemory {
                     .sorted(Comparator.comparingInt(Match::score).reversed()).limit(p.limit()).toList();
     }
 
+    /** Only positional hints from independently accepted projects in this channel. Never copy task text. */
+    public String locations(Task task, FlowRun flow, String head) {
+        if (db==null || !com.zipe.aiteam.review.ProjectUnderstanding.enabled(flow)
+                || !flow.snapshot.definition().project().autonomy().knowledgeDiscovery().reuseVerifiedEvidence()
+                || head==null || head.isBlank() || !flow.understanding.isEmpty() || flow.dialogue) return "";
+        var hits=new LinkedHashSet<String>();
+        try {
+            db.query("""
+                SELECT t.id,f.data FROM task t JOIN flow_run f ON f.task_id=t.id
+                WHERE t.state='COMPLETED' AND t.id<>? AND t.slack_channel=? AND length(f.data)<=2000000
+                ORDER BY t.updated_at DESC,t.id DESC LIMIT 12
+                """,(org.springframework.jdbc.core.RowCallbackHandler) rs->{
+                try {
+                    var source=JSON.readValue(rs.getString(2),FlowRun.class);
+                    if (source.independentEvidence==null || !head.equals(source.independentEvidence.head())
+                            || !rs.getString(1).equals(source.independentEvidence.taskId())
+                            || !flow.snapshot.revision().equals(source.independentEvidence.configuration())
+                            || source.baselineRevision==null || !source.baselineRevision.equals(source.independentEvidence.baseline())
+                            || !flow.snapshot.repository().equals(source.snapshot.repository())
+                            || !flow.snapshot.revision().equals(source.snapshot.revision())
+                            || verifier==null || verifier.blockingReason(source,head)!=null) return;
+                    for (var r:source.understanding) {
+                        if (!head.equals(r.path("head").asText()) || !"CITED".equals(r.path("status").asText())
+                                || !flow.snapshot.revision().equals(r.path("configuration").asText())
+                                || r.path("generation").asInt(-1)!=source.baselineHistory.size()) continue;
+                        for (var item:r.path("sources")) {
+                            String path=item.path("path").asText();
+                            if (hits.size()<8 && FileComparison.safePath(path) && path.length()<=180)
+                                hits.add(path+"#L"+item.path("line").asInt());
+                        }
+                    }
+                } catch (Exception ignored) { LOG.debug("略過不可重驗的 Q0 索引"); }
+            },task.id(),task.slackChannel());
+        } catch (RuntimeException unavailable) { return ""; }
+        return hits.isEmpty() ? "" : "\n同版已驗收任務定位線索，須核對本次用途與原文，不繼承授權 "+hits+"\n";
+    }
+
     /** 輔助呼叫只查詢，不消耗下一輪查詢、不新增採用紀錄或改寫 schema。 */
     public String reference(Task task, FlowRun flow) {
         if (!com.zipe.aiteam.review.ResourcePolicy.active(flow)) return "";

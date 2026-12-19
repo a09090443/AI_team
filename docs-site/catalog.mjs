@@ -106,6 +106,18 @@ export const docs = [
 
   // 配置式團隊與工程流程
   {
+    id: 'project-understanding',
+    title: 'Q0 專案理解與查證成本',
+    category: 'workflow',
+    status: 'current',
+    summary: '角色理解、引文核對、知識差異及查證成本。',
+    readWhen: '設定 Q0、追查角色判斷及跨任務知識範圍。',
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/review/ProjectUnderstanding.java','orchestrator/src/main/resources/project-understanding.txt',
+      'orchestrator/src/main/java/com/zipe/aiteam/review/ProjectKnowledge.java','orchestrator/src/main/java/com/zipe/aiteam/flow/ConfiguredExecutor.java','orchestrator/src/main/java/com/zipe/aiteam/flow/DispatchInput.java',
+      'orchestrator/src/main/java/com/zipe/aiteam/experience/ProjectMemory.java','orchestrator/src/main/java/com/zipe/aiteam/review/DecisionReview.java','orchestrator/src/main/java/com/zipe/aiteam/review/RequirementReview.java',
+      'orchestrator/src/test/java/com/zipe/aiteam/flow/ProjectKnowledgeTest.java'],
+  },
+  {
     id: 'configurable-team',
     title: '配置式專案、角色與工作流程',
     category: 'workflow',

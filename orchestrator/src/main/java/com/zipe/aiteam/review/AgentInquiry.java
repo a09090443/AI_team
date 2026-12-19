@@ -286,6 +286,8 @@ public final class AgentInquiry {
 
     public static String problem(FlowRun f,JsonNode report) {
         if (!stage(f)) return null;
+        if (ProjectUnderstanding.enabled(f) && report.has("q0Correction"))
+            return "Q0 "+Diagnostics.clip(report.path("q0Correction").asText(),160)+"，重查專案原文並補正來源";
         var q=report.path("inquiry");
         if (!q.isObject() || !KINDS.contains(q.path("kind").asText()) || !filled(q,TEXT.toArray(String[]::new))
                 || !Set.of("SUBMIT","CHALLENGE").contains(q.path("decision").asText()))
@@ -332,6 +334,8 @@ public final class AgentInquiry {
     /** Convert explicit challenges only. Consultation.parse still checks target, visit and quota. */
     public static JsonNode route(FlowRun f,Node node,JsonNode report) {
         if (!stage(f)) return report;
+        if (ProjectUnderstanding.enabled(f) && report.has("q0Correction"))
+            throw new Consultation.Format(problem(f,report));
         boolean request="CHALLENGE".equals(report.at("/inquiry/decision").asText());
         boolean consult=report.hasNonNull("consult") && !report.path("consult").isEmpty();
         boolean support=com.zipe.aiteam.support.Workshop.requested(f,report);

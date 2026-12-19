@@ -206,6 +206,8 @@ sqlite3 ~/ai-team/ai-team.db "SELECT at,actor,action,detail FROM audit_log WHERE
 
 ### 需求來源紀錄
 
+[Q0](project-understanding.md) 在快照保存 `knowledgeDiscovery.projectUnderstanding.enabled` 及 `project-understanding.txt`。空的 `FlowRun.understanding` 省略。每筆包含角色、呼叫種類與階段、時間、配置、需求代次、HEAD、輸入與業務輸出摘要碼、用途、範圍、重驗條件、來源路徑／行號／內容摘要碼及查證主張。未通過者可能只有部分欄位及 problem。CITED 表示引文命中，NEEDS_EVIDENCE 表示核對未過。原始引文不存入此清單。唯讀節點缺證時當次報告可含 `q0Correction` 供既有諮詢格式補正。逐項裁定收據的 `sourceVersions` 將知識 ID 對應到來源、查證與前置相依的合併摘要。沿用原表，舊快照不需遷移。
+
 啟用[全流程查證](configurable-team.md#全流程查證)時，`snapshot.definition.collaboration.inquiry` 保存 enabled、pool、methods 與選填的 `purposeReview`，固定查證指引，啟用用途審查時再固定用途指引。`inquiry.purpose` 保存 project、outcome、scope、sources、challenge，下游 `inquiry.purposeRevision` 引用其摘要。五問的 `adjudication` 可含 `purposeRevision`、原回覆摘要 `originalReply`、錯誤路徑 `invalidFields` 及補正路徑 `repairedFields`。節點回報的 `inquiry` 保存 sources、coverage、resolutions 與方法代碼。`consultations` 的 why 以 `inquiry/` 加摘要碼識別異議。啟用逐項裁定時 `requirementReviews[].adjudication.inventory` 記錄獨立來源對照。舊快照不補欄位，無新資料表。
 
 啟用 [專案知識探索](configurable-team.md#專案知識探索) 時，`snapshot.definition.project.autonomy.knowledgeDiscovery` 固定探索設定，`snapshot.assets` 保存候選檔名清單。

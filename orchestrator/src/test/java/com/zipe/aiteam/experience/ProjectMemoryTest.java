@@ -19,6 +19,38 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ProjectMemoryTest {
+    @Test void q0LocationsNeverShareContentOrCrossAChannelVersionOrRepository() throws Exception {
+        java.nio.file.Files.createDirectories(home.resolve(".git"));
+        var original=TeamCatalog.load(Path.of("teams/node-web.json"),key->home.toString());
+        com.fasterxml.jackson.databind.node.ObjectNode d=JSON.valueToTree(original.definition());
+        d.withObject("/project/autonomy/knowledgeDiscovery").put("enabled",true).put("decisionReview",true)
+                .put("reuseVerifiedEvidence",true)
+                .putObject("projectUnderstanding").put("enabled",true);
+        d.withObject("/collaboration/inquiry").put("enabled",true).put("purposeReview",true);
+        var team=JSON.treeToValue(d,TeamDefinition.class);
+        var source=new FlowRun(new TeamDefinition.Snapshot("v",team,"repo",Map.of()));
+        var current=new FlowRun(source.snapshot);
+        source.baselineRevision="b";
+        source.independentEvidence=new IndependentVerifier.Receipt("head","b","v","start","finish",List.of(),
+                null,null,null,List.of(),"102",null,null,null);
+        var row=JSON.createObjectNode().put("head","head").put("configuration","v").put("generation",0)
+                .put("status","CITED").put("purpose","private");
+        row.putArray("sources").addObject().put("path","guide.md").put("line",3).put("finding","private");
+        source.understanding.add(row);
+        memory.verifier=mock(IndependentVerifier.class);
+        store.save(new Task("102","channel","other","owner","private"));
+        store.saveFlow("102",source);
+        assertThat(memory.locations(task,current,"head")).isEmpty();
+        db.update("UPDATE task SET state='COMPLETED' WHERE id='102'");
+        assertThat(memory.locations(task,current,"head")).contains("guide.md#L3").doesNotContain("private");
+        assertThat(memory.locations(new Task("111","other","t","u","q"),current,"head")).isEmpty();
+        assertThat(memory.locations(task,current,"other")).isEmpty();
+        assertThat(memory.locations(task,new FlowRun(new TeamDefinition.Snapshot("v",team,"other",Map.of())),"head")).isEmpty();
+        assertThat(memory.locations(task,new FlowRun(new TeamDefinition.Snapshot("w",team,"repo",Map.of())),"head")).isEmpty();
+        when(memory.verifier.blockingReason(any(),eq("head"))).thenReturn("invalid");
+        assertThat(memory.locations(task,current,"head")).isEmpty();
+    }
+
     @TempDir Path home;
     JdbcTemplate db;
     TaskStore store;

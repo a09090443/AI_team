@@ -397,11 +397,11 @@ public final class RequirementReview {
     }
 
     private static String reviewBasis(FlowRun f,JsonNode report) {
-        if (!AgentInquiry.incremental(f)) return "";
+        if (!AgentInquiry.incremental(f)) return ProjectUnderstanding.delta(f,report);
         var knowledge=report.at("/source_plan/knowledge");
         var ids=new TreeSet<String>();
         knowledge.path("sources").forEach(r->ids.add("["+r.path("id").asText()+"]"));
-        return "\n本次核對需求節點，COMPLETED 只表示本節點職責完成，不能當成已實作或已驗收。"
+        return ProjectUnderstanding.delta(f,report)+"\n本次核對需求節點，COMPLETED 只表示本節點職責完成，不能當成已實作或已驗收。"
                 +"知識查證的 Git 版本 "+knowledge.at("/checks/head").asText("未提供")+"，僅證明查過的來源版本；其他欄位未提供版本不會推翻此收據。"
                 +" Q2、Q4 通過請從 "+ids+" 選一個作為 evidence 開頭並附具體核對結果。"
                 +"後續操作須查入口、角色、前置與替代方案。將可行做法升格為唯一要求前須查明原文依據。";

@@ -666,6 +666,8 @@ v2 團隊可在現有 `collaboration` 下加上以下欄位，預設關閉。未
 
 #### 專案知識探索
 
+設定 `knowledgeDiscovery.projectUnderstanding.enabled` 可在同次派工加入 [Q0 專案理解](project-understanding.md)。預設關閉，需同時啟用知識探索、逐項裁定及用途審查。
+
 在 `project.autonomy` 加入以下設定，只套用到新快照。先啟用 [任務與附件來源](#任務與附件來源) 及其相依選項，並配置有唯讀工具的需求及獨立審核角色。
 省略 `knowledgeDiscovery` 或停用時不要求需求知識收據，獨立啟用 `collaboration.inquiry` 仍會提供候選入口。
 

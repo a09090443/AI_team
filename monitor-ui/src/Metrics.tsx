@@ -109,6 +109,8 @@ function Details({rows}:{rows:Call[]}){
  <td><details><summary>證據</summary><div className="m-evidence">
  {c.kind} {c.resumed?'續跑':''} · {c.gate}<br/>呼叫 {c.id}<br/>配置 {c.revision||'未知'}<br/>HEAD {c.head||'—'}<br/>報告 SHA {c.reportSha||'—'}<br/>
  估算 USD {n(c.estimate)} · 費率版 {c.pricing||'—'}<br/>快取讀 / 寫 {n(c.cacheRead)} / {n(c.cacheWrite)} · 推理 {n(c.reasoning)}<br/>
+ {c.runtime==='codex' && c.inp!=null && c.cacheRead!=null && c.cacheRead>=0 && c.inp>=c.cacheRead &&
+   <>非快取輸入 {n(c.inp-c.cacheRead)} · 輸入快取占比 {pct(c.cacheRead,c.inp)}<br/></>}
  {c.audit&&<>歷史稽核 #{c.audit}<br/></>}{c.finding&&<>發現 {c.finding}<br/></>}{c.subject&&<>對應成果 {c.subject}<br/></>}
  {c.repairOf&&<>修復來源 {c.repairOf}<br/></>}{c.verified&&<>重驗 {c.verified}<br/></>}
  <a href={'#/task/'+c.task+'/timeline'}>時間軸</a> · <a href={'#/task/'+c.task+'/graph'}>工作圖</a> · <a href={'#/task/'+c.task+'/acceptance'}>驗收</a>

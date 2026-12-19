@@ -151,10 +151,13 @@ public final class DecisionReview {
 
     public static String rules(FlowRun f) {
         if (!enabled(f)) return "";
+        String search=ProjectUnderstanding.enabled(f)
+                ? "先按引用位置一次批次取各處原文短片段，再批次查相依、遺漏及反例。目標三批，預留一半時間回報。系統已查證的值直接引用，不重查環境。缺證仍須擴查。"
+                : "優先一次批次對照所有爭點，目標三次內取得證據，預留一半時間回報。已有系統查證的值直接引用，不另探測環境。";
         return """
 
                 以本次 schema 為準。本次限時五分鐘。優先核對具體矛盾。先定位草稿指向的原文，合併唯讀查詢，僅擷取必要行，避免全文掃描。
-                優先一次批次對照所有爭點，目標三次內取得證據，預留一半時間回報。已有系統查證的值直接引用，不另探測環境。
+                """+search+"\n"+"""
                 不可執行未授權工具。每欄使用短句。所需資料不足明列限制，不能虛構或因限時放行。唯讀獨立查原文、正反例、強制檢查及驗收入口。逐項比對 clauses，找完全漏列的條文。
                 驗收若移除，逐一查原條款是否確實轉到新驗收、反例與獨立驗法不可縮減，不可以 ID 相同視為通過。
                 需求階段評估可行路線與備案，不要求已有執行收據。不得將可選方法當必要結果；建置成功不證明行為。
@@ -252,6 +255,7 @@ public final class DecisionReview {
         if (!enabled(f)) return null;
         ObjectNode receipt=JSON.createObjectNode();
         receipt.set("facts",JSON.valueToTree(facts));
+        ProjectUnderstanding.recordVersions(f,report,receipt);
         receipt.set("clauses",report.at("/source_plan/clauses").deepCopy());
         if (AgentInquiry.scoped(f)) receipt.put("purposeRevision",Traceability.digest(report.at("/inquiry/purpose")));
         return receipt;

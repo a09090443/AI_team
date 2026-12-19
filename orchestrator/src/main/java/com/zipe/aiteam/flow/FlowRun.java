@@ -117,6 +117,8 @@ public class FlowRun {
     public String baselineRevision;
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     public List<RequirementReview.Entry> requirementReviews = new ArrayList<>();
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public java.util.concurrent.CopyOnWriteArrayList<JsonNode> understanding = new java.util.concurrent.CopyOnWriteArrayList<>();
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public RequirementReview.Seal requirementSeal;
     @JsonInclude(JsonInclude.Include.NON_NULL)

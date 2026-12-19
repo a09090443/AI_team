@@ -6,6 +6,8 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 # 系統全貌
 
+啟用 [Q0](/docs/project-understanding) 時，`ConfiguredExecutor` 與 `DispatchInput` 在保存派工前加入角色理解契約，`ProjectUnderstanding` 核對回覆並將查證歷程寫入 `FlowRun.understanding`。
+
 Slack 通知由 `SlackAudience` 檢查摘要與版面，派工、諮詢與五問另存於任務紀錄。詳見[進度通知](/docs/slack-progress)。
 
 `ProjectKnowledge` 在需求派工前定位版本內知識導航及相對連結，回報時核對原文引用，沿用五問與需求收據傳遞至後續角色。啟用 `decisionReview` 時由 `DecisionReview` 記錄本版指令資格與條款，`RequirementReview` 使用既有審核重試額度獨立重查衝突。詳見[專案知識探索](/docs/configurable-team#專案知識探索)。

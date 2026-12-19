@@ -218,7 +218,7 @@ bash deploy/bootstrap/check-source.sh
 同層 `attachVerifiedImages` 預設 false，須啟用 `evidencePlanning` 並明列 `documentImages`。只在允許將指定圖片提交給 Codex 驗收模型時啟用。
 v2 可在 `collaboration.inquiry` 設 `enabled`（預設 false），選填 `pool`、`methods` 與 `purposeReview`（預設 false，啟用 inquiry 後才生效，新快照一併固定返工指引與 `revision-contract=2`，不需另設版本鍵）。作用及隔離限制見[全流程查證](/docs/configurable-team#全流程查證)。
 
-可選的 `project.autonomy.knowledgeDiscovery.enabled` 預設關閉，需下述 `sourcePlanning`。同層可設 `decisionReview: true` 啟用條款與異議重驗，預設關閉。可設定入口、引用數、摘要長度與重用方式，詳見[專案知識探索](/docs/configurable-team#專案知識探索)。
+可選的 `project.autonomy.knowledgeDiscovery.enabled` 預設關閉，需下述 `sourcePlanning`。同層可設 `decisionReview: true` 啟用條款與異議重驗，預設關閉。同層的 `projectUnderstanding.enabled` 預設關閉，請核對[Q0 相依配置與版本限制](/docs/project-understanding)。可設定入口、引用數、摘要長度與重用方式，詳見[專案知識探索](/docs/configurable-team#專案知識探索)。
 
 同層 `sourcePlanning` 預設 false。開啟[任務與附件來源](/docs/configurable-team#任務與附件來源)需 `evidencePlanning` 及 `project.autonomy.autonomousResolution`。只影響新快照。
 

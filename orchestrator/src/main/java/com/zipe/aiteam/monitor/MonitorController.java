@@ -337,6 +337,7 @@ public class MonitorController {
         }
         var flow=tree(id);
         if (flow!=null) {
+            result.set("understanding",flow.path("understanding"));
             var reviews=result.putArray("reviews");
             for (var entry:flow.path("requirementReviews")) {
                 var summary=reviews.addObject();

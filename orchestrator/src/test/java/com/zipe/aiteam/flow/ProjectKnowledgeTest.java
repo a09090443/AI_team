@@ -14,6 +14,91 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ProjectKnowledgeTest {
+    private com.zipe.aiteam.runtime.AgentRuntime.RuntimeRequest q0Request() {
+        return new com.zipe.aiteam.runtime.AgentRuntime.RuntimeRequest("1","inspect",repo,repo.resolve("system"),
+                "original",java.util.List.of("Read"),"{\"type\":\"object\",\"properties\":{},\"required\":[]}",
+                null,10,Duration.ofSeconds(300),new com.zipe.aiteam.sandbox.SandboxPolicy(java.util.List.of(),
+                java.util.List.of(),512,100,30),"model","high");
+    }
+
+    private void enableQ0() throws Exception {
+        ObjectNode d=json.valueToTree(f.snapshot.definition());
+        d.withObject("/project/autonomy/knowledgeDiscovery").put("decisionReview",true)
+                .putObject("projectUnderstanding").put("enabled",true);
+        d.withObject("/collaboration/inquiry").put("enabled",true).put("purposeReview",true);
+        var team=json.treeToValue(d,TeamDefinition.class);
+        var assets=new java.util.HashMap<>(f.snapshot.assets());
+        ProjectKnowledge.pin(team,assets);
+        AgentInquiry.pin(team,assets);
+        f=new FlowRun(new TeamDefinition.Snapshot("q0",team,repo.toString(),assets));
+    }
+
+    private com.zipe.aiteam.runtime.AgentRuntime.RuntimeResult replyQ0(String path,String anchor) {
+        var body=json.createObjectNode().put("answer","ok");
+        body.putObject("project_understanding").put("purpose","文章查詢").put("scope","檢查發佈條件")
+                .put("recheck","查詢介面變更須重驗").putArray("sources").addObject()
+                .put("path",path).put("anchor",anchor).put("finding","僅查已發佈文章");
+        return new com.zipe.aiteam.runtime.AgentRuntime.RuntimeResult(null,body.toString(),body,null,false,null,null,null);
+    }
+
+    @Test void oldContractIsUnchangedAndQ0PreservesRuntimeAndBusinessContract() throws Exception {
+        var request=q0Request();
+        assertThat(ProjectUnderstanding.prepare(f,"tester",request)).isSameAs(request);
+        enableQ0();
+        var active=ProjectUnderstanding.prepare(f,"tester",request);
+        assertThat(active.sandboxPolicy()).isSameAs(request.sandboxPolicy());
+        assertThat(active.reasoningEffort()).isEqualTo("high");
+        assertThat(active.allowedTools()).isEqualTo(request.allowedTools());
+        assertThat(json.readTree(active.jsonSchema()).path("required").toString()).contains("project_understanding");
+        for (String kind:java.util.List.of("STAGE","CONSULT","LIVE_REVIEW","OBSERVER","SUPPORT","RULES")) {
+            var result=ProjectUnderstanding.begin(f,kind,"tester",active,git).finish(replyQ0("app.js","query = publishedOnly"));
+            assertThat(result.structuredOutput().toString()).isEqualTo("{\"answer\":\"ok\"}");
+        }
+        f=json.treeToValue(json.valueToTree(f),FlowRun.class);
+        assertThat(f.understanding).hasSize(6);
+        assertThat(f.understanding.toString()).doesNotContain("query = publishedOnly");
+        assertThat(ProjectUnderstanding.prepare(f,"tester",request).prompt()).contains("app.js");
+        assertThat(ProjectUnderstanding.prepare(f,"other",request).prompt()).doesNotContain("app.js");
+    }
+
+    @Test void fabricatedUnsafeAndStaleQ0SourcesCannotPass() throws Exception {
+        enableQ0();
+        var check=ProjectUnderstanding.begin(f,"LIVE_REVIEW","tester",q0Request(),git);
+        assertThatThrownBy(()->check.finish(replyQ0("app.js","inaccurate example"))).hasMessageContaining("引文未命中");
+        assertThatThrownBy(()->check.finish(replyQ0("../guide.md","Search the published"))).hasMessageContaining("無效");
+        run("commit","--allow-empty","-qm","new head");
+        assertThatThrownBy(()->check.finish(replyQ0("guide.md","Search the published"))).hasMessageContaining("版本已改變");
+        assertThat(f.understanding).allMatch(r->"NEEDS_EVIDENCE".equals(r.path("status").asText()));
+    }
+
+    @Test void q0MissingEvidenceCannotSkipCorrectionByRequestingAConsultation() throws Exception {
+        enableQ0();
+        f.node="intake";
+        var old=q0Request();
+        var req=new com.zipe.aiteam.runtime.AgentRuntime.RuntimeRequest("1",f.node,repo,old.systemPromptFile(),
+                old.prompt(),old.allowedTools(),old.jsonSchema(),null,10,old.timeout(),old.sandboxPolicy(),"model");
+        var reply=replyQ0("app.js","fabricated citation");
+        ((ObjectNode)reply.structuredOutput()).putArray("consult").addObject().put("role","tester");
+        var rejected=ProjectUnderstanding.begin(f,"STAGE","author",req,git).finish(reply).structuredOutput();
+        assertThat(rejected.size()).isOne();
+        assertThat(rejected.has("q0Correction")).isTrue();
+        assertThat(Consultation.requested(f,rejected)).isTrue();
+        assertThatThrownBy(()->Consultation.parse(f,f.snapshot.definition().nodes().get(f.node),rejected))
+                .isInstanceOf(Consultation.Format.class).hasMessageContaining("Q0");
+        assertThat(f.requirementReviews).isEmpty();
+    }
+
+    @Test void q0DoesNotStoreSensitiveTextOrAcceptAnEmptyClaim() throws Exception {
+        enableQ0();
+        var check=ProjectUnderstanding.begin(f,"CONSULT","tester",q0Request(),git);
+        for (var bad:java.util.List.of(" ","password=not-for-storage")) {
+            var reply=replyQ0("app.js","query = publishedOnly");
+            ((ObjectNode)reply.structuredOutput().path("project_understanding")).put("purpose",bad);
+            assertThatThrownBy(()->check.finish(reply)).hasMessageContaining("purpose");
+        }
+        assertThat(f.understanding.toString()).doesNotContain("not-for-storage");
+    }
+
     @TempDir Path repo;
     final ObjectMapper json=new ObjectMapper();
     WorkspaceManager git;

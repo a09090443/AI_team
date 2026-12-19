@@ -16,6 +16,40 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class ConfiguredExecutorTest {
+    @Test void q0IsInTheActualStageRequestAndDoesNotReplaceBusinessEvidence() throws Exception {
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        var d=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(flow.snapshot.definition());
+        d.withObject("/project/autonomy/knowledgeDiscovery").put("enabled",true).put("decisionReview",true)
+                .putObject("projectUnderstanding").put("enabled",true);
+        d.withObject("/project/autonomy").put("capabilityPlanning",true).put("autonomousResolution",true)
+                .putObject("requirementReview").put("reviewer","tester").put("maxRevisions",3)
+                .put("sourcePlanning",true).put("evidencePlanning",true);
+        d.withObject("/collaboration/inquiry").put("enabled",true).put("purposeReview",true);
+        var team=json.treeToValue(d,TeamDefinition.class);
+        var assets=new TreeMap<>(flow.snapshot.assets());
+        com.zipe.aiteam.review.ProjectKnowledge.pin(team,assets);
+        com.zipe.aiteam.review.AgentInquiry.pin(team,assets);
+        flow=new FlowRun(new TeamDefinition.Snapshot("test",team,repo.toString(),assets));
+        when(workspace.knowledgeHead(any())).thenReturn("a".repeat(40));
+        when(workspace.readCommittedText(eq(repo),anyString(),eq("AGENTS.md"),anyInt()))
+                .thenReturn(Files.readString(repo.resolve("AGENTS.md")));
+        when(runtime.execute(any(),any())).thenAnswer(c->{
+            AgentRuntime.RuntimeRequest request=c.getArgument(0);
+            assertThat(request.prompt()).contains("Q0 專案理解");
+            assertThat(json.readTree(request.jsonSchema()).path("required").toString()).contains("project_understanding");
+            var answer=json.createObjectNode().put("route","question");
+            answer.putObject("project_understanding").put("purpose","查詢前端專案規範").put("scope","唯讀查證")
+                    .put("recheck","變更規範後重查").putArray("sources").addObject()
+                    .put("path","AGENTS.md").put("anchor","本專案使用 TypeScript").put("finding","確認專案語言");
+            return new AgentRuntime.RuntimeResult("sid","",answer,null,false,null,null,null);
+        });
+        var result=executor.execute(new Task("42","c","t","u","查詢專案語言"),flow,team.nodes().get(flow.node));
+        assertThat(result.structuredOutput().has("project_understanding")).isFalse();
+        assertThat(result.structuredOutput().path("route").asText()).isEqualTo("question");
+        assertThat(flow.understanding).singleElement().satisfies(r->assertThat(r.path("status").asText()).isEqualTo("CITED"));
+        verify(runtime,times(1)).execute(any(),any());
+    }
+
     @Test void decisionReviewUsesReadOnlySessionAndReturnsMisroutedWorkForCorrection() throws Exception {
         flow.node = "plan";
         var source = flow.snapshot.definition().nodes().get(flow.node);

@@ -64,9 +64,10 @@ public class ConfiguredExecutor {
             if (store != null && System.getenv("AI_TEAM_ARTIFACT_SCOPE") != null)
                 store.archiveDispatch(props.homePath(),task.id(),request.systemPromptFile());
             var reads = skillLearning.observe(task, flow, runtime, request, props);
+            var check = com.zipe.aiteam.review.ProjectUnderstanding.begin(flow,kind,role,request,workspaces);
             var result = metrics.run(flow,kind,role,runtime,request,sessionStarted);
             reads.accept(result);
-            return result;
+            return check.finish(result);
         } catch (java.io.IOException e) {
             Optional.ofNullable(attachmentAudit).ifPresent(log -> log.record(task.id(), role,
                     com.zipe.aiteam.store.AuditLog.ACTION_ERROR, "附件交接失敗 " + kind + " " + Diagnostics.safe(e.getMessage())));
@@ -596,10 +597,11 @@ public class ConfiguredExecutor {
                         + (skillProposals ? ProjectSkills.PROPOSAL_INSTRUCTIONS : "")
                         + (browserE2eOffer ? BrowserE2e.OFFER_INSTRUCTIONS : "");
         var revision = new com.zipe.aiteam.review.DraftRevision(flow,FailureReport.extendSchema(schema, requirementChange),task.requestText(),node.role());
-        completePrompt+=revision.prompt();
+        completePrompt+=revision.prompt()+com.zipe.aiteam.review.ProjectUnderstanding.locations(memory,task,flow,workspaces,cwd);
         var assembled = new AgentRuntime.RuntimeRequest(task.id(), flow.node, cwd, prompt, completePrompt,
                 flow.dialogue ? List.of("Read", "Grep", "Glob") : tools(role, systemOperations), revision.schema(), resumeSession,
                 node.maxTurns(), Duration.ofSeconds(timeoutSeconds), selectedPolicy, Objects.toString(role.model(), ""), role.reasoningEffort(), inspection.paths());
+        assembled = com.zipe.aiteam.review.ProjectUnderstanding.prepare(flow, node.role(), assembled);
         // 查閱檔是本輪可信資料的衍生產物，遺失／損壞時只重建一次，不呼叫模型、不改原始證據。
         var inputProblems = DispatchInput.inspect(task, flow, node, assembled, DispatchInput.system(system), handoff);
         if (inputProblems.stream().anyMatch(p -> p.code().equals("HANDOFF_FILE"))) {
@@ -610,7 +612,7 @@ public class ConfiguredExecutor {
         inputRecords.put(task.id(), prepared.manifest());
         var request = prepared.request();
         Checkpoint cp = new Checkpoint(task.id(), flow.node, role.runtime(), Objects.toString(role.model(), ""),
-                resumeSession, completePrompt, CentralDispatch.executionHead(flow), null);
+                resumeSession, assembled.prompt(), CentralDispatch.executionHead(flow), null);
         store.saveCheckpoint(cp);
         java.time.Instant started = java.time.Instant.now();
         commandRuns.remove(task.id());
