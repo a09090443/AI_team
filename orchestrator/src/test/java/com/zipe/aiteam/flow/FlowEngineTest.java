@@ -3215,6 +3215,8 @@ class FlowEngineTest {
         var ops=check.putArray("operations");
         assertThat(AutonomousResolution.draftReason(f,report,(id,role)->List.of())).isNull();
         ops.addObject().put("node","implementation").put("operation","unknown-copy");
+        ops.addObject().put("node","implementation").put("operation","unknown-check");
+        assertThat(AutonomousResolution.draftReason(f,report,(id,role)->List.of())).contains("unknown-copy","unknown-check");
         assertThat(AutonomousResolution.draftReason(f,report,(id,role)->List.of())).contains("Q4","unknown-copy");
         f.dialogue=true;
         assertThat(EvidencePlan.workspaceFacts(f,(id,n)->List.of("writer"))).isEmpty();

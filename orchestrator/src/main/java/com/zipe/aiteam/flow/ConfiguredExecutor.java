@@ -595,8 +595,10 @@ public class ConfiguredExecutor {
                         + (reviewCoverage ? ReviewCoverage.INSTRUCTIONS : "")
                         + (skillProposals ? ProjectSkills.PROPOSAL_INSTRUCTIONS : "")
                         + (browserE2eOffer ? BrowserE2e.OFFER_INSTRUCTIONS : "");
+        var revision = new com.zipe.aiteam.review.DraftRevision(flow,FailureReport.extendSchema(schema, requirementChange),task.requestText(),node.role());
+        completePrompt+=revision.prompt();
         var assembled = new AgentRuntime.RuntimeRequest(task.id(), flow.node, cwd, prompt, completePrompt,
-                flow.dialogue ? List.of("Read", "Grep", "Glob") : tools(role, systemOperations), FailureReport.extendSchema(schema, requirementChange), resumeSession,
+                flow.dialogue ? List.of("Read", "Grep", "Glob") : tools(role, systemOperations), revision.schema(), resumeSession,
                 node.maxTurns(), Duration.ofSeconds(timeoutSeconds), selectedPolicy, Objects.toString(role.model(), ""), role.reasoningEffort(), inspection.paths());
         // 查閱檔是本輪可信資料的衍生產物，遺失／損壞時只重建一次，不呼叫模型、不改原始證據。
         var inputProblems = DispatchInput.inspect(task, flow, node, assembled, DispatchInput.system(system), handoff);
@@ -643,6 +645,7 @@ public class ConfiguredExecutor {
         } catch (RuntimeException e) {
             // 指令紀錄只是交叉核對的證據；讀不到不能讓已完成的節點失敗。
         }
+        revision.merge(flow,Optional.ofNullable(result).filter(r->!r.isError()).map(AgentRuntime.RuntimeResult::structuredOutput).orElse(null));
         inspection.problem(Optional.ofNullable(result).map(AgentRuntime.RuntimeResult::structuredOutput).orElse(null),
                         workspaces,task.id())
                 .ifPresent(reason -> supervision.putIfAbsent(task.id(), reason));

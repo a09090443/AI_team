@@ -43,7 +43,7 @@ public final class EvidencePlan {
                 .collect(Collectors.joining("；"));
         return Diagnostics.clip(Diagnostics.safe("\n【工作區快照，非授權】WORKSPACE 實作節點與通過指令核對的候選："+targets
                 +"。固定操作的 writes 只描述該操作，writablePaths 空白不能判定 WORKSPACE 唯讀。"
-                +"另查角色工具、沙箱、核准範圍與路徑限制。protectedPaths="+d.project().protectedPaths()),1200)+"\n";
+                +"另查角色工具、沙箱、核准範圍與路徑限制。protectedPaths 在 LIMITED 限寫，不代表 WORKSPACE 實作也被禁止。protectedPaths="+d.project().protectedPaths()),1200)+"\n";
     }
 
     public static String facts(FlowRun f, BiFunction<String,TeamDefinition.Node,List<String>> eligible,
@@ -167,6 +167,12 @@ public final class EvidencePlan {
             fields.putObject("response").put("type","string").set("enum",JSON.valueToTree(RESPONSES));
             required.add("response");
         }
+        if (AgentInquiry.incremental(f)) {
+            fields.withObject("/finding").set("enum",JSON.valueToTree(open(f).keySet()));
+            var refs=new TreeSet<>(answers(f).keySet());
+            refs.add(f.snapshot.revision());
+            fields.withObject("/source").set("enum",JSON.valueToTree(refs));
+        }
         root.withArray("required").add("repairs");
     }
 
@@ -203,6 +209,8 @@ public final class EvidencePlan {
             if (DecisionReview.enabled(f)) out.append("\n同一發現依 acceptances 各回覆一次，finding 和 acceptance_id 組合不可重複。")
                     .append("合併或移除驗收時用原 ID 回應 REVISE，保留原條款 id 並連至有效驗收，說明新舊差異供獨立核對。")
                     .append("待修對應 ").append(DecisionReview.targets(f,findings.keySet()));
+            if (AgentInquiry.incremental(f)) out.append("\n例外：非必要驗收要撤回，逐一保留原條款 id，kind=EXCLUDED，acceptance=-，對應 OUT_OF_SCOPE link 的 ref、reason 必須有原始依據，說明反證及恢復條件。原驗收以 REVISE 回覆，獨立複核前仍未撤回。")
+                    .append(" 原條款 ").append(DecisionReview.priorClauses(f,findings));
             history(f).stream().map(RequirementReview.Entry::repairs).filter(Objects::nonNull)
                     .reduce((a,b) -> b).ifPresent(r -> out.append("\n最近修正（未驗證）").append(Diagnostics.clip(r.toString(),1600)));
         }
@@ -225,6 +233,8 @@ public final class EvidencePlan {
             var affected=targets.get(key);
             boolean valid=ids.contains(ac) || affected!=null && affected.contains(ac)
                     && "REVISE".equals(r.path("response").asText()) && DecisionReview.migrated(f,report,key,ac,ids);
+            if (!valid && AgentInquiry.incremental(f))
+                return "repairs["+index+"] 驗收 "+ac+" 不存在或未保留原條款。須逐一遷移至有效驗收或提出可追溯排除，待獨立審查。";
             if (!sources.contains(r.path("source").asText()) || !valid || !findings.containsKey(key)
                     || r.path("method").asText().isBlank() || r.path("recheck").asText().isBlank()
                     || affected!=null && !affected.remove(ac))

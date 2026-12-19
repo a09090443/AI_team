@@ -9,6 +9,8 @@ import java.util.*;
 public class FlowRun {
     /** Telemetry correlation only. Never restore a pending call from a task snapshot. */
     @com.fasterxml.jackson.annotation.JsonIgnore public transient String metricExecution;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public com.zipe.aiteam.review.DraftRevision.Saved revisionDraft;
     public TeamDefinition.Snapshot snapshot;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public com.zipe.aiteam.slack.InboundFiles.Index attachments;

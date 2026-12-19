@@ -80,8 +80,9 @@ final class FlowRecovery {
                 && timedOut.cleanup().status() == com.zipe.aiteam.sandbox.SandboxUnitCleanup.Status.CONFIRMED) {
             Node interrupted = AgentDispatch.effective(flow, flow.node);
             if (interrupted != null) {
+                OperationDisposition operation = OperationDisposition.FAILED;
                 try {
-                    OperationDisposition operation = engine.reconcileOperations(task, flow, interrupted, null, true);
+                    operation = engine.reconcileOperations(task, flow, interrupted, null, true);
                     if (operation == OperationDisposition.STOP) return;
                     if (operation == OperationDisposition.RESUME) { engine.run(task); return; }
                 } catch (Exception reconciliationFailure) {
@@ -89,8 +90,8 @@ final class FlowRecovery {
                     audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
                             "長作業對帳受阻，保留現場：" + Diagnostics.describe(reconciliationFailure));
                 }
+                if (operation == OperationDisposition.NONE && autonomousTimeoutRecovery(task, flow, timedOut, interrupted)) return;
             }
-            if (autonomousTimeoutRecovery(task, flow, timedOut)) return;
         }
         QuotaExceeded quota = QuotaExceeded.find(e);
         com.zipe.aiteam.runtime.RuntimeUsageError usage = com.zipe.aiteam.runtime.RuntimeUsageError.find(e);
@@ -201,13 +202,13 @@ final class FlowRecovery {
      * activeNode 保留、不計次），時限改用 autonomy.maxTimeoutSeconds。#1053 實作寫完檔案後只是時間不夠，
      * 卻要等人回來按一次繼續。次數與「沒有進展就停」的判斷在 {@link AutonomousRecovery}。
      */
-    private boolean autonomousTimeoutRecovery(Task task, FlowRun flow, RuntimeTimedOut timedOut) {
-        if (flow.dialogue || flow.node == null || !flow.node.equals(flow.activeNode) || flowNotices.aborted(task)) return false;
-        Node node = AgentDispatch.effective(flow, flow.node);
-        if (node == null) return false;
+    private boolean autonomousTimeoutRecovery(Task task, FlowRun flow, RuntimeTimedOut timedOut, Node node) {
         String fingerprint = "no-workspace", workspace = null;
         try {
-            if (node.workspace() && flow.workspaceReady && workspaces.exists(task.id())) {
+            if (flow.dialogue || flow.node == null || !flow.node.equals(flow.activeNode) || flowNotices.aborted(task)
+                    || node.workspace() && (!flow.workspaceReady || !workspaces.exists(task.id()))
+                    || engine.operationBatch(task,flow).pending()) return false;
+            if (node.workspace()) {
                 String head = workspaces.headSha(task.id());
                 List<String> dirty = workspaces.uncommittedPaths(task.id());
                 fingerprint = head + ":" + (dirty.isEmpty() ? "clean" : workspaces.uncommittedFingerprint(task.id()));

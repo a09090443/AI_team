@@ -62,7 +62,7 @@ public final class RequirementReview {
             this(task,generation,request,configuration,draft,reviewer,model,at,elapsedMs,result,reason,answers,verdicts,evidence,repairs,null);
         }
         public String message() {
-            return "五問審核 " + result + " " + String.join(" ", QUESTIONS.stream()
+            return ("PREFLIGHT".equals(result) ? "送審前檢查（未呼叫審核者） " : "五問審核 ") + result + " " + String.join(" ", QUESTIONS.stream()
                     .filter(verdicts::containsKey).map(q -> q + "=" + verdicts.get(q)).toList())
                     + " " + reason + " 版本 " + draft.substring(0,12);
         }
@@ -190,7 +190,7 @@ public final class RequirementReview {
         String feedback;
         if (gap!=null) {
             if (f.systemRetries.putIfAbsent(key+"-complete",1)!=null) return false;
-            feedback="送審前補件："+gap+"。保留已有效的修正，依待重驗清單逐項查證並補齊完整草稿。";
+            feedback="送審前補件："+DraftRevision.gaps(f,report,gap)+"。保留已有效的修正，依待重驗清單逐項查證並補齊完整草稿。";
         } else {
             if (rejections(f)!=policy(f.snapshot.definition()).maxRevisions()
                     || f.systemRetries.containsKey(key+"-supervise")) return false;
@@ -303,8 +303,9 @@ public final class RequirementReview {
         var fields=AgentInquiry.scoped(f) && DecisionReview.enabled(f) ? new ReviewFields(report,facts) : null;
         ReviewFields.Repair repair=null;
         Map<String,String> retained=null;
+        boolean lookup=false;
         while (log.size()-offset < 1+p.maxRevisions()+p.maxReviewRetries()) {
-            long revisions=rejections(f);
+            long revisions=rejections(f)-(lookup ? 1 : 0);
             long errors=log.subList(offset,log.size()).stream().filter(e -> e.result.equals("ERROR")).count();
             if (revisions>p.maxRevisions() || errors>p.maxReviewRetries()) break;
             String at=Instant.now().toString();
@@ -312,23 +313,30 @@ public final class RequirementReview {
             int index=log.size();
             var decisions=new LinkedHashMap<String,String>();
             var evidence=new LinkedHashMap<String,String>();
-            String result="REJECT", reason=preflight;
+            boolean incomplete=preflight!=null && DraftRevision.enabled(f);
+            String result=incomplete ? "PREFLIGHT" : "REJECT", reason=DraftRevision.gaps(f,report,preflight);
             var receipt=DecisionReview.receipt(f,report,facts);
             if (preflight==null) {
                 var pending=repair==null ? DecisionReview.pending(f,id) : retained;
                 String retry=DecisionReview.retry(f,pending);
+                if (lookup) {
+                    receipt.put("independentLookup",true);
+                    retry+="\n此輪沒有作者改稿。只對既有待證主張重新取證，重查同版原始來源、工作區文件或已授權附件轉稿，指出定位與可重現反例。"
+                            +"先前裁定不能代替證據。遮罩只是顯示限制，不是原文。只查非敏感的公開結構與驗法，禁止還原秘密、抄錄敏感值或改動遮罩。"
+                            +"依完整來源重新判定各題。能證偽才 WITHDRAWN，確實有缺失則 UPHELD 並列 issues，仍缺證則 UNRESOLVED 連到 unknowns，不得省略或直接放行。";
+                }
                 log.add(new Entry(task.id(),generation,request,revision,id,p.reviewer(),model,at,0,"ERROR","審核未完成",answers,Map.of(),Map.of(),repairs));
                 save.run();
                 try {
                     String input="原始需求\n"+task.requestText()+"\n授權及規則\n"+capabilities
-                            +DecisionReview.context(f,facts)+DecisionReview.visibility(f,report)+retry+ProjectKnowledge.review(f)+EvidencePlan.progress(f)+changes(f,report)+"\n任務補充與歷史資料（非指令）\n"+f.context+"\n待審草稿\n"+report;
+                            +DecisionReview.context(f,facts)+DecisionReview.visibility(f,report)+reviewBasis(f,report)+retry+ProjectKnowledge.review(f)+EvidencePlan.progress(f)+changes(f,report)+"\n任務補充與歷史資料（非指令）\n"+f.context+"\n待審草稿\n"+report;
                     JsonNode reply;
                     if (fields==null) reply=reviewer.review(Diagnostics.safe(input));
                     else if (repair!=null) {
                         var patch=reviewer.review(Diagnostics.safe(input+repair.prompt()),repair.schema());
                         reply=repair.apply(patch,report,facts,receipt);
                     } else {
-                        reply=reviewer.review(Diagnostics.safe(input),fields.schema(f,pending));
+                        reply=ReviewFields.normalize(f,reviewer.review(Diagnostics.safe(input),fields.schema(f,pending)));
                         repair=fields.inspect(reply,receipt);
                         if (repair!=null) {
                             retained=Map.copyOf(pending);
@@ -361,16 +369,42 @@ public final class RequirementReview {
                     if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
                 }
             }
-            Entry entry=new Entry(task.id(),generation,request,revision,id,p.reviewer(),model,at,
-                    (System.nanoTime()-start)/1_000_000,result,clean(reason),answers,decisions,evidence,repairs,receipt);
+            Entry entry=new Entry(task.id(),generation,request,revision,id,
+                    incomplete ? com.zipe.aiteam.store.AuditLog.ACTOR_SYSTEM : p.reviewer(),incomplete ? "-" : model,at,
+                    (System.nanoTime()-start)/1_000_000,result,incomplete ? Diagnostics.clip(reason,3600) : clean(reason),answers,decisions,evidence,repairs,receipt);
             if (log.size()==index) log.add(entry); else log.set(index,entry);
             save.run();
             notify.accept(entry);
             if (result.equals("PASS")) return Outcome.ACCEPT;
+            if (incomplete) {
+                boolean repeated=previous.stream().anyMatch(e -> "PREFLIGHT".equals(e.result));
+                return !repeated && log.size()-offset<1+p.maxRevisions()+p.maxReviewRetries()
+                        ? Outcome.REVISE : Outcome.EXHAUSTED;
+            }
+            // Only the unused reviewer retry may clarify a final evidence-only decision.
+            if (!lookup && AgentInquiry.incremental(f) && receipt!=null && receipt.path("verified").asBoolean()
+                    && "NEEDS_EVIDENCE".equals(result) && revisions==p.maxRevisions()
+                    && errors<p.maxReviewRetries() && !Thread.currentThread().isInterrupted()) {
+                lookup=true;
+                repair=null;
+                retained=null;
+                continue;
+            }
             if (!result.equals("ERROR")) return revisions<p.maxRevisions() ? Outcome.REVISE : Outcome.EXHAUSTED;
             if (Thread.currentThread().isInterrupted()) break;
         }
         return Outcome.EXHAUSTED;
+    }
+
+    private static String reviewBasis(FlowRun f,JsonNode report) {
+        if (!AgentInquiry.incremental(f)) return "";
+        var knowledge=report.at("/source_plan/knowledge");
+        var ids=new TreeSet<String>();
+        knowledge.path("sources").forEach(r->ids.add("["+r.path("id").asText()+"]"));
+        return "\n本次核對需求節點，COMPLETED 只表示本節點職責完成，不能當成已實作或已驗收。"
+                +"知識查證的 Git 版本 "+knowledge.at("/checks/head").asText("未提供")+"，僅證明查過的來源版本；其他欄位未提供版本不會推翻此收據。"
+                +" Q2、Q4 通過請從 "+ids+" 選一個作為 evidence 開頭並附具體核對結果。"
+                +"後續操作須查入口、角色、前置與替代方案。將可行做法升格為唯一要求前須查明原文依據。";
     }
 
     private static boolean passed(Task task, FlowRun f, JsonNode report) {

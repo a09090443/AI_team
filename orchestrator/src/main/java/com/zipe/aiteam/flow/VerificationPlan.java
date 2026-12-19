@@ -61,6 +61,18 @@ public final class VerificationPlan {
         return required;
     }
 
+    /** Same static node and template capabilities for planning and independent review. */
+    public static Map<String,Object> routes(TeamDefinition d) {
+        var routes = new TreeMap<String,Object>();
+        d.nodes().forEach((id,n) -> routes.put(id,List.of(Objects.toString(n.gate(),""),Objects.toString(n.routes(),""),
+                VerificationPlan.forVerification(d,id))));
+        Optional.ofNullable(d.project().dynamicPlan()).ifPresent(plan -> plan.templates().forEach((name,target) -> {
+            String id=OperationContract.TEMPLATE_PREFIX+name;
+            routes.put(id,List.of(Objects.toString(target.gate(),""),VerificationPlan.forVerification(d,id,target)));
+        }));
+        return routes;
+    }
+
     static Set<String> operationIds(TeamDefinition definition, Collection<String> plans) {
         Set<String> ids = new TreeSet<>();
         definition.nodes().forEach((id, node) -> {

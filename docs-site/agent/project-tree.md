@@ -298,6 +298,7 @@ agent_team/
 │   │   │   ├── DecisionReview.java  # 草稿操作資格、條款追溯與異議重驗
 │   │   │   ├── AgentInquiry.java # 全流程來源引用、異議與裁定契約
 │   │   │   ├── ReviewFields.java # 當版五問候選欄位與局部補正
+│   │   │   ├── DraftRevision.java # 同版草稿欄列沿用、引用校正與批次診斷
 │   │   │   ├── ProjectKnowledge.java  # 需求前探索、版控引用核對與跨角色知識交接
 │   │   │   ├── SourcePlan.java        # 需求與附件來源、授權範圍及缺證診斷
 │   │   │   ├── RequirementReview.java # 五問審核、重送額度與版本收據
@@ -402,6 +403,7 @@ agent_team/
 │   │   │           └── index-*.css
 │   │   ├── agent-inquiry.txt # 快照固定的共用角色查證指引
 │   │   ├── task-purpose.txt # 任務用途、交付範圍及反證指引
+│   │   ├── draft-revision.txt # 審查依據、返工及反證原則
 │   │   ├── knowledge-index.txt       # 跨專案知識導航候選檔名，啟用時固定於團隊快照
 │   │   └── schema.sql                # 資料表基準 DDL，PostgreSQL 建庫工具據此轉換
 │   ├── src/test/java/com/zipe/aiteam/ # 測試，套件結構同主程式

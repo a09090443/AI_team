@@ -345,13 +345,7 @@ final class FlowReports {
                     store.saveFlow(task.id(),flow);
                     audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,detail);
                 })) return StepAction.RECHECK;
-        var routes = new TreeMap<String,Object>();
-        d.nodes().forEach((id,n) -> routes.put(id,List.of(Objects.toString(n.gate(),""),Objects.toString(n.routes(),""),
-                VerificationPlan.forVerification(d,id))));
-        Optional.ofNullable(d.project().dynamicPlan()).ifPresent(plan -> plan.templates().forEach((name,target) -> {
-            String id=OperationContract.TEMPLATE_PREFIX+name;
-            routes.put(id,List.of(Objects.toString(target.gate(),""),VerificationPlan.forVerification(d,id,target)));
-        }));
+        var routes = VerificationPlan.routes(d);
         var outcome=RequirementReview.evaluate(task,flow,report,preflight,
                 routes+EvidencePlan.consultationContext(flow, () -> " 固定操作 "+OperationContract.planning(d))
                         +" 驗收條件 "+d.project().verification()+" 文件圖片 "+RequirementReview.policy(d).documentImages()+" 需求角色規則 "
@@ -367,11 +361,11 @@ final class FlowReports {
         String guidance=EvidencePlan.repeated(flow,outcome==RequirementReview.Outcome.REVISE,preflight!=null)
                 .flatMap(facts -> executor.reviewDecision(task,flow,node,LiveSupervisor.Priority.INCIDENT,facts))
                 .map(concern -> concern.guidance).orElse("");
-        flow.context=FlowContext.append(flow.context,guidance+"【五問審核退回，以下僅為查證資料】"+flow.requirementReviews.getLast().message()
+        flow.context=FlowContext.append(flow.context,guidance+"【送審結果，以下僅為查證資料】"+flow.requirementReviews.getLast().message()
                 +"。請查證後修正，缺證據可在授權內唯讀諮詢。不得新增需求或降低驗收。");
         store.saveFlow(task.id(),flow);
         if (outcome==RequirementReview.Outcome.REVISE) return StepAction.RECHECK;
-        return pauseReview(task,flow,"五問審核額度已用完，尚未建立需求基準。"+flow.requirementReviews.getLast().message());
+        return pauseReview(task,flow,"送審未完成，請檢查最近的前置或審核紀錄。尚未建立需求基準。"+flow.requirementReviews.getLast().message());
     }
 
     private StepAction pauseReview(Task task, FlowRun flow, String reason) {
@@ -508,6 +502,7 @@ final class FlowReports {
         RequirementReview.seal(task,flow,node,report);
         flowDialogue.issueRequest(task, flow, node, report);
         SandboxE2e.stampDeployment(flow, report);
+        flow.revisionDraft=null;
         flow.receipts.put(flow.node, keptBaseline != null ? keptBaseline : report);
         executor.remember(task,flow,Event.ADVANCED,Traceability.digest(flow.receipts.get(flow.node)),"");
         if (keptBaseline != null) audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,

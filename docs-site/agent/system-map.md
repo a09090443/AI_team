@@ -28,7 +28,7 @@ Slack 通知由 `SlackAudience` 檢查摘要與版面，派工、諮詢與五問
 效率機制：`FlowEngine` 對測試計畫的延後／情境重複提供一次原節點自修；受保護路徑改派以相關契約指紋與 Git 物件內容核對後沿用。
 `teams/scripts/verify-gradle-jars.py` 提供配置式 Gradle 範例建置與 plain JAR 檢查，可由固定操作及系統獨立驗證使用。
 
-啟用 `purposeReview` 時，`AgentInquiry` 傳遞任務理解與版本，`ReviewFields` 依本版草稿產生五問選項，局部補正後仍由 `RequirementReview` 完整重驗。
+啟用 `purposeReview` 時，`AgentInquiry` 傳遞任務理解與版本，`DraftRevision` 在派工及回報間提供同版欄列沿用，重新檢查合併內容，`ReviewFields` 依本版草稿產生五問選項，新版將缺失與待查陣列轉回共用收據，局部補正後仍由 `RequirementReview` 完整重驗。
 
 `AgentInquiry` 在 `ConfiguredExecutor` 與 `DispatchInput` 套用查證契約，`Consultation` 管理異議，`DecisionReview` 核對來源清單，`ProjectMemory` 篩選可提示的方法代碼。
 

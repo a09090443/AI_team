@@ -60,6 +60,25 @@ class AgentInquiryTest {
         assertFalse(AgentInquiry.reusable(f,second));
     }
 
+    @Test void sameChallengeAndQuestionConsumeOneSlotOnly() throws Exception {
+        var f=run(true,true);
+        var node=f.snapshot.definition().nodes().get("n");
+        var r=report("CHALLENGE");
+        var p=r.withObject("/inquiry").putObject("purpose");
+        for(String k:List.of("project","outcome","scope","sources","challenge")) p.put(k,"example");
+        var q=r.putArray("consult").addObject().put("role","peer").put("question","evidence").put("why","review");
+        assertEquals(0,JSON.readTree(AgentInquiry.schema(f,"{}")).at("/properties/inquiry/properties/resolutions/maxItems").asInt(-1));
+        assertEquals(1,Consultation.parse(f,node,r).size());
+        q.put("question","unrelated");
+        assertThrows(Consultation.Format.class,()->Consultation.parse(f,node,r));
+        q.put("question","evidence").put("role","other");
+        assertThrows(Consultation.Format.class,()->Consultation.parse(f,node,r));
+        q.put("role","peer");
+        Consultation.begin(f,node,Consultation.parse(f,node,r),r);
+        assertEquals(1,f.consultUsed);
+        assertThrows(Consultation.Format.class,()->Consultation.parse(f,node,r));
+    }
+
     @Test void snapshotOptInAndDialogue() throws Exception {
         String schema="{\"type\":\"object\",\"properties\":{},\"required\":[]}";
         var old=run(false);

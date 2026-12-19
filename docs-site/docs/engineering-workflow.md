@@ -106,7 +106,7 @@ v2 靜態團隊啟用 `autonomousResolution`、`capabilityPlanning` 與 `require
   ID 必須存在、reason／needs 不得空白、不得同時有情境。驗收提示說明它們不屬本次驗收、不列 uncertainties；核准 PR 訊息與 PR 說明逐項列出。未開啟的團隊不變。
   延後的是計畫中的驗收項目。問題清單的 `issue_checks` 仍依上方規則獨立核對，驗收應分開記錄當階段已取得的修復證據與留待部署確認的實機項目。
 - **沿用前次結果**（`ReceiptReuse`，所有團隊）：`Traceability.invalidate` 與需求重訂清掉收據前先存進 `FlowRun.priorReceipts`。
-  啟用[全流程查證](configurable-team.md#全流程查證)後，還須是 SUBMIT 且所引來源鍵都仍有效，含非固定前置的引用。若啟用 `purposeReview`，重用時還要符合目前的任務理解或其版本，理解改版後須重驗受影響工作。異議回覆綁到訪次數，換輪須再查證。
+  啟用[全流程查證](configurable-team.md#全流程查證)後，還須是 SUBMIT 且所引來源鍵都仍有效，含非固定前置的引用。若啟用 `purposeReview`，重用時還要符合目前的任務理解或其版本，理解改版後須重驗受影響工作。返工時可在同一契約內沿用草稿資料，合併後仍須重驗。新契約把正面證據、已證缺失、尚待查證分開，排除舊驗收還須逐條獨立確認。`PREFLIGHT` 只記系統送審前問題。詳見[返工規則](configurable-team.md#全流程查證)。異議回覆綁到訪次數，換輪須再查證。
   主線節點（entry 沿 next）要啟動時，配置版本相同、工作區乾淨且（工作區節點）HEAD 相同、前置結果（需求以外）摘要相同、報告重新通過閘門時，
   直接恢復收據、往下走，不呼叫 agent、不計換手。另外：設計（唯讀 REPORT）與實作要求需求基準相同或只刪減、沒有新增待處理問題；
   實作還要求目前 HEAD 上沒有 REPAIR 被驗收或審查判為 OPEN；計畫要求需求基準完全相同。分流不沿用。沿用時稽核與 Slack 會註明。

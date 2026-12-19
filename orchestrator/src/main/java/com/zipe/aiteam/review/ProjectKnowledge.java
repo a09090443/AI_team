@@ -193,6 +193,11 @@ public final class ProjectKnowledge {
         checks.put("head",start).put("candidates",paths.entries().size())
                 .put("edges",paths.edges().values().stream().mapToInt(Set::size).sum());
         var proofs=checks.putArray("proofs");
+        var saved=AgentInquiry.incremental(f) ? f.revisionDraft : null;
+        var index=JsonNodeFactory.instance.objectNode().put("head",start);
+        var ids=index.putObject("ids");
+        var prior=saved==null ? null : saved.citations();
+        var duplicates=new HashSet<String>();
         var cache=new HashMap<String,String>();
         for (var source:k.path("sources")) {
             String path=source.path("path").asText(), anchor=source.path("anchor").asText();
@@ -204,10 +209,51 @@ public final class ProjectKnowledge {
                     body=git.readCommittedText(cwd,start,path,1024*1024);
                     cache.put(path,body);
                 }
+                String id=source.path("id").asText();
+                // Only an identical, previously checked assertion can reuse its literal locator. Always reread Git.
+                String identity=Traceability.digest(JsonNodeFactory.instance.arrayNode().add(path)
+                        .add(source.path("kind")).add(source.path("finding")));
+                if (prior!=null && start.equals(prior.path("head").asText())) {
+                    var ref=prior.path("ids").path(id);
+                    String literal=ref.path("anchor").asText();
+                    if (identity.equals(ref.path("identity").asText()) && validAnchor(literal)
+                            && !literal.equals(anchor) && body.contains(literal) && !body.contains(anchor)) {
+                        proof.put("reused",true).put("submittedDigest",Traceability.digest(TextNode.valueOf(anchor)));
+                        ((ObjectNode)source).put("anchor",literal);
+                        anchor=literal;
+                    }
+                }
                 int at=body.indexOf(anchor);
+                if (at<0 && saved!=null) {
+                    // Line numbers only. The role must select and quote the exact text itself.
+                    var parts=Arrays.stream(anchor.split("[^\\p{L}\\p{N}]+"))
+                            .filter(t->t.length()>=4).distinct().limit(6).toList();
+                    if (!parts.isEmpty()) {
+                        var lines=proof.putArray("candidateLines");
+                        int n=0;
+                        for (var line:body.split("\\n")) {
+                            n++;
+                            if (parts.stream().allMatch(line::contains)) lines.add(n);
+                            if (lines.size()==3) break;
+                        }
+                    }
+                }
+                if (ids.has(id)) duplicates.add(id);
+                if (saved!=null && at>=0 && id.matches("[A-Za-z0-9_-]{1,40}") && Diagnostics.safe(anchor).equals(anchor))
+                    ids.putObject(id).put("identity",identity).put("anchor",anchor);
                 if (at>=0) proof.put("matched",true).put("line",1+body.substring(0,at).chars().filter(c->c=='\n').count())
                         .put("digest",Traceability.digest(TextNode.valueOf(body)));
             } catch (WorkspaceManager.WorkspaceException ignored) { /* Missing, oversized or unsafe. */ }
+        }
+        k.remove("checks");
+        if (k.toString().length()>p.maxContextChars()) return;
+        k.set("checks",checks);
+        ids.remove(duplicates);
+        if (saved!=null) {
+            var copy=(ObjectNode)saved.draft().deepCopy();
+            if (copy.at("/source_plan/knowledge/sources").isArray() && Diagnostics.safe(k.path("sources").toString()).equals(k.path("sources").toString()))
+                copy.withObject("/source_plan/knowledge").set("sources",k.path("sources").deepCopy());
+            f.revisionDraft=new DraftRevision.Saved(saved.binding(),Traceability.digest(copy),copy,index);
         }
         checks.put("binding",binding(k));
     }

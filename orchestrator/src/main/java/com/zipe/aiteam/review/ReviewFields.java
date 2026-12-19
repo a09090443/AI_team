@@ -59,7 +59,45 @@ final class ReviewFields {
         choices(root.withObject("/properties/rulings/items/properties/source"),sources);
         choices(root.withObject("/properties/rulings/items/properties/finding"),pending.keySet());
         root.withObject("/properties/rulings").put("maxItems",pending.size());
+        if (AgentInquiry.incremental(flow)) {
+            var props=(ObjectNode)root.path("properties");
+            var rows=(ObjectNode)props.remove("findings");
+            finding.remove("status");
+            removeRequired(rows.withObject("/items"),"status");
+            removeRequired(root,"findings");
+            for (String key:List.of("issues","unknowns")) {
+                props.set(key,rows.deepCopy());
+                root.withArray("required").add(key);
+            }
+            props.withObject("/issues").put("description","僅已證實且應在本階段阻擋的缺失。正面事實只寫各題 evidence。");
+            props.withObject("/unknowns").put("description","僅仍需查證且影響本階段決定的問題。");
+        }
         return root.toString();
+    }
+
+    private static void removeRequired(ObjectNode node,String key) {
+        var required=node.withArray("required");
+        for(int i=required.size()-1;i>=0;i--) if (key.equals(required.get(i).asText())) required.remove(i);
+    }
+
+    // Normalize the external contract once. Existing receipts, seals and addressed repair IDs stay compatible.
+    static JsonNode normalize(FlowRun flow,JsonNode reply) {
+        if (!AgentInquiry.incremental(flow)) return reply;
+        if (!(reply instanceof ObjectNode root) || root.has("findings"))
+            throw new DecisionReview.Inconclusive("請依本版契約分列 issues、unknowns，通過依據只填 evidence");
+        var out=root.deepCopy();
+        var rows=out.putArray("findings");
+        for (var key:List.of("issues","unknowns")) {
+            var list=out.remove(key);
+            if (list==null || !list.isArray() || list.size()+rows.size()>20)
+                throw new DecisionReview.Inconclusive("issues 與 unknowns 均須為陣列，合計最多 20 項");
+            for (var item:list) {
+                if (!(item instanceof ObjectNode row) || row.has("status"))
+                    throw new DecisionReview.Inconclusive("問題分類依陣列決定，請勿重複填 status");
+                rows.add(row.put("status","issues".equals(key) ? "VERIFIED" : "UNCERTAIN"));
+            }
+        }
+        return out;
     }
 
     private record Issue(String path,Set<String> choices) {}

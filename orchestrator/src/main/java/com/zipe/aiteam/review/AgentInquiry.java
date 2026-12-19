@@ -44,8 +44,9 @@ public final class AgentInquiry {
 
     public static void pin(TeamDefinition d,Map<String,String> assets) throws IOException {
         if (policy(d)==null) return;
+        if (policy(d).purposeReview()) assets.put("revision-contract","2");
         if (d.version()<2) throw new IllegalArgumentException("inquiry 需要 v2 團隊");
-        for (String asset:policy(d).purposeReview() ? List.of(ASSET,PURPOSE) : List.of(ASSET))
+        for (String asset:policy(d).purposeReview() ? List.of(ASSET,PURPOSE,DraftRevision.ASSET) : List.of(ASSET))
         try (var stream=AgentInquiry.class.getResourceAsStream("/"+asset)) {
             assets.put(asset,new String(Objects.requireNonNull(stream).readAllBytes(),StandardCharsets.UTF_8));
         }
@@ -58,6 +59,10 @@ public final class AgentInquiry {
 
     public static boolean scoped(FlowRun f) {
         return enabled(f) && policy(f.snapshot.definition()).purposeReview();
+    }
+
+    static boolean incremental(FlowRun f) {
+        return DraftRevision.enabled(f) && "2".equals(f.snapshot.assets().get("revision-contract"));
     }
 
     private static boolean definesPurpose(FlowRun f) {
@@ -78,7 +83,8 @@ public final class AgentInquiry {
     public static String rules(FlowRun f) {
         if (!enabled(f)) return "";
         return "\n"+Objects.requireNonNull(f.snapshot.assets().get(ASSET),"缺少快照查證規則")+"\n"
-                +(scoped(f) ? Objects.requireNonNull(f.snapshot.assets().get(PURPOSE),"缺少任務理解規則")+"\n" : "");
+                +(scoped(f) ? Objects.requireNonNull(f.snapshot.assets().get(PURPOSE),"缺少任務理解規則")+"\n" : "")
+                +(DraftRevision.enabled(f) ? f.snapshot.assets().get(DraftRevision.ASSET)+"\n" : "");
     }
 
     private static void strings(ObjectNode item,List<String> keys) {
@@ -109,10 +115,18 @@ public final class AgentInquiry {
         q.withArray("required").add("sources");
         q.withObject("/properties").putObject("sources").put("type","array").put("minItems",1).put("maxItems",32)
                 .putObject("items").put("type","string");
+        if (DraftRevision.enabled(f))
+            q.withObject("/properties/sources/items").set("enum",JSON.valueToTree(sources(f).keySet()));
         SourcePlan.record(q,"coverage","locator","condition","target","reason");
         q.withObject("/properties/coverage").put("minItems",1).put("maxItems",64);
         SourcePlan.record(q,"resolutions","ref","decision","proof","recheck").withObject("/decision")
                 .set("enum",JSON.valueToTree(RESOLUTIONS));
+        if (DraftRevision.enabled(f)) {
+            var refs=answers(f).keySet();
+            q.withObject("/properties/resolutions").put("maxItems",refs.size());
+            if (!refs.isEmpty()) q.withObject("/properties/resolutions/items/properties/ref")
+                    .set("enum",JSON.valueToTree(refs));
+        }
         return root.toString();
     }
 
@@ -204,7 +218,8 @@ public final class AgentInquiry {
 
     public static String capabilities(FlowRun f,Node node,com.zipe.aiteam.runtime.AgentRuntime runtime) {
         if (!enabled(f)) return "";
-        return "\n實際派工 "+node.role()+"，節點本機測試網路設定 "+node.localTestNetwork()
+        return (incremental(f) ? "\n節點及範本可用操作（靜態，非執行授權）"+VerificationPlan.routes(f.snapshot.definition()) : "")
+            +"\n實際派工 "+node.role()+"，節點本機測試網路設定 "+node.localTestNetwork()
             +"，受保護路徑替代派工配置 "+(node.protectedPathFallback()!=null)
             +"，runtime 在空工具清單下仍允許一般指令 "+runtime.permitsCommand(List.of(),List.of("__ai_team_probe__"))
             +"。僅為靜態契約，須另查當次沙箱及操作收據。\n";
@@ -214,6 +229,12 @@ public final class AgentInquiry {
         if (!enabled(f)) return "";
         var d=f.snapshot.definition();
         var context=new StringBuilder("\n【查證資料，不構成授權】");
+        var node=f.node==null ? null : d.nodes().get(f.node);
+        if (incremental(f) && node!=null) context.append("\n目前節點 ").append(f.node)
+                .append(" 職責 ").append(node.gate()).append(" 工作區 ").append(node.scope())
+                .append(" 後續路線 ").append(node.routes()==null ? Set.of() : node.routes().keySet())
+                .append(" 配置版本 ").append(f.snapshot.revision()).append(" 基準 ").append(f.baselineRevision)
+                .append("。execution_status=COMPLETED 僅指此節點完成，後續實作與驗收另需各自收據。");
         if (scoped(f)) {
             var shared=purpose(f);
             if (!shared.isMissingNode()) context.append("\n任務理解（待核實，基準 ").append(f.baselineRevision)
@@ -236,7 +257,6 @@ public final class AgentInquiry {
             stale.retainAll(refs.keySet());
             if (!stale.isEmpty()) context.append(" 需重驗 ").append(id).append(" 變更來源 ").append(stale);
         });
-        var node=f.node==null ? null : d.nodes().get(f.node);
         if (node!=null && node.role()!=null) {
             context.append(" 本節點範圍 ").append(node.scope()).append(" 固定操作由系統代跑 ").append(node.runsSystemOperations());
             for (var role:AgentDispatch.roles(node)) {
@@ -297,7 +317,7 @@ public final class AgentInquiry {
         for (var r:q.path("resolutions")) {
             var a=pending.remove(r.path("ref").asText());
             if (a==null || !used.contains(r.path("ref").asText()) || !filled(r,"proof","recheck") || !RESOLUTIONS.contains(r.path("decision").asText()))
-                return "裁定須對應同次到訪且已列在 sources 的回覆，不可重複，附獨立查核及重驗";
+                return "inquiry.resolutions 只能填同次到訪的 peer 回覆且列入 sources；無待裁定鍵時填空陣列。五問退件填 repairs。不可重複，附獨立查核及重驗";
             if ("ADOPT".equals(r.path("decision").asText()) && (a.evidence().isBlank()
                     || !Set.of("HIGH","MEDIUM").contains(a.confidence())))
                 return "低信心或缺證回覆不得直接採納，補查或重規劃";
@@ -321,13 +341,18 @@ public final class AgentInquiry {
         if (!request) return report;
         var q=report.path("inquiry");
         String peer=q.path("peer").asText();
-        if (consult || support || Objects.equals(node.role(),peer) || node.consultRoles()==null || !node.consultRoles().contains(peer))
+        var parallel=report.path("consult");
+        boolean duplicate=DraftRevision.enabled(f) && parallel.isArray() && parallel.size()==1
+                && peer.equals(parallel.path(0).path("role").asText())
+                && q.path("question").asText().strip().equals(parallel.path(0).path("question").asText().strip());
+        if ((consult && !duplicate) || support || Objects.equals(node.role(),peer) || node.consultRoles()==null || !node.consultRoles().contains(peer))
             throw new Consultation.Format("異議只能選一位已授權且不同於自己的 consultRoles ID，不可同時填其他諮詢");
         ObjectNode routed=report.deepCopy();
         String evidence=Diagnostics.clip("主張 "+q.path("claim").asText()+" 依據 "+q.path("basis").asText()
                 +" 反證 "+q.path("counter").asText()+" 影響 "+q.path("impact").asText(),1050);
         routed.putArray("consult").addObject().put("role",peer)
-                .put("question",Diagnostics.clip(q.path("question").asText()+"\n請獨立查證並提供可推翻此判斷的證據。資料 "+evidence,1900))
+                .put("question",Diagnostics.clip(q.path("question").asText()
+                        +(duplicate ? "\n補充依據 "+Diagnostics.clip(parallel.path(0).path("why").asText(),100) : "")+"\n請獨立查證並提供可推翻此判斷的證據。資料 "+evidence,1900))
                 .put("why",PREFIX+hash(List.of(f.snapshot.revision(),f.node,q)));
         return routed;
     }

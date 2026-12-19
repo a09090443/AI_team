@@ -210,7 +210,135 @@ class ProjectKnowledgeTest {
         return RequirementReview.evaluate(new Task("51","C","1.1","owner","test"),f,report,null,"",facts,reviewer,()->{},e->{});
     }
 
-    @Test void limitedRepairRetainsOriginalCoverageAndRevalidates() throws Exception {
+    @Test void maskedRowCannotBeCopiedOrDiscardOtherRows() throws Exception {
+        scopedReport();
+        String schema="""
+            {"type":"object","properties":{"requirements":{"type":"array","items":{"type":"object"}}}}
+            """;
+        var first=json.createObjectNode();
+        var rows=first.putArray("requirements");
+        rows.addObject().put("id","A").put("text","password=sensitiveExample");
+        rows.addObject().put("id","B").put("text","preserved");
+        new DraftRevision(f,schema,"task","owner").merge(f,first);
+        f=json.readValue(json.writeValueAsString(f),FlowRun.class);
+        var next=new DraftRevision(f,schema,"task","owner");
+        assertThat(next.prompt()).contains("/requirements/0","preserved").doesNotContain("sensitiveExample");
+        assertThat(next.schema()).contains("KEEP:1").doesNotContain("KEEP:0","\"KEEP\"");
+        var patch=json.createObjectNode();
+        patch.putArray("requirements").add("KEEP:1").addObject().put("id","A").put("text","verified");
+        next.merge(f,patch);
+        assertThat(patch.at("/requirements/0/text").asText()).isEqualTo("preserved");
+        assertThat(patch.has("_masked")).isFalse();
+    }
+
+    @Test void reworkPreservesTypedRowsAndRequiresFreshProof() throws Exception {
+        scopedReport();
+        String schema="""
+            {"type":"object","properties":{"requirements":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"}}}},
+            "source_plan":{"type":"object","properties":{"knowledge":{"type":"object"}}},"inquiry":{"type":"object"}}}
+            """;
+        var before=new DraftRevision(f,schema,"task","owner");
+        assertThat(before.prompt()).isEmpty();
+        var first=json.createObjectNode();
+        first.putArray("requirements").addObject().put("id","A");
+        first.putObject("source_plan").putObject("knowledge").put("entry","example");
+        first.putObject("inquiry").put("decision","SUBMIT");
+        first.put("summary","password=example");
+        first.put("execution_status","INVALID");
+        before.merge(f,first);
+        f=json.readValue(json.writeValueAsString(f),FlowRun.class);
+        var next=new DraftRevision(f,schema,"task","owner");
+        assertThat(next.schema()).contains("KEEP:0");
+        var extended=(ObjectNode)json.readTree(schema);
+        extended.withObject("/properties").putObject("repairs").put("type","array");
+        assertThat(new DraftRevision(f,extended.toString(),"task","owner").schema()).contains("KEEP:0");
+        extended.withObject("/properties/requirements").put("maxItems",1);
+        assertThat(new DraftRevision(f,extended.toString(),"task","owner").prompt()).isEmpty();
+        assertThat(next.prompt()).contains("未用 ID").doesNotContain("password=","execution_status","SUBMIT");
+        assertThat(json.readTree(next.schema()).at("/properties/inquiry").has("anyOf")).isFalse();
+        assertThat(new DraftRevision(f,schema,"new","owner").prompt()).isEmpty();
+        assertThat(new DraftRevision(f,schema,"task","other").prompt()).isEmpty();
+        assertThat(new DraftRevision(f,"{}","task","owner").prompt()).isEmpty();
+        var patch=json.createObjectNode();
+        patch.putArray("requirements").add("KEEP:0").addObject().put("id","B");
+        patch.put("source_plan","KEEP");
+        next.merge(f,patch);
+        assertThat(patch.at("/requirements/0/id").asText()).isEqualTo("A");
+        assertThat(patch.at("/requirements/1/id").asText()).isEqualTo("B");
+        assertThat(patch.path("source_plan")).isEqualTo(first.path("source_plan"));
+        assertThat(patch.has("inquiry")).isFalse();
+        assertThat(first.path("requirements").size()).isEqualTo(1);
+        ((ObjectNode)f.revisionDraft.draft()).put("summary","changed");
+        assertThat(new DraftRevision(f,schema,"task","owner").prompt()).isEmpty();
+    }
+
+    @Test void alignsUniqueRelationsButNeverGuessesConflictsOrChangesDisclosure() throws Exception {
+        scopedReport();
+        var raw=json.createObjectNode();
+        raw.putArray("requirements").addObject().put("id","A").putArray("acceptance_items").addObject().put("id","ac");
+        var p=raw.putObject("source_plan");
+        p.putArray("links").addObject().put("necessity","REQUIRED").put("id","src");
+        p.putArray("clauses").addObject().put("link","src").put("acceptance","ac");
+        var revision=new DraftRevision(f,"{}","goal","author");
+        var safe=raw.deepCopy();
+        revision.merge(f,safe);
+        assertThat(safe.at("/source_plan/links/0/id").asText()).isEqualTo("A");
+        assertThat(safe.at("/source_plan/clauses/0/link").asText()).isEqualTo("A");
+        var protectedPlan=raw.deepCopy();
+        protectedPlan.withObject("/source_plan").putObject("disclosure");
+        revision.merge(f,protectedPlan);
+        assertThat(protectedPlan.at("/source_plan/links/0/id").asText()).isEqualTo("src");
+        var classification=protectedPlan.withObject("/source_plan/disclosure").putArray("inputs");
+        classification.addObject().put("ref","LINK:src").put("classification","CONFIDENTIAL").put("use","EXCLUDED");
+        var collision=protectedPlan.deepCopy();
+        collision.withArray("/source_plan/disclosure/inputs").addObject().put("ref","LINK:A");
+        revision.merge(f,collision);
+        assertThat(collision.at("/source_plan/links/0/id").asText()).isEqualTo("src");
+        revision.merge(f,protectedPlan);
+        assertThat(protectedPlan.at("/source_plan/disclosure/inputs/0/ref").asText()).isEqualTo("LINK:A");
+        assertThat(protectedPlan.at("/source_plan/disclosure/inputs/0/use").asText()).isEqualTo("EXCLUDED");
+        assertThat(protectedPlan.at("/source_plan/disclosure/inputs/0/classification").asText()).isEqualTo("CONFIDENTIAL");
+        raw.withArray("requirements").addObject().put("id","B").putArray("acceptance_items").addObject().put("id","ac2");
+        p.withArray("clauses").addObject().put("link","src").put("acceptance","ac2");
+        revision.merge(f,raw);
+        assertThat(raw.at("/source_plan/links/0/id").asText()).isEqualTo("src");
+    }
+
+    @Test void originalRefNeedsAnExactUniqueDigestAndPreservesLocator() throws Exception {
+        scopedReport();
+        var hash="a".repeat(64);
+        var files=java.util.List.of(new com.zipe.aiteam.slack.InboundFiles.Attachment("m","file.pdf",1,hash,false),
+                new com.zipe.aiteam.slack.InboundFiles.Attachment("m","other.pdf",1,hash,false));
+        f.attachments=new com.zipe.aiteam.slack.InboundFiles.Index("51","t",files,0);
+        var draft=new DraftRevision(f,"{}","task","owner");
+        var r=json.createObjectNode();
+        var links=r.putObject("source_plan").putArray("links");
+        String ref="m/file.pdf#"+hash;
+        for(var value:java.util.List.of(ref+" §4",ref+"f","m/file.pdf#bad",ref+" m/other.pdf#"+hash))
+            links.addObject().put("id","R"+links.size()).put("source","ATTACHMENT").put("ref",value).put("reason","required");
+        draft.merge(f,r);
+        assertThat(r.at("/source_plan/links/0/ref").asText()).isEqualTo(ref);
+        assertThat(r.at("/source_plan/links/0/reason").asText()).contains("required","§4");
+        for(int i=1;i<4;i++) assertThat(r.at("/source_plan/links/"+i)).isEqualTo(links.path(i));
+    }
+
+    @Test void preflightIsNotAnInspectorVerdictAndCannotLoop() throws Exception {
+        scopedReport();
+        var broken=report.withObject("/source_plan/clauses/0");
+        broken.put("link","wrong");
+        var other=broken.deepCopy().put("id","C2");
+        report.withArray("/source_plan/clauses").add(other);
+        RequirementReview.Reviewer reviewer=input->{throw new AssertionError("not reviewed");};
+        assertThat(evaluate(reviewer)).isEqualTo(RequirementReview.Outcome.REVISE);
+        var first=f.requirementReviews.getLast();
+        assertThat(first.result()).isEqualTo("PREFLIGHT");
+        assertThat(first.reviewer()).isEqualTo("system");
+        assertThat(first.reason()).contains("C2","wrong","R1");
+        assertThat(first.verdicts()).isEmpty();
+        assertThat(evaluate(reviewer)).isEqualTo(RequirementReview.Outcome.EXHAUSTED);
+    }
+
+    private ObjectNode scopedReport() throws Exception {
         var ok=adjudication();
         ObjectNode d=json.valueToTree(f.snapshot.definition());
         d.withObject("/collaboration").putObject("inquiry").put("enabled",true).put("purposeReview",true);
@@ -221,13 +349,166 @@ class ProjectKnowledgeTest {
         f.snapshot=new TeamDefinition.Snapshot("purpose",team,repo.toString(),assets);
         dispatch=ProjectKnowledge.prepare(f,team.nodes().get("intake"),git,repo);
         assertThat(check()).isNull();
+        return ok;
+    }
+
+    private ObjectNode wire(ObjectNode reply) {
+        var out=reply.deepCopy();
+        var rows=out.remove("findings");
+        var issues=out.putArray("issues");
+        var unknowns=out.putArray("unknowns");
+        for(var r:rows) {
+            var row=(ObjectNode)r;
+            ("VERIFIED".equals(row.remove("status").asText()) ? issues : unknowns).add(row);
+        }
+        var inventory=out.putArray("inventory");
+        for (var req:report.path("requirements")) for (var ac:req.path("acceptance_items"))
+            inventory.addObject().put("locator","guide.md:2").put("condition","public")
+                    .put("target",ac.path("id").asText()).put("status","COVERED").put("finding","-").put("reason","checked");
+        return out;
+    }
+
+    @Test void repeatedPositiveFactNeedsExplicitWithdrawalBeforePass() throws Exception {
+        var ok=scopedReport();
+        var inconsistent=ok.deepCopy();
+        finding(inconsistent,"F5","Q3").put("claim","existing route available");
+        inconsistent.withObject("/Q3").put("verdict","PASS");
+        ok.withArray("rulings").addObject().put("finding","CHECK/F5").put("decision","WITHDRAWN")
+                .put("source","SNAPSHOT").put("proof","route capability confirmed").put("replacement","-");
+        assertThat(evaluate(input->{
+            if (f.requirementReviews.size()==1) return wire(inconsistent);
+            assertThat(input).contains("Q3","F5","正面事實","CHECK/F5");
+            return wire(ok);
+        })).isEqualTo(RequirementReview.Outcome.ACCEPT);
+        assertThat(f.requirementReviews).extracting(RequirementReview.Entry::result).containsExactly("ERROR","PASS");
+    }
+
+    @Test void commandScopeIsVisibleToReviewerWithoutLeakingCredentials() throws Exception {
+        scopedReport();
+        var d=f.snapshot.definition();
+        var role=d.nodes().values().stream().filter(n->n.gate()==TeamDefinition.Gate.IMPLEMENTATION)
+                .findFirst().orElseThrow().role();
+        ObjectNode tree=json.valueToTree(d);
+        tree.withObject("/roles/"+role).putArray("tools").add("Read").add("Command(build *)").add("Command(password=sensitiveExample )");
+        f.snapshot=new TeamDefinition.Snapshot("scoped",json.treeToValue(tree,TeamDefinition.class),repo.toString(),f.snapshot.assets());
+        var author=DecisionReview.planning(f,"");
+        var reviewer=DecisionReview.context(f,java.util.Map.of());
+        for (var text:java.util.List.of(author,reviewer))
+            assertThat(text).contains("Command(build *)","[REDACTED]").doesNotContain("sensitiveExample");
+    }
+
+    @Test void authorAndInspectorSharePinnedRulesAndAvailableOperations() throws Exception {
+        scopedReport();
+        var definition=f.snapshot.definition();
+        var node=definition.nodes().get("intake");
+        var caps=AgentInquiry.capabilities(f,node,mock(com.zipe.aiteam.runtime.AgentRuntime.class));
+        assertThat(caps).contains(VerificationPlan.routes(definition).toString());
+        assertThat(DecisionReview.rules(f)).containsOnlyOnce("【返工與審查契約】");
+    }
+
+    @Test void onlySpareReviewerSlotCanResolveFinalUncertainty() throws Exception {
+        var ok=scopedReport();
+        var uncertain=ok.deepCopy();
+        finding(uncertain,"U1","Q3").put("status","UNCERTAIN");
+        uncertain.withObject("/Q3").put("verdict","NEEDS_EVIDENCE");
+        for (int i=0;i<3;i++) {
+            report.put("iteration",i);
+            var review=wire(uncertain);
+            if (i>0) review.withArray("rulings").addObject().put("finding","RECHECK/"+f.requirementReviews.getLast().draft()+"/U1")
+                    .put("decision","UNRESOLVED").put("source","K1").put("proof","missing evidence").put("replacement","U1");
+            assertThat(evaluate(input->review)).isEqualTo(RequirementReview.Outcome.REVISE);
+        }
+        report.put("iteration",3);
+        assertThat(evaluate(input->{
+            boolean lookup=f.requirementReviews.size()==5;
+            var prior=f.requirementReviews.get(f.requirementReviews.size()-2);
+            var result=wire(lookup ? ok : uncertain);
+            if (lookup) assertThat(input).contains("此輪沒有作者改稿","RECHECK/","歷次獨立結論","missing evidence");
+            result.withArray("rulings").addObject().put("finding","RECHECK/"+prior.draft()+"/U1")
+                    .put("decision",lookup ? "WITHDRAWN" : "UNRESOLVED").put("source","K1")
+                    .put("proof","independent recheck").put("replacement",lookup ? "-" : "U1");
+            return result;
+        })).as("%s",f.requirementReviews.stream().map(RequirementReview.Entry::reason).toList()).isEqualTo(RequirementReview.Outcome.ACCEPT);
+        assertThat(f.requirementReviews).hasSize(5);
+        assertThat(f.requirementReviews.getLast().adjudication().path("independentLookup").asBoolean()).isTrue();
+    }
+
+    @Test void unverifiedConcernIsNotAConfirmedDefectOrPass() throws Exception {
+        var ok=scopedReport();
+        finding(ok,"F2","Q3").put("status","UNCERTAIN");
+        ok.withObject("/Q3").put("verdict","NEEDS_EVIDENCE");
+        assertThat(evaluate(input->wire(ok))).isEqualTo(RequirementReview.Outcome.REVISE);
+        assertThat(f.requirementReviews.getLast().result()).isEqualTo("NEEDS_EVIDENCE");
+        assertThat(AgentInquiry.context(f)).contains("RECHECK/");
+    }
+
+    @Test void sameSourcePreservesCheckedLocatorOnlyWithinBoundDraft() throws Exception {
+        scopedReport();
+        var raw="{\"properties\":{\"requirements\":{\"type\":\"array\"},\"source_plan\":{\"type\":\"object\"}}}";
+        knowledge.remove("checks");
+        new DraftRevision(f,raw,"request","agent").merge(f,report);
+        dispatch.record(report);
+        var next=report.deepCopy();
+        next.putNull("requirements");
+        next.withObject("/source_plan/knowledge").remove("checks");
+        next.withObject("/source_plan/knowledge/sources/0").put("anchor","published-articles");
+        new DraftRevision(f,raw,"request","agent").merge(f,next);
+        dispatch.record(next);
+        assertThat(next.path("requirements")).isEqualTo(report.path("requirements"));
+        assertThat(next.at("/source_plan/knowledge/checks/proofs/0/reused").asBoolean()).isTrue();
+        assertThat(SourcePlan.problem(f,next)).isNull();
+        next.withObject("/source_plan/knowledge/sources/0").put("anchor","published-articles").put("finding","different");
+        new DraftRevision(f,raw,"request","agent").merge(f,next);
+        dispatch.record(next);
+        assertThat(SourcePlan.problem(f,next)).isNotNull();
+        assertThat(next.at("/source_plan/knowledge/checks/proofs/0/candidateLines/0").asInt()).isEqualTo(2);
+        assertThat(new DraftRevision(f,raw,"request","new-role").prompt()).isEmpty();
+    }
+
+    @Test void retiringAnExtraCheckRequiresIndependentClauseReview() throws Exception {
+        var ok=scopedReport();
+        report.withObject("/requirements/0").withArray("acceptance_items").addObject().put("id","B");
+        report.withArray("delivery_checks").addObject().put("acceptance_id","B");
+        var clause=report.at("/source_plan/clauses/0").deepCopy();
+        ((ObjectNode)clause).put("id","C2").put("acceptance","B");
+        report.withArray("/source_plan/clauses").add(clause);
+        var reject=ok.deepCopy();
+        finding(reject,"F1","Q1").putArray("acceptances").add("B");
+        assertThat(evaluate(input->wire(reject))).isEqualTo(RequirementReview.Outcome.REVISE);
+        String key=f.requirementReviews.getLast().draft()+"/F1";
+        report.withArray("/requirements/0/acceptance_items").remove(1);
+        report.withArray("delivery_checks").remove(1);
+        report.withArray("/source_plan/links").addObject().put("id","X").put("source","PROJECT_RULE")
+                .put("ref","guide.md:2").put("necessity","OUT_OF_SCOPE").put("reason","not applicable");
+        report.withObject("/source_plan/clauses/1").put("kind","EXCLUDED").put("link","X").put("acceptance","-");
+        report.putArray("repairs").addObject().put("finding",key).put("response","REVISE").put("acceptance_id","B")
+                .put("source",f.snapshot.revision()).put("method","retire extra check").put("recheck","confirm scope");
+        ok.withArray("rulings").addObject().put("finding",key).put("decision","FIXED")
+                .put("source","X").put("proof","checked original and remaining coverage").put("replacement","-");
+        assertThat(evaluate(input->{
+            var wire=wire(ok);
+            if(f.requirementReviews.size()>2) wire.withArray("inventory").addObject().put("locator","C2")
+                    .put("condition","scope").put("target","-").put("status","EXCLUDED").put("finding","-").put("reason","independent");
+            return wire;
+        })).as("%s",f.requirementReviews.stream().map(RequirementReview.Entry::reason).toList()).isEqualTo(RequirementReview.Outcome.ACCEPT);
+        assertThat(f.requirementReviews).extracting(RequirementReview.Entry::result).containsExactly("REJECT","ERROR","PASS");
+        assertThat(f.requirementReviews.getLast().adjudication().at("/reviewedExclusions/0").asText()).isEqualTo("C2");
+    }
+
+    @Test void limitedRepairRetainsOriginalCoverageAndRevalidates() throws Exception {
+        var ok=scopedReport();
         ok.putArray("inventory").addObject().put("locator","guide.md:2").put("condition","public")
                 .put("target","LINK:A").put("status","COVERED").put("finding","-").put("reason","published only");
         assertThat(evaluate(RequirementReview.structured(input->{throw new AssertionError();},(input,schema)->{
             var fields=json.readTree(schema).path("properties");
             if (fields.has("inventory")) {
                 assertThat(fields.at("/inventory/items/properties/target/enum").toString()).contains("\"A\"");
-                return ok;
+                assertThat(fields.has("issues") && fields.has("unknowns") && !fields.has("findings")).isTrue();
+                var wire=ok.deepCopy();
+                wire.remove("findings");
+                wire.putArray("issues");
+                wire.putArray("unknowns");
+                return wire;
             }
             assertThat(fields.size()).isEqualTo(1);
             assertThat(fields.has("fix0")).isTrue();

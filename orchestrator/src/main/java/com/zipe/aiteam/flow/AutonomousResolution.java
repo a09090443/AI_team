@@ -328,14 +328,18 @@ final class AutonomousResolution {
     /** 只在計畫送出時查實際 runtime，不把當時的權限拒絕視為可直接恢復的靜態閘門。 */
     static String draftReason(FlowRun f, JsonNode report, AgentDispatch.Eligibility roles) {
         var d = f.snapshot.definition();
-        return needs(report).filter(n -> n.pending(f)
+        var conflicts=needs(report).filter(n -> n.pending(f)
                 ? Optional.ofNullable(d.project().dynamicPlan())
                         .map(plan -> plan.templates().get(n.node().substring(OperationContract.TEMPLATE_PREFIX.length())))
                         .filter(target -> VerificationPlan.forVerification(d,n.node(),target).contains(n.operation())).isEmpty()
                 : n.incompatible(f) || n.registered(f).stream().noneMatch(id ->
                         !roles.eligible(id,d.nodes().get(id)).isEmpty()))
-                .findFirst().map(n -> "Q4 必要操作與驗收路線或角色權限不相容 "+n.label()
-                        + "。"+conflict(f,n,roles)+"。保留原始要求，先確認產物與獨立重驗方式；只改流程名稱無效。").orElse(null);
+                .distinct().toList();
+        var groups=new LinkedHashMap<String,Set<String>>();
+        conflicts.forEach(n -> groups.computeIfAbsent(conflict(f,n,roles),k->new LinkedHashSet<>()).add(n.label()));
+        return Optional.of(groups).filter(g -> !g.isEmpty()).map(g -> "Q4 必要操作與驗收路線或角色權限不相容 "
+                +g.entrySet().stream().map(e->e.getValue()+"。"+e.getKey()).toList()
+                +"。保留原始要求，先確認產物與獨立重驗方式；只改流程名稱無效。").orElse(null);
     }
 
     private static String conflict(FlowRun f, Need n, AgentDispatch.Eligibility roles) {

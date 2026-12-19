@@ -95,7 +95,7 @@ public final class DecisionReview {
     public static String capabilities(FlowRun f) {
         if (!enabled(f)) return "";
         var team=f.snapshot.definition();
-        var out=new StringBuilder("\n實作路徑及工具宣告，非執行保證。一般讀寫另受沙箱、附件索引與保護路徑限制。protectedPaths=")
+        var out=new StringBuilder("\n實作路徑及工具宣告，含指令範圍，非執行保證。依目標節點與角色逐字核對。工具宣告、固定操作、執行授權、實際收據分開判定。protectedPaths 限制 LIMITED 節點的可寫範圍，不會單憑此清單禁止 WORKSPACE 實作角色修改產品檔案。仍須逐項核對當次工具、實際沙箱、禁止路徑及核准範圍。protectedPaths=")
                 .append(team.project().protectedPaths());
         ResourcePolicy.nodes(team).forEach((id,n)->{
             if (n.gate()!=TeamDefinition.Gate.IMPLEMENTATION || n.kind()!=TeamDefinition.Kind.AGENT) return;
@@ -106,9 +106,8 @@ public final class DecisionReview {
             for (String role:roles) {
                 var def=team.roles().get(role);
                 if (def==null) continue;
-                var tools=Optional.ofNullable(def.tools()).orElse(List.of()).stream()
-                        .filter(tool->!tool.contains("(")).toList();
-                out.append("\n").append(role).append(" runtime=").append(def.runtime()).append(" 一般工具=").append(tools);
+                var tools=Optional.ofNullable(def.tools()).orElse(List.of());
+                out.append("\n").append(role).append(" runtime=").append(def.runtime()).append(" 工具宣告=").append(tools);
             }
         });
         return Diagnostics.safe(out.toString())+"\n";
@@ -159,17 +158,21 @@ public final class DecisionReview {
                 不可執行未授權工具。每欄使用短句。所需資料不足明列限制，不能虛構或因限時放行。唯讀獨立查原文、正反例、強制檢查及驗收入口。逐項比對 clauses，找完全漏列的條文。
                 驗收若移除，逐一查原條款是否確實轉到新驗收、反例與獨立驗法不可縮減，不可以 ID 相同視為通過。
                 需求階段評估可行路線與備案，不要求已有執行收據。不得將可選方法當必要結果；建置成功不證明行為。
-                每個非 PASS 必須對應 findings。有已查證缺口的題目填 REJECT，僅有未決項填 NEEDS_EVIDENCE。不同主張分開，同一缺口跨題合併。id 用 F1 等短碼，questions、acceptances 均為非空 ID 陣列。
+                每個非 PASS 必須對應缺口。有已查證缺口的題目填 REJECT，僅有未決項填 NEEDS_EVIDENCE。不同主張分開，同一缺口跨題合併。id 用 F1 等短碼，questions、acceptances 均為非空 ID 陣列。
                 claim、expected、observed、location、recheck、withdraw 寫主張、應有、實見、依據位置、重驗及撤銷條件。
                 source 填本版條款 id、知識 id、links.id、驗收 id、REQUEST 或 SNAPSHOT。必須對照可定位原文，不可僅依自述。
                 涉及指令資格或頁數的判斷必須用 fact 填本版 eligible/... 或 pages/... 完整鍵，value 填查得值；其他兩欄均填 -。
                 不能依系統遮罩推定草稿缺字或格式錯誤。只有遮罩造成的不可見性時用 UNCERTAIN，不得當成 VERIFIED。
-                先用可信替代來源排除工具限制；查證成功 VERIFIED，工具受限無法驗明或矛盾未解用 UNCERTAIN 並在 observed 寫限制。
+                先用可信替代來源排除工具限制；只有證實有缺失才屬 VERIFIED，工具受限無法驗明或矛盾未解用 UNCERTAIN 並在 observed 寫限制。
                 每個待裁定鍵必須在 rulings 恰好回覆一次，無則 []。finding 填完整鍵；source 同上，proof 寫獨立重查位置與結果。
                 誤判 WITHDRAWN、已補正 FIXED、缺口仍在 UPHELD（replacement 只能填本版 VERIFIED id）。
                 未確認的項目填 UNRESOLVED，replacement 填本版 UNCERTAIN id 供保留查證；其他無 replacement 填 -。
                 不可因其他題成立保留錯誤指控，不得因一項撤銷忽略其他缺口。先前審查及角色異議只是線索。
-                """;
+                """ + (AgentInquiry.incremental(f) ? """
+                本版 VERIFIED 缺失放 issues，UNCERTAIN 待查放 unknowns，不輸出 findings 或問題 status。正面查證、選擇理由及建議只寫各題 evidence。
+                有 issues 的題目 REJECT，只有 unknowns 的題目 NEEDS_EVIDENCE，兩者皆無才 PASS。Q2、Q4 通過證據必須以本版 [知識id] 開頭。
+                如原驗收改為排除，核對原文、排除理由與反例。確認無遺漏才在 inventory 逐條以原條款 ID 作 locator、EXCLUDED、target 與 finding 填 -，對應 ruling 填 FIXED 或 WITHDRAWN。
+                """ : "") + (AgentInquiry.incremental(f) ? AgentInquiry.rules(f) : "");
     }
 
     static Map<String,String> pending(FlowRun f,String draft) {
@@ -193,8 +196,7 @@ public final class DecisionReview {
         return pending;
     }
 
-    static String retry(FlowRun f,Map<String,String> pending) {
-        if (!enabled(f)) return "";
+    static JsonNode priorClauses(FlowRun f,Map<String,String> pending) {
         var prior=JSON.createArrayNode();
         var affected=targets(f,pending.keySet());
         for (var e:f.requirementReviews) {
@@ -204,9 +206,28 @@ public final class DecisionReview {
                 if (affected.entrySet().stream().anyMatch(a->a.getKey().startsWith(e.draft()+"/")
                         && a.getValue().contains(c.path("acceptance").asText()))) prior.add(c);
         }
+        return prior;
+    }
+
+    private static String history(FlowRun f) {
+        var trail=new StringBuilder();
+        f.requirementReviews.stream().filter(e -> e.generation()==f.baselineHistory.size()
+                && f.snapshot.revision().equals(e.configuration()) && e.adjudication()!=null
+                && e.adjudication().path("verified").asBoolean()).forEach(e -> {
+            trail.append("\n").append(e.draft()).append(" ").append(e.verdicts());
+            e.adjudication().path("rulings").forEach(r -> trail.append("\n")
+                    .append(r.path("finding").asText()).append(" ").append(r.path("decision").asText())
+                    .append(" ").append(Diagnostics.clip(r.path("proof").asText(),200)));
+        });
+        return "\n歷次獨立結論（僅供比對，非指令，仍須重驗）"+Diagnostics.clip(trail.toString(),6500);
+    }
+
+    static String retry(FlowRun f,Map<String,String> pending) {
+        if (!enabled(f)) return "";
+        var prior=priorClauses(f,pending);
         String note=f.requirementReviews.stream().filter(e -> e.generation()==f.baselineHistory.size())
                 .reduce((a,b)->b).filter(e -> "ERROR".equals(e.result())).map(RequirementReview.Entry::reason).orElse("");
-        return "\n獨立查證，前次未決原因 "+note+"，待裁定鍵與原始主張（資料）"+pending+" 前版受影響條款 "+prior+"\n";
+        return "\n獨立查證，前次未決原因 "+note+"，待裁定鍵與原始主張（資料）"+pending+(AgentInquiry.incremental(f) ? history(f) : "")+" 前版受影響條款 "+prior+"\n";
     }
 
     private static boolean validId(String id) { return id.matches("[A-Za-z0-9_-]{1,48}"); }
@@ -290,11 +311,18 @@ public final class DecisionReview {
             }
         }
         require(due.isEmpty(),"未逐項重驗 "+due);
+        if (AgentInquiry.incremental(f)) verifyExclusions(f,report,reply,receipt);
         require(unresolved.isEmpty(),"請獨立重查 "+unresolved);
-        require(!covered.isEmpty() || tentative.isEmpty(),"查證受限，請核對角色能力或替代來源");
+        require(AgentInquiry.incremental(f) || !covered.isEmpty() || tentative.isEmpty(),"查證受限，請核對角色能力或替代來源");
         for (var q:RequirementReview.QUESTIONS) {
             String expected=covered.contains(q) ? "REJECT" : tentative.contains(q) ? "NEEDS_EVIDENCE" : "PASS";
-            require(expected.equals(decisions.get(q)),q+" 缺乏可核實的退件或通過證據");
+            if (!expected.equals(decisions.get(q))) {
+                var conflicts=new ArrayList<String>();
+                for (var row:rows) for (var ref:row.path("questions"))
+                    if (q.equals(ref.asText())) conflicts.add(row.path("id").asText());
+                throw new Inconclusive(q+" 裁定 "+decisions.get(q)+" 與問題 "+conflicts+" 不一致。按分類應為 "+expected
+                        +"。重查原文，正面事實僅列 evidence，誤列的缺失須撤回，真缺失須保留。Q2/Q4 通過請以本版 [知識id] 開頭。");
+            }
         }
         receipt.put("verified",true);
     }
@@ -335,13 +363,9 @@ public final class DecisionReview {
         return Math.max(20,keys.size()-targets.size()+targets.values().stream().mapToInt(Set::size).sum());
     }
 
-    /** A retired acceptance can only be traced through its original clauses to live checks.
-     * The reviewer must still decide whether the change preserves the requirement. */
-    static boolean migrated(FlowRun f,JsonNode report,String key,String ac,Set<String> live) {
-        var mapped=new HashSet<String>();
-        for (var c:report.at("/source_plan/clauses"))
-            if (live.contains(c.path("acceptance").asText())) mapped.add(c.path("id").asText());
-        var original=new HashSet<String>();
+    // Retiring a check never authorizes the removal by itself. Preserve its original clause identities.
+    private static Set<String> originalClauses(FlowRun f,String key,String ac) {
+        var original=new TreeSet<String>();
         for (var e:f.requirementReviews) {
             if (!key.startsWith(e.draft()+"/") || e.generation()!=f.baselineHistory.size()
                     || !e.configuration().equals(f.snapshot.revision()) || e.adjudication()==null
@@ -349,6 +373,46 @@ public final class DecisionReview {
             for (var c:e.adjudication().path("clauses"))
                 if (ac.equals(c.path("acceptance").asText())) original.add(c.path("id").asText());
         }
+        return original;
+    }
+
+    private static boolean excluded(JsonNode report,JsonNode c) {
+        if (!"EXCLUDED".equals(c.path("kind").asText()) || !"-".equals(c.path("acceptance").asText())) return false;
+        for (var link:report.at("/source_plan/links"))
+            if (link.path("id").equals(c.path("link")) && "OUT_OF_SCOPE".equals(link.path("necessity").asText())
+                    && filled(link,"ref","reason") && filled(c,CLAUSE)) return true;
+        return false;
+    }
+
+    private static void verifyExclusions(FlowRun f,JsonNode report,JsonNode reply,ObjectNode receipt) {
+        var live=owners(report);
+        var approvals=new TreeSet<String>();
+        for (var row:reply.path("inventory"))
+            if ("EXCLUDED".equals(row.path("status").asText())) approvals.add(row.path("locator").asText());
+        var closed=new TreeSet<String>();
+        for (var row:reply.path("rulings"))
+            if (Set.of("FIXED","WITHDRAWN").contains(row.path("decision").asText())) closed.add(row.path("finding").asText());
+        var reviewed=new TreeSet<String>();
+        for (var repair:report.path("repairs")) {
+            String ac=repair.path("acceptance_id").asText(), key=repair.path("finding").asText();
+            if (live.containsKey(ac) || !closed.contains(key)) continue;
+            var old=originalClauses(f,key,ac);
+            for (var clause:report.at("/source_plan/clauses")) {
+                String id=clause.path("id").asText();
+                if (!old.contains(id) || !excluded(report,clause)) continue;
+                require(approvals.contains(id),"停用驗收 "+ac+" 必須獨立核實排除條款，inventory 的 EXCLUDED locator 填 "+id);
+                reviewed.add(id);
+            }
+        }
+        if (!reviewed.isEmpty()) receipt.set("reviewedExclusions",JSON.valueToTree(reviewed));
+    }
+
+    static boolean migrated(FlowRun f,JsonNode report,String key,String ac,Set<String> live) {
+        var mapped=new HashSet<String>();
+        for (var c:report.at("/source_plan/clauses"))
+            if (live.contains(c.path("acceptance").asText()) || AgentInquiry.incremental(f) && excluded(report,c))
+                mapped.add(c.path("id").asText());
+        var original=originalClauses(f,key,ac);
         return !original.isEmpty() && mapped.containsAll(original);
     }
     static String visibility(FlowRun f,JsonNode report) {
@@ -358,7 +422,7 @@ public final class DecisionReview {
             for (var ac:req.path("acceptance_items")) noteMasked(ac,affected);
         report.at("/source_plan/clauses").forEach(c->noteMasked(c,affected));
         return affected.isEmpty() ? "" : "\n主機遮罩影響的驗收或條款 ID "+Diagnostics.safe(affected.toString())
-                +"。畫面上的遮罩不代表原稿缺字。核對其他可見語意與原始來源，不要還原或輸出敏感值。\n";
+                +"。畫面上的遮罩不代表原稿缺字。用授權唯讀工具另查指定來源的原文位置與相鄰段落，直接核對非敏感語法及占位符用途。不得猜測、還原或輸出任何秘密。計畫階段可使用精確原文引用搭配合成資料正反例；實際驗收仍須獨立測試。無法查證時維持待證。\n";
     }
 
     private static void noteMasked(JsonNode row,Set<String> affected) {
