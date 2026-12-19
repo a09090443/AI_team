@@ -61,6 +61,18 @@ class ProjectKnowledgeTest {
         assertThat(ProjectUnderstanding.prepare(f,"other",request).prompt()).doesNotContain("app.js");
     }
 
+    @Test void partialMatchesOnlyGuideCorrectionAndNeverBecomeProofs() throws Exception {
+        enableQ0();
+        var reply=replyQ0("app.js","query = publishedOnly WRONG");
+        var sources=(com.fasterxml.jackson.databind.node.ArrayNode)reply.structuredOutput().at("/project_understanding/sources");
+        sources.addObject().put("path","guide.md").put("anchor","Wrong published articles").put("finding","必須補查");
+        var check=ProjectUnderstanding.begin(f,"CONSULT","tester",q0Request(),git);
+        assertThatThrownBy(()->check.finish(reply)).hasMessageContaining("#1 app.js 候選行[1]")
+                .hasMessageContaining("#2 guide.md 候選行[2]");
+        assertThat(f.understanding.getLast().path("sources").size()).isZero();
+        assertThat(f.understanding.getLast().path("status").asText()).isEqualTo("NEEDS_EVIDENCE");
+    }
+
     @Test void fabricatedUnsafeAndStaleQ0SourcesCannotPass() throws Exception {
         enableQ0();
         var check=ProjectUnderstanding.begin(f,"LIVE_REVIEW","tester",q0Request(),git);

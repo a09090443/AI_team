@@ -178,6 +178,7 @@ public final class ProjectUnderstanding {
         var proofs=receipt.putArray("sources");
         var seen=new HashSet<String>();
         var bodies=new HashMap<String,String>();
+        var misses=new ArrayList<String>();
         for (var source:q.path("sources")) {
             String path=source.path("path").asText(), anchor=source.path("anchor").asText();
             if (!text(source,"path") || !text(source,"anchor") || !text(source,"finding")
@@ -191,11 +192,21 @@ public final class ProjectUnderstanding {
                     bodies.put(path,body);
                 }
                 int at=body.indexOf(anchor);
-                if (at<0) return "引文未命中 #"+seen.size();
+                if (at<0) {
+                    // Candidate positions are hints only. Never substitute a partial quotation.
+                    var lines=new TreeSet<Long>();
+                    for (int offset:List.of(0,(anchor.length()-8)/2,anchor.length()-8)) {
+                        int pos=body.indexOf(anchor.substring(offset,offset+8));
+                        if (pos>=0) lines.add(1+body.substring(0,pos).chars().filter(c->c=='\n').count());
+                    }
+                    misses.add("#"+seen.size()+" "+path+(lines.isEmpty() ? "" : " 候選行"+lines));
+                    continue;
+                }
                 proofs.addObject().put("path",path).put("line",1+body.substring(0,at).chars().filter(c->c=='\n').count())
                         .put("digest",Traceability.digest(TextNode.valueOf(body))).put("finding",source.path("finding").asText());
             } catch (WorkspaceManager.WorkspaceException missing) { return "無法核對來源 #"+seen.size(); }
         }
-        return head.equals(ProjectKnowledge.head(git,req.workingDirectory())) ? null : "版本已改變";
+        if (!head.equals(ProjectKnowledge.head(git,req.workingDirectory()))) return "版本已改變";
+        return misses.isEmpty() ? null : Diagnostics.clip("引文未命中 "+String.join("、",misses),480);
     }
 }
