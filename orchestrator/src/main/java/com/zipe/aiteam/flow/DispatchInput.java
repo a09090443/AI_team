@@ -115,7 +115,8 @@ final class DispatchInput {
                 "mode-specific; not necessarily injected");
         String index = ProjectSkills.index(cwd, ProjectSkills.policy(flow));
         var indexed = new RuntimeRequest(request.taskId(), request.role(), request.workingDirectory(), request.systemPromptFile(),
-                request.prompt() + index, request.allowedTools(), request.jsonSchema(), request.resumeSessionId(),
+                request.prompt() + index + com.zipe.aiteam.review.AgentInquiry.rules(flow)
+                        + com.zipe.aiteam.review.AgentInquiry.context(flow), request.allowedTools(), request.jsonSchema(), request.resumeSessionId(),
                 request.maxTurns(), request.timeout(), request.sandboxPolicy(), request.model(), request.reasoningEffort());
         return persist(task, flow, node, roleId, indexed, system, directory, problems, List.of(source)).request();
     }

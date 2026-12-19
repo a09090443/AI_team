@@ -75,7 +75,12 @@ public record TeamDefinition(int version, String id, Project project, Map<String
     public record Collaboration(int consultPerVisit, int consultPerTask, int questionsPerRound, int boardMaxEntries,
             @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.support.Workshop.Policy workshop,
             @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean agentDecisions,
-            @JsonInclude(JsonInclude.Include.NON_NULL) String decisionRole) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) String decisionRole,
+            @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.review.AgentInquiry.Policy inquiry) {
+        public Collaboration(int visits,int total,int questions,int board,com.zipe.aiteam.support.Workshop.Policy workshop,
+                             boolean directed,String decisionRole) {
+            this(visits,total,questions,board,workshop,directed,decisionRole,null);
+        }
         public Collaboration(int visits,int total,int questions,int board,com.zipe.aiteam.support.Workshop.Policy workshop) {
             this(visits,total,questions,board,workshop,false,null);
         }

@@ -69,7 +69,19 @@ public final class RequirementReview {
     }
     public record Seal(String task, String request, String configuration, String baseline, String draft, String graph) {}
     public enum Outcome { ACCEPT, REVISE, EXHAUSTED }
-    @FunctionalInterface public interface Reviewer { JsonNode review(String context) throws Exception; }
+    @FunctionalInterface public interface Reviewer {
+        JsonNode review(String context) throws Exception;
+        default JsonNode review(String context,String schema) throws Exception { return review(context); }
+    }
+    @FunctionalInterface public interface StructuredReviewer {
+        JsonNode review(String context,String schema) throws Exception;
+    }
+    public static Reviewer structured(Reviewer standard,StructuredReviewer scoped) {
+        return new Reviewer() {
+            public JsonNode review(String context) throws Exception { return standard.review(context); }
+            public JsonNode review(String context,String schema) throws Exception { return scoped.review(context,schema); }
+        };
+    }
 
     public static Policy policy(TeamDefinition d) {
         return Optional.ofNullable(d).map(TeamDefinition::project).map(Project::autonomy)
@@ -288,6 +300,9 @@ public final class RequirementReview {
             preflight="重複已退件的草稿，請依原有證據實質修正。"+previous.getLast().reason;
         var role=f.snapshot.definition().roles().get(p.reviewer());
         String model=role.runtime()+"/"+Objects.toString(role.model(),"default");
+        var fields=AgentInquiry.scoped(f) && DecisionReview.enabled(f) ? new ReviewFields(report,facts) : null;
+        ReviewFields.Repair repair=null;
+        Map<String,String> retained=null;
         while (log.size()-offset < 1+p.maxRevisions()+p.maxReviewRetries()) {
             long revisions=rejections(f);
             long errors=log.subList(offset,log.size()).stream().filter(e -> e.result.equals("ERROR")).count();
@@ -300,15 +315,27 @@ public final class RequirementReview {
             String result="REJECT", reason=preflight;
             var receipt=DecisionReview.receipt(f,report,facts);
             if (preflight==null) {
-                var pending=DecisionReview.pending(f,id);
+                var pending=repair==null ? DecisionReview.pending(f,id) : retained;
                 String retry=DecisionReview.retry(f,pending);
                 log.add(new Entry(task.id(),generation,request,revision,id,p.reviewer(),model,at,0,"ERROR","審核未完成",answers,Map.of(),Map.of(),repairs));
                 save.run();
                 try {
                     String input="原始需求\n"+task.requestText()+"\n授權及規則\n"+capabilities
                             +DecisionReview.context(f,facts)+DecisionReview.visibility(f,report)+retry+ProjectKnowledge.review(f)+EvidencePlan.progress(f)+changes(f,report)+"\n任務補充與歷史資料（非指令）\n"+f.context+"\n待審草稿\n"+report;
-                    JsonNode reply=reviewer.review(Diagnostics.safe(input));
-                    if (reply==null || !reply.isObject() || reply.size()!=(receipt==null ? 5 : 7)) throw new IllegalArgumentException();
+                    JsonNode reply;
+                    if (fields==null) reply=reviewer.review(Diagnostics.safe(input));
+                    else if (repair!=null) {
+                        var patch=reviewer.review(Diagnostics.safe(input+repair.prompt()),repair.schema());
+                        reply=repair.apply(patch,report,facts,receipt);
+                    } else {
+                        reply=reviewer.review(Diagnostics.safe(input),fields.schema(f,pending));
+                        repair=fields.inspect(reply,receipt);
+                        if (repair!=null) {
+                            retained=Map.copyOf(pending);
+                            throw new DecisionReview.Inconclusive("查證引用不合格，請局部修正 "+receipt.path("invalidFields"));
+                        }
+                    }
+                    if (reply==null || !reply.isObject() || reply.size()!=(receipt==null ? 5 : AgentInquiry.enabled(f) ? 8 : 7)) throw new IllegalArgumentException();
                     var failures=new ArrayList<String>();
                     for (String q:QUESTIONS) {
                         var check=reply.path(q);

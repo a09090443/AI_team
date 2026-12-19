@@ -356,7 +356,8 @@ final class FlowReports {
                 routes+EvidencePlan.consultationContext(flow, () -> " 固定操作 "+OperationContract.planning(d))
                         +" 驗收條件 "+d.project().verification()+" 文件圖片 "+RequirementReview.policy(d).documentImages()+" 需求角色規則 "
                         +flow.snapshot.assets().getOrDefault(Objects.toString(node.instructions(),""),""),
-                factsByDraft,input -> executor.reviewRequirements(task,flow,input),
+                factsByDraft,RequirementReview.structured(input -> executor.reviewRequirements(task,flow,input),
+                        (input,schema) -> executor.reviewRequirements(task,flow,input,schema)),
                 () -> store.saveFlow(task.id(),flow), entry -> {
                     executor.rememberReview(task,flow,entry);
                     String message = "第 "+flow.requirementReviews.size()+" 筆 "+entry.message();

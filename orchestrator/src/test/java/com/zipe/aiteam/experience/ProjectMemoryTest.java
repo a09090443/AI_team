@@ -37,6 +37,39 @@ class ProjectMemoryTest {
     boolean missing;
     boolean unrelated;
 
+    @Test void onlyMutuallyConfiguredMethodsWithIndependentEvidenceTravel() throws Exception {
+        com.fasterxml.jackson.databind.node.ObjectNode d=JSON.valueToTree(flow.snapshot.definition());
+        var c=d.putObject("collaboration").putObject("inquiry").put("enabled",true).put("pool","shared");
+        c.putObject("methods").put("verify","Compare sources");
+        var nodes=d.putObject("nodes");
+        for (var id:List.of("extract","verify"))
+            nodes.putObject(id).put("role",id).put("kind","AGENT").put("gate","REPORT");
+        var team=JSON.treeToValue(d,TeamDefinition.class);
+        var source=new FlowRun(new TeamDefinition.Snapshot("v",team,"private",Map.of()));
+        var target=new FlowRun(new TeamDefinition.Snapshot("other",team,"public",Map.of()));
+        source.baselineRevision="base";
+        source.independentEvidence=new IndependentVerifier.Receipt("head","base","v","start","finish",
+                List.of(new IndependentVerifier.CommandResult(List.of("check"),0,"private","sha")),
+                null,null,null,List.of(),"102",null,null,null);
+        for (var id:nodes.properties()) {
+            source.heads.put(id.getKey(),"head");
+            var report=JSON.createObjectNode();
+            report.putObject("inquiry").put("decision","SUBMIT").put("method","verify").put("claim","private");
+            source.receipts.put(id.getKey(),report);
+        }
+        store.save(new Task("102","channel","other","owner","private"));
+        store.saveFlow("102",source);
+        memory.verifier=mock(IndependentVerifier.class);
+        assertThat(memory.methods(task,target)).isEmpty();
+        db.update("UPDATE task SET state='COMPLETED' WHERE id='102'");
+        assertThat(memory.methods(task,target)).contains("verify").doesNotContain("private");
+        when(memory.verifier.blockingReason(any(),eq("head"))).thenReturn("invalid");
+        assertThat(memory.methods(task,target)).isEmpty();
+        assertThat(confirmedMethods(new com.zipe.aiteam.review.AgentInquiry.Policy(true,"shared",Map.of("verify","different")),source,"102")).isEmpty();
+        source.heads.remove("extract");
+        assertThat(confirmedMethods(com.zipe.aiteam.review.AgentInquiry.policy(team),source,"102")).isEmpty();
+    }
+
     @BeforeEach void setup() throws Exception {
         var ds=new org.sqlite.SQLiteDataSource();
         ds.setUrl("jdbc:sqlite:"+home.resolve("db"));

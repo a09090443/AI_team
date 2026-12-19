@@ -68,6 +68,13 @@ class ProjectKnowledgeTest {
         return SourcePlan.problem(f,report);
     }
 
+    @Test void invalidReferenceReturnsOriginalChoicesAndRequiresCorrection() {
+        row.withArray("requirements").add("LINK:R1");
+        assertThat(check()).contains("K1.requirements","LINK:R1","可用 [R1]");
+        row.putArray("requirements").add("R1");
+        assertThat(check()).isNull();
+    }
+
     @Test void discoveryAndReuse() throws Exception {
         var schema=json.createObjectNode();
         SourcePlan.extend(f,schema.putObject("properties"),schema);
@@ -201,6 +208,56 @@ class ProjectKnowledgeTest {
         var facts=new java.util.HashMap<>(DecisionReview.facts(f,report,repo,(id,n)->java.util.List.of()));
         facts.put("eligible/build/author","true");
         return RequirementReview.evaluate(new Task("51","C","1.1","owner","test"),f,report,null,"",facts,reviewer,()->{},e->{});
+    }
+
+    @Test void limitedRepairRetainsOriginalCoverageAndRevalidates() throws Exception {
+        var ok=adjudication();
+        ObjectNode d=json.valueToTree(f.snapshot.definition());
+        d.withObject("/collaboration").putObject("inquiry").put("enabled",true).put("purposeReview",true);
+        var team=json.treeToValue(d,TeamDefinition.class);
+        var assets=new java.util.HashMap<>(f.snapshot.assets());
+        AgentInquiry.pin(team,assets);
+        assets.put(RequirementReview.SCHEMA,Files.readString(Path.of("teams",RequirementReview.SCHEMA)));
+        f.snapshot=new TeamDefinition.Snapshot("purpose",team,repo.toString(),assets);
+        dispatch=ProjectKnowledge.prepare(f,team.nodes().get("intake"),git,repo);
+        assertThat(check()).isNull();
+        ok.putArray("inventory").addObject().put("locator","guide.md:2").put("condition","public")
+                .put("target","LINK:A").put("status","COVERED").put("finding","-").put("reason","published only");
+        assertThat(evaluate(RequirementReview.structured(input->{throw new AssertionError();},(input,schema)->{
+            var fields=json.readTree(schema).path("properties");
+            if (fields.has("inventory")) {
+                assertThat(fields.at("/inventory/items/properties/target/enum").toString()).contains("\"A\"");
+                return ok;
+            }
+            assertThat(fields.size()).isEqualTo(1);
+            assertThat(fields.has("fix0")).isTrue();
+            return json.createObjectNode().put("fix0","A");
+        }))).as("%s",f.requirementReviews.stream().map(RequirementReview.Entry::reason).toList()).isEqualTo(RequirementReview.Outcome.ACCEPT);
+        assertThat(f.requirementReviews).extracting(RequirementReview.Entry::result).containsExactly("ERROR","PASS");
+        var receipt=f.requirementReviews.getLast().adjudication();
+        assertThat(receipt.at("/inventory/0/target").asText()).isEqualTo("A");
+        assertThat(receipt.at("/repairedFields/0").asText()).isEqualTo("/inventory/0/target");
+        assertThat(ok.at("/inventory/0/target").asText()).isEqualTo("LINK:A");
+    }
+
+    @Test void independentInventoryCannotPassByExcludingEverything() throws Exception {
+        var ok=adjudication();
+        ObjectNode d=json.valueToTree(f.snapshot.definition());
+        d.withObject("/collaboration").putObject("inquiry").put("enabled",true);
+        var team=json.treeToValue(d,TeamDefinition.class);
+        var assets=new java.util.HashMap<>(f.snapshot.assets());
+        AgentInquiry.pin(team,assets);
+        f.snapshot=new TeamDefinition.Snapshot("inquiry",team,repo.toString(),assets);
+        dispatch=ProjectKnowledge.prepare(f,team.nodes().get("intake"),git,repo);
+        assertThat(check()).isNull();
+        var row=ok.putArray("inventory").addObject().put("locator","guide.md:2").put("condition","public")
+                .put("target","A").put("status","COVERED").put("finding","-").put("reason","published only");
+        var omitted=ok.deepCopy();
+        omitted.withObject("/inventory/0").put("target","-").put("status","EXCLUDED");
+        assertThat(evaluate(input->f.requirementReviews.size()==1 ? omitted : ok))
+                .isEqualTo(RequirementReview.Outcome.ACCEPT);
+        assertThat(f.requirementReviews).extracting(RequirementReview.Entry::result).containsExactly("ERROR","PASS");
+        assertThat(f.requirementReviews.getLast().adjudication().at("/inventory/0")).isEqualTo(row);
     }
 
     @Test void webReviewRechecksConflictWithoutLosingRealGap() throws Exception {

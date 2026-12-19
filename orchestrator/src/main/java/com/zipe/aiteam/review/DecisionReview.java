@@ -137,6 +137,7 @@ public final class DecisionReview {
         String raw=f.snapshot.assets().get(RequirementReview.SCHEMA);
         if (!enabled(f)) return raw;
         ObjectNode root=(ObjectNode)JSON.readTree(raw);
+        AgentInquiry.inventorySchema(f,root);
         var fields=SourcePlan.record(root,"findings",FINDING);
         root.withObject("/properties/findings").put("maxItems",20);
         fields.withObject("/status").putArray("enum").add("VERIFIED").add("UNCERTAIN");
@@ -231,6 +232,7 @@ public final class DecisionReview {
         ObjectNode receipt=JSON.createObjectNode();
         receipt.set("facts",JSON.valueToTree(facts));
         receipt.set("clauses",report.at("/source_plan/clauses").deepCopy());
+        if (AgentInquiry.scoped(f)) receipt.put("purposeRevision",Traceability.digest(report.at("/inquiry/purpose")));
         return receipt;
     }
 
@@ -245,10 +247,7 @@ public final class DecisionReview {
         receipt.set("findings",rows.deepCopy());
         receipt.set("rulings",rulings.deepCopy());
         var ac=owners(report).keySet();
-        var sources=new HashSet<>(ac);
-        sources.addAll(List.of("REQUEST","SNAPSHOT"));
-        for (var path:List.of("/source_plan/links","/source_plan/clauses","/source_plan/knowledge/sources"))
-            report.at(path).forEach(r -> sources.add(r.path("id").asText()));
+        var sources=ReviewFields.sources(report);
         var ids=new HashSet<String>();
         var covered=new TreeSet<String>();
         var tentative=new TreeSet<String>();
@@ -275,6 +274,7 @@ public final class DecisionReview {
                 if (facts.containsKey(key) && !"UNKNOWN".equals(facts.get(key))) contradicted.add("CHECK/"+id);
             }
         }
+        AgentInquiry.inventory(f,report,reply,confirmed,receipt);
         var due=new HashSet<>(pending.keySet());
         for (var r:rulings) {
             String key=r.path("finding").asText(), action=r.path("decision").asText(), next=r.path("replacement").asText();
