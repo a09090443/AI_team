@@ -73,12 +73,22 @@ public class AntigravityRuntime implements AgentRuntime {
             command.add(command.indexOf("--"), "--expand-environment=no");
             process = ArgumentListTooLong.start(new ProcessBuilder(command)
                     .redirectOutput(stdout.toFile()).redirectError(stderr.toFile()));
-            process.getOutputStream().close();
+            // systemd-run --pipe 轉送完整輸入。背景寫入讓未讀取 stdin 的 CLI 也受原逾時限制。
+            var stdin = process.getOutputStream();
+            var input = new java.util.concurrent.FutureTask<Void>(() -> {
+                try (stdin) {
+                    stdin.write(promptBytes(request));
+                }
+                return null;
+            });
+            Thread.startVirtualThread(input);
             if (!SessionCapture.await(process, request.timeout(), stdout, sessionStarted, AntigravityRuntime::sessionOf)) {
                 throw new RuntimeTimedOut(id(), request.timeout(), stdout, stderr,
                         SandboxUnitCleanup.terminate(unit, process));
             }
-            return parse(Files.readString(stdout), process.exitValue(), request, stdout, stderr);
+            var result = parse(Files.readString(stdout), process.exitValue(), request, stdout, stderr);
+            input.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            return result;
         } catch (RuntimeExecutionException e) {
             throw e;
         } catch (InterruptedException e) {
@@ -140,8 +150,96 @@ public class AntigravityRuntime implements AgentRuntime {
         if (request.resumeSessionId() != null && !request.resumeSessionId().isBlank()) {
             args.addAll(List.of("--conversation", request.resumeSessionId()));
         }
-        args.add("--print=" + Files.readString(request.systemPromptFile()) + "\n\n" + request.prompt());
+        args.addAll(List.of("--input-format","stream-json","--print="));
         return args;
+    }
+
+    static byte[] promptBytes(RuntimeRequest request) throws IOException {
+        String content=Files.readString(request.systemPromptFile()) + "\n\n" + request.prompt();
+        var message=java.util.Map.of("event","user","message",java.util.Map.of("role","user","content",content));
+        return (JSON.writeValueAsString(message)+"\n")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /** Only schema-owned paths from failed steps. Never return model data, infer success or repair a draft. */
+    public static List<String> contractIssues(Path log,String schema) {
+        if (log==null || schema==null || !log.getFileName().toString().endsWith(".antigravity.jsonl")
+                || !Files.isRegularFile(log,java.nio.file.LinkOption.NOFOLLOW_LINKS)) return List.of();
+        var missing=new ArrayList<String>();
+        try {
+            if (Files.size(log)>16*1024*1024) return List.of();
+            var contract=JSON.readTree(schema);
+            String candidate=null;
+            try (var lines=Files.newBufferedReader(log)) {
+                String line;
+                while ((line=lines.readLine())!=null && missing.size()<48) {
+                    var step=JSON.readTree(line).path("step_update");
+                    var type=step.path("step_type").asText();
+                    if ("agent_response".equals(type) && "DONE".equals(step.path("state").asText()))
+                        candidate=step.path("text_delta").asText();
+                    if ("finish".equals(type)) {
+                        if ("ERROR".equals(step.path("state").asText()) && candidate!=null) {
+                            var fields=new java.util.TreeSet<String>();
+                            try { locateIssues(contract,JSON.readTree(candidate),"$",fields,0); }
+                            catch (IOException ignored) { /* Partial or non-JSON response. */ }
+                            missing.addAll(fields);
+                        }
+                        candidate=null;
+                    }
+                }
+            }
+        } catch (IOException | RuntimeException ignored) { /* Diagnostics cannot override the original result. */ }
+        return List.copyOf(missing);
+    }
+
+    private static void locateIssues(JsonNode spec,JsonNode value,String path,Set<String> out,int depth) {
+        if (depth>24 || out.size()>=16 || value==null) return;
+        if (value.isTextual()) {
+            String text=value.textValue();
+            int length=text.codePointCount(0,text.length());
+            int max=spec.path("maxLength").asInt(Integer.MAX_VALUE);
+            int min=spec.path("minLength").asInt(0);
+            if (length>max) out.add(path+" maxLength:"+max);
+            if (length<min) out.add(path+" minLength:"+min);
+            return;
+        }
+        if (!value.isContainerNode()) return;
+        // DraftRevision wraps one full shape with scalar KEEP / null alternatives.
+        if (spec.has("anyOf")) {
+            var shapes=new ArrayList<JsonNode>();
+            for (var choice:spec.path("anyOf"))
+                if (choice.has("properties") || choice.has("items") || choice.has("anyOf")) shapes.add(choice);
+            if (shapes.size()==1) {
+                locateIssues(shapes.getFirst(),value,path,out,depth+1);
+                return;
+            }
+            // Only diagnose disjoint single-key objects. Never echo a key supplied by the model.
+            if (!value.isObject() || shapes.isEmpty() || shapes.size()>8) return;
+            var keys=new java.util.TreeSet<String>();
+            for (var shape:shapes) {
+                String key=shape.at("/required/0").asText("");
+                if (shape.path("required").size()!=1 || shape.path("properties").size()!=1
+                        || !key.matches("[A-Za-z_][A-Za-z_0-9]{0,63}") || !shape.path("properties").has(key)
+                        || shape.path("additionalProperties").asBoolean(true) || !keys.add(key)) return;
+            }
+            if (value.size()!=1 || !keys.contains(value.fieldNames().next())) {
+                out.add(path+" anyOf:"+String.join("|",keys));
+                return;
+            }
+            for (var shape:shapes)
+                if (value.has(shape.at("/required/0").asText())) locateIssues(shape,value,path,out,depth+1);
+            return;
+        }
+        if (value.isArray()) {
+            for (var item:value) locateIssues(spec.path("items"),item,path+"[]",out,depth+1);
+            return;
+        }
+        for (var key:spec.path("required"))
+            if (out.size()<16 && !value.has(key.asText()) && key.asText().matches("[A-Za-z_][A-Za-z_0-9]{0,63}"))
+                out.add(path+"."+key.asText());
+        for (var field:spec.path("properties").properties())
+            if (value.has(field.getKey()) && field.getKey().matches("[A-Za-z_][A-Za-z_0-9]{0,63}"))
+                locateIssues(field.getValue(),value.get(field.getKey()),path+"."+field.getKey(),out,depth+1);
     }
 
     static String sessionOf(JsonNode event) {

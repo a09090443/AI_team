@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.*;
 import com.zipe.aiteam.config.AiTeamProperties;
 import com.zipe.aiteam.review.*;
+import com.zipe.aiteam.runtime.*;
 import com.zipe.aiteam.workspace.WorkspaceManager;
 import com.zipe.aiteam.task.Task;
 import org.junit.jupiter.api.*;
@@ -60,10 +61,12 @@ class ProjectKnowledgeTest {
                 java.util.List.of(),512,100,30),"model","high");
     }
 
-    private void enableQ0() throws Exception {
+    private void enableQ0() throws Exception { enableQ0(false); }
+
+    private void enableQ0(boolean complete) throws Exception {
         ObjectNode d=json.valueToTree(f.snapshot.definition());
         d.withObject("/project/autonomy/knowledgeDiscovery").put("decisionReview",true)
-                .putObject("projectUnderstanding").put("enabled",true);
+                .putObject("projectUnderstanding").put("enabled",true).put("completeAnalysis",complete);
         d.withObject("/collaboration/inquiry").put("enabled",true).put("purposeReview",true);
         var team=json.treeToValue(d,TeamDefinition.class);
         var assets=new java.util.HashMap<>(f.snapshot.assets());
@@ -78,6 +81,162 @@ class ProjectKnowledgeTest {
                 .put("recheck","查詢介面變更須重驗").putArray("sources").addObject()
                 .put("path",path).put("anchor",anchor).put("finding","僅查已發佈文章");
         return new com.zipe.aiteam.runtime.AgentRuntime.RuntimeResult(null,body.toString(),body,null,false,null,null,null);
+    }
+
+    @Test void longAnalysisKeepsEvidenceAndRejectsInvalidAnchors() throws Exception {
+        enableQ0(true);
+        var req=ProjectUnderstanding.prepare(f,"tester",q0Request());
+        var fields=json.readTree(req.jsonSchema()).at("/properties/project_understanding/properties");
+        assertThat(fields.path("scope").has("maxLength")).isFalse();
+        assertThat(fields.at("/sources/items/properties/finding").has("maxLength")).isFalse();
+        assertThat(fields.at("/sources/items/properties/anchor/maxLength").asInt()).isEqualTo(120);
+        assertThat(fields.at("/sources/items/properties/path/maxLength").asInt()).isEqualTo(320);
+        String text="內容完整".repeat(4000);
+        var response=replyQ0("app.js","query = publishedOnly");
+        ((ObjectNode)response.structuredOutput().path("project_understanding")).put("scope",text);
+        ProjectUnderstanding.begin(f,"LIVE_REVIEW","tester",req,git).finish(response);
+        assertThat(f.understanding.getLast().path("scope").asText()).isEqualTo(text);
+        assertThatThrownBy(()->ProjectUnderstanding.begin(f,"LIVE_REVIEW","tester",req,git)
+                .finish(replyQ0("app.js","a".repeat(204)))).hasMessageContaining("來源");
+        assertThatThrownBy(()->ProjectUnderstanding.begin(f,"LIVE_REVIEW","tester",req,git)
+                .finish(replyQ0("../app.js","query = publishedOnly"))).hasMessageContaining("來源");
+        enableQ0();
+        assertThat(json.readTree(ProjectUnderstanding.prepare(f,"tester",q0Request()).jsonSchema())
+                .at("/properties/project_understanding/properties/scope/maxLength").asInt()).isEqualTo(320);
+    }
+
+    @Test void pausedReviewKeepsThePriorBudgetAndDoesNotTurnQuotaIntoVerdict() throws Exception {
+        enableQ0(true);
+        scopedReport();
+        assertThatThrownBy(()->evaluate(input->{ throw new com.zipe.aiteam.runtime.QuotaExceeded("no quota"); }))
+                .hasCauseInstanceOf(com.zipe.aiteam.runtime.QuotaExceeded.class);
+        assertThat(f.requirementReviews).isEmpty();
+        assertThat(f.recoveryAttempts.toString()).contains("QUOTA_WAIT");
+    }
+
+    @Test void isolatedEditCannotChangeCheckOwnerOrApproval() throws Exception {
+        enableQ0(true);
+        f.node="intake";
+        String schema="""
+                {"type":"object","properties":{"delivery_checks":{"type":"array","items":{"type":"object",
+                "properties":{"repair":{"type":"string"},"recheck":{"type":"string"}}}}}}
+                """;
+        var base=json.createObjectNode();
+        base.putArray("delivery_checks").addObject().put("acceptance_id","A").put("owner","web")
+                .put("repair","fallback").put("recheck","static");
+        new DraftRevision(f,schema,"task","owner").merge(f,base);
+        var edit=new DraftRevision(f,schema,"task","owner");
+        var patch=json.createObjectNode();
+        var change=patch.putArray("delivery_checks").addObject().put("base","KEEP:0").put("field","owner").put("value","other");
+        assertThatThrownBy(()->edit.merge(f,patch)).hasMessageContaining("補正");
+        change.put("field","recheck").put("value","browser and API");
+        edit.merge(f,patch);
+        assertThat(patch.at("/delivery_checks/0/owner").asText()).isEqualTo("web");
+        assertThat(patch.at("/delivery_checks/0/recheck").asText()).isEqualTo("browser and API");
+        assertThat(patch.at("/delivery_checks/0/repair").asText()).isEqualTo("fallback");
+    }
+
+    @Test void segmentedDraftRestoresExactlyAndRejectsCorruption() throws Exception {
+        enableQ0(true);
+        f.node="intake";
+        String contract=Files.readString(Path.of("teams/schemas/requirements.json"));
+        var draft=json.createObjectNode();
+        String detail="驗收資料🧪".repeat(17000);
+        draft.putArray("requirements").addObject().put("id","Article").put("text",detail);
+        new DraftRevision(f,contract,"task","owner").merge(f,draft);
+        f=json.readValue(json.writeValueAsBytes(f),FlowRun.class);
+        assertThat(f.revisionDraft.segments()).hasSizeGreaterThan(1);
+        var current=new DraftRevision(f,contract,"task","owner");
+        var expected=json.readTree(contract).at("/properties/requirements");
+        var actual=json.readTree(current.schema()).at("/properties/requirements");
+        assertThat(current.matchesAlternative(f,"requirements",expected,actual)).isTrue();
+        ((com.fasterxml.jackson.databind.node.ArrayNode)actual.path("anyOf")).addObject().put("type","boolean");
+        assertThat(current.matchesAlternative(f,"requirements",expected,actual)).isFalse();
+        assertThat(new DraftRevision(f,contract,"other","owner").matchesAlternative(f,"requirements",expected,actual)).isFalse();
+        var patch=json.createObjectNode().put("requirements","KEEP");
+        new DraftRevision(f,contract,"task","owner").merge(f,patch);
+        assertThat(patch.at("/requirements/0/text").asText()).isEqualTo(detail);
+        var saved=f.revisionDraft;
+        f.revisionDraft=new DraftRevision.Saved(saved.binding(),saved.digest(),null,null,
+                saved.segments().subList(1,saved.segments().size()));
+        assertThatThrownBy(()->new DraftRevision(f,contract,"task","owner")).hasMessageContaining("分段");
+    }
+
+    @Test void dispatchVerifiesCurrentAlternativesAndRequiresFullHandoff() throws Exception {
+        enableQ0(true);
+        f.node="intake";
+        var task=new Task("1","C","1.1","owner","original");
+        var node=f.snapshot.definition().nodes().get(f.node);
+        String contract=f.snapshot.assets().get(node.schema());
+        var draft=json.createObjectNode();
+        draft.putArray("requirements").addObject().put("id","Article").put("text","published");
+        f.receipts.put("example",json.createObjectNode().put("reference","content".repeat(3000)));
+        new DraftRevision(f,contract,"original",node.role()).merge(f,draft);
+        var rev=new DraftRevision(f,contract,"original",node.role());
+        assertThat(rev.schema()).contains("KEEP");
+        var request=q0Request();
+        var prompt=new StringBuilder("original");
+        Path reference=repo.resolve("reference.json");
+        HandoffContext.appendReports(prompt,f,node,reference);
+        var req=ProjectUnderstanding.prepare(f,node.role(),new AgentRuntime.RuntimeRequest("1",f.node,repo,
+                request.systemPromptFile(),prompt.toString(),request.allowedTools(),rev.schema(),null,10,
+                request.timeout(),request.sandboxPolicy(),"model","high"));
+        String system=DispatchInput.system("");
+        var problems=DispatchInput.inspect(task,f,node,req,system,reference,rev);
+        assertThat(problems).extracting(DispatchInput.Problem::code).doesNotContain("SCHEMA_MODE","HANDOFF_FILE");
+        assertThat(DispatchInput.inspect(task,f,node,req,system,null))
+                .extracting(DispatchInput.Problem::code).contains("SCHEMA_MODE","HANDOFF_FILE");
+        Files.writeString(reference,"{}");
+        assertThat(DispatchInput.inspect(task,f,node,req,system,reference,rev))
+                .extracting(DispatchInput.Problem::code).contains("HANDOFF_FILE");
+    }
+
+    @Test void routedObserversUsePinnedReadOnlyRequestsAndIndependentDeadlines() throws Exception {
+        enableQ0(true);
+        var registry=mock(RuntimeRegistry.class);
+        var fast=mock(AgentRuntime.class);
+        var deep=mock(AgentRuntime.class);
+        when(registry.require("claude-code")).thenReturn(fast);
+        when(registry.require("codex")).thenReturn(deep);
+        var props=mock(AiTeamProperties.class);
+        when(props.logsPath()).thenReturn(repo);
+        Files.createDirectories(repo.resolve("1"));
+        var supervisor=new LiveSupervisor(props,null,true,true);
+        var d=(ObjectNode)json.valueToTree(f.snapshot.definition());
+        var route=d.withObject("/project/autonomy/knowledgeDiscovery/projectUnderstanding/reviewRouting");
+        route.put("inspectorSeconds",600).put("consultSeconds",900);
+        route.putObject("live").put("runtime","claude-code").put("model","fast").put("seconds",60);
+        route.putObject("dispatch").put("runtime","claude-code").put("model","dispatch").put("seconds",90);
+        route.putObject("deep").put("runtime","codex").put("model","check").put("reasoningEffort","medium").put("seconds",600);
+        f=new FlowRun(new TeamDefinition.Snapshot("q0",json.treeToValue(d,TeamDefinition.class),repo.toString(),f.snapshot.assets()));
+        for(var p:LiveSupervisor.Priority.values()) {
+            var binding=supervisor.forReview(f,registry,p);
+            boolean live=p==LiveSupervisor.Priority.ROUTINE, dispatch=p==LiveSupervisor.Priority.DISPATCH;
+            assertThat(binding.reviewer(null)).isSameAs(live||dispatch ? fast : deep);
+            assertThat(binding.assess(binding.reviewer(null),q0Request(),"a".repeat(900)+"end","facts",req->{
+                assertThat(req.timeout()).isEqualTo(Duration.ofSeconds(live?60:dispatch?90:600));
+                assertThat(req.model()).isEqualTo(live?"fast":dispatch?"dispatch":"check");
+                assertThat(req.reasoningEffort()).isEqualTo(live||dispatch?null:"medium");
+                assertThat(req.prompt()).endsWith("end");
+                assertThat(req.allowedTools()).containsExactly("Read","Grep","Glob");
+                assertThat(req.resumeSessionId()).isNull();
+                var reply=mock(AgentRuntime.RuntimeResult.class);
+                when(reply.structuredOutput()).thenReturn(json.createObjectNode().put("verdict","ALIGNED").put("evidence","verified"));
+                return reply;
+            })).isEqualTo("ALIGNED");
+        }
+        assertThat(supervisor.reviewer(null)).isNull();
+    }
+
+    @Test void routingRejectsIncompatibleDeadlines() throws Exception {
+        var fast=new ProjectKnowledge.Policy.Reviewer("claude-code","haiku",null,60);
+        var deep=new ProjectKnowledge.Policy.Reviewer("codex","review","medium",600);
+        assertThatThrownBy(()->new ProjectKnowledge.Policy.ReviewRouting(deep,fast,deep,600,900))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(()->new ProjectKnowledge.Policy.ReviewRouting(fast,fast,deep,601,900))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(()->new ProjectKnowledge.Policy.Understanding(false,true))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test void oldContractIsUnchangedAndQ0PreservesRuntimeAndBusinessContract() throws Exception {
@@ -112,11 +271,42 @@ class ProjectKnowledgeTest {
         assertThat(f.understanding.getLast().path("status").asText()).isEqualTo("NEEDS_EVIDENCE");
     }
 
+    @Test void failedAttemptsFollowOnlyTheSameVisitAndNeverPromotePartialResults() throws Exception {
+        enableQ0();
+        var original=q0Request();
+        var schema="""
+                {"properties":{"title":{"maxLength":3},"routes":{"anyOf":[{"items":{"anyOf":[{"properties":{"url":{}},"required":["url"]},{"type":"string"}]}},{"type":"string"}]}}}
+                """;
+        var req=new com.zipe.aiteam.runtime.AgentRuntime.RuntimeRequest("1","inspect",repo,original.systemPromptFile(),
+                "input",original.allowedTools(),schema,null,10,original.timeout(),original.sandboxPolicy(),"model");
+        var log=repo.resolve("test.antigravity.jsonl");
+        var row=json.createObjectNode();
+        row.putObject("step_update").put("step_type","agent_response").put("state","DONE")
+                .put("text_delta","{\"title\":\"long title\",\"routes\":[{\"secret\":\"privateTest\"},{},\"KEEP:1\"]}");
+        String failed=row+"\n{\"step_update\":{\"step_type\":\"finish\",\"state\":\"ERROR\"}}\n";
+        Files.writeString(log,failed+failed.replace("ERROR","DONE")+failed+"{");
+        var cleanup=new com.zipe.aiteam.sandbox.SandboxUnitCleanup.Result(
+                com.zipe.aiteam.sandbox.SandboxUnitCleanup.Status.UNKNOWN,"unit","");
+        var timeout=new com.zipe.aiteam.runtime.RuntimeTimedOut("antigravity",req.timeout(),log,log,cleanup);
+        ProjectUnderstanding.timedOut(f,"tester",req,timeout);
+        f=json.readValue(json.writeValueAsString(f),FlowRun.class);
+        assertThat(ProjectUnderstanding.recoveryNotice(f,"tester","inspect")).contains("$.routes[].url=2","$.title maxLength:3=2","重複違反契約","TIMEOUT_MODEL");
+        assertThat(f.recoveryAttempts.toString()).doesNotContain("privateTest","secret");
+        assertThat(f.revisionDraft).isNull();
+        assertThat(f.systemRetries).isEmpty();
+        assertThat(ProjectUnderstanding.recoveryNotice(f,"other","inspect")).doesNotContain("TIMEOUT_MODEL","$.routes");
+        f.visits.merge(f.node,1,Integer::sum);
+        assertThat(ProjectUnderstanding.recoveryNotice(f,"tester","inspect")).doesNotContain("TIMEOUT_MODEL","$.routes");
+    }
+
     @Test void fabricatedUnsafeAndStaleQ0SourcesCannotPass() throws Exception {
         enableQ0();
         var check=ProjectUnderstanding.begin(f,"LIVE_REVIEW","tester",q0Request(),git);
         assertThatThrownBy(()->check.finish(replyQ0("app.js","inaccurate example"))).hasMessageContaining("引文未命中");
         assertThatThrownBy(()->check.finish(replyQ0("../guide.md","Search the published"))).hasMessageContaining("無效");
+        Files.writeString(repo.resolve("local-notes.md"),"Search the published docs");
+        assertThatThrownBy(()->check.finish(replyQ0("local-notes.md","Search the published")))
+                .hasMessageContaining("本版 Git 提交").hasMessageContaining("不可用作 Q0 引文");
         run("commit","--allow-empty","-qm","new head");
         assertThatThrownBy(()->check.finish(replyQ0("guide.md","Search the published"))).hasMessageContaining("版本已改變");
         assertThat(f.understanding).allMatch(r->"NEEDS_EVIDENCE".equals(r.path("status").asText()));
@@ -367,11 +557,66 @@ class ProjectKnowledgeTest {
         assertThat(patch.has("_masked")).isFalse();
     }
 
+    @Test void linkNecessityIsAnExplicitChoiceAndNeverInferredFromAnotherKey() throws Exception {
+        scopedReport();
+        var schema=json.createObjectNode().put("type","object");
+        SourcePlan.extend(f,schema.putObject("properties"),schema);
+        String raw=schema.toString();
+        var draft=new DraftRevision(f,raw,"task","owner");
+        var alternatives=json.readTree(draft.schema()).at("/properties/source_plan/properties/links/items/anyOf");
+        assertThat(alternatives.size()).isEqualTo(4);
+        var first=json.createObjectNode();
+        var rows=first.withArray("/source_plan/links");
+        for(String level:java.util.List.of("REQUIRED","CONDITIONAL","OPTIONAL","OUT_OF_SCOPE"))
+            rows.addObject().putObject(level).put("id","X"+rows.size()).put("ref","guide.md")
+                    .put("source","PROJECT_RULE").put("reason","guide");
+        draft.merge(f,first);
+        assertThat(first.at("/source_plan/links/0/necessity").asText()).isEqualTo("REQUIRED");
+        assertThat(first.at("/source_plan/links/3/necessity").asText()).isEqualTo("OUT_OF_SCOPE");
+        var saved=f.revisionDraft;
+        var retry=new DraftRevision(f,raw,"task","owner");
+        assertThat(retry.schema()).contains("KEEP:0");
+        assertThat(retry.prompt()).contains("\"OUT_OF_SCOPE\":{\"id\":\"X4\"").doesNotContain("\"necessity\":");
+        assertThat(saved.draft().at("/source_plan/links/3/necessity").asText()).isEqualTo("OUT_OF_SCOPE");
+        for(String wrong:java.util.List.of("status","classification","kind","disposition")){
+            var bad=first.deepCopy();
+            var row=bad.withObject("/source_plan/links/0");
+            row.set(wrong,row.remove("necessity"));
+            var log=repo.resolve("choices.antigravity.jsonl");
+            var event=json.createObjectNode();
+            event.putObject("step_update").put("step_type","agent_response").put("state","DONE")
+                    .put("text_delta",bad.toString());
+            Files.writeString(log,event+"\n{\"step_update\":{\"step_type\":\"finish\",\"state\":\"ERROR\"}}\n");
+            var issues=com.zipe.aiteam.runtime.AntigravityRuntime.contractIssues(log,retry.schema());
+            assertThat(issues).contains("$.source_plan.links[] anyOf:CONDITIONAL|OPTIONAL|OUT_OF_SCOPE|REQUIRED");
+            assertThat(issues.toString()).doesNotContain(wrong,"guide.md");
+            retry.merge(f,bad);
+            assertThat(AgentInquiry.problem(f,bad)).contains("links[0]","necessity");
+            assertThat(f.revisionDraft).isSameAs(saved);
+        }
+        var ambiguous=json.createObjectNode();
+        var choice=ambiguous.withArray("/source_plan/links").addObject();
+        choice.putObject("REQUIRED");choice.putObject("OPTIONAL");
+        retry.merge(f,ambiguous);
+        assertThat(ambiguous.has("linkCorrection")).isTrue();
+        var patch=json.createObjectNode();
+        patch.withArray("/source_plan/links").add("KEEP:1").addObject().putObject("OPTIONAL")
+                .put("id","Y").put("ref","guide.md").put("source","PROJECT_RULE").put("reason","optional");
+        retry.merge(f,patch);
+        assertThat(patch.at("/source_plan/links/0/necessity").asText()).isEqualTo("CONDITIONAL");
+        assertThat(patch.at("/source_plan/links/1/necessity").asText()).isEqualTo("OPTIONAL");
+        var assets=new java.util.HashMap<>(f.snapshot.assets());
+        assets.remove("link-choices");
+        f.snapshot=new TeamDefinition.Snapshot("old",f.snapshot.definition(),repo.toString(),assets);
+        assertThat(new DraftRevision(f,raw,"task","owner").schema()).isEqualTo(raw);
+    }
+
     @Test void reworkPreservesTypedRowsAndRequiresFreshProof() throws Exception {
         scopedReport();
         String schema="""
             {"type":"object","properties":{"requirements":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"}}}},
-            "source_plan":{"type":"object","properties":{"knowledge":{"type":"object"}}},"inquiry":{"type":"object"}}}
+            "source_plan":{"type":"object","properties":{"knowledge":{"type":"object"},
+            "links":{"type":"array","items":{"type":"object","required":["id","necessity"]}}}},"inquiry":{"type":"object"}}}
             """;
         var before=new DraftRevision(f,schema,"task","owner");
         assertThat(before.prompt()).isEmpty();
@@ -391,6 +636,7 @@ class ProjectKnowledgeTest {
         extended.withObject("/properties/requirements").put("maxItems",1);
         assertThat(new DraftRevision(f,extended.toString(),"task","owner").prompt()).isEmpty();
         assertThat(next.prompt()).contains("未用 ID").doesNotContain("password=","execution_status","SUBMIT");
+        assertThat(next.prompt()).contains("links=[\"id\",\"necessity\"]");
         assertThat(json.readTree(next.schema()).at("/properties/inquiry").has("anyOf")).isFalse();
         assertThat(new DraftRevision(f,schema,"new","owner").prompt()).isEmpty();
         assertThat(new DraftRevision(f,schema,"task","other").prompt()).isEmpty();
@@ -540,6 +786,104 @@ class ProjectKnowledgeTest {
         var caps=AgentInquiry.capabilities(f,node,mock(com.zipe.aiteam.runtime.AgentRuntime.class));
         assertThat(caps).contains(VerificationPlan.routes(definition).toString());
         assertThat(DecisionReview.rules(f)).containsOnlyOnce("【返工與審查契約】");
+    }
+
+    @Test void repairMissingRegressionLinkWithEvidenceOnly() throws Exception {
+        enableQ0(true);
+        var ok=scopedReport();
+        var first=ok.deepCopy();
+        finding(first,"F1","Q1");
+        assertThat(evaluate(input->wire(first))).isEqualTo(RequirementReview.Outcome.REVISE);
+        String key=f.requirementReviews.getLast().draft()+"/F1";
+        report.putArray("repairs").addObject().put("finding",key).put("response","REVISE").put("acceptance_id","A")
+                .put("source",f.snapshot.revision()).put("method","verify public web route").put("recheck","browser");
+        var second=ok.deepCopy();
+        finding(second,"U1","Q3").put("status","UNCERTAIN");
+        second.withObject("/Q3").put("verdict","NEEDS_EVIDENCE");
+        second.withArray("rulings").addObject().put("finding",key).put("decision","FIXED")
+                .put("source","K1").put("proof","web route checked").put("replacement","-");
+        assertThat(evaluate(input->wire(second))).isEqualTo(RequirementReview.Outcome.REVISE);
+        String pending="RECHECK/"+f.requirementReviews.getLast().draft()+"/U1";
+        report.putArray("repairs");
+        report.put("iteration",3);
+        var third=ok.deepCopy();
+        third.withArray("rulings").addObject().put("finding",pending).put("decision","WITHDRAWN")
+                .put("source","K1").put("proof","hosting verified").put("replacement","-");
+        var gap=finding(third,"F9","Q1");
+        third.putArray("regressions");
+        assertThat(EvidencePlan.progress(f)).contains("verify public web route",key,"web route checked");
+        gap.put("origin","FROM_RECHECK").put("change","removed browser check");
+        third.withArray("regressions").addObject().put("finding",key).put("issue","-").put("proof","unconfirmed");
+        assertThat(evaluate(input->{
+            if (f.requirementReviews.size()==3) return wire(third);
+            assertThat(input).contains("fix0","fix1","fix2","重驗歷史修正");
+            var patch=json.createObjectNode().put("fix0","FROM_RECHECK").put("fix1","removed browser check in third draft");
+            patch.putObject("fix2").put("issue","F9").put("proof","route no longer tested");
+            return patch;
+        })).as("%s",f.requirementReviews.stream().map(RequirementReview.Entry::reason).toList()).isEqualTo(RequirementReview.Outcome.REVISE);
+        var last=f.requirementReviews.getLast();
+        assertThat(last.adjudication().at("/regressions/0/issue").asText()).isEqualTo("F9");
+        assertThat(last.adjudication().at("/findings/0/origin").asText()).isEqualTo("REGRESSION");
+        assertThat(last.verdicts().get("Q1")).isEqualTo("REJECT");
+        assertThat(f.requirementReviews).hasSize(4);
+    }
+
+    @Test void recheckFixedWebAcceptanceAcrossDraftsAndRequireNewFindingOrigin() throws Exception {
+        var ok=scopedReport();
+        var first=ok.deepCopy();
+        finding(first,"F1","Q1");
+        assertThat(evaluate(input->wire(first))).isEqualTo(RequirementReview.Outcome.REVISE);
+        String key=f.requirementReviews.getLast().draft()+"/F1";
+        report.putArray("repairs").addObject().put("finding",key).put("response","REVISE").put("acceptance_id","A")
+                .put("source",f.snapshot.revision()).put("method","verify public web route").put("recheck","browser");
+        var second=ok.deepCopy();
+        finding(second,"U1","Q3").put("status","UNCERTAIN");
+        second.withObject("/Q3").put("verdict","NEEDS_EVIDENCE");
+        second.withArray("rulings").addObject().put("finding",key).put("decision","FIXED")
+                .put("source","K1").put("proof","web route checked").put("replacement","-");
+        assertThat(evaluate(input->wire(second))).isEqualTo(RequirementReview.Outcome.REVISE);
+        String pending="RECHECK/"+f.requirementReviews.getLast().draft()+"/U1";
+        report.putArray("repairs");
+        report.put("iteration",3);
+        var third=ok.deepCopy();
+        third.withArray("rulings").addObject().put("finding",pending).put("decision","WITHDRAWN")
+                .put("source","K1").put("proof","hosting verified").put("replacement","-");
+        var gap=finding(third,"F9","Q1");
+        third.putArray("regressions");
+        assertThat(EvidencePlan.progress(f)).contains("verify public web route",key,"web route checked");
+        assertThat(evaluate(input->{
+            if (f.requirementReviews.size()==4) {
+                third.withArray("rulings").addObject().put("finding","CHECK/F9").put("decision","UPHELD")
+                        .put("source","K1").put("proof","confirmed missing browser check").put("replacement","F9");
+                third.withArray("regressions").addObject().put("finding",key).put("proof","route no longer tested").put("issue","F9");
+                gap.put("origin","REGRESSION").put("change","removed browser check in third draft");
+            }
+            return wire(third);
+        })).as("%s",f.requirementReviews.stream().map(RequirementReview.Entry::reason).toList()).isEqualTo(RequirementReview.Outcome.REVISE);
+        assertThat(f.requirementReviews.get(2).reason()).contains("缺少已修正項目重驗");
+        assertThat(f.requirementReviews.getLast().adjudication().at("/regressions/0/issue").asText()).isEqualTo("F9");
+    }
+
+    @Test void upheldWebRepairNeedsChangedEvidenceEvenWhenRenumbered() throws Exception {
+        var ok=scopedReport();
+        var first=ok.deepCopy();
+        finding(first,"F1","Q1");
+        assertThat(evaluate(input->wire(first))).isEqualTo(RequirementReview.Outcome.REVISE);
+        String key=f.requirementReviews.getLast().draft()+"/F1";
+        var method=report.putArray("repairs").addObject().put("finding",key).put("response","REVISE").put("acceptance_id","A")
+                .put("source",f.snapshot.revision()).put("method","build site").put("recheck","browser");
+        var next=ok.deepCopy();
+        finding(next,"F8","Q1").put("origin","CONTINUED").put("change","build does not verify route");
+        next.withArray("rulings").addObject().put("finding",key).put("decision","UPHELD")
+                .put("source","K1").put("proof","route not checked").put("replacement","F8");
+        assertThat(evaluate(input->wire(next))).isEqualTo(RequirementReview.Outcome.REVISE);
+        method.put("finding",f.requirementReviews.getLast().draft()+"/F8").put("method"," build  site ");
+        assertThat(evaluate(input->{throw new AssertionError("duplicate sent");})).isEqualTo(RequirementReview.Outcome.REVISE);
+        assertThat(f.requirementReviews.getLast().reason()).contains("沿用已維持退件");
+        method.put("method","test published route using browser");
+        ok.withArray("rulings").addObject().put("finding",method.path("finding").asText()).put("decision","FIXED")
+                .put("source","K1").put("proof","browser check verified").put("replacement","-");
+        assertThat(evaluate(input->wire(ok))).isEqualTo(RequirementReview.Outcome.ACCEPT);
     }
 
     @Test void onlySpareReviewerSlotCanResolveFinalUncertainty() throws Exception {

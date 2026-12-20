@@ -393,6 +393,8 @@ final class FlowReports {
                 // activeNode 與 checkpoint 保留：下一圈走續跑分支，以原 session 接回提問者，不計次。
                 return StepResult.recheck();
             } catch (Consultation.Format e) { problem = e.getMessage(); }
+            if (!report.has("q0Correction"))
+                com.zipe.aiteam.review.ProjectUnderstanding.correction(flow,node.role(),"CONSULT",problem);
             String key = flow.node + Consultation.FORMAT_RETRY;
             if (!flow.systemRetries.containsKey(key)) {
                 flow.systemRetries.put(key, 1);

@@ -115,7 +115,7 @@ public final class DynamicPlan {
                 JsonNode values = item.get(key);
                 if (values != null && (!values.isArray() || values.isEmpty() || values.size() > (key.equals("deliverables") ? 8 : 12)
                         || java.util.stream.StreamSupport.stream(values.spliterator(), false)
-                            .anyMatch(v -> !v.isTextual() || v.asText().isBlank() || v.asText().length() > 500)))
+                            .anyMatch(v -> !v.isTextual() || v.asText().isBlank() || v.asText().length() > 500 && !com.zipe.aiteam.review.ProjectUnderstanding.complete(definition))))
                     return "工作項 " + id + " 的 " + key + " 必須是有界非空文字清單";
             }
             List<String> deps = new ArrayList<>();

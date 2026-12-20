@@ -1,8 +1,10 @@
 # 額度暫停與自動續跑
 
+啟用 [完整分析](project-understanding.md) 後，五問呼叫若遇到明確額度錯誤，移除本次未完成標記並保存既有裁定與預算。交回原有檢查點機制處理，不能以額度錯誤代替退件或通過。
+
 ## 什麼算額度用盡
 
-只有供應商的錯誤欄位明確出現 `usage_limit_reached`、`insufficient_quota`、session limit、
+只有供應商的錯誤欄位明確出現 `usage_limit_reached`、`insufficient_quota`、明確 quota reached、session limit、
 Claude Code 的 `You've hit your 5-hour limit` 或其他已辨識的額度耗盡文字，才判定為額度問題。一般 429、逾時、網路錯誤，
 以及 agent／工具輸出中引用這些文字，都不據此認定額度耗盡。
 

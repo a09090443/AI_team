@@ -19,7 +19,9 @@
 可寫範圍限 Antigravity 自身的 `~/.gemini/antigravity-cli` 狀態與 `~/.gemini/config/projects` 本機索引。
 執行檔應使用受管理的固定版本，升級後重新驗收。
 
-adapter 以 `stream-json` 讀取結果，用原生 `--json-schema` 約束結構與指定的對話 ID 續跑。
+adapter 以 `--input-format stream-json --print=` 由標準輸入傳送單一 user 事件，保留完整角色提示與任務內容，避免單一命令列參數長度限制。CLI 須支援此格式。輸出仍以 `stream-json` 讀取，用原生 `--json-schema` 約束結構與指定的對話 ID 續跑。停用斜線指令時，部分 CLI 會提示 `--mode plan` 不生效，唯讀限制須靠工具政策與外層沙箱落實。
+啟用 [Q0 失敗紀錄](project-understanding.md#諮詢後返工與逾時接續) 後，收到成功結果或逾時時，可從不超過 16 MiB 的 Antigravity 事件檔辨認 `agent_response` 後的 `finish ERROR`。只對完整 JSON 與當版契約比對必填路徑、字串長度限制與單鍵分類選項。對最多八種互斥的單鍵物件，若漏選、錯選或多選，僅記錄契約路徑與允許的鍵名，選對後繼續檢查內層欄位，不保存中間回覆內容到失敗清單。截斷、無法解析、複雜多分支或未產生事件時可能沒有提示。未發現缺欄不能證明契約正確。
+
 缺少成功終止事件、對話 ID 不符或缺少結構化物件時回報失敗。外層逾時仍適用；
 CLI 未提供每次執行的模型回合上限，adapter 不宣告支援該能力。
 隔離測試配置為 `teams/antigravity-readonly.json`。Slack 真實事件與已登入的模型驗收是獨立步驟，

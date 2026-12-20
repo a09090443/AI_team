@@ -44,7 +44,11 @@ public final class AgentInquiry {
 
     public static void pin(TeamDefinition d,Map<String,String> assets) throws IOException {
         if (policy(d)==null) return;
-        if (policy(d).purposeReview()) assets.put("revision-contract","2");
+        if (policy(d).purposeReview()) {
+            assets.put("revision-contract","2");
+            assets.put("review-continuity","1");
+            assets.put("link-choices","1");
+        }
         if (d.version()<2) throw new IllegalArgumentException("inquiry 需要 v2 團隊");
         for (String asset:policy(d).purposeReview() ? List.of(ASSET,PURPOSE,DraftRevision.ASSET) : List.of(ASSET))
         try (var stream=AgentInquiry.class.getResourceAsStream("/"+asset)) {
@@ -286,6 +290,8 @@ public final class AgentInquiry {
 
     public static String problem(FlowRun f,JsonNode report) {
         if (!stage(f)) return null;
+        if (SourcePlan.choicesEnabled(f) && report.has("linkCorrection"))
+            return Diagnostics.clip(report.path("linkCorrection").asText(),240);
         if (ProjectUnderstanding.enabled(f) && report.has("q0Correction"))
             return "Q0 "+Diagnostics.clip(report.path("q0Correction").asText(),160)+"，重查專案原文並補正來源";
         var q=report.path("inquiry");
@@ -334,6 +340,8 @@ public final class AgentInquiry {
     /** Convert explicit challenges only. Consultation.parse still checks target, visit and quota. */
     public static JsonNode route(FlowRun f,Node node,JsonNode report) {
         if (!stage(f)) return report;
+        if (SourcePlan.choicesEnabled(f) && report.has("linkCorrection"))
+            throw new Consultation.Format(problem(f,report));
         if (ProjectUnderstanding.enabled(f) && report.has("q0Correction"))
             throw new Consultation.Format(problem(f,report));
         boolean request="CHALLENGE".equals(report.at("/inquiry/decision").asText());

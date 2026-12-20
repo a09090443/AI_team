@@ -198,12 +198,13 @@ public final class RequirementReview {
                 feedback="送審前契約衝突："+Diagnostics.clip(Diagnostics.safe(preflight),800)
                         +"。核對上輪操作、失敗條件和本次差異，沿用既有授權諮詢或重規劃，再逐項重驗。";
             } else {
-                var concern=supervisor.apply(finalFacts(f,report));
+                var concern=supervisor.apply(finalFacts(f,report)+DecisionReview.attempts(f));
                 if (concern.isEmpty()) return false;
                 feedback="送審前監督 "+concern.get()+"："+concern.get().guidance+" 請核對完整草稿後重送。";
             }
             f.systemRetries.put(key+"-supervise",1);
         }
+        ProjectUnderstanding.correction(f,node.role(),"PRESUBMISSION",feedback);
         f.context=FlowContext.append(f.context,feedback+" 不得擴權或降低驗收。");
         persist.accept("需求代次 "+f.baselineHistory.size()+" 草稿 "+draft(report)+" "+feedback);
         return true;
@@ -231,10 +232,10 @@ public final class RequirementReview {
         String facts="最後一次送審前，核對本版是否回應歷次發現、重複無效方法、缺少權限或獨立重驗途徑。草稿 "
                     +draft(report)+" 歷次退件 "+f.requirementReviews.stream()
                     .filter(e -> e.generation()==f.baselineHistory.size()).map(Entry::message).toList()
-                    +" 待解 "+Diagnostics.clip(EvidencePlan.open(f).toString(),2200)
-                    +" 五問 "+answers(report)+" 本版修正 "+Diagnostics.clip(report.path("repairs").toString(),3200)
-                    +" 驗收 "+Diagnostics.clip(report.path("delivery_checks").toString(),2600)
-                    +" 諮詢 "+Diagnostics.clip(EvidencePlan.references(f),1000);
+                    +" 待解 "+ProjectUnderstanding.retain(f,EvidencePlan.open(f).toString(),2200)
+                    +" 五問 "+answers(f,report)+" 本版修正 "+ProjectUnderstanding.retain(f,report.path("repairs").toString(),3200)
+                    +" 驗收 "+ProjectUnderstanding.retain(f,report.path("delivery_checks").toString(),2600)
+                    +" 諮詢 "+ProjectUnderstanding.retain(f,EvidencePlan.references(f),1000);
         return Diagnostics.safe(facts);
     }
 
@@ -247,11 +248,12 @@ public final class RequirementReview {
     private static String clean(String s) {
         return Diagnostics.clip(Diagnostics.safe(s).replaceAll("[<>@\u0000-\u001f]"," "),340);
     }
-    private static Map<String,String> answers(JsonNode report) {
+    private static Map<String,String> answers(JsonNode report) { return answers(null,report); }
+    private static Map<String,String> answers(FlowRun f,JsonNode report) {
         var out=new LinkedHashMap<String,String>();
         for(String q:QUESTIONS) {
             JsonNode a=report.path(FIELD).path(q);
-            if (a.isTextual() && !a.asText().isBlank()) out.put(q,clean(a.asText()));
+            if (a.isTextual() && !a.asText().isBlank()) out.put(q,ProjectUnderstanding.retain(f,a.asText(),340).replaceAll("[<>@\\p{Cntrl}]"," "));
         }
         return out;
     }
@@ -264,7 +266,7 @@ public final class RequirementReview {
                 .reduce((a,b) -> b).map(e -> {
                     var affected = QUESTIONS.stream().filter(q -> !"PASS".equals(e.verdicts().get(q))
                             || !report.path(FIELD).path(q).asText().equals(e.answers().get(q))
-                            || e.answers().getOrDefault(q,"").length()>=340).toList();
+                            || !ProjectUnderstanding.complete(f) && e.answers().getOrDefault(q,"").length()>=340).toList();
                     return "\n前版 "+e.draft()+" 優先重驗題目 "+affected
                             +"。核對完整草稿、修正與相依影響。未變且證據仍有效才可引用前次依據，不重做相同探索。"
                             +"逐題獨立給出本版結論，需求、權限、操作或驗收改變時擴大重驗。\n";
@@ -286,7 +288,7 @@ public final class RequirementReview {
         int offset=(int)log.stream().takeWhile(e -> e.generation()!=generation).count();
         var previous=log.subList(offset,log.size()).stream().filter(e -> e.task.equals(task.id()) && e.request.equals(request)
                 && e.configuration.equals(revision) && e.draft.equals(id)).toList();
-        var answers=answers(report);
+        var answers=answers(f,report);
         JsonNode repairs=Optional.of(report).filter(r -> EvidencePlan.enabled(f))
                 .map(r -> r.get("repairs")).<JsonNode>map(JsonNode::deepCopy).orElse(null);
         if (preflight==null) preflight=SourcePlan.problem(f,report);
@@ -337,13 +339,16 @@ public final class RequirementReview {
                         reply=repair.apply(patch,report,facts,receipt);
                     } else {
                         reply=ReviewFields.normalize(f,reviewer.review(Diagnostics.safe(input),fields.schema(f,pending)));
-                        repair=fields.inspect(reply,receipt);
+                        repair=fields.inspect(reply,receipt,ProjectUnderstanding.complete(f));
                         if (repair!=null) {
                             retained=Map.copyOf(pending);
                             throw new DecisionReview.Inconclusive("查證引用不合格，請局部修正 "+receipt.path("invalidFields"));
                         }
                     }
-                    if (reply==null || !reply.isObject() || reply.size()!=(receipt==null ? 5 : AgentInquiry.enabled(f) ? 8 : 7)) throw new IllegalArgumentException();
+                    if (reply==null || !reply.isObject()) throw new IllegalArgumentException();
+                    if (fields!=null && reply instanceof com.fasterxml.jackson.databind.node.ObjectNode normalized) DecisionReview.bindRechecks(f,normalized);
+                    int fieldsExpected=receipt==null ? 5 : AgentInquiry.enabled(f) ? 8+DecisionReview.regressionFields(f,reply) : 7;
+                    if (reply.size()!=fieldsExpected) throw new IllegalArgumentException();
                     var failures=new ArrayList<String>();
                     for (String q:QUESTIONS) {
                         var check=reply.path(q);
@@ -356,7 +361,7 @@ public final class RequirementReview {
                             proof=TextNode.valueOf("須以 [知識id] 引用本版來源並提供獨立查證結果");
                         }
                         decisions.put(q,verdict);
-                        evidence.put(q,clean(proof.asText()));
+                        evidence.put(q,ProjectUnderstanding.retain(f,proof.asText(),340).replaceAll("[<>@\\p{Cntrl}]"," "));
                         if (!verdict.equals("PASS")) failures.add(q+" "+evidence.get(q));
                     }
                     DecisionReview.verify(f,report,reply,facts,pending,decisions,receipt);
@@ -364,6 +369,14 @@ public final class RequirementReview {
                             decisions.containsValue("NEEDS_EVIDENCE") ? "NEEDS_EVIDENCE" : "PASS";
                     reason=String.join("\n",failures);
                 } catch (Exception failure) {
+                    var quota=com.zipe.aiteam.runtime.QuotaExceeded.find(failure);
+                    if (quota!=null && ProjectUnderstanding.complete(f)) {
+                        // The in-flight sentinel is not a verdict. Preserve every earlier entry and the bound draft.
+                        log.remove(index);
+                        ProjectUnderstanding.correction(f,p.reviewer(),"QUOTA_WAIT",id);
+                        save.run();
+                        throw new java.util.concurrent.CompletionException(quota);
+                    }
                     result="ERROR";
                     reason=failure instanceof DecisionReview.Inconclusive ? failure.getMessage() : "審核無有效回報 "+failure.getClass().getSimpleName();
                     if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
@@ -371,7 +384,7 @@ public final class RequirementReview {
             }
             Entry entry=new Entry(task.id(),generation,request,revision,id,
                     incomplete ? com.zipe.aiteam.store.AuditLog.ACTOR_SYSTEM : p.reviewer(),incomplete ? "-" : model,at,
-                    (System.nanoTime()-start)/1_000_000,result,incomplete ? Diagnostics.clip(reason,3600) : clean(reason),answers,decisions,evidence,repairs,receipt);
+                    (System.nanoTime()-start)/1_000_000,result,ProjectUnderstanding.complete(f) ? Diagnostics.safe(reason).replaceAll("[<>@\\p{Cntrl}]"," ") : incomplete ? Diagnostics.clip(reason,3600) : clean(reason),answers,decisions,evidence,repairs,receipt);
             if (log.size()==index) log.add(entry); else log.set(index,entry);
             save.run();
             notify.accept(entry);

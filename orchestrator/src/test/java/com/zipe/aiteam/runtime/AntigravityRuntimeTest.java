@@ -85,6 +85,23 @@ class AntigravityRuntimeTest {
         assertThat(resumed.structuredOutput().path("value").asText()).isEqualTo("AITEAM_48271");
     }
 
+    @Test void streamsLongMultilineInputAsOneMessageOutsideArgv() throws Exception {
+        var request=request("first",List.of());
+        String longText="唯讀\n$ref\"".repeat(24000);
+        Files.writeString(request.systemPromptFile(),longText);
+        var props=mock(AiTeamProperties.class);
+        when(props.antigravityBin()).thenReturn(root.resolve("agy"));
+        when(props.homePath()).thenReturn(root);
+        var runtime=new AntigravityRuntime(props,mock(ExecutionSandbox.class));
+        assertThat(runtime.buildCommand(request,root)).containsSubsequence("--input-format","stream-json","--print=")
+                .noneMatch(arg->arg.contains(request.prompt()) || arg.contains(longText));
+        var bytes=AntigravityRuntime.promptBytes(request);
+        assertThat(new String(bytes,java.nio.charset.StandardCharsets.UTF_8).lines().count()).isOne();
+        var event=new com.fasterxml.jackson.databind.ObjectMapper().readTree(bytes);
+        assertThat(event.path("event").asText()).isEqualTo("user");
+        assertThat(event.at("/message/content").asText()).isEqualTo(longText+"\n\n"+request.prompt());
+    }
+
     private AgentRuntime.RuntimeRequest request(String session, List<Path> writable) throws Exception {
         Path prompt = Files.writeString(root.resolve("role.md"), "唯讀分析員");
         return new AgentRuntime.RuntimeRequest("1", "coordinator", root.resolve("repo"), prompt, "請回報結果",

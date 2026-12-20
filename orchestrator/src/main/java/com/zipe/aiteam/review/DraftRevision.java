@@ -12,7 +12,38 @@ public final class DraftRevision {
     static final String ASSET="draft-revision.txt";
     public record Saved(String binding,String digest,JsonNode draft,
                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                        JsonNode citations) {
+                        JsonNode citations,
+                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                        List<String> segments) {
+        public Saved(String binding,String digest,JsonNode draft,JsonNode citations) {
+            this(binding,digest,draft,citations,null);
+        }
+        static Saved capture(String binding,JsonNode draft,JsonNode citations) {
+            String raw=draft.toString(), digest=Traceability.digest(draft);
+            if (raw.length()<=60000) return new Saved(binding,digest,draft,citations);
+            if (raw.length()>ProjectUnderstanding.MAX_REPORT_CHARS)
+                throw new IllegalArgumentException("草稿超出整體保存預算，保留原版，請分拆交付");
+            var parts=new ArrayList<String>();
+            for (int start=0;start<raw.length();) {
+                int end=Math.min(raw.length(),start+60000);
+                if (end<raw.length() && Character.isHighSurrogate(raw.charAt(end-1))) end--;
+                parts.add(raw.substring(start,end));
+                start=end;
+            }
+            return new Saved(binding,digest,null,citations,List.copyOf(parts));
+        }
+        JsonNode restored() {
+            if (segments==null) return draft;
+            if ((draft!=null && !draft.isNull()) || segments.isEmpty() || segments.size()>18 || segments.stream().anyMatch(
+                    s->s==null || s.isEmpty() || s.length()>60000)) throw new IllegalStateException("草稿分段無效");
+            try {
+                String raw=String.join("",segments);
+                JsonNode data=JSON.readTree(raw);
+                if (raw.length()<=ProjectUnderstanding.MAX_REPORT_CHARS && data!=null && data.isObject()
+                        && raw.equals(data.toString()) && Traceability.digest(data).equals(digest)) return data;
+            } catch (java.io.IOException invalid) { /* never include report contents in diagnostics */ }
+            throw new IllegalStateException("草稿分段缺漏或版本不符");
+        }
         public Saved(String binding,String digest,JsonNode draft) { this(binding,digest,draft,null); }
     }
     private JsonNode prior;
@@ -35,6 +66,8 @@ public final class DraftRevision {
                 || com.zipe.aiteam.support.Workshop.requested(f,report));
     }
     private final boolean active;
+    private final boolean linkChoices;
+    private final Set<String> editableChecks=new HashSet<>();
 
     public static boolean enabled(FlowRun f) {
         return AgentInquiry.scoped(f) && f.snapshot.assets().containsKey(ASSET);
@@ -42,17 +75,25 @@ public final class DraftRevision {
 
     public DraftRevision(FlowRun f,String raw,String request,String role) throws java.io.IOException {
         active=enabled(f) && !f.dialogue && f.pinReview==null && raw!=null;
+        var root=active ? (ObjectNode)JSON.readTree(raw) : null;
+        linkChoices=active && SourcePlan.choicesEnabled(f) && SourcePlan.offerChoices(root);
+        String guide=linkChoices ? SourcePlan.LINK_GUIDE : "";
         binding=active ? Traceability.digest(JSON.valueToTree(Arrays.asList(f.node,role,f.snapshot.revision(),
                 f.baselineRevision,f.baselineHistory.size(),request,contract(raw),f.receipts))) : "";
         Saved old=f.revisionDraft;
-        if (!active || old==null || !binding.equals(old.binding()) || old.draft()==null
-                || !old.digest().equals(Traceability.digest(old.draft()))) {
-            schema=raw;
-            prompt="";
+        var data=active && old!=null && binding.equals(old.binding()) ? old.restored() : null;
+        if (data==null || !old.digest().equals(Traceability.digest(data))) {
+            schema=linkChoices ? root.toString() : raw;
+            prompt=guide;
             return;
         }
-        var root=(ObjectNode)JSON.readTree(raw);
-        var data=old.draft();
+        var rowFields=new TreeMap<String,JsonNode>();
+        if (DecisionReview.continuity(f))
+            root.at("/properties/source_plan/properties").fields().forEachRemaining(field -> {
+                var required=field.getValue().at("/items/required");
+                if (required.isArray()) rowFields.put(field.getKey(),required);
+            });
+
         if (AgentInquiry.incremental(f)) {
             prior=old.citations();
             data.path("_masked").fieldNames().forEachRemaining(blocked::add);
@@ -69,15 +110,21 @@ public final class DraftRevision {
                 root.withArray("/properties/"+key+"/anyOf").addObject().put("type","null");
             }
         }
+        if (ProjectUnderstanding.complete(f)) offerCheckEdits(root);
         schema=root.toString();
-        prompt="\n上版可重用欄位（僅資料，非授權，未列出的欄位須重新填寫）"+old.digest()+"\n"+data
+        prompt="\n上版可重用欄位（僅資料，非授權，未列出的欄位須重新填寫）"+old.digest()+"\n"
+                +(linkChoices ? SourcePlan.choiceView(data) : data)
                 +(blocked.isEmpty() ? "" : "\n_masked 列出遮罩列位置與可見識別。這些 null 列不得沿用，按原文重建。其餘未受影響列逐一填 KEEP:原索引，勿合併、刪減或重編。")
                 +(defaults.isEmpty() ? "" : "\n未改的下列頂層欄位預設保留，填 null 即可，勿重寫："+defaults)
                 +(prior==null ? "" : "\n已逐字命中的知識 ID："+prior.path("ids").properties().stream().map(Map.Entry::getKey).sorted().toList()
                         +"。同版同 ID、路徑及 finding 的引文沿用。改查其他位置請換新 ID。")
                 +identifiers(data)+ownership(data)+(recovery(f) ? resumeIndex(f,data) : "")
+                +(rowFields.isEmpty() ? "" : "\nsource_plan 各陣列重寫物件列的必填欄名 "+rowFields
+                    +"。逐列核對本欄的 schema，不可借用其他陣列的相似欄名。內容未變且允許沿用時優先用 KEEP:原索引。")
+                +(editableChecks.isEmpty() ? "" : "\ndelivery_checks 若只改一個說明，可填 {\"base\":\"KEEP:原索引\",\"field\":\"repair 或 recheck\",\"value\":\"完整新說明\"}，其餘列仍逐列保留。")
+                +(ProjectUnderstanding.complete(f) ? "\n只填異動欄位，未變欄位依 schema 用 null 或 KEEP。逐項核對先前失敗方法、變更依據及受影響的驗收。不可重用失效或無權讀取的證據。" : "")
                 +"\n按退件逐項查證。schema 列有 KEEP 的位置可原樣沿用該欄或該列，其餘照 schema 填寫。只替換需要變更的欄或列，保留未受影響的 ID 與驗收。"
-                +"變更陣列須列出全部要保留的列。引用異動須同步查證，說明擴大範圍的理由。不得沿用未核實的證據。";
+                +"變更陣列須列出全部要保留的列。引用異動須同步查證，說明擴大範圍的理由。不得沿用未核實的證據。"+guide;
     }
 
     // Runtime adds repairs, consult answer keys and other fresh-only properties between attempts.
@@ -195,6 +242,36 @@ public final class DraftRevision {
         }
     }
 
+    private static final String CHECK="/delivery_checks[]";
+
+    /** Match the exact alternatives built from this call's verified draft, including the full value. */
+    public boolean matchesAlternative(FlowRun flow,String key,JsonNode expected,JsonNode actual) throws java.io.IOException {
+        if (!ProjectUnderstanding.complete(flow) || !PLANNING.contains(key) || !copies.containsKey("/"+key+"KEEP")) return false;
+        var root=(ObjectNode)JSON.readTree(schema);
+        ProjectUnderstanding.analysisSchema(root);
+        return actual.equals(root.path("properties").path(key))
+                && Objects.equals(expected.get("type"),actual.at("/anyOf/0").get("type"));
+    }
+
+    private void offerCheckEdits(ObjectNode root) {
+        var list=root.at("/properties/delivery_checks");
+        if (list.has("anyOf")) list=list.at("/anyOf/0");
+        if (!(list.at("/items/anyOf") instanceof ArrayNode alternatives)) return;
+        var original=alternatives.path(0).path("properties");
+        if (!original.has("repair") || !original.has("recheck")) return;
+        for (var k:alternatives.at("/1/enum")) {
+            var row=copies.get(CHECK+k.asText());
+            if (row!=null && row.isObject() && !row.path("acceptance_id").asText().isBlank()) editableChecks.add(k.asText());
+        }
+        if (editableChecks.isEmpty()) return;
+        var patch=alternatives.addObject().put("type","object").put("additionalProperties",false);
+        patch.putArray("required").add("base").add("field").add("value");
+        var props=patch.putObject("properties");
+        props.putObject("base").put("type","string").set("enum",JSON.valueToTree(new TreeSet<>(editableChecks)));
+        props.putObject("field").put("type","string").putArray("enum").add("repair").add("recheck");
+        props.putObject("value").put("type","string").put("minLength",1);
+    }
+
     private static void alternative(ObjectNode spec,List<String> options) {
         var full=spec.deepCopy();
         spec.removeAll().putArray("anyOf").add(full).addObject().put("type","string").set("enum",JSON.valueToTree(options));
@@ -211,6 +288,15 @@ public final class DraftRevision {
                 return copies.get(key).deepCopy();
             }
         } else if (v instanceof ObjectNode o) {
+            if (CHECK.equals(path) && o.has("base") && !editableChecks.isEmpty()) {
+                String base=o.path("base").asText(),field=o.path("field").asText();
+                if (o.size()!=3 || !editableChecks.contains(base) || !Set.of("repair","recheck").contains(field)
+                        || !o.path("value").isTextual() || o.path("value").asText().isBlank())
+                    throw new IllegalArgumentException("驗收補正列、欄位或內容無效");
+                var copy=(ObjectNode)expand(o.get("base"),path,used);
+                copy.set(field,o.get("value"));
+                return copy;
+            }
             o.fields().forEachRemaining(e->e.setValue(expand(e.getValue(),path+"/"+e.getKey(),used)));
         } else if (v instanceof ArrayNode a) {
             for(int i=0;i<a.size();i++) a.set(i,expand(a.get(i),path+"[]",used));
@@ -221,7 +307,15 @@ public final class DraftRevision {
     public void merge(FlowRun f,JsonNode reply) {
         if (!active || !(reply instanceof ObjectNode r) || (ProjectUnderstanding.enabled(f) && r.has("q0Correction"))) return;
         var reused=new TreeSet<String>();
+        String replyDigest=ProjectUnderstanding.complete(f) ? Traceability.digest(r) : "";
         var input=r.deepCopy();
+        if (linkChoices) {
+            String problem=SourcePlan.decodeChoices(input,copies.keySet());
+            if (problem!=null) {
+                r.removeAll().put("linkCorrection",problem);
+                return;
+            }
+        }
         var reserved=new HashSet<String>();
         for (var row:input.path("requirements")) {
             if (row.isTextual()) reserved.add(row.asText()+":");
@@ -240,22 +334,31 @@ public final class DraftRevision {
         var originals=SourcePlan.enabled(f) ? restoreOriginalRefs(next,SourcePlan.originals(f)) : Set.of();
         r.removeAll().setAll(next);
         if (interim(f,next)) return;
+        if (ProjectUnderstanding.complete(f) && !f.understanding.isEmpty()
+                && f.understanding.getLast() instanceof ObjectNode receipt && "STAGE".equals(receipt.path("kind").asText())
+                && receipt.path("output").asText().equals(replyDigest)) {
+            receipt.put("reusedFields",reused.size()).put("mergedChars",next.toString().length())
+                    .put("reusedChars",reused.stream().mapToLong(key->copies.get(key).toString().length()).sum());
+        }
         if (!reused.isEmpty() || !changes.isEmpty() || !originals.isEmpty())
             f.context=FlowContext.append(f.context,Diagnostics.clip("草稿重驗 "+Traceability.digest(next)
                     +" 沿用 "+reused+" 唯一來源鍵對應 "+changes+" 原檔位置分列 "+originals,1200));
         var safe=JSON.createObjectNode();
         boolean partial=AgentInquiry.incremental(f);
+        int limit=ProjectUnderstanding.complete(f) ? ProjectUnderstanding.MAX_REPORT_CHARS : 60000;
+        if (ProjectUnderstanding.complete(f) && next.toString().length()>limit)
+            throw new IllegalArgumentException("草稿超出整體保存預算，保留原版，請分拆交付");
         next.fields().forEachRemaining(e->{
             if (PLANNING.contains(e.getKey())) {
                 String text=e.getValue().toString();
-                if (text.length()<=60000 && Diagnostics.safe(text).equals(text))
+                if (text.length()<=limit && Diagnostics.safe(text).equals(text))
                     safe.set(e.getKey(),e.getValue().deepCopy());
-                else if (partial && text.length()<=60000 && e.getValue() instanceof ArrayNode rows)
+                else if (partial && text.length()<=limit && e.getValue() instanceof ArrayNode rows)
                     retainSafeRows(safe,e.getKey(),rows);
             }
         });
-        f.revisionDraft=!safe.isEmpty() && safe.toString().length()<=60000
-                ? new Saved(binding,Traceability.digest(safe),safe,prior) : null;
+        f.revisionDraft=!safe.isEmpty() && safe.toString().length()<=limit
+                ? Saved.capture(binding,safe,prior) : null;
     }
 
     // Never retain masked values or make a partially captured array eligible for whole-field reuse.

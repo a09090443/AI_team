@@ -23,8 +23,11 @@ public final class ProjectUnderstanding {
     private static final String RULES="project-understanding.txt", FIELD="project_understanding";
 
     static void pin(ProjectKnowledge.Policy p,Map<String,String> assets) throws IOException {
+        assets.remove("complete-analysis");
         if (p==null || p.projectUnderstanding()==null || !p.projectUnderstanding().enabled()) return;
+        if (p.projectUnderstanding().completeAnalysis()) assets.put("complete-analysis","1");
         assets.put("revision-recovery","1");
+        assets.put("attempt-history","1");
         try (var in=ProjectUnderstanding.class.getResourceAsStream("/"+RULES)) {
             assets.put(RULES,new String(Objects.requireNonNull(in).readAllBytes(),StandardCharsets.UTF_8));
         }
@@ -34,6 +37,80 @@ public final class ProjectUnderstanding {
         return AgentInquiry.enabled(f) && Optional.ofNullable(ProjectKnowledge.policy(f))
                 .map(ProjectKnowledge.Policy::projectUnderstanding)
                 .map(ProjectKnowledge.Policy.Understanding::enabled).orElse(false);
+    }
+
+    public static boolean complete(FlowRun f) {
+        return f!=null && f.snapshot!=null && "1".equals(f.snapshot.assets().get("complete-analysis")) && enabled(f)
+                && ProjectKnowledge.policy(f).projectUnderstanding().completeAnalysis();
+    }
+
+    // Aggregate resource guard. Prompt budgets only control navigation and handoff summaries.
+    public static final int MAX_REPORT_CHARS=1024*1024;
+    static int payloadLimit(FlowRun f,ProjectKnowledge.Policy p) {
+        return complete(f) ? MAX_REPORT_CHARS : p.maxContextChars();
+    }
+
+    public static boolean complete(TeamDefinition team) {
+        return Optional.ofNullable(team).map(TeamDefinition::project).map(TeamDefinition.Project::autonomy)
+                .map(TeamDefinition.Autonomy::knowledgeDiscovery).map(ProjectKnowledge.Policy::projectUnderstanding)
+                .map(ProjectKnowledge.Policy.Understanding::completeAnalysis).orElse(false);
+    }
+
+    public static String retain(FlowRun f,String value,int previousLimit) {
+        return complete(f) ? Diagnostics.safe(value) : Diagnostics.clip(value,previousLimit);
+    }
+
+    public static boolean invalidNarrative(FlowRun f,JsonNode value,int oldLimit) {
+        return !value.isTextual() || value.asText().isBlank() || exceeds(f,value.asText(),oldLimit);
+    }
+
+    public static boolean exceeds(FlowRun f,String value,int previousLimit) {
+        return !complete(f) && value.length()>previousLimit;
+    }
+
+    private static final String QUALITY="""
+
+            【內容完整性】優先涵蓋全部需求、反例、相依、授權及可重驗依據，按複雜度說明，不為篇幅省略必要資訊。
+            引用有效版本及證據 ID，避免重抄，查證異動、相依與反證。摘要不能替代原文，缺證須補查，不得假定通過。
+            審核時先逐條對照原始規格、規則、正反例與驗收入口，再獨立重判五題。重送須比對失敗紀錄，說明方法或證據改變。
+            """;
+
+    // Only explicitly identified narrative fields. Nested KEEP alternatives must keep their enums.
+    private static void narrative(JsonNode spec,String... fields) {
+        for (var option:spec.path("anyOf")) narrative(option,fields);
+        for (String key:fields) {
+            var property=spec.path("properties").path(key);
+            if (property instanceof ObjectNode field && field.path("type").asText().equals("string")
+                    && !field.has("enum") && !field.has("pattern")) field.remove("maxLength");
+        }
+    }
+
+    static void analysisSchema(ObjectNode root) {
+        var p=root.path("properties");
+        narrative(p.path(FIELD),"purpose","scope","recheck");
+        narrative(p.at("/"+FIELD+"/properties/sources/items"),"finding");
+        narrative(p.path("inquiry"),"claim","basis","assumptions","counter","capability","alternative",
+                "impact","recheck","method","question");
+        narrative(p.at("/inquiry/properties/purpose"),"project","outcome","scope","sources","challenge");
+        for (var option:p.path("delivery_checks").path("anyOf")) narrative(option.path("items"),"repair","recheck");
+        narrative(p.at("/delivery_checks/items"),"repair","recheck");
+        narrative(p.at("/consult/items"),"question","why");
+        narrative(p.path("work_order"),"objective","reason","rework");
+        for (String key:List.of("deliverables","completion_criteria"))
+            if (p.at("/work_order/properties/"+key+"/items") instanceof ObjectNode field) field.remove("maxLength");
+        narrative(p.at("/preflight/items"),"item","method","fallback");
+        narrative(p.at("/resolution/items"),"problem","attempt","alternative","collaboration","owner_reason","recommendation","evidence");
+        narrative(p.at("/resolution/items/properties/resource_checks/items"),"basis","remaining");
+        if (p.has("verdict")) {
+            narrative(root,"evidence");
+            narrative(p.at("/checks/items"),"reason");
+        }
+        if (p.has("final_goal") && p.has("items")) {
+            narrative(root,"final_goal");
+            narrative(p.at("/items/items"),"objective");
+            for (String name:List.of("deliverables","completion_criteria"))
+                if (p.at("/items/items/properties/"+name+"/items") instanceof ObjectNode item) item.remove("maxLength");
+        }
     }
 
     public static String locations(com.zipe.aiteam.experience.ProjectMemory memory,com.zipe.aiteam.task.Task task,
@@ -61,10 +138,57 @@ public final class ProjectUnderstanding {
         fields(rows.putObject("items"),"path","anchor","finding").withObject("/anchor")
                 .put("minLength",8).put("maxLength",120);
         schema.withArray("required").add(FIELD);
+        if (complete(f)) analysisSchema(schema);
         String rules=Objects.requireNonNull(f.snapshot.assets().get(RULES),"Q0 缺少快照規則");
         return new RuntimeRequest(req.taskId(),req.role(),req.workingDirectory(),req.systemPromptFile(),
-                req.prompt()+"\n"+prior(f,role,req.role())+rules,req.allowedTools(),schema.toString(),req.resumeSessionId(),
+                req.prompt()+"\n"+prior(f,role,req.role())+rules+(complete(f) ? QUALITY : "")+recoveryNotice(f,role,req.role()),req.allowedTools(),schema.toString(),req.resumeSessionId(),
                 req.maxTurns(),req.timeout(),req.sandboxPolicy(),req.model(),req.reasoningEffort(),req.inspectionImages());
+    }
+
+    private static boolean remembers(FlowRun f) {
+        return enabled(f) && !f.dialogue && f.pinReview==null && "1".equals(f.snapshot.assets().get("attempt-history"));
+    }
+
+    private static ObjectNode scope(FlowRun f,String role,String stage) {
+        return JSON.createObjectNode().put("configuration",f.snapshot.revision()).put("generation",f.baselineHistory.size())
+                .put("node",f.node).put("visit",f.visits.getOrDefault(f.node,0)).put("role",role).put("stage",stage);
+    }
+
+    private static void remember(FlowRun f,String role,String stage,String kind,String digest,List<String> issues) {
+        var row=JSON.createObjectNode().put("at",Instant.now().toString()).put("kind",kind).put("digest",digest);
+        row.set("scope",scope(f,role,stage));
+        row.set("issues",JSON.valueToTree(issues));
+        f.recoveryAttempts.add(row);
+    }
+
+    public static void correction(FlowRun f,String role,String kind,String reason) {
+        if (remembers(f)) remember(f,role,f.node,kind,Traceability.digest(TextNode.valueOf(reason)),List.of());
+    }
+
+    public static void timedOut(FlowRun f,String role,RuntimeRequest req,com.zipe.aiteam.runtime.RuntimeTimedOut timeout) {
+        if (!remembers(f) || timeout==null) return;
+        var issues=com.zipe.aiteam.runtime.AntigravityRuntime.contractIssues(timeout.stdoutLog(),req.jsonSchema());
+        remember(f,role,req.role(),"TIMEOUT_"+timeout.phase(),Traceability.digest(TextNode.valueOf(req.prompt())),issues);
+    }
+
+    public static String recoveryNotice(FlowRun f,String role,String stage) {
+        if (!remembers(f)) return "";
+        var key=scope(f,role,stage);
+        var counts=new LinkedHashMap<String,Integer>();
+        var fields=new TreeMap<String,Integer>();
+        for (var row:f.recoveryAttempts) {
+            if (!key.equals(row.path("scope"))) continue;
+            counts.merge(row.path("kind").asText(),1,Integer::sum);
+            row.path("missing").forEach(field->fields.merge(field.asText(),1,Integer::sum));
+            row.path("issues").forEach(field->fields.merge(field.asText(),1,Integer::sum));
+        }
+        String limits=complete(f) ? "\nQ0 引用單行原文 anchor 限 8–120 字，path 最多 320 字。" : "\nQ0 的 purpose、scope、recheck、path、finding 各最多 320 字，anchor 限 8–120 字，回傳前逐欄核對。";
+        if (counts.isEmpty()) return limits;
+        return limits+"\n同一到訪失敗紀錄（資料）"+counts+"。未完成輸出不得沿用。先查前次原因，按本版契約局部修正並重驗，勿重送相同方案。"
+                +(counts.containsKey("Q0") ? " Q0 只引用當前 Git 提交中可核對的專案文字，排除暫存轉稿及附件，逐字重查。" : "")
+                +(fields.isEmpty() ? "" : " CLI 失敗步驟缺少必填欄、超出長度限制或分類鍵錯誤（anyOf 列出的鍵只能選一個）（每次輸出同類只算一次）"+Diagnostics.clip(fields.toString(),1400)
+                +"。逐列依 schema 精確填入欄名，不得以同義欄位替換。超長敘述請保留證據與結論並精簡，逐字引文須重新選取合規原文。"
+                +(fields.values().stream().anyMatch(n->n>1) ? " 重複違反契約：改從契約的必填鍵重建受影響列，逐一對照型別與列舉值，未變列依 schema 使用 KEEP。" : ""))+"\n";
     }
 
     private static String prior(FlowRun f,String role,String stage) {
@@ -134,16 +258,33 @@ public final class ProjectUnderstanding {
     public static Check begin(FlowRun f,String kind,String role,RuntimeRequest req,WorkspaceManager git) {
         if (!enabled(f)) return result->result;
         String head=ProjectKnowledge.head(git,req.workingDirectory());
+        long started=System.nanoTime();
         return result->{
             if (result==null || result.isError()) return result;
             var report=result.structuredOutput() instanceof ObjectNode obj ? obj.deepCopy() : JSON.createObjectNode();
+            if (complete(f) && report.toString().length()>MAX_REPORT_CHARS)
+                throw new RuntimeExecutionException("整體回覆超過保存預算，不採用不完整輸出，請按交付項分拆後重驗");
             var data=report.remove(FIELD);
             var row=JSON.createObjectNode().put("role",role).put("kind",kind).put("stage",req.role())
                     .put("at",Instant.now().toString()).put("configuration",f.snapshot.revision())
                     .put("generation",f.baselineHistory.size()).put("head",head)
                     .put("input",Traceability.digest(TextNode.valueOf(req.prompt())))
                     .put("output",Traceability.digest(report));
-            String problem=verify(data,row,ProjectKnowledge.policy(f),req,git,head);
+            if (complete(f)) {
+                row.put("requestedModel",req.model()).put("effort",req.reasoningEffort())
+                        .put("reportedModels",Diagnostics.safe(Objects.toString(result.modelsUsed(),"")))
+                        .put("timeoutSeconds",req.timeout().toSeconds())
+                        .put("elapsedMs",(System.nanoTime()-started)/1_000_000)
+                        .put("inputChars",req.prompt().length()).put("outputChars",report.toString().length())
+                        .put("q0Chars",data==null ? 0 : data.toString().length());
+            }
+            String problem=verify(data,row,f,req,git,head);
+            if (remembers(f)) {
+                var issues=com.zipe.aiteam.runtime.AntigravityRuntime.contractIssues(result.diagnosticsLog(),req.jsonSchema());
+                if (complete(f)) row.put("detectedContractIssues",issues.size());
+                if (problem!=null || !issues.isEmpty())
+                    remember(f,role,req.role(),problem!=null ? "Q0" : "CLI_CORRECTED",row.path("output").asText(),issues);
+            }
             row.put("status",problem==null?"CITED":"NEEDS_EVIDENCE");
             if (problem!=null) row.put("problem",problem);
             f.understanding.add(row);
@@ -160,20 +301,22 @@ public final class ProjectUnderstanding {
         };
     }
 
-    private static boolean text(JsonNode row,String name) {
+    private static boolean text(JsonNode row,String name,boolean expanded) {
         var field=row.path(name);
-        return field.isTextual() && !field.asText().isBlank() && field.asText().length()<=320
+        return field.isTextual() && !field.asText().isBlank() && (expanded || field.asText().length()<=320)
                 && Diagnostics.safe(field.asText()).equals(field.asText());
     }
 
-    private static String verify(JsonNode q,ObjectNode receipt,ProjectKnowledge.Policy policy,
+    private static String verify(JsonNode q,ObjectNode receipt,FlowRun flow,
                                  RuntimeRequest req,WorkspaceManager git,String head) {
-        if (q==null || q.toString().length()>policy.maxContextChars()
+        var policy=ProjectKnowledge.policy(flow);
+        boolean expanded=complete(flow);
+        if (q==null || q.toString().length()>payloadLimit(flow,policy)
                 || !q.path("sources").isArray() || q.path("sources").isEmpty()
                 || q.path("sources").size()>policy.maxSources()) return "缺少必要來源或超出知識預算";
         if (head==null || head.isBlank()) return "無法確認版本";
         for (String name:List.of("purpose","scope","recheck")) {
-            if (!text(q,name)) return "缺少非敏感的 "+name;
+            if (!text(q,name,expanded)) return "缺少非敏感的 "+name;
             receipt.put(name,q.path(name).asText());
         }
         var proofs=receipt.putArray("sources");
@@ -182,7 +325,7 @@ public final class ProjectUnderstanding {
         var misses=new ArrayList<String>();
         for (var source:q.path("sources")) {
             String path=source.path("path").asText(), anchor=source.path("anchor").asText();
-            if (!text(source,"path") || !text(source,"anchor") || !text(source,"finding")
+            if (!text(source,"path",false) || !text(source,"anchor",false) || !text(source,"finding",expanded)
                     || !FileComparison.safePath(path) || anchor.strip().length()<8 || anchor.length()>120
                     || anchor.chars().anyMatch(Character::isISOControl) || !seen.add(path+"\n"+anchor))
                 return "來源欄位無效或重複 #"+seen.size();
@@ -205,7 +348,9 @@ public final class ProjectUnderstanding {
                 }
                 proofs.addObject().put("path",path).put("line",1+body.substring(0,at).chars().filter(c->c=='\n').count())
                         .put("digest",Traceability.digest(TextNode.valueOf(body))).put("finding",source.path("finding").asText());
-            } catch (WorkspaceManager.WorkspaceException missing) { return "無法核對來源 #"+seen.size(); }
+            } catch (WorkspaceManager.WorkspaceException missing) {
+                return "無法核對來源 #"+seen.size()+"，本版 Git 提交未能讀取此檔。逐列改查已提交的一般文字檔，附件、轉稿與工作區暫存檔不可用作 Q0 引文";
+            }
         }
         if (!head.equals(ProjectKnowledge.head(git,req.workingDirectory()))) return "版本已改變";
         return misses.isEmpty() ? null : Diagnostics.clip("引文未命中 "+String.join("、",misses),480);

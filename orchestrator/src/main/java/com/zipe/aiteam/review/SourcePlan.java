@@ -17,6 +17,62 @@ public final class SourcePlan {
     private static final List<String> MODES = List.of("ANALYSIS","REFERENCE","SPECIFICATION","PROCEDURE","FULL");
     private static final List<String> TYPES = List.of("USER_TASK","PROJECT_CONTEXT","PROJECT_RULE","ATTACHMENT","DERIVED","REVIEW");
     private static final List<String> LEVELS = List.of("REQUIRED","CONDITIONAL","OPTIONAL","OUT_OF_SCOPE");
+    private static final Set<String> DETAILS=Set.of("id","source","ref","reason");
+    static final String LINK_GUIDE="\nsource_plan.links 每個新列只選一個外層鍵 REQUIRED、CONDITIONAL、OPTIONAL 或 OUT_OF_SCOPE。"
+            +"例如 {\"REQUIRED\":{\"id\":\"R1\",\"source\":\"USER_TASK\",\"ref\":\"原始要求位置\",\"reason\":\"必要理由\"}}。"
+            +"內層只能填 id、source、ref、reason。系統依所選鍵寫入 necessity。允許時用 KEEP:原索引。";
+
+    // Present reusable rows in the same shape as new rows. Keep the sealed draft and masked slots intact.
+    static JsonNode choiceView(JsonNode draft) {
+        var view=draft.deepCopy();
+        if (view.at("/source_plan/links") instanceof ArrayNode links) {
+            for (int i=0;i<links.size();i++) {
+                if (!(links.get(i) instanceof ObjectNode row)) continue;
+                String level=row.path("necessity").asText();
+                if (!LEVELS.contains(level)) continue;
+                row.remove("necessity");
+                links.set(i,JsonNodeFactory.instance.objectNode().set(level,row));
+            }
+        }
+        return view;
+    }
+
+    static boolean choicesEnabled(FlowRun f) {
+        return enabled(f) && "1".equals(f.snapshot.assets().get("link-choices"));
+    }
+
+    // Only the model-facing shape changes. Stored links, ordering and references stay canonical.
+    static boolean offerChoices(ObjectNode root) {
+        var item=root.at("/properties/source_plan/properties/links/items");
+        if (!(item instanceof ObjectNode link) || !link.at("/properties/necessity/enum").isArray()) return false;
+        var details=link.deepCopy();
+        details.withObject("/properties").remove("necessity");
+        details.putArray("required").add("id").add("source").add("ref").add("reason");
+        var alternatives=link.removeAll().put("type","object").putArray("anyOf");
+        for (String level:LEVELS) {
+            var choice=alternatives.addObject().put("type","object").put("additionalProperties",false);
+            choice.putArray("required").add(level);
+            choice.putObject("properties").set(level,details.deepCopy());
+        }
+        return true;
+    }
+
+    static String decodeChoices(ObjectNode input,Set<String> copies) {
+        if (!(input.at("/source_plan/links") instanceof ArrayNode links)) return null;
+        for (int i=0;i<links.size();i++) {
+            var row=links.get(i);
+            if (row.isTextual() && copies.contains("/source_plan/links[]"+row.asText())) continue;
+            String level=row.isObject() && row.size()==1 ? row.fieldNames().next() : "";
+            String position="source_plan.links["+i+"] ";
+            if (!LEVELS.contains(level) || !(row.get(level) instanceof ObjectNode data))
+                return position+"必須且只能選一種必要性。"+LINK_GUIDE;
+            if (data.size()!=DETAILS.size() || !DETAILS.stream().allMatch(k -> data.path(k).isTextual() && !data.path(k).asText().isBlank())
+                    || !TYPES.contains(data.path("source").asText()))
+                return position+"內層欄位或來源類型錯誤。"+LINK_GUIDE;
+            links.set(i,data.deepCopy().put("necessity",level));
+        }
+        return null;
+    }
 
     public static boolean enabled(FlowRun f) {
         return EvidencePlan.enabled(f) && RequirementReview.policy(f.snapshot.definition()).sourcePlanning();
@@ -87,6 +143,8 @@ public final class SourcePlan {
         report.path("requirements").forEach(r -> ids.add(r.path("id").asText()));
         var covered=new HashSet<String>();
         for (var link:plan.path("links")) {
+            if (choicesEnabled(f) && (link.size()!=5 || !link.has("necessity")))
+                return "source_plan.links 必須有唯一的 necessity 及四個明細欄位，請依本輪契約重填";
             String id=link.path("id").asText(), type=link.path("source").asText();
             String level=link.path("necessity").asText();
             if (!valid(link,"id","ref","reason") || !TYPES.contains(type) || !LEVELS.contains(level)

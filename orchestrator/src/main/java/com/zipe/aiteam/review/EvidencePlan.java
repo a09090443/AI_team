@@ -28,7 +28,7 @@ public final class EvidencePlan {
         return out;
     }
 
-    private static List<RequirementReview.Entry> history(FlowRun f) {
+    static List<RequirementReview.Entry> history(FlowRun f) {
         return f.requirementReviews.stream().filter(e -> e.generation()==f.baselineHistory.size()
                 && f.snapshot.revision().equals(e.configuration())).toList();
     }
@@ -193,7 +193,7 @@ public final class EvidencePlan {
     public static String progress(FlowRun f) {
         if (!enabled(f) || !f.snapshot.definition().entry().equals(f.node)) return "";
         var findings=open(f);
-        var out=new StringBuilder("\n查證時先比較已登錄的操作、角色分工與可組合的產物。只讀查證，不執行候選命令。"
+        var out=new StringBuilder(DecisionReview.trail(f)).append("\n查證時先比較已登錄的操作、角色分工與可組合的產物。只讀查證，不執行候選命令。"
                 +"初稿先按交付物查同版工具輸出與經驗索引，查明能否直接重用，缺件才安排製作。只提與需求有關且有依據的版本敘述。"
                 +"諮詢已有結論時逐項指明沿用或推翻的依據，不能把已知不符的方案延後到執行再確認。先以現有能力重規劃，若需準備工作，在 delivery_checks 說明授權角色、暫存範圍、交接、清理及獨立重驗，"
                 +"核准後才在既有隔離節點實作。能力提案不授權。");
@@ -217,6 +217,33 @@ public final class EvidencePlan {
         return Diagnostics.safe(out.toString());
     }
 
+    // Only follow explicit UPHELD links. Reused local IDs and shared operations do not establish identity.
+    private static Map<String,Set<List<String>>> rejectedMethods(FlowRun f) {
+        var attempts=new HashMap<String,Set<List<String>>>();
+        if (!DecisionReview.continuity(f)) return Map.of();
+        for (var entry:history(f)) {
+            var receipt=entry.adjudication();
+            if (receipt==null || !receipt.path("verified").asBoolean()) continue;
+            for (var ruling:receipt.path("rulings")) {
+                if (!"UPHELD".equals(ruling.path("decision").asText())) continue;
+                String prior=ruling.path("finding").asText();
+                var next=attempts.computeIfAbsent(entry.draft()+"/"+ruling.path("replacement").asText(),k->new HashSet<>());
+                next.addAll(attempts.getOrDefault(prior,Set.of()));
+                Optional.ofNullable(entry.repairs()).ifPresent(rows -> rows.forEach(row -> {
+                    if (prior.equals(row.path("finding").asText())) next.add(attempt(row));
+                }));
+            }
+        }
+        return attempts;
+    }
+
+    private static List<String> attempt(JsonNode row) {
+        var fields=new ArrayList<String>();
+        for (String key:List.of("acceptance_id","response","method","source","recheck"))
+            fields.add(row.path(key).asText().strip().replaceAll("\\s+"," "));
+        return fields;
+    }
+
     static String problem(FlowRun f,JsonNode report) {
         var findings=open(f);
         if (findings.isEmpty()) return null;
@@ -225,11 +252,14 @@ public final class EvidencePlan {
         var sources=new HashSet<>(answers(f).keySet());
         sources.add(f.snapshot.revision());
         var targets=DecisionReview.targets(f,findings.keySet());
+        var blocked=rejectedMethods(f);
         int index=0;
         for (var r:report.path("repairs")) {
             if ((ResourcePolicy.active(f) || DecisionReview.enabled(f)) && !RESPONSES.contains(r.path("response").asText()))
                 return "repairs["+index+"] 須選 REVISE 或 DISPUTE。";
             String key=r.path("finding").asText(), ac=r.path("acceptance_id").asText();
+            if (blocked.getOrDefault(key,Set.of()).contains(attempt(r)))
+                return "repairs["+index+"] "+key+" 的 "+ac+" 沿用已維持退件的修法、來源及重驗。先查證或諮詢，在 method 說明條件與證據變化，無變化請改用其他授權方案。";
             var affected=targets.get(key);
             boolean valid=ids.contains(ac) || affected!=null && affected.contains(ac)
                     && "REVISE".equals(r.path("response").asText()) && DecisionReview.migrated(f,report,key,ac,ids);

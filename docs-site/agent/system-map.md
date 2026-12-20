@@ -10,6 +10,13 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 Slack 通知由 `SlackAudience` 檢查摘要與版面，派工、諮詢與五問另存於任務紀錄。詳見[進度通知](/docs/slack-progress)。
 
+`DraftRevision` 驗證沿用欄位及分段草稿。`DispatchInput` 比對當次授權的完整替代格式。`LiveSupervisor.forReview` 依快照選監督模型，共用原有監督次數。詳見 [Q0](/docs/project-understanding)。
+
+`ProjectUnderstanding` 在同一到訪依版本、角色與階段提取失敗摘要。`ConfiguredExecutor` 交回逾時事件，`AntigravityRuntime` 只從可辨認的失敗步驟定位缺少的必填路徑、長度違規和單鍵分類錯誤。詳見 [Q0 返工接續](/docs/project-understanding#諮詢後返工與逾時接續)。
+
+`EvidencePlan` 依已維持的退件追蹤重複修法。`DecisionReview` 與 `ReviewFields` 在新版用途審查契約下，要求重審解釋新增缺失，並對歷次已修正項目逐一重驗。詳見[配置式團隊](/docs/configurable-team)。
+`DraftRevision` 依快照提供來源分類選項，`SourcePlan` 將唯一選項轉成 `necessity` 後沿用原驗證和儲存格式。
+
 `ProjectKnowledge` 在需求派工前定位版本內知識導航及相對連結，回報時核對原文引用，沿用五問與需求收據傳遞至後續角色。啟用 `decisionReview` 時由 `DecisionReview` 記錄本版指令資格與條款，`RequirementReview` 使用既有審核重試額度獨立重查衝突。詳見[專案知識探索](/docs/configurable-team#專案知識探索)。
 
 `SourcePlan` 按快照擴充需求 schema、核對來源及原檔引用。`ConfiguredExecutor` 將來源提供給階段、諮詢與監督，`FlowReports` 在既有轉交補查內請求缺證診斷。`DecisionHistory` 只交接本輪新裁定的遮蔽摘要。發布與備援資料由 `SourcePlan` 直接讀取快照，執行時仍須另行驗權。

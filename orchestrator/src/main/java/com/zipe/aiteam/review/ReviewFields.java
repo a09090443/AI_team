@@ -71,6 +71,7 @@ final class ReviewFields {
             }
             props.withObject("/issues").put("description","僅已證實且應在本階段阻擋的缺失。正面事實只寫各題 evidence。");
             props.withObject("/unknowns").put("description","僅仍需查證且影響本階段決定的問題。");
+            DecisionReview.continuitySchema(flow,root);
         }
         return root.toString();
     }
@@ -117,11 +118,13 @@ final class ReviewFields {
 
         String prompt() {
             var out=new StringBuilder("\n僅修正下列引用欄位，依原文與本版候選值重新查證。先前未通過的資料不能視為正確。其他欄位固定，修正後仍須整體重驗。無有效選項時用空字串表示未能修復。\n");
+            if (issues.stream().anyMatch(i->i.path().endsWith("/origin")))
+                out.append("重驗歷史修正。僅有已修正收據且本版重查確實復發才填 FROM_RECHECK，將本輪 id 填在對應舊鍵的 issue，逐項重查 proof。其餘維持 - 並填本版證據。若新引入或漏查則重選來源與 change，不得刪除缺失或改判五題。\n");
             int n=0;
             for (var issue:issues) {
                 var row=original.at(issue.path().substring(0,issue.path().lastIndexOf('/')));
                 out.append("fix").append(n++).append(" ").append(issue.path()).append(" 原列 ")
-                        .append(Diagnostics.clip(row.toString(),1400)).append("\n");
+                        .append(issue.path().startsWith("/regressions/") || issue.path().endsWith("/origin") ? row.toString() : Diagnostics.clip(row.toString(),1400)).append("\n");
             }
             return out.toString();
         }
@@ -132,6 +135,18 @@ final class ReviewFields {
             for (var issue:issues) {
                 String key="fix"+n++;
                 root.withArray("required").add(key);
+                if (issue.path().startsWith("/regressions/")) {
+                    var row=root.withObject("/properties").putObject(key).put("type","object").put("additionalProperties",false);
+                    row.putArray("required").add("issue").add("proof");
+                    var properties=row.putObject("properties");
+                    choices(properties.putObject("issue").put("type","string"),issue.choices());
+                    properties.putObject("proof").put("type","string").put("minLength",1);
+                    continue;
+                }
+                if (issue.choices().isEmpty()) {
+                    root.withObject("/properties").putObject(key).put("type","string").put("minLength",1);
+                    continue;
+                }
                 var allowed=new TreeSet<>(issue.choices());
                 allowed.add("");
                 choices(root.withObject("/properties").putObject(key).put("type","string"),allowed);
@@ -149,7 +164,21 @@ final class ReviewFields {
             for (var issue:issues) {
                 String path=issue.path();
                 var selected=patch.path("fix"+n++);
-                if (!selected.isTextual() || !issue.choices().contains(selected.textValue()))
+                if (path.startsWith("/regressions/")) {
+                    var proof=selected.path("proof");
+                    if (!selected.isObject() || selected.size()!=2 || !issue.choices().contains(selected.path("issue").asText(""))
+                            || !selected.path("issue").isTextual() || !proof.isTextual() || proof.asText().isBlank()
+                            || "-".equals(proof.asText().strip())) throw new DecisionReview.Inconclusive("缺少回歸重驗證據 "+path);
+                    var row=(ObjectNode)result.at(path.substring(0,path.lastIndexOf('/')));
+                    row.set("issue",selected.path("issue"));
+                    row.set("proof",proof);
+                    paths.add(path);
+                    paths.add(path.substring(0,path.lastIndexOf('/'))+"/proof");
+                    continue;
+                }
+                if (!selected.isTextual() || (issue.choices().isEmpty()
+                        ? selected.asText().isBlank() || "-".equals(selected.asText().strip())
+                        : !issue.choices().contains(selected.textValue())))
                     throw new DecisionReview.Inconclusive("未完成局部查證 "+path);
                 int sep=path.lastIndexOf('/');
                 ((ObjectNode)result.at(path.substring(0,sep))).set(path.substring(sep+1),selected);
@@ -160,21 +189,41 @@ final class ReviewFields {
         }
     }
 
-    Repair inspect(JsonNode reply,ObjectNode receipt) {
+    Repair inspect(JsonNode reply,ObjectNode receipt) { return inspect(reply,receipt,false); }
+
+    Repair inspect(JsonNode reply,ObjectNode receipt,boolean complete) {
         if (!(reply instanceof ObjectNode object) || !reply.path("inventory").isArray()
                 || !reply.path("findings").isArray() || reply.path("findings").size()>20
                 || reply.path("inventory").size()>96) return null;
         var issues=new ArrayList<Issue>();
         var status=new HashMap<String,String>();
+        var links=new HashSet<String>();
+        if (complete) reply.path("regressions").forEach(r->links.add(r.path("issue").asText()));
+        var orphaned=new TreeSet<String>();
         int i=0;
         for (var row:reply.path("findings")) {
             if (!row.isObject()) return null;
             String prefix="/findings/"+i+++"/";
             status.put(row.path("id").asText(),row.path("status").asText());
+            if (complete && "FROM_RECHECK".equals(row.path("origin").asText())
+                    && !links.contains(row.path("id").asText())) {
+                orphaned.add(row.path("id").asText());
+                issues.add(new Issue(prefix+"origin",Set.of("FROM_RECHECK","INTRODUCED","MISSED","NEW_EVIDENCE","REQUEST_CHANGE")));
+                issues.add(new Issue(prefix+"change",Set.of()));
+            }
             if (!sources.contains(row.path("source").asText())) issues.add(new Issue(prefix+"source",sources));
             if (!keys.contains(row.path("fact").asText())) issues.add(new Issue(prefix+"fact",keys));
             if (!keys.contains(row.path("fact").asText()) && !values.contains(row.path("value").asText()))
                 issues.add(new Issue(prefix+"value",values));
+        }
+        if (!orphaned.isEmpty()) {
+            orphaned.add("-");
+            int index=0;
+            for (var check:reply.path("regressions")) {
+                String prefix="/regressions/"+index+++"/";
+                if (!"-".equals(check.path("issue").asText())) continue;
+                issues.add(new Issue(prefix+"issue",orphaned));
+            }
         }
         i=0;
         for (var row:reply.path("rulings")) {

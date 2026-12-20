@@ -50,10 +50,15 @@ final class DispatchInput {
         return paths;
     }
 
-    static List<Problem> assets(FlowRun flow, Node node) {
+    private static List<Problem> contractProblems(FlowRun flow) {
         var problems = new ArrayList<Problem>();
         if (enforced(flow) && !VERSION.equals(flow.snapshot.assets().get(CONTRACT)))
             problems.add(new Problem("CONTRACT_VERSION", CONTRACT, "不支援的輸入契約版本"));
+        return problems;
+    }
+
+    static List<Problem> assets(FlowRun flow, Node node) {
+        var problems = contractProblems(flow);
         if (!flow.snapshot.definition().roles().containsKey(node.role()))
             problems.add(new Problem("ROLE_MISSING", node.role(), "快照沒有本次角色"));
         for (String path : assetPaths(flow, node)) {
@@ -93,9 +98,7 @@ final class DispatchInput {
         request = com.zipe.aiteam.review.ProjectUnderstanding.prepare(flow, roleId, request);
         Path directory = Files.createTempDirectory(root, request.role() + "-call-");
         String system = Files.readString(request.systemPromptFile());
-        var problems = new ArrayList<Problem>();
-        if (enforced(flow) && !VERSION.equals(flow.snapshot.assets().get(CONTRACT)))
-            problems.add(new Problem("CONTRACT_VERSION", CONTRACT, "不支援的輸入契約版本"));
+        var problems = contractProblems(flow);
         if (!request.allowedTools().equals(List.of("Read", "Grep", "Glob")) || request.resumeSessionId() != null)
             problems.add(new Problem("READ_ONLY_MODE", request.role(), "輔助呼叫必須使用唯讀工具與新 session"));
         Path cwd = request.workingDirectory().toAbsolutePath().normalize();
@@ -112,7 +115,7 @@ final class DispatchInput {
         Role role = flow.snapshot.definition().roles().get(roleId);
         String background = flow.snapshot.assets().get(role.prompt());
         if (background == null || background.isBlank()) problems.add(new Problem("ASSET_MISSING", role.prompt(), "角色背景缺失"));
-        var source = new Source("role-background", role.prompt(), background == null ? "" : hash(background),
+        var source = new Source("role-background", role.prompt(), assetHash(background),
                 "mode-specific; not necessarily injected");
         String index = ProjectSkills.index(cwd, ProjectSkills.policy(flow));
         var indexed = new RuntimeRequest(request.taskId(), request.role(), request.workingDirectory(), request.systemPromptFile(),
@@ -158,6 +161,11 @@ final class DispatchInput {
 
     static List<Problem> inspect(Task task, FlowRun flow, Node node, RuntimeRequest request,
                                  String system, Path handoff) throws IOException {
+        return inspect(task,flow,node,request,system,handoff,null);
+    }
+
+    static List<Problem> inspect(Task task, FlowRun flow, Node node, RuntimeRequest request,
+                                 String system, Path handoff, com.zipe.aiteam.review.DraftRevision revision) throws IOException {
         var problems = new ArrayList<>(assets(flow, node));
         if (!task.id().equals(request.taskId()) || !flow.node.equals(request.role()))
             problems.add(new Problem("IDENTITY", flow.node, "任務或節點與最終請求不一致"));
@@ -198,12 +206,15 @@ final class DispatchInput {
                 if (base != null) {
                     var expected = JSON.readTree(base);
                     if (expected != null && expected.path("properties").isObject()) {
-                        expected.path("properties").fields().forEachRemaining(entry -> {
-                            if (CentralDispatch.worker(flow, node) && Set.of("route", "handoff", "consult").contains(entry.getKey())) return;
+                        var fields=expected.path("properties").fields();
+                        while (fields.hasNext()) {
+                            var entry=fields.next();
+                            if (CentralDispatch.worker(flow, node) && Set.of("route", "handoff", "consult").contains(entry.getKey())) continue;
                             var actual = schema.path("properties").path(entry.getKey());
-                            if (actual.isMissingNode() || !Objects.equals(entry.getValue().get("type"), actual.get("type")))
+                            if (actual.isMissingNode() || !Objects.equals(entry.getValue().get("type"), actual.get("type"))
+                                    && !(revision!=null && revision.matchesAlternative(flow,entry.getKey(),entry.getValue(),actual)))
                                 problems.add(new Problem("SCHEMA_MODE", entry.getKey(), "本階段的輸出欄位缺漏或型別不符"));
-                        });
+                        }
                     }
                 }
                 if (flow.pinReview != null && !system.contains(ScriptPinReview.INSTRUCTIONS))
@@ -267,11 +278,14 @@ final class DispatchInput {
                 if (reason != null) problems.add(new Problem("REPORT_INVALID", id, reason));
             }
         }
+        boolean complete=com.zipe.aiteam.review.ProjectUnderstanding.complete(flow);
+        var omitted=new LinkedHashMap<String,com.fasterxml.jackson.databind.JsonNode>();
         for (var entry : flow.receipts.entrySet()) {
-            Node source = flow.snapshot.definition().nodes().get(entry.getKey());
-            boolean contract = HandoffContext.contract(source);
-            if (contract && !request.prompt().contains(entry.getValue().toString()))
-                problems.add(new Problem("CONTRACT_TRUNCATED", entry.getKey(), "需求或測試計畫未完整附入"));
+            boolean contract=HandoffContext.contract(flow.snapshot.definition().nodes().get(entry.getKey()));
+            if ((contract || complete) && !request.prompt().contains(entry.getValue().toString())) {
+                if (contract) problems.add(new Problem("CONTRACT_TRUNCATED", entry.getKey(), "需求或測試計畫未完整附入"));
+                omitted.put(entry.getKey(),entry.getValue());
+            }
         }
         if (node.gate() == Gate.VERIFICATION) {
             String approval = PlanApproval.blockingReason(flow, node.plan());
@@ -283,18 +297,19 @@ final class DispatchInput {
                     || !Objects.equals(flow.snapshot.revision(), flow.independentEvidence.configuration())))
                 problems.add(new Problem("EVIDENCE_VERSION", flow.node, "獨立驗證收據的需求或配置版本不符"));
         }
-        if (handoff != null && request.prompt().contains(handoff.toAbsolutePath().toString())) {
-            if (!Files.isRegularFile(handoff, LinkOption.NOFOLLOW_LINKS) || !handoff.toRealPath().equals(handoff.toAbsolutePath().normalize()))
-                problems.add(new Problem("HANDOFF_FILE", handoff.getFileName().toString(), "查閱檔缺失或含 symlink"));
+        boolean referenced=handoff!=null && request.prompt().contains(handoff.toAbsolutePath().toString());
+        boolean needed=!omitted.isEmpty() || complete && !flow.blockedFindings.isEmpty();
+        if (referenced || needed) {
+            if (!referenced || !Files.isRegularFile(handoff, LinkOption.NOFOLLOW_LINKS) || !handoff.toRealPath().equals(handoff.toAbsolutePath().normalize()))
+                problems.add(new Problem("HANDOFF_FILE", flow.node, "查閱檔或位置缺失或含 symlink"));
             else {
                 try {
-                    var saved = JSON.readTree(Files.readString(handoff));
-                    if (saved == null || !saved.path("reports").isObject() || !saved.path("blocked_findings").equals(JSON.valueToTree(flow.blockedFindings)))
-                        problems.add(new Problem("HANDOFF_FILE", handoff.getFileName().toString(), "查閱檔的受阻證據或結構不符"));
-                    else saved.path("reports").fields().forEachRemaining(entry -> {
-                        if (!entry.getValue().equals(flow.receipts.get(entry.getKey())))
-                            problems.add(new Problem("HANDOFF_FILE", entry.getKey(), "查閱報告與本輪來源不符"));
-                    });
+                    var saved = Objects.requireNonNullElse(JSON.readTree(Files.readString(handoff)),JSON.nullNode());
+                    var reports=saved.path("reports");
+                    if (!reports.isObject() || !saved.path("blocked_findings").equals(JSON.valueToTree(flow.blockedFindings))
+                            || !flow.receipts.entrySet().containsAll(reports.properties())
+                            || !reports.properties().containsAll(omitted.entrySet()))
+                        problems.add(new Problem("HANDOFF_FILE",handoff.getFileName().toString(),"受阻證據或補充報告缺漏、結構或版本不符"));
                 } catch (IOException invalid) { problems.add(new Problem("HANDOFF_FILE", handoff.getFileName().toString(), "查閱檔無法解析")); }
             }
         }
@@ -305,7 +320,7 @@ final class DispatchInput {
         var sources = new ArrayList<Source>();
         for (String path : assetPaths(flow, node)) {
             String value = flow.snapshot.assets().get(path);
-            sources.add(new Source("asset", Objects.toString(path, ""), value == null ? "" : hash(value), "snapshot"));
+            sources.add(new Source("asset", Objects.toString(path, ""), assetHash(value), "snapshot"));
         }
         flow.receipts.forEach((id, report) -> sources.add(new Source("report", id, hash(report.toString()),
                 request.prompt().contains(report.toString()) ? "inline" : "reference-or-excerpt")));
@@ -322,6 +337,8 @@ final class DispatchInput {
         }
         return sources;
     }
+
+    private static String assetHash(String value) { return value == null ? "" : hash(value); }
 
     static String hash(String value) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))); }

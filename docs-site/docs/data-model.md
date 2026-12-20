@@ -204,15 +204,21 @@ sqlite3 ~/ai-team/ai-team.db "SELECT at,actor,action,detail FROM audit_log WHERE
 
 ## 執行現場：四張 JSON 快照表
 
+可選的 [完整分析](project-understanding.md) 快照固定 `complete-analysis=1`。Q0 紀錄可含 requestedModel、reportedModels、effort、elapsedMs、inputChars、outputChars、q0Chars、detectedContractIssues，草稿合併時可含 reusedFields、mergedChars、reusedChars。字元數不能直接當作 Token 或費用。明確額度中斷記為 QUOTA_WAIT，不產生審核裁定。監督分工保存在 projectUnderstanding.reviewRouting。舊快照無須回填。
+
 新 Q0 快照的資產含 `revision-recovery=1`，沿用既有 `revisionDraft`、`consultations`、`systemRetries`。諮詢暫填內容不覆寫前版草稿，驗收子項的沿用索引在合併時展開。未帶此鍵的快照保留舊契約，不需回填。
 
 ### 需求來源紀錄
+
+新版 Q0 快照另存 `attempt-history=1`。選填的 `FlowRun.recoveryAttempts` 每筆包含時間 `at`、`scope`（配置、需求代次、節點、到訪、角色、階段）、`kind`、`digest`、`issues`。摘要碼對應逾時提示、補正原因或剔除 Q0 的業務輸出。只存 schema 路徑、適用的長度限制與單鍵分類的合法選項，舊版 missing 缺欄路徑仍可讀取，同一中間輸出內去重。已由 CLI 修正的中間錯誤標為 `CLI_CORRECTED`，只有最終有效收據可供驗收。空清單省略，舊資料無須遷移。
 
 [Q0](project-understanding.md) 在快照保存 `knowledgeDiscovery.projectUnderstanding.enabled` 及 `project-understanding.txt`。空的 `FlowRun.understanding` 省略。每筆包含角色、呼叫種類與階段、時間、配置、需求代次、HEAD、輸入與業務輸出摘要碼、用途、範圍、重驗條件、來源路徑／行號／內容摘要碼及查證主張。未通過者可能只有部分欄位及 problem。CITED 表示引文命中，NEEDS_EVIDENCE 表示核對未過。原始引文不存入此清單。唯讀節點缺證時當次報告可含 `q0Correction` 供既有諮詢格式補正。逐項裁定收據的 `sourceVersions` 將知識 ID 對應到來源、查證與前置相依的合併摘要。沿用原表，舊快照不需遷移。
 
 啟用[全流程查證](configurable-team.md#全流程查證)時，`snapshot.definition.collaboration.inquiry` 保存 enabled、pool、methods 與選填的 `purposeReview`，固定查證指引，啟用用途審查時再固定用途指引。`inquiry.purpose` 保存 project、outcome、scope、sources、challenge，下游 `inquiry.purposeRevision` 引用其摘要。五問的 `adjudication` 可含 `purposeRevision`、原回覆摘要 `originalReply`、錯誤路徑 `invalidFields` 及補正路徑 `repairedFields`。節點回報的 `inquiry` 保存 sources、coverage、resolutions 與方法代碼。`consultations` 的 why 以 `inquiry/` 加摘要碼識別異議。啟用逐項裁定時 `requirementReviews[].adjudication.inventory` 記錄獨立來源對照。舊快照不補欄位，無新資料表。
 
 啟用 [專案知識探索](configurable-team.md#專案知識探索) 時，`snapshot.definition.project.autonomy.knowledgeDiscovery` 固定探索設定，`snapshot.assets` 保存候選檔名清單。
+啟用用途審查的新快照會固定 `review-continuity=1`。搭配決策審查時，重審的已證實 findings 另含 `origin`（CONTINUED、REGRESSION、INTRODUCED、MISSED、NEW_EVIDENCE、REQUEST_CHANGE）與 `change`（差異及依據）。有歷次修正時，adjudication.regressions 逐筆存原 finding 鍵、本版 proof 與 issue（本輪問題 ID，無缺口填 `-`）。舊快照無須補欄。原始修法仍查各版 repairs。
+
 啟用 `decisionReview` 時，`source_plan.clauses[]` 記錄條款、來源與驗收。`requirementReviews[].adjudication` 保存該版 clauses、facts、findings、rulings 及 verified。facts 含版本、完整報告摘要碼、操作和資格，附件頁數以原檔摘要碼識別。contradicted 記錄與系統值相反的查證鍵。verified 只表示審核回應通過結構和已申報事實核對，仍要看 result 及個別 finding 的 status。舊快照不需要這些欄位。
 
 `stage_attempt.result.source_plan.knowledge` 隨草稿保存，核准的需求收據沿用 `flow_run.data.receipts`，無 DDL 異動。
@@ -232,6 +238,7 @@ sqlite3 ~/ai-team/ai-team.db "SELECT at,actor,action,detail FROM audit_log WHERE
 - `context` 記錄專案情境、證據及未知事項。
 - `files[]` 每份原檔一筆。以 `ref`（訊息 ID、斜線、檔名、井字號、SHA-256）綁定附件，另存 `mode`、使用者授權依據 `basis` 及 `scope`。無附件填空陣列。
 - `links[]` 以 `id` 對應需求，`source` 可為 USER_TASK、PROJECT_CONTEXT、PROJECT_RULE、ATTACHMENT、DERIVED、REVIEW。以 `ref` 指向依據，附件須完整對應原檔。以 `reason` 說明必要性及條件。`necessity` 為 REQUIRED 或 CONDITIONAL 時須對應採用的需求，OPTIONAL 或 OUT_OF_SCOPE 另編 ID。每項採用需求至少一筆來源，可有多個來源。只存必要摘要，禁止憑證及附件全文。
+  新快照的 `link-choices=1` 只改主責提交方式。系統將唯一分類鍵展開成 `necessity`，儲存、交接與審查維持上述平面格式。
 
 `task_checkpoint`、`direct_request`、`flow_run`、`task_remediation` 結構相同：
 
@@ -316,7 +323,7 @@ snapshot.definition.project.operations 的 `isolatedBuild` 為選填布林值，
 | `board` | 看板，依 `B-<n>` 編號存放 `TeamBoard.Entry`（id、kind、text、to、refs、author、node、status、resolution、supersededBy、origin） |
 | `boardSeq` | 下一個看板編號 |
 | `escalationHistory` | 選填，配置版本、節點、到訪次數與需求版本對應最近一次嚴格複核的 id、verdict、concern、evidence。另以 `review/配置/節點/需求代次/草稿摘要碼/監督類型` 保存一般五問監督意見，與嚴格複核分開，不能用來核准。派工以 `dispatch/配置/節點/到訪次數/需求版本/識別碼` 分筆保存，含 `NEEDS_EVIDENCE`，不覆蓋嚴格裁定。空值省略，歷程另見 audit_log。 |
-| `consultations` | 已完成的問答，型別是 `Consultation.Answer`，以 node、visit、round、index 定位。交付核對開啟時，需求及分流諮詢的非空 `operation_proposals` 以未授權草案附在 evidence，草案最多保留 4,000 字元，完整回覆見 stage_result |
+| `consultations` | 已完成的問答，型別是 `Consultation.Answer`，以 node、visit、round、index 定位。交付核對開啟時，需求及分流諮詢的非空 `operation_proposals` 以未授權草案附在 evidence，草案預設最多保留 4,000 字元（完整分析保留經安全處理的全文），完整回覆見 stage_result |
 | `pendingConsult` | 還沒答完的一輪，型別是 `Consultation.Pending` |
 | `consultUsed` | 整個任務已用掉的諮詢額度，含工具委託、審查、測試及選用分類。snapshot.definition.collaboration.workshop 可含 lifecycle、runnerSha256、instructions 和 imports，省略時沿用舊設定。產物與使用紀錄存於檔案，見[工具委託](configurable-team.md#工具與-skill-委託) |
 | `serviceCommittedPaths` | 只部署的 service 由系統提交的部署檔路徑（2026-10-31）；service_triage 改派開發時據此移出，空值不寫入 |
@@ -362,7 +369,7 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `acceptanceOwner` | String | 需求／驗收負責人，來自 `task.requester_user_id`。所有核准都比對這個值 |
 | `ownerPublishBy` | String | 負責人以「開 PR」命令發布、但審查還沒跑時記下指令者；走到發布核准節點且檢查全過就直接發布。停下等人時清除。2026-10-08 起。null 也會寫出，所以新版存過的任務舊 JAR 都讀不了（回滾要注意） |
 | `baselineRevision` | String | 需求基準摘要。需求節點產出後建立；需求變更會清空並連帶清掉 `receipts`／`heads` |
-| `revisionDraft` | Saved | 選填，含 binding（節點、角色、請求、設定、基準、需求代次、上游回報及可沿用規劃欄位 schema 的摘要）、digest 與待查 draft。部分保留的最外層規劃陣列以 `null` 佔位，`draft._masked` 只記錄未保存的列位置及安全識別，參與 digest，不能作為回報沿用。新版選填 `citations` 記錄當次 Git head 及已命中的 ID 對應（來源身分摘要與可安全保存的原文定位），用於下次重新查核。`checks.proofs` 可含 `reused`、`submittedDigest`、`candidateLines`，五問 `adjudication.reviewedExclusions` 記下獨立複核排除的原條款 ID，`adjudication.independentLookup` 標示最後一次同版唯讀補查。只保留最近一份可用草稿，通過節點登錄收據時清除。不可作為已核准或已驗證證據。 |
+| `revisionDraft` | Saved | 選填，含 binding（節點、角色、請求、設定、基準、需求代次、上游回報及可沿用規劃欄位 schema 的摘要）、digest 與待查 draft。完整分析的大型草稿改存 segments，按序合併並核對 digest 後使用。部分保留的最外層規劃陣列以 `null` 佔位，`draft._masked` 只記錄未保存的列位置及安全識別，參與 digest，不能作為回報沿用。新版選填 `citations` 記錄當次 Git head 及已命中的 ID 對應（來源身分摘要與可安全保存的原文定位），用於下次重新查核。`checks.proofs` 可含 `reused`、`submittedDigest`、`candidateLines`，五問 `adjudication.reviewedExclusions` 記下獨立複核排除的原條款 ID，`adjudication.independentLookup` 標示最後一次同版唯讀補查。只保留最近一份可用草稿，通過節點登錄收據時清除。不可作為已核准或已驗證證據。 |
 | `requirementReviews` | List | 新版用途審查的 `PREFLIGHT` 由 system 記錄，沒有模型與逐題判定，佔歷程總額度。五問歷程，含任務、需求代次、原文摘要碼、配置與草稿版本、審核角色與模型、時間、耗時、結果、原因及逐題回答、裁定和證據。啟用 `requirementReview.evidencePlanning` 後重送時可存 `repairs` 陣列，每筆含 finding（草稿摘要碼加題號或 contract，啟用 decisionReview 時以發現 ID 取代題號）、acceptance_id、method、source（配置版本或諮詢摘要碼）、recheck。同時開啟 `resources.enabled` 或 `knowledgeDiscovery.decisionReview` 時重送項另含 `response`（REVISE 或 DISPUTE），不回填舊項。舊紀錄缺欄位時讀為 null，未提供時不輸出。呼叫前先存未完成的 ERROR，回報後更新該筆。空清單省略 |
 | `requirementSeal` | Object | 通過後綁定任務、原文、配置、基準、草稿及動態工作圖版本。需求重建時清空 |
 | `documentReviewTrace` | String | 文件選路的觀察識別，連結同一任務的決策與新文件收據。舊快照無此欄位 |

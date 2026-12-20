@@ -142,8 +142,8 @@ final class CentralDispatch {
             var fields = packet.putObject("properties");
             for (String key : List.of("node", "role", "objective", "reason", "rework"))
                 fields.putObject(key).put("type", "string").put("minLength", 1).put("maxLength", 2000);
-            for (String key : List.of("acceptance_ids", "deliverables", "completion_criteria")) {
-                var list = fields.putObject(key).put("type", "array").put("minItems", 1).put("maxItems", limit(key));
+            for (var field : ORDER_LISTS) {
+                var list = fields.putObject(field.key()).put("type", "array").put("minItems", 1).put("maxItems", field.maxItems());
                 list.putObject("items").put("type", "string").put("minLength", 1).put("maxLength", 500);
             }
             var operationIds = fields.putObject("operation_ids").put("type", "array").put("maxItems", 35);
@@ -171,13 +171,16 @@ final class CentralDispatch {
         if (!keys.equals(Set.of("node", "role", "objective", "reason", "rework", "acceptance_ids", "deliverables", "completion_criteria")))
             throw new IllegalArgumentException("工作單欄位不符；不得加入權限、核准或任意操作");
         for (String key : List.of("node", "role", "objective", "reason", "rework"))
-            if (!o.path(key).isTextual() || o.path(key).asText().isBlank() || o.path(key).asText().length() > 2000)
+            if (!o.path(key).isTextual() || o.path(key).asText().isBlank() || o.path(key).asText().length() > 2000 && (Set.of("node","role").contains(key) || !com.zipe.aiteam.review.ProjectUnderstanding.complete(f)))
                 throw new IllegalArgumentException("工作單缺少有效 " + key);
-        for (String key : List.of("acceptance_ids", "deliverables", "completion_criteria"))
-            if (!o.path(key).isArray() || o.path(key).isEmpty() || o.path(key).size() > limit(key)
-                    || WorkBrief.strings(o.path(key)).stream().anyMatch(v -> v.isBlank() || v.length() > 500)
-                    || java.util.stream.StreamSupport.stream(o.path(key).spliterator(), false).anyMatch(v -> !v.isTextual()))
-                throw new IllegalArgumentException("工作單缺少有效 " + key);
+        boolean complete=com.zipe.aiteam.review.ProjectUnderstanding.complete(f);
+        for (var field : ORDER_LISTS) {
+            var values=o.path(field.key());
+            if (!values.isArray() || values.isEmpty() || values.size() > field.maxItems()
+                    || java.util.stream.StreamSupport.stream(values.spliterator(), false).anyMatch(v ->
+                        !v.isTextual() || v.asText().isBlank() || v.asText().length()>500 && (!field.narrative() || !complete)))
+                throw new IllegalArgumentException("工作單缺少有效 " + field.key());
+        }
         String role = o.path("role").asText();
         if (!AgentDispatch.roles(node).contains(role)) throw new IllegalArgumentException("工作單角色未獲此階段授權：" + role);
         JsonNode baseline = source.gate() == Gate.REQUIREMENTS ? report : Traceability.baseline(f);
@@ -214,7 +217,10 @@ final class CentralDispatch {
         return false;
     }
 
-    private static int limit(String key) { return key.equals("acceptance_ids") ? 64 : key.equals("deliverables") ? 8 : 12; }
+    private record OrderList(String key,int maxItems,boolean narrative) {}
+    private static final List<OrderList> ORDER_LISTS=List.of(
+            new OrderList("acceptance_ids",64,false), new OrderList("deliverables",8,true),
+            new OrderList("completion_criteria",12,true));
 
     static void save(FlowRun f, Order o, String head) {
         if (o == null) return;

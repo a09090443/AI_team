@@ -10,6 +10,12 @@ import static org.assertj.core.api.Assertions.*;
 
 class QuotaExceededTest {
     @TempDir Path tmp;
+    @Test void exhaustedQuotaOnlyFromProviderFailure() throws Exception {
+        assertThat(QuotaExceeded.explicit("Individual quota reached. Resets in 54m14s.")).isTrue();
+        assertThat(QuotaExceeded.explicit("429, quota status unknown")).isFalse();
+        assertThat(QuotaExceeded.explicit("quota not reached")).isFalse();
+        QuotaExceeded.check("codex","{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Individual quota reached\"}}","log");
+    }
     @Test void sessionLimit辨識且保留重置原文() {
         assertThatThrownBy(() -> QuotaExceeded.check("claude-code", "{\"is_error\":true,\"subtype\":\"success\",\"api_error_status\":429,\"result\":\"You've hit your session limit · resets 6:30pm (UTC)\"}", "log"))
                 .isInstanceOf(QuotaExceeded.class).hasMessageContaining("resets 6:30pm (UTC)");

@@ -19,7 +19,7 @@ public final class DecisionHistory {
                 || !Set.of(Priority.INCIDENT,Priority.FINAL_DRAFT).contains(priority)
                 || EvidencePlan.open(f).isEmpty()) return result;
         var draft=f.requirementReviews.getLast().draft();
-        String evidence=Diagnostics.clip(Diagnostics.safe(result.evidence()).replaceAll("[\\p{Cntrl}<>@]"," "),600);
+        String evidence=ProjectUnderstanding.retain(f,Diagnostics.safe(result.evidence()).replaceAll("[\\p{Cntrl}<>@]"," "),600);
         var entry=new Entry(draft+"/"+priority,result.verdict(),result.concern(),evidence);
         f.escalationHistory.put(reviewKey(f)+"/"+entry.id(),entry);
         remember.accept(entry);
@@ -42,7 +42,7 @@ public final class DecisionHistory {
     /** 與真人升級、五問異議分區。重送沿用本次訪問，跨訪問不繼承裁定。 */
     public static Assessment dispatch(FlowRun f, Assessment result, java.util.function.Consumer<Entry> remember) {
         String id = UUID.randomUUID().toString().substring(0,12);
-        String proof = Diagnostics.clip(Diagnostics.safe(result.evidence()).replaceAll("[\\p{Cntrl}<>@]"," "),600);
+        String proof = ProjectUnderstanding.retain(f,Diagnostics.safe(result.evidence()).replaceAll("[\\p{Cntrl}<>@]"," "),600);
         var entry = new Entry(id,result.verdict(),result.concern(),proof);
         f.escalationHistory.put("dispatch/"+key(f)+"/"+id,entry);
         remember.accept(entry);
@@ -84,7 +84,7 @@ public final class DecisionHistory {
     public static Assessment capture(FlowRun f, boolean strict, Assessment result) {
         if (!strict) return result;
         var prior = f.escalationHistory.get(key(f));
-        String evidence = Diagnostics.clip(Diagnostics.safe(result.evidence()),1800);
+        String evidence = ProjectUnderstanding.retain(f,Diagnostics.safe(result.evidence()),1800);
         if (prior != null && !"ALIGNED".equals(prior.verdict) && "ALIGNED".equals(result.verdict())
                 && !evidence.contains(prior.id)) {
             return new Assessment("NEEDS_EVIDENCE", Concern.NEEDS_EVIDENCE,"未引用前次裁定 "+prior.id+"，未採納改判。");

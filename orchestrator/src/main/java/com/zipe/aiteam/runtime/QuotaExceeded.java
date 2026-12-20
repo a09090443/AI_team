@@ -8,11 +8,14 @@ import java.util.Locale;
 public final class QuotaExceeded extends AgentRuntime.RuntimeExecutionException {
     public QuotaExceeded(String message) { super(message); }
 
+    // Shared provider error vocabulary only. Never scan prompts, stderr, ordinary messages or tool results.
+    private static final java.util.regex.Pattern EXHAUSTED = java.util.regex.Pattern.compile(
+            "\\b(?:usage[ _]limit|quota)[ _](?:has[ _]been[ _])?reached\\b");
+
     public static boolean explicit(String message) {
         // Codex CLI（0.156.1 實查原始碼）寫的是彎引號「You’ve」，統一成直引號再比對，否則額度停止會被當成一般失敗。
         String s = message.toLowerCase(Locale.ROOT).replace('’', '\'');
-        return s.contains("usage_limit_reached") || s.contains("insufficient_quota")
-                || s.contains("usage limit reached") || s.contains("usage limit has been reached")
+        return EXHAUSTED.matcher(s).find() || s.contains("insufficient_quota")
                 || s.contains("you've hit your usage limit") || s.contains("you have hit your usage limit")
                 || s.contains("you've hit your limit") || s.contains("you have exceeded your current quota")
                 || s.contains("you've hit your session limit") || s.contains("you have hit your session limit")
