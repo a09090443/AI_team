@@ -22,6 +22,18 @@ public final class DraftRevision {
             "out_of_scope_titles","open_questions","source_plan","five_questions","assumptions","risks","recommendations","summary");
     private final String binding, schema, prompt;
     private final Map<String,JsonNode> copies=new HashMap<>();
+    private final Map<String,String> itemOwners=new LinkedHashMap<>();
+    private static final String ITEMS="/requirements[]/acceptance_items[]";
+
+    private static boolean recovery(FlowRun f) {
+        return AgentInquiry.incremental(f) && "1".equals(f.snapshot.assets().get("revision-recovery"));
+    }
+
+    static boolean interim(FlowRun f,JsonNode report) {
+        return recovery(f) && (!report.path("consult").isEmpty()
+                || "CHALLENGE".equals(report.at("/inquiry/decision").asText())
+                || com.zipe.aiteam.support.Workshop.requested(f,report));
+    }
     private final boolean active;
 
     public static boolean enabled(FlowRun f) {
@@ -46,6 +58,7 @@ public final class DraftRevision {
             data.path("_masked").fieldNames().forEachRemaining(blocked::add);
         }
         // Only declarative planning data. Never offer a shortcut for a verdict, permission, action or proof.
+        if (recovery(f)) offerItems(root,data);
         for (String key:PLANNING) {
             var spec=root.path("properties").path(key);
             if (spec.isObject() && data.hasNonNull(key)) offer((ObjectNode)spec,data.path(key),"/"+key);
@@ -62,7 +75,7 @@ public final class DraftRevision {
                 +(defaults.isEmpty() ? "" : "\n未改的下列頂層欄位預設保留，填 null 即可，勿重寫："+defaults)
                 +(prior==null ? "" : "\n已逐字命中的知識 ID："+prior.path("ids").properties().stream().map(Map.Entry::getKey).sorted().toList()
                         +"。同版同 ID、路徑及 finding 的引文沿用。改查其他位置請換新 ID。")
-                +identifiers(data)+ownership(data)
+                +identifiers(data)+ownership(data)+(recovery(f) ? resumeIndex(f,data) : "")
                 +"\n按退件逐項查證。schema 列有 KEEP 的位置可原樣沿用該欄或該列，其餘照 schema 填寫。只替換需要變更的欄或列，保留未受影響的 ID 與驗收。"
                 +"變更陣列須列出全部要保留的列。引用異動須同步查證，說明擴大範圍的理由。不得沿用未核實的證據。";
     }
@@ -109,6 +122,51 @@ public final class DraftRevision {
                 +"。本輪一次重建受影響的 links、clauses.link 與 disclosure.inputs。每個必要來源鍵只能是所屬需求 ID。"
                 +"同一來源若跨不同需求則逐一拆列，保留原文位置與依據。多份來源同屬一需求時各自保留原文依據，"
                 +"不得遺失任何授權限制、降低分類或合併不相容授權。不能確認時沿用受阻程序。",2200);
+    }
+
+    // Only unchanged atomic acceptance rows under their original requirement can be expanded.
+    private void offerItems(ObjectNode root,JsonNode data) {
+        var spec=root.at("/properties/requirements/items/properties/acceptance_items/items");
+        if (!(spec instanceof ObjectNode item) || !"object".equals(item.path("type").asText())) return;
+        var rows=data.path("requirements");
+        for (int i=0;i<rows.size();i++) {
+            var row=rows.path(i);
+            String owner=row.path("id").asText("");
+            if (owner.isBlank() || blocked.contains("/requirements/"+i)) continue;
+            var items=row.path("acceptance_items");
+            for (int j=0;j<items.size();j++) {
+                if (!items.path(j).isObject() || items.path(j).path("id").asText("").isBlank()) continue;
+                String key="KEEP:"+i+":"+j;
+                copies.put(ITEMS+key,items.path(j));
+                itemOwners.put(key,owner);
+            }
+        }
+        if (!itemOwners.isEmpty()) alternative(item,List.copyOf(itemOwners.keySet()));
+    }
+
+    private String resumeIndex(FlowRun f,JsonNode data) {
+        var targets=DecisionReview.targets(f,EvidencePlan.open(f).keySet());
+        var ids=new TreeSet<String>();
+        targets.values().forEach(ids::addAll);
+        var index=JSON.createObjectNode();
+        for (String key:itemOwners.keySet()) {
+            String id=copies.get(ITEMS+key).path("id").asText();
+            index.put(key,id);
+        }
+        String recovery="";
+        if (AutonomousRecovery.resumedAfterTimeout(f)) {
+            var receipt=JSON.createObjectNode().put("draft",f.revisionDraft.digest());
+            var answers=receipt.putArray("consultations");
+            f.consultations.stream().filter(a->a.node().equals(f.node) && a.visit()==f.visits.getOrDefault(f.node,0))
+                    .forEach(a->answers.addObject().put("role",a.role()).put("round",a.round()).put("index",a.index()));
+            recovery="\n逾時恢復，已保存的草稿及本次到訪的答覆索引 "+receipt
+                    +"。未完成的模型輸出不可採用。核對前次退件與已答內容，避免重複諮詢，優先補查未決、變更、相依與反證。";
+        }
+        return recovery+"\n返工接續：以本次核對過的上版草稿為底，諮詢中的暫填欄位不會取代草稿。"
+                +"先按驗收 ID 合併相依修正，再逐項回覆所有退件及待證事項，不可只處理索引所列。"
+                +Diagnostics.clip(Diagnostics.safe("\n退件關聯驗收 "+ids),1000)
+                +(itemOwners.isEmpty() ? "" : "\n重寫需求時，未變的 acceptance_items 可用 KEEP:原需求索引:原驗收索引，從 0 起算，限同需求 ID。"
+                +Diagnostics.clip(Diagnostics.safe(index.toString()),1800));
     }
 
     private void offer(ObjectNode spec,JsonNode value,String path) {
@@ -164,11 +222,24 @@ public final class DraftRevision {
         if (!active || !(reply instanceof ObjectNode r) || (ProjectUnderstanding.enabled(f) && r.has("q0Correction"))) return;
         var reused=new TreeSet<String>();
         var input=r.deepCopy();
+        var reserved=new HashSet<String>();
+        for (var row:input.path("requirements")) {
+            if (row.isTextual()) reserved.add(row.asText()+":");
+        }
+        for (var row:input.path("requirements")) {
+            for (var item:row.path("acceptance_items")) {
+                if (item.isTextual() && !itemOwners.isEmpty()
+                        && (!row.path("id").asText("").equals(itemOwners.get(item.textValue()))
+                        || reserved.stream().anyMatch(item.textValue()::startsWith)))
+                    throw new IllegalArgumentException("驗收沿用索引不存在或不屬於本需求");
+            }
+        }
         for (String key:defaults) if (!input.hasNonNull(key)) input.put(key,"KEEP");
         var next=(ObjectNode)expand(input,"",reused);
         var changes=DecisionReview.enabled(f) ? align(next) : Map.of();
         var originals=SourcePlan.enabled(f) ? restoreOriginalRefs(next,SourcePlan.originals(f)) : Set.of();
         r.removeAll().setAll(next);
+        if (interim(f,next)) return;
         if (!reused.isEmpty() || !changes.isEmpty() || !originals.isEmpty())
             f.context=FlowContext.append(f.context,Diagnostics.clip("草稿重驗 "+Traceability.digest(next)
                     +" 沿用 "+reused+" 唯一來源鍵對應 "+changes+" 原檔位置分列 "+originals,1200));

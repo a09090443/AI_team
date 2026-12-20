@@ -18,6 +18,10 @@ public final class AutonomousRecovery {
     static final String EXTENDED_KEY = "autonomy-timeout-extended:";
     static final String VERIFY_KEY = "autonomy-verify:";
 
+    public static boolean resumedAfterTimeout(FlowRun flow) {
+        return flow.systemRetries.containsKey(EXTENDED_KEY + flow.node);
+    }
+
     public static Autonomy of(FlowRun flow) {
         return flow == null || flow.snapshot == null ? null : flow.snapshot.definition().project().autonomy();
     }

@@ -204,6 +204,8 @@ sqlite3 ~/ai-team/ai-team.db "SELECT at,actor,action,detail FROM audit_log WHERE
 
 ## 執行現場：四張 JSON 快照表
 
+新 Q0 快照的資產含 `revision-recovery=1`，沿用既有 `revisionDraft`、`consultations`、`systemRetries`。諮詢暫填內容不覆寫前版草稿，驗收子項的沿用索引在合併時展開。未帶此鍵的快照保留舊契約，不需回填。
+
 ### 需求來源紀錄
 
 [Q0](project-understanding.md) 在快照保存 `knowledgeDiscovery.projectUnderstanding.enabled` 及 `project-understanding.txt`。空的 `FlowRun.understanding` 省略。每筆包含角色、呼叫種類與階段、時間、配置、需求代次、HEAD、輸入與業務輸出摘要碼、用途、範圍、重驗條件、來源路徑／行號／內容摘要碼及查證主張。未通過者可能只有部分欄位及 problem。CITED 表示引文命中，NEEDS_EVIDENCE 表示核對未過。原始引文不存入此清單。唯讀節點缺證時當次報告可含 `q0Correction` 供既有諮詢格式補正。逐項裁定收據的 `sourceVersions` 將知識 ID 對應到來源、查證與前置相依的合併摘要。沿用原表，舊快照不需遷移。

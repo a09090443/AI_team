@@ -24,6 +24,7 @@ public final class ProjectUnderstanding {
 
     static void pin(ProjectKnowledge.Policy p,Map<String,String> assets) throws IOException {
         if (p==null || p.projectUnderstanding()==null || !p.projectUnderstanding().enabled()) return;
+        assets.put("revision-recovery","1");
         try (var in=ProjectUnderstanding.class.getResourceAsStream("/"+RULES)) {
             assets.put(RULES,new String(Objects.requireNonNull(in).readAllBytes(),StandardCharsets.UTF_8));
         }

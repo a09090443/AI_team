@@ -14,6 +14,45 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ProjectKnowledgeTest {
+    @Test void consultationAndRecoveryKeepTheLastDraftAndOnlyResumeCurrentAnswers() throws Exception {
+        enableQ0();
+        f.node="intake";
+        f.visits.put(f.node,2);
+        String contract=Files.readString(Path.of("teams/schemas/requirements.json"));
+        var initial=json.createObjectNode();
+        initial.putArray("requirements").addObject().put("id","Article").putArray("acceptance_items")
+                .addObject().put("id","Published").put("criterion","only published articles");
+        new DraftRevision(f,contract,"request","owner").merge(f,initial);
+        var saved=f.revisionDraft;
+        var interim=json.createObjectNode();
+        interim.putArray("requirements");
+        interim.putArray("consult").addObject().put("role","tester");
+        interim.withObject("/source_plan/knowledge").putArray("sources");
+        new DraftRevision(f,contract,"request","owner").merge(f,interim);
+        ProjectKnowledge.prepare(f,f.snapshot.definition().nodes().get(f.node),git,repo).record(interim);
+        assertThat(f.revisionDraft).isSameAs(saved);
+        f.consultations.add(new Consultation.Answer(f.node,1,1,0,"owner","earlier","question","why","text","LOW","source"));
+        f.consultations.add(new Consultation.Answer(f.node,2,1,0,"owner","tester","question","why","text","LOW","source"));
+        f.systemRetries.put(AutonomousRecovery.EXTENDED_KEY+f.node,1);
+        f=json.readValue(json.writeValueAsString(f),FlowRun.class);
+        var revision=new DraftRevision(f,contract,"request","owner");
+        assertThat(revision.prompt()).contains("逾時恢復","tester","KEEP:0:0","Published").doesNotContain("earlier");
+        assertThat(revision.schema()).contains("KEEP:0:0");
+        var change=json.createObjectNode();
+        var row=change.putArray("requirements").addObject().put("id","Other");
+        var items=row.putArray("acceptance_items").add("KEEP:0:0");
+        assertThatThrownBy(()->revision.merge(f,change)).isInstanceOf(IllegalArgumentException.class);
+        row.put("id","Article");
+        items.add("KEEP:0:0");
+        assertThatThrownBy(()->revision.merge(f,change)).isInstanceOf(IllegalArgumentException.class);
+        items.remove(1);
+        items.addObject().put("id","Hidden").put("criterion","exclude unpublished");
+        revision.merge(f,change);
+        assertThat(change.at("/requirements/0/acceptance_items/0/criterion").asText()).isEqualTo("only published articles");
+        assertThat(change.at("/requirements/0/acceptance_items/1/id").asText()).isEqualTo("Hidden");
+        assertThat(new DraftRevision(f,contract,"changed","owner").prompt()).isEmpty();
+    }
+
     private com.zipe.aiteam.runtime.AgentRuntime.RuntimeRequest q0Request() {
         return new com.zipe.aiteam.runtime.AgentRuntime.RuntimeRequest("1","inspect",repo,repo.resolve("system"),
                 "original",java.util.List.of("Read"),"{\"type\":\"object\",\"properties\":{},\"required\":[]}",

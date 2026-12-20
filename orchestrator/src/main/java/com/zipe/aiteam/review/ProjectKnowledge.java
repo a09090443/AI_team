@@ -197,6 +197,7 @@ public final class ProjectKnowledge {
         var p=policy(f);
         if (p==null || report==null || !(knowledge(report) instanceof ObjectNode k)) return;
         k.remove("checks");
+        if (DraftRevision.interim(f,report)) return;
         if (k.toString().length()>p.maxContextChars() || k.path("sources").size()>p.maxSources()) return;
         var checks=k.putObject("checks");
         if (start==null || start.isBlank() || !start.equals(head(git,cwd))) return;
