@@ -62,6 +62,19 @@ class DeliveryPolicyTest {
     ObjectNode add(String ref) {
         return assess(disclosure.withArray("inputs").addObject()).put("ref",ref).put("use","INCLUDED");
     }
+    @Test void invalidDisclosurePointsToTheRowWithoutEchoingTheValueOrGrantingAccess() {
+        var extra=add("private-invalid-reference");
+        assertThat(InternalDelivery.problem(f,plan)).contains("inputs[2].ref","REQUEST")
+                .doesNotContain("private-invalid-reference");
+        extra.put("ref","REQUEST");
+        assertThat(InternalDelivery.problem(f,plan)).contains("inputs[2].ref");
+        disclosure.withArray("inputs").remove(2);
+        var link=(ObjectNode)disclosure.at("/inputs/1");
+        link.put("scope"," ");
+        assertThat(InternalDelivery.problem(f,plan)).contains("inputs[1]","scope");
+        link.put("scope","redistribute example");
+        assertThat(InternalDelivery.problem(f,plan)).isNull();
+    }
     void seal() {
         InternalDelivery.restrict(f,intake,baseline);
         assertThat(SourcePlan.problem(f,baseline)).isNull();

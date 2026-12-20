@@ -104,10 +104,14 @@ public record DeliveryPolicy(String mode, List<String> allowedDestinations, Stri
         var expected=new HashSet<>(SourcePlan.originals(f));
         expected.add("REQUEST");
         plan.path("links").forEach(link -> expected.add("LINK:"+link.path("id").asText()));
+        int index=0;
         for (var input:d.path("inputs")) {
-            if (!expected.remove(input.path("ref").asText()) || !valid(input)
-                    || !Set.of("INCLUDED","EXCLUDED").contains(input.path("use").asText()))
-                return "資料分類引用重複、無效或缺少使用範圍與證據";
+            String path="source_plan.disclosure.inputs["+(index++)+"]";
+            if (!expected.remove(input.path("ref").asText()))
+                return path+".ref 重複或不在本版來源。需求和全部有效補充共用唯一 REQUEST，保留各自的依據及使用限制。"
+                        +"其餘只填每份原始附件的完整 ref、每個相異 links.id 的 LINK:<id>，各一次。";
+            if (!valid(input) || !Set.of("INCLUDED","EXCLUDED").contains(input.path("use").asText()))
+                return path+" 請核對 classification、use，並填寫非空白 scope 及 evidence";
         }
         if (!expected.isEmpty()) return "請補齊需求、附件及來源連結的分類與依據：" + expected;
         return null;
