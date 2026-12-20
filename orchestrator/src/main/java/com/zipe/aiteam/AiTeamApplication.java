@@ -74,6 +74,10 @@ public class AiTeamApplication implements CommandLineRunner {
     }
 
     public static void main(String[] args) {
+        if (java.util.Arrays.stream(args).anyMatch(a -> a.startsWith("--test-five"))) {
+            System.exit(com.zipe.aiteam.review.FiveQuestionReplay.run(args));
+            return;
+        }
         com.zipe.aiteam.store.DatabaseSettings.configure(System::getenv);
         if (java.util.Arrays.stream(args).anyMatch(a -> a.startsWith("--backfill-experience"))) {
             try (var context=SpringApplication.run(AiTeamApplication.class,args)) {

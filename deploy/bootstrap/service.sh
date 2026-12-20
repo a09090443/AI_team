@@ -2,6 +2,22 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")" && pwd)
 export PATH="$HOME/.local/bin:$PATH"
+# 獨立測試不占服務鎖。相對 JAR 參數不會被下方依絕對路徑辨認的服務 PID 掃描命中。
+if [[ ${1:-} == test-five ]]; then
+  [[ $# -ge 2 && $2 =~ ^[0-9]{1,18}$ ]] || { echo 'usage: service.sh test-five <task-id>' >&2; exit 2; }
+  umask 077
+  cd "$root"
+  export JAVA_HOME=${JAVA_HOME:-$HOME/.local/java}
+  export PATH="$JAVA_HOME/bin:$HOME/.local/node/bin:$HOME/.local/maven/bin:$HOME/.local/bin:$PATH"
+  set -a
+  source ./env.sh
+  [[ ! -f ./team.env ]] || source ./team.env
+  set +a
+  replay_jar=./orchestrator/target/ai-team-orchestrator-0.1.0.jar
+  jar tf "$replay_jar" | grep -Fx 'BOOT-INF/classes/com/zipe/aiteam/review/FiveQuestionReplay.class' >/dev/null ||
+    { echo '目前 JAR 不支援獨立五問測試' >&2; exit 2; }
+  exec java -jar "$replay_jar" "--test-five=$2" "${@:3}"
+fi
 exec 9>"$root/service.lock"
 flock -n 9 || { echo '另一個管理操作正在執行'; exit 1; }
 pids() {
@@ -36,5 +52,5 @@ case ${1:-status} in
   # 只列本實例的連線；同一台 VM 有其他實例時，不過濾會把別人的 443 也算進來。
   ss -tnp state established | grep -E ':443' | grep -E "pid=($(echo $current | tr ' ' '|'))," || true
   echo '請確認 443 連線屬於上述 PID；啟動 log 必須有沙箱自檢通過。';;
- *) echo 'usage: service.sh start|stop|status'; exit 2;;
+ *) echo 'usage: service.sh start|stop|status|test-five <task-id>'; exit 2;;
 esac

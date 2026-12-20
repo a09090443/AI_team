@@ -51,7 +51,10 @@ final class AutonomousResolution {
         ObjectNode props = (ObjectNode) root.get("properties");
         if (!remaining.isEmpty()) StagedDelivery.schema(root,remaining);
         if (intake(flow, node)) {
-            if (RequirementReview.intake(flow, node)) RequirementReview.extend(props,root);
+            if (RequirementReview.intake(flow, node)) {
+                RequirementReview.extend(flow,props,root);
+                com.zipe.aiteam.review.AcceptanceControl.extend(flow,props,root);
+            }
             EvidencePlan.extend(flow,props,root);
             ObjectNode check = fields(List.of("acceptance_id", "owner", "repair", "recheck"));
             var properties = check.withObject("/properties");

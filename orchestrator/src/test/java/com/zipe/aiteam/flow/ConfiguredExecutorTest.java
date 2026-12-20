@@ -16,6 +16,29 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class ConfiguredExecutorTest {
+    @Test void acceptanceSupervisorHasIndependentReadOnlySession() throws Exception {
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        var d=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(flow.snapshot.definition());
+        d.withObject("/project/autonomy").put("capabilityPlanning",true).put("autonomousResolution",true)
+                .putObject("requirementReview").put("reviewer","tester").put("maxRevisions",3)
+                .putObject("changeControl").put("supervisor","infrastructure");
+        var team=json.treeToValue(d,TeamDefinition.class);
+        flow=new FlowRun(new TeamDefinition.Snapshot("test",team,repo.toString(),flow.snapshot.assets()));
+        var decision=json.createObjectNode().put("result","REJECT");
+        when(runtime.execute(any(),any())).thenAnswer(c->{
+            AgentRuntime.RuntimeRequest request=c.getArgument(0);
+            assertThat(request.role()).endsWith(".acceptance-change");
+            assertThat(request.resumeSessionId()).isNull();
+            assertThat(request.allowedTools()).contains("Read").doesNotContain("Write","Edit","Bash");
+            assertThat(request.prompt()).contains("差異鍵");
+            assertThat(Files.readString(request.systemPromptFile())).contains("獨立唯讀驗收變更監督者");
+            return new AgentRuntime.RuntimeResult("sid","",decision,null,false,null,null,null);
+        });
+        assertThat(executor.reviewAcceptanceChange(new Task("42","c","t","u","需求"),flow,"差異鍵",
+                "{\"type\":\"object\"}")).isEqualTo(decision);
+        verify(runtime).execute(any(),any());
+    }
+
     @Test void q0IsInTheActualStageRequestAndDoesNotReplaceBusinessEvidence() throws Exception {
         var json=new com.fasterxml.jackson.databind.ObjectMapper();
         var d=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(flow.snapshot.definition());

@@ -65,6 +65,8 @@ agent_team/
 │       │   ├── SKILL.md              # 取得來源、設計包格式、提交目標 repo 與派工訊息
 │       │   └── references/
 │       │       └── sources.md        # 各來源（Design 畫布、網頁、截圖、Figma）的格式注意事項
+│       ├── five-question-test/
+│       │   └── SKILL.md              # 依任務編號預覽模型及隔離測試五問
 │       └── docs-sync/
 │           └── SKILL.md              # 文件優先核對流程
 │       ├── sandbox-setup/            # 共用沙箱 VM 建立、專案接入、重建與排錯步驟
@@ -123,6 +125,8 @@ agent_team/
 │       │       └── sources.md
 │       └── docs-sync/
 │           └── SKILL.md
+│       ├── five-question-test/
+│       │   └── SKILL.md              # 五問選模與測試 skill 鏡像
 │       ├── sandbox-setup/            # 沙箱建立與接入 skill 的同步鏡像
 │       │   └── SKILL.md
 │       ├── service-build/            # 可攜式服務建置 skill（來源／同步鏡像）
@@ -174,7 +178,7 @@ agent_team/
 ├── orchestrator/                     # 主程式：Java 21／Spring Boot 3.5，Maven 專案
 │   ├── pom.xml
 │   ├── src/main/java/com/zipe/aiteam/
-│   │   ├── AiTeamApplication.java    # 進入點；支援 --validate-team 靜態驗證團隊配置
+│   │   ├── AiTeamApplication.java    # 進入點；支援 --validate-team 靜態驗證與 --test-five 獨立五問
 │   │   ├── agent/                    # legacy 固定管線的階段定義與執行
 │   │   │   ├── StageRunner.java      # 通用階段執行器：組 prompt／schema、呼叫 runtime
 │   │   │   └── StageSpec.java        # 各 legacy 階段的工具、權限、逾時、回合上限
@@ -295,6 +299,9 @@ agent_team/
 │   │   │   ├── DecisionHistory.java  # 同次到訪反證與改判核對
 │   │   │   ├── ResourcePolicy.java    # 資源清單、補裝規則與真人升級查證契約
 │   │   │   ├── EvidencePlan.java      # 規劃查證來源、退件追蹤及重評證據
+│   │   │   ├── FiveQuestionReplay.java # 唯讀取原單、選模、建立隔離環境及保存報告
+│   │   │   ├── QuestionReplay.java   # 獨立測試選題、逐題審核、返工與跨題重驗
+│   │   │   ├── AcceptanceControl.java # 暫定驗收版本、逐項監督收據及同代變更額度
 │   │   │   ├── DecisionReview.java  # 草稿操作資格、條款追溯與異議重驗
 │   │   │   ├── AgentInquiry.java # 全流程來源引用、異議與裁定契約
 │   │   │   ├── ReviewFields.java # 當版五問候選欄位與局部補正
@@ -420,6 +427,7 @@ agent_team/
 │   │   │   ├── ProjectKnowledgeTest.java # 知識來源、過期、偽造與獨立審核回歸
 │   │   │   ├── DeliveryPolicyTest.java # 分類、混合來源及審查效力回歸
 │   │   │   ├── InternalDeliveryTest.java # 角色異議、交付限制與竄改回歸
+│   │   │   ├── AcceptanceControlTest.java # 核准、變更預算、重啟與驗收差異回歸
 │   │   │   ├── FlowBranchBudgetTest.java # javac 統計流程分支與新增字串特判
 │   │   │   ├── FlowEngineTest.java   # 流程、重驗、相容分支評估及派工回歸
 │   │   │   ├── RulesProposalTest.java   # rules 提案路徑、原文雜湊、符號／硬連結與 Linux 套用測試
@@ -430,6 +438,8 @@ agent_team/
 │   │   │   ├── SystemOperationRunnerVmTest.java # Linux 實測代跑沙箱：只開 writes、可綁 localhost、逾時停止
 │   │   │   ├── ServiceArtifactsTest.java # 部署檔保存排除機密、只補缺檔、竄改與超量
 │   │   │   └── ServiceSupportTest.java # 入口對應、對話回覆與交付閘門測試
+│   │   ├── review/
+│   │   │   └── FiveQuestionReplayTest.java # CLI 隔離、原單唯讀與附件回歸
 │   │   ├── runtime/
 │   │   │   ├── LiveSupervisorTest.java # 執行中介入、收據矛盾、節流、續跑及隔離
 │   │   │   ├── ExecutionMetricsTest.java # 用量、異常、回補與統計故障隔離
@@ -614,7 +624,7 @@ agent_team/
 │   │   ├── check-source.sh           # 來源一致性檢查（角色、schema、manifest、Bash 語法）
 │   │   ├── preflight.sh              # 啟動前本機檢查
 │   │   ├── start.sh                  # 載入 env 後啟動 jar
-│   │   ├── service.sh                # 服務 start／stop／status
+│   │   ├── service.sh                # 服務 start／stop／status 與獨立 test-five
 │   │   ├── audit.sh                  # 唯讀稽核查詢，依實例後端選擇資料庫
 │   │   ├── test_database.py         # 資料搬移與備份驗證測試
 │   │   ├── postgresql.sql           # PostgreSQL 查詢相容函式

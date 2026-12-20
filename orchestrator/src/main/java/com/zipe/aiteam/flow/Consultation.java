@@ -131,7 +131,17 @@ public final class Consultation {
         return out.toString();
     }
 
-    static boolean requested(FlowRun flow, JsonNode report) {
+    public static void answerInIsolation(com.zipe.aiteam.task.Task task, FlowRun flow, Node node,
+                                         JsonNode report, ConfiguredExecutor executor) throws Exception {
+        var pending=begin(flow,node,parse(flow,node,report),report);
+        for (int i=nextIndex(flow,pending);i<pending.questions().size();i++) {
+            var reply=executor.consult(task,flow,pending,i);
+            record(flow,pending,i,com.zipe.aiteam.review.FiveQuestionReplay.output(reply));
+        }
+        flow.pendingConsult=null;
+    }
+
+    public static boolean requested(FlowRun flow, JsonNode report) {
         if (!enabled(flow) || report == null) return false;
         JsonNode consult = report.get("consult");
         return com.zipe.aiteam.review.AgentInquiry.needsAttention(flow,report) || com.zipe.aiteam.support.Workshop.requested(flow,report) || consult != null && !consult.isNull() && !(consult.isArray() && consult.isEmpty());

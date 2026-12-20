@@ -20,7 +20,7 @@ import static com.zipe.aiteam.flow.TeamDefinition.*;
 import static com.zipe.aiteam.flow.FlowEngine.*;
 
 /** 驗證角色回報、保存契約與受阻後的轉移。 */
-final class FlowReports {
+public final class FlowReports {
     private final FlowEngine engine;
     private final TeamCatalog catalog;
     private final AiTeamProperties props;
@@ -329,6 +329,13 @@ final class FlowReports {
     }
 
     private StepAction reviewDraft(Task task, FlowRun flow, Node node, JsonNode report) throws Exception {
+        return reviewDraft(task,flow,node,report,executor,store,audit,reason->pauseReview(task,flow,reason));
+    }
+
+    /** 正式送審和隔離測試共用同一預檢、監督、返工與五問契約。停止方式由呼叫端決定。 */
+    public static StepAction reviewDraft(Task task, FlowRun flow, Node node, JsonNode report,
+            ConfiguredExecutor executor, TaskStore store, AuditLog audit,
+            java.util.function.Function<String,StepAction> exhausted) throws Exception {
         var d=flow.snapshot.definition();
         AutonomousResolution.bindProposals(flow,node,report,detail ->
                 audit.record(task.id(),node.role(),AuditLog.ACTION_RECOVERY,detail));
@@ -339,6 +346,11 @@ final class FlowReports {
         Optional.ofNullable(preflight).ifPresent(reason ->
                 executor.remember(task,flow,Event.PREFLIGHT,Traceability.digest(report),reason));
         var factsByDraft=executor.decisionFacts(flow,report);
+        RequirementReview.pinInitial(task,flow,report,()->{
+            store.saveFlow(task.id(),flow);
+            audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,
+                    "驗收暫定基準 "+flow.acceptanceChanges.getLast().version());
+        });
         if (RequirementReview.beforeSubmission(flow,node,report,preflight,
                 facts -> executor.reviewDecision(task,flow,node,LiveSupervisor.Priority.FINAL_DRAFT,facts+com.zipe.aiteam.review.DecisionReview.context(flow,factsByDraft)),
                 detail -> {
@@ -346,17 +358,22 @@ final class FlowReports {
                     audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,detail);
                 })) return StepAction.RECHECK;
         var routes = VerificationPlan.routes(d);
+        int changeOffset=flow.acceptanceChanges.size();
         var outcome=RequirementReview.evaluate(task,flow,report,preflight,
                 routes+EvidencePlan.consultationContext(flow, () -> " 固定操作 "+OperationContract.planning(d))
                         +" 驗收條件 "+d.project().verification()+" 文件圖片 "+RequirementReview.policy(d).documentImages()+" 需求角色規則 "
                         +flow.snapshot.assets().getOrDefault(Objects.toString(node.instructions(),""),""),
                 factsByDraft,RequirementReview.structured(input -> executor.reviewRequirements(task,flow,input),
                         (input,schema) -> executor.reviewRequirements(task,flow,input,schema)),
+                (input,schema) -> executor.reviewAcceptanceChange(task,flow,input,schema),
                 () -> store.saveFlow(task.id(),flow), entry -> {
                     executor.rememberReview(task,flow,entry);
                     String message = "第 "+flow.requirementReviews.size()+" 筆 "+entry.message();
                     audit.record(task.id(),entry.reviewer(),AuditLog.ACTION_RECOVERY,message);
                 });
+        flow.acceptanceChanges.stream().skip(changeOffset).forEach(change->
+                audit.record(task.id(),change.role(),AuditLog.ACTION_RECOVERY,"驗收變更監督 "+change.status()
+                        +" 代次 "+change.generation()+" 差異 "+change.changed()+" "+change.previous()+" → "+change.version()));
         if (outcome==RequirementReview.Outcome.ACCEPT) return StepAction.PROCEED;
         String guidance=EvidencePlan.repeated(flow,outcome==RequirementReview.Outcome.REVISE,preflight!=null)
                 .flatMap(facts -> executor.reviewDecision(task,flow,node,LiveSupervisor.Priority.INCIDENT,facts))
@@ -365,7 +382,7 @@ final class FlowReports {
                 +"。請查證後修正，缺證據可在授權內唯讀諮詢。不得新增需求或降低驗收。");
         store.saveFlow(task.id(),flow);
         if (outcome==RequirementReview.Outcome.REVISE) return StepAction.RECHECK;
-        return pauseReview(task,flow,"送審未完成，請檢查最近的前置或審核紀錄。尚未建立需求基準。"+flow.requirementReviews.getLast().message());
+        return exhausted.apply("送審未完成，請檢查最近的前置或審核紀錄。尚未建立需求基準。"+flow.requirementReviews.getLast().message());
     }
 
     private StepAction pauseReview(Task task, FlowRun flow, String reason) {

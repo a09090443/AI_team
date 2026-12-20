@@ -261,7 +261,7 @@ public class FlowEngine {
                 "任務 #" + task.id() + "｜工作計畫已核准，接下來依計畫執行。");
     }
     /** RECHECK 從已更新的流程狀態重新選節點，包含正常轉移與同節點重送。 */
-    enum StepAction { PROCEED, RECHECK, STOP }
+    public enum StepAction { PROCEED, RECHECK, STOP }
 
     record StepResult<T>(StepAction action, T value) {
         static <T> StepResult<T> ready(T value) { return new StepResult<>(StepAction.PROCEED, value); }

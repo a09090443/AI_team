@@ -12,6 +12,10 @@ description: Slack 上建立與操作任務的指令、按鈕語意，以及維�
 
 啟用[來源查核](/docs/configurable-team#任務與附件來源)時，可在原始訊息分別指定附件用途，例如「依第一份規格做內部範例，第二份只摘要」。要求完全照文件執行仍沿用既有核准。變更用途請在原討論串依需求變更流程補充。
 
+[獨立五問測試](/docs/configurable-team#獨立五問測試)使用原始需求及已登錄附件，不帶入後續補充。在目標實例目錄執行 `bash service.sh test-five <任務編號>`。使用 `$five-question-test <任務編號>` 預設沿用原單模型，從 Q0 逐題測到 Q5。加 `Q3`、`Q2,Q4` 或 `Q3-Q5` 可只測指定題，加「只預覽」可先核對模型、順序與額度。直接使用 CLI 預設採現行配置。只讀原單，結果另存終端列出的 `report.json`，不回寫正式裁定。
+
+啟用[驗收變更監督](/docs/configurable-team#驗收變更監督)後，在任務稽核搜尋「驗收暫定基準」與「驗收變更監督」，比對代次、角色、差異鍵與版本。遭拒時原基準仍有效，逐項理由及證據見授權範圍內的流程快照 `acceptanceChanges`。核准變更不代表五問或正式計畫已通過。
+
 派工或真人升級時可在任務稽核搜尋「決策監督」，核對 DISPATCH、INCIDENT 或五問最後送審前的 FINAL_DRAFT 的判定、失敗或略過原因。若出現 `DRIFTING`，依後方類別核對本輪報告、候選資格與歷史退件；舊稽核可能只有判定。派工前先依目標必要操作篩選角色，模型無法放寬資格。
 
 查派工異議時，依序核對決策監督稽核、`escalationHistory` 的 `dispatch/` 紀錄、下一次交接與獨立收據。補查或要求修正不能證明已解決。
@@ -325,6 +329,9 @@ bash ~/ai-team/preflight.sh
 # status 只列本實例 PID 的 443 連線。同一台 VM 有多個實例時，把 ~/ai-team 換成各自的安裝目錄
 # 服務不是 systemd 常駐服務：VM 重新開機後一律是 STOPPED，要逐一實例手動 start（2026-10-03 VM「Agent」重開機實測）
 bash ~/ai-team/service.sh status|start|stop
+
+# 以目前實例的規則獨立重跑需求與五問，會使用模型額度，參數換成任務編號
+bash ~/ai-team/service.sh test-five <任務編號>
 
 # 唯讀稽核查詢
 bash ~/ai-team/audit.sh list

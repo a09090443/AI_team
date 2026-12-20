@@ -208,6 +208,12 @@ sqlite3 ~/ai-team/ai-team.db "SELECT at,actor,action,detail FROM audit_log WHERE
 
 新 Q0 快照的資產含 `revision-recovery=1`，沿用既有 `revisionDraft`、`consultations`、`systemRetries`。諮詢暫填內容不覆寫前版草稿，驗收子項的沿用索引在合併時展開。未帶此鍵的快照保留舊契約，不需回填。
 
+### 驗收變更紀錄
+
+開啟 [驗收變更監督](configurable-team.md#驗收變更監督) 時，需求報告 `task_assessment` 含 level、risk、uncertainty、existing_capabilities、reusable_assets、required_changes、evidence_refs、route_reason、reassessment_conditions、change_basis，路線沿用外層 route。流程快照 `acceptanceChanges[]` 依 generation 分代，保存 task、request 摘要、configuration、draft、at、role、status、previous、version、criteria、changed、decision、assessment（含 selected_route）。`requirement_<id>` 比對需求層、`item_<id>` 比對原子項目、`excluded` 比對整組排除條件。
+
+`INITIAL` 固定首版，`PENDING` 在呼叫前保存，回覆後改寫為 APPROVE、REJECT、NEEDS_EVIDENCE、INVALID 或 ERROR。只有首版與核准版構成版本鏈。正式 `requirementSeal.acceptanceHistory` 綁定同代紀錄摘要。未啟用時不寫空清單或摘要，不新增資料表。
+
 ### 需求來源紀錄
 
 新版 Q0 快照另存 `attempt-history=1`。選填的 `FlowRun.recoveryAttempts` 每筆包含時間 `at`、`scope`（配置、需求代次、節點、到訪、角色、階段）、`kind`、`digest`、`issues`。摘要碼對應逾時提示、補正原因或剔除 Q0 的業務輸出。只存 schema 路徑、適用的長度限制與單鍵分類的合法選項，舊版 missing 缺欄路徑仍可讀取，同一中間輸出內去重。已由 CLI 修正的中間錯誤標為 `CLI_CORRECTED`，只有最終有效收據可供驗收。空清單省略，舊資料無須遷移。

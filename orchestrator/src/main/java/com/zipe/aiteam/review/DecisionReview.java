@@ -134,6 +134,7 @@ public final class DecisionReview {
 
     public static String schema(FlowRun f) throws java.io.IOException {
         String raw=f.snapshot.assets().get(RequirementReview.SCHEMA);
+        if (f instanceof QuestionReplay test) raw=test.reviewSchema(raw);
         if (!enabled(f)) return raw;
         ObjectNode root=(ObjectNode)JSON.readTree(raw);
         AgentInquiry.inventorySchema(f,root);
@@ -143,7 +144,7 @@ public final class DecisionReview {
         for (String k:List.of("questions","acceptances")) {
             root.withObject("/properties/findings/items").withArray("required").add(k);
             var items=fields.putObject(k).put("type","array").putObject("items").put("type","string");
-            if ("questions".equals(k)) items.set("enum",JSON.valueToTree(RequirementReview.QUESTIONS));
+            if ("questions".equals(k)) items.set("enum",JSON.valueToTree(RequirementReview.questions(f)));
         }
         SourcePlan.record(root,"rulings",RULING).withObject("/decision").set("enum",JSON.valueToTree(ACTIONS));
         return root.toString();
@@ -411,7 +412,7 @@ public final class DecisionReview {
             require(filled(r,FINDING) && validId(id) && ids.add(id) && sources.contains(r.path("source").asText()),
                     "發現缺欄、重複或未引用有效來源 "+id);
             var affected=refs(r.path("acceptances"),ac);
-            var questions=refs(r.path("questions"),RequirementReview.QUESTIONS);
+            var questions=refs(r.path("questions"),RequirementReview.questions(f));
             require(unique.add(List.of(affected,r.path("claim"),key,r.path("location"))),"同一發現請合併題號");
             if ("VERIFIED".equals(r.path("status").asText())) {
                 covered.addAll(questions);
@@ -445,7 +446,7 @@ public final class DecisionReview {
         if (AgentInquiry.incremental(f)) verifyExclusions(f,report,reply,receipt);
         require(unresolved.isEmpty(),"請獨立重查 "+unresolved);
         require(AgentInquiry.incremental(f) || !covered.isEmpty() || tentative.isEmpty(),"查證受限，請核對角色能力或替代來源");
-        for (var q:RequirementReview.QUESTIONS) {
+        for (var q:RequirementReview.questions(f)) {
             String expected=covered.contains(q) ? "REJECT" : tentative.contains(q) ? "NEEDS_EVIDENCE" : "PASS";
             if (!expected.equals(decisions.get(q))) {
                 var conflicts=new ArrayList<String>();

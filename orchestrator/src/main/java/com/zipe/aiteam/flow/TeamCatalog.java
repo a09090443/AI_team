@@ -94,7 +94,7 @@ public class TeamCatalog {
         return new Snapshot(revision(definition, repo.toString(), assets), definition, repo.toString(), Map.copyOf(assets));
     }
     /** 快照版本：配置內容、repo 與資產的雜湊。修補後的快照（例如核准新版釘選腳本）與重新載入檔案得到同一個值。 */
-    static String revision(TeamDefinition definition, String repository, Map<String,String> assets) throws Exception {
+    public static String revision(TeamDefinition definition, String repository, Map<String,String> assets) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         String frozen = mapper.writeValueAsString(definition) + "\n" + repository + "\n" + mapper.writeValueAsString(new TreeMap<>(assets));
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(frozen.getBytes(StandardCharsets.UTF_8)));

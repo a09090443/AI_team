@@ -30,6 +30,10 @@ Slack 通知由 `SlackAudience` 檢查摘要與版面，派工、諮詢與五問
 
 `ConfiguredExecutor` 透過 `ToolLibrary.outputs` 向正式節點、一般唯讀諮詢及決策監督提供本次核對過的產物索引。`EvidencePlan.workspaceFacts` 提供實作候選與路徑限制，供角色區分工作區編輯和系統代跑命令。
 
+[獨立五問測試](/docs/configurable-team#獨立五問測試)由 `AiTeamApplication` 在正式服務初始化前轉交 `FiveQuestionReplay`，只註冊測試所需元件，`--preview` 在建立隔離目錄前結束。實跑依選模結果建立獨立快照，使用隔離的 `TaskStore` 及 `ConfiguredExecutor`。`QuestionReplay` 是僅供 CLI 建立的 `FlowRun` 子類別，以當題的作答與審核契約共用 `FlowReports.reviewDraft`。各題有獨立的退件與審核重試紀錄，同一次測試沿用同一代驗收變更紀錄。不執行正式 `FlowEngine.run` 或封存正式收據。
+
+啟用 [驗收變更監督](/docs/configurable-team#驗收變更監督) 時，`FlowReports` 在補件前呼叫 `RequirementReview.pinInitial`，`review/AcceptanceControl.java` 比對版本，必要時由 `ConfiguredExecutor.reviewAcceptanceChange` 另開唯讀監督，完成逐項核准後才進入本版五問。封存及派工核對驗收歷程。
+
 啟用 `requirementReview` 時，`FlowReports` 在採納草稿前透過 `ConfiguredExecutor` 做唯讀獨立審核，`RequirementReview` 綁定版本，`FlowEngine` 核對後才派工。啟用 `evidencePlanning` 後由 `EvidencePlan` 從同代審核紀錄追蹤退件，`OperationPreflight.preview` 唯讀查核路徑與釘選，正式派工仍須通過沙箱預檢。啟用資源探索時由 `ResourcePolicy` 組合操作、適用節點及入口。真人升級由 `ResourcePolicy` 與 `EvidencePlan` 核對節點、操作及諮詢引用，`AutonomousResolution` 分開計算格式補正與技術重評。`LiveSupervisor` 依共用額度複核，啟用資源查證且補查耗盡時由 `FlowReports` 保存原因並停止。實作代跑依 `ResourcePreparation` 比對探測與補裝收據。
 
 啟用 `capabilityPlanning` 時，`AutonomousResolution` 擴充需求 schema，`Traceability` 核對需求基準及測試計畫。`FlowReports` 在需求定版前比對操作提案，分流派工前透過 `WorkScheduler.inputs` 核對目的節點的前置計畫退件。缺口送回配置的受阻路線，擬訂需求及分流升級前可經 `Consultation` 詢問負責角色。

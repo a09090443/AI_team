@@ -76,6 +76,7 @@ Orchestrator 不重寫 agent 框架，只做 CLI 不管的事：任務狀態機�
 
 | 任務或問題 | 權威文件 | 相關程式 |
 |---|---|---|
+| 依任務編號逐題測試五問或指定題號 | [獨立五問測試](/docs/configurable-team#獨立五問測試) | `review/FiveQuestionReplay.java` |
 | 各角色如何查證專案現況 | [Q0 專案理解](/docs/project-understanding) | `review/ProjectUnderstanding.java` |
 | 從零安裝、升級服務 | [INSTALL](/docs/INSTALL) | `deploy/bootstrap/` |
 | 設定專案長期經驗、查核證據及檢索 | [配置式團隊](/docs/configurable-team#專案長期經驗)、[資料模型](/docs/data-model#專案經驗表) | `experience/` |

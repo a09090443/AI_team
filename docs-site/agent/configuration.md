@@ -200,6 +200,8 @@ java -jar orchestrator/target/ai-team-orchestrator-0.1.0.jar --validate-team <�
 bash deploy/bootstrap/check-source.sh
 ```
 
+`--test-five=<任務編號>` 讀取同一份團隊配置，`--questions`、`--models=recorded`、`--author` 和 `--reviewer` 只影響本次隔離測試。實跑另需實例資料庫、唯讀五問入口、已登入的模型及可用沙箱，見[獨立五問測試](/docs/configurable-team#獨立五問測試)。
+
 `--validate-team` 只驗證結構、引用、資產與 repo 目錄，不驗證 CLI 登入、Slack scope 或沙箱。
 配置在服務啟動時讀取；改完要重啟，且**只影響新任務**。舊任務沿用建立時的快照。
 
@@ -213,6 +215,8 @@ bash deploy/bootstrap/check-source.sh
 `project.autonomy.internalDelivery` 選用，含 requireForAttachments、artifacts 與選用的 [deliveryPolicy](/docs/engineering-workflow#依內容決定交付方式)；內部路線優先於自動 PR。詳見[內部交付](/docs/engineering-workflow#內部交付)。
 
 `autoCreatePullRequest`（缺欄位為 false，啟用後依任務快照通過發布檢查即推分支並首次開 PR，不合併）、`pullRequestSyncRounds`（0～3，缺欄位為 0）、`pullRequestSyncAutoPush`（缺欄位為 false）、`reviewCoverage`（2026-12-08，缺欄位為 false；審查逐項交代所有驗收項目，見 [逐項審查](/docs/review-gate#逐項審查2026-12-08選用)）、`scriptPinReview`（2026-12-08，缺欄位為 false；釘選驗收腳本改版時，停給負責人前先由訂計畫的角色唯讀預審，見 [核准前的 agent 預審](/docs/browser-e2e#核准前的-agent-預審2026-12-08選用)）。各欄位可分別開關，只開部分欄位時其餘行為與未設定相同。
+
+選用 [驗收變更監督](/docs/configurable-team#驗收變更監督) 時設定 `project.autonomy.requirementReview.changeControl.supervisor`，同層 `maxBatches` 預設 2、`maxPerItem` 預設 1，皆不可超過 `maxRevisions`，每項不可超過每代批次。省略 `changeControl` 關閉。
 
 [五問強制審核](/docs/configurable-team#五問強制審核) 設在 `project.autonomy.requirementReview`，省略即關閉。設定獨立 `reviewer`、`maxRevisions`（1 至 3）、`maxReviewRetries`（0 至 1）及選用的 `documentImages`。`evidencePlanning` 預設 false，啟用後共用唯讀查證結果、追蹤退件並核對結構化升級引用。
 同層 `attachVerifiedImages` 預設 false，須啟用 `evidencePlanning` 並明列 `documentImages`。只在允許將指定圖片提交給 Codex 驗收模型時啟用。

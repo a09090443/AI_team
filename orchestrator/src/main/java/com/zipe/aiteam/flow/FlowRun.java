@@ -118,6 +118,8 @@ public class FlowRun {
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     public List<RequirementReview.Entry> requirementReviews = new ArrayList<>();
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public List<com.zipe.aiteam.review.AcceptanceControl.Record> acceptanceChanges = new ArrayList<>();
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
     public java.util.concurrent.CopyOnWriteArrayList<JsonNode> understanding = new java.util.concurrent.CopyOnWriteArrayList<>();
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     public java.util.concurrent.CopyOnWriteArrayList<JsonNode> recoveryAttempts = new java.util.concurrent.CopyOnWriteArrayList<>();

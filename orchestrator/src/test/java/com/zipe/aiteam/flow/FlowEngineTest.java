@@ -1,6 +1,7 @@
 package com.zipe.aiteam.flow;
 
 import com.zipe.aiteam.review.RequirementReview;
+import com.zipe.aiteam.review.QuestionReplay;
 import com.zipe.aiteam.review.EvidencePlan;
 import com.zipe.aiteam.review.SourcePlan;
 import com.zipe.aiteam.slack.InboundFiles;
@@ -2180,6 +2181,16 @@ class FlowEngineTest {
                     }
                     for(int i=1;i<=5;i++) answers.put("Q"+i,"原始要求與測試根據 "+i);
                     if (!mode.equals("duplicateQuestions")) answers.put("Q4","查核新證據 "+calls.size());
+                    if (flow instanceof QuestionReplay replay) {
+                        answers.removeAll().put(replay.question(),"本輪查證 "+calls.size());
+                        if (mode.equals("sharedChanges")) {
+                            var a=((ObjectNode)report).putObject("task_assessment").put("level","L2")
+                                    .put("risk","LOW").put("uncertainty","LOW");
+                            for (String key:List.of("existing_capabilities","reusable_assets","required_changes",
+                                    "evidence_refs","route_reason","reassessment_conditions","change_basis")) a.put(key,"依原始需求");
+                            ((ObjectNode)report.at("/requirements/0/acceptance_items/0")).put("criterion","送達 "+calls.size());
+                        }
+                    }
                 }
                 boolean missing = mode.equals("capabilityMissing") || mode.equals("dispatchRejectedPlan");
                 var ops = ((ObjectNode) report).putArray("delivery_checks").addObject().put("acceptance_id", "R1-A1")
@@ -2371,6 +2382,8 @@ class FlowEngineTest {
                     }
                 }
             }
+            if (mode.equals("q0Missing") && flow instanceof QuestionReplay)
+                report=mapper.createObjectNode().put("q0Correction","來源行號錯誤");
             return new AgentRuntime.RuntimeResult("session", "", report, 0.1, false, tmp.resolve("log"), "model", denials);
         });
         when(executor.consult(any(), any(), any(), anyInt())).thenAnswer(c -> {
@@ -3411,6 +3424,116 @@ class FlowEngineTest {
         Files.createSymbolicLink(dir.resolve("out"),dir);
         assertThat(OperationPreflight.preview(dir,"test",op)).contains("需查證");
         assertThat(dir.resolve("marker")).doesNotExist();
+    }
+
+    private QuestionReplay isolated(String spec) throws Exception {
+        enableFiveQuestions();
+        var replay=new QuestionReplay(store.flow("42").orElseThrow().snapshot,spec);
+        replay.visits.put(replay.node,1);
+        when(executor.answerQuestion(any(),any(),any(),any())).thenAnswer(call->{
+            var result=mapper.createObjectNode();
+            result.putObject("five_questions").put(replay.question(),"獨立查證");
+            return result;
+        });
+        return replay;
+    }
+
+    private ObjectNode verdict(String q,String result) {
+        var reply=mapper.createObjectNode();
+        reply.putObject(q).put("verdict",result).put("evidence","核對 R1 "+q);
+        return reply;
+    }
+
+    @Test void isolatedFiveQuestionsStopsAtReviewWithoutExecutingOrPublishing() throws Exception {
+        var replay=isolated(null);
+        var output=mapper.createObjectNode();
+        var order=new ArrayList<String>();
+        when(executor.reviewRequirements(any(),any(),any())).thenAnswer(call->{
+            order.add(replay.question());
+            return verdict(replay.question(),"PASS");
+        });
+        assertThat(replay.runQuestions(task,executor,store,audit,output)).isEqualTo("PASS");
+        assertThat(order).containsExactly("Q0","Q1","Q2","Q3","Q4","Q5");
+        assertThat(replay.requirementSeal).isNull();
+        assertThat(output.path("reviews")).hasSize(6);
+        assertThat(calls).hasSize(1).allMatch(call->call.startsWith("intake:"));
+        assertThat(replay.receipts).isEmpty();
+        assertThat(store.flow("42").orElseThrow().baselineRevision).isNull();
+    }
+
+    @Test void isolatedFiveQuestionsIndependentRevisions() throws Exception {
+        var replay=isolated("Q2,Q4");
+        var output=mapper.createObjectNode();
+        var order=new ArrayList<String>();
+        when(executor.reviewRequirements(any(),any(),any())).thenAnswer(call->{
+            String q=replay.question();
+            order.add(q);
+            return verdict(q,Collections.frequency(order,q)<=3?"REJECT":"PASS");
+        });
+        assertThat(replay.runQuestions(task,executor,store,audit,output)).as(output.toString()).isEqualTo("SELECTED_PASS");
+        assertThat(order).containsExactly("Q2","Q2","Q2","Q2","Q4","Q4","Q4","Q4");
+        assertThat(output.at("/questions/Q2/revisions").asInt()).isEqualTo(3);
+        assertThat(output.at("/questions/Q4/revisions").asInt()).isEqualTo(3);
+    }
+
+    @Test void isolatedFiveQuestionsShareChangesAndRecheckAffectedApprovals() throws Exception {
+        var replay=isolated("Q1-Q3");
+        mode="sharedChanges";
+        ObjectNode team=mapper.valueToTree(replay.snapshot.definition());
+        team.withObject("/project/autonomy/requirementReview").putObject("changeControl")
+                .put("supervisor","infrastructure").put("maxBatches",1).put("maxPerItem",1);
+        replay.snapshot=new TeamDefinition.Snapshot("shared",mapper.treeToValue(team,TeamDefinition.class),
+                replay.snapshot.repository(),replay.snapshot.assets());
+        var output=mapper.createObjectNode();
+        var order=new ArrayList<String>();
+        when(executor.reviewRequirements(any(),any(),any())).thenAnswer(call->{
+            String q=replay.question();
+            order.add(q);
+            return verdict(q,q.equals("Q1") || Collections.frequency(order,q)>1?"PASS":"REJECT");
+        });
+        when(executor.reviewAcceptanceChange(any(),any(),any(),any())).thenAnswer(call->{
+            var result=mapper.createObjectNode();
+            mapper.readTree((String)call.getArgument(3)).path("required").forEach(k->result.putObject(k.asText())
+                    .put("verdict","APPROVE").put("reason","原範圍").put("evidence","R1"));
+            return result;
+        });
+        assertThat(replay.runQuestions(task,executor,store,audit,output)).isEqualTo("EXHAUSTED");
+        assertThat(order).as(output.toString()).containsExactly("Q1","Q2","Q2","Q1","Q3");
+        assertThat(output.path("acceptanceChanges")).hasSize(2);
+        assertThat(output.at("/acceptanceChanges/1/status").asText()).isEqualTo("APPROVE");
+        assertThat(output.at("/questions/Q1/reviews").asInt()).isEqualTo(2);
+        assertThat(output.at("/questions/Q3/status").asText()).isEqualTo("EXHAUSTED");
+    }
+
+    @Test void isolatedFiveQuestionsMissingSourceNeverAdvances() throws Exception {
+        var replay=isolated(null);
+        mode="q0Missing";
+        var output=mapper.createObjectNode();
+        assertThat(replay.runQuestions(task,executor,store,audit,output)).isEqualTo("EXHAUSTED");
+        assertThat(output.at("/questions/Q0/revisions").asInt()).isEqualTo(3);
+        assertThat(output.at("/questions/Q1/status").asText()).isEqualTo("NOT_RUN");
+        assertThat(output.path("reviews")).isEmpty();
+        assertThat(calls).hasSize(4);
+    }
+
+    @Test void isolatedFiveQuestionsCannotTreatExhaustionAsApproval() throws Exception {
+        var replay=isolated("Q3-Q5");
+        var output=mapper.createObjectNode();
+        when(executor.reviewRequirements(any(),any(),any())).thenReturn(verdict("Q3","NEEDS_EVIDENCE"));
+        assertThat(replay.runQuestions(task,executor,store,audit,output)).isEqualTo("EXHAUSTED");
+        assertThat(output.at("/questions/Q3/revisions").asInt()).isEqualTo(3);
+        assertThat(output.at("/questions/Q4/status").asText()).isEqualTo("NOT_RUN");
+        assertThat(replay.requirementSeal).isNull();
+        assertThat(calls).hasSize(4).allMatch(call->call.startsWith("intake:"));
+    }
+
+    @Test void isolatedFiveQuestionsRetryMalformedReviewOnSameQuestion() throws Exception {
+        var replay=isolated("Q0");
+        var output=mapper.createObjectNode();
+        when(executor.reviewRequirements(any(),any(),any())).thenReturn(fiveVerdicts("PASS"),verdict("Q0","PASS"));
+        assertThat(replay.runQuestions(task,executor,store,audit,output)).isEqualTo("SELECTED_PASS");
+        assertThat(output.at("/questions/Q0/retries").asInt()).isEqualTo(1);
+        assertThat(output.at("/questions/Q0/revisions").asInt()).isZero();
     }
 
     @Test void fiveQuestionsRejectBeforeFreezingThenIndependentlyApprove() throws Exception {

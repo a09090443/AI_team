@@ -43,7 +43,12 @@ public final class RequirementReview {
                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
                          boolean attachVerifiedImages,
                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
-                         boolean sourcePlanning) {
+                         boolean sourcePlanning,
+                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                         AcceptanceControl.Policy changeControl) {
+        public Policy(String reviewer,int revisions,int retries,List<String> images,boolean evidence,boolean attach,boolean source) {
+            this(reviewer,revisions,retries,images,evidence,attach,source,null);
+        }
         public Policy(String reviewer,int revisions,int retries,List<String> images,boolean evidence,boolean attach) {
             this(reviewer,revisions,retries,images,evidence,attach,false);
         }
@@ -67,7 +72,9 @@ public final class RequirementReview {
                     + " " + reason + " 版本 " + draft.substring(0,12);
         }
     }
-    public record Seal(String task, String request, String configuration, String baseline, String draft, String graph) {}
+    public record Seal(String task, String request, String configuration, String baseline, String draft, String graph,
+                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                       String acceptanceHistory) {}
     public enum Outcome { ACCEPT, REVISE, EXHAUSTED }
     @FunctionalInterface public interface Reviewer {
         JsonNode review(String context) throws Exception;
@@ -102,6 +109,7 @@ public final class RequirementReview {
             throw new IllegalArgumentException("五問審核需要 v2、capabilityPlanning、唯一唯讀需求入口、獨立角色、1～3 次修正及 0～1 次異常重試");
         if (p.sourcePlanning() && (!p.evidencePlanning() || !d.project().autonomy().autonomousResolution()))
             throw new IllegalArgumentException("sourcePlanning 需要 evidencePlanning 和 autonomousResolution");
+        AcceptanceControl.validate(d,p);
         DocumentImages.validate(p.documentImages());
         if (p.attachVerifiedImages() && (p.documentImages()==null || p.documentImages().isEmpty() || !p.evidencePlanning()))
             throw new IllegalArgumentException("驗收附圖須明列 documentImages 並啟用 evidencePlanning");
@@ -113,10 +121,18 @@ public final class RequirementReview {
     }
 
     public static void extend(ObjectNode props, ObjectNode root) {
+        extend(null,props,root);
+    }
+
+    static List<String> questions(FlowRun f) {
+        return f instanceof QuestionReplay test ? List.of(test.question()) : QUESTIONS;
+    }
+
+    public static void extend(FlowRun flow,ObjectNode props,ObjectNode root) {
         var fields = props.putObject(FIELD).put("type","object").put("additionalProperties",false);
         var keys = fields.putObject("properties");
         var required = fields.putArray("required");
-        QUESTIONS.forEach(q -> {
+        questions(flow).forEach(q -> {
             keys.putObject(q).put("type","string");
             required.add(q);
         });
@@ -144,10 +160,11 @@ public final class RequirementReview {
 
     public static String instructions(FlowRun f, Node node) {
         if (f.snapshot==null || !intake(f,node)) return "";
-        return "\n在 five_questions.Q1 至 Q5 各填一段可核對的結論，含依據、實作與驗收的差別、替代途徑及推翻條件。"
+        return (f instanceof QuestionReplay test ? test.instruction() : "\n在 five_questions.Q1 至 Q5 各填一段可核對的結論，") + "含依據、實作與驗收的差別、替代途徑及推翻條件。"
                 + "純問答與待釐清可填空字串。不要為工具追加交付。文件附圖允許範圍 "
                 + Objects.toString(policy(f.snapshot.definition()).documentImages(), "[]")
-                + "。只有內容驗收、無需修改腳本或產品的文件可走 light。技術選擇和必要操作要分開，"
+                + "。依專案能力、差異與配置選路，light 不免除產品或腳本驗收。技術選擇和必要操作要分開，"
+                + AcceptanceControl.guidance(f)
                 + "逐項核對正式驗收與產出工具能否共用證據。"
                 + "退件後逐項定位受影響的驗收及相依，保留有效成果。措辭問題局部查證、更正或刪除無關敘述，不重跑未受影響的探索。不得照抄、降低標準或擴權。\n"
                 + f.requirementReviews.stream().filter(e -> e.generation()==f.baselineHistory.size())
@@ -174,16 +191,22 @@ public final class RequirementReview {
         return f.snapshot!=null && intake(f,node) && f.baselineRevision==null;
     }
 
-    private static String missingAnswers(Map<String,String> answers) {
-        return answers.size()==QUESTIONS.size() ? null :
-                "缺少必填分析 "+QUESTIONS.stream().filter(q->!answers.containsKey(q)).toList();
+    private static String missingAnswers(FlowRun f,Map<String,String> answers) {
+        return answers.size()==questions(f).size() ? null :
+                "缺少必填分析 "+questions(f).stream().filter(q->!answers.containsKey(q)).toList();
+    }
+
+    /** 在補件、送審前監督及五問退回之前鎖定首份結構有效的條文。 */
+    public static void pinInitial(Task task, FlowRun f, JsonNode report, Runnable save) {
+        if (policy(f.snapshot.definition()).changeControl()!=null)
+            AcceptanceControl.pin(task,f,report,hash(task.requestText()),draft(report),save);
     }
 
     /** 同一需求代次各限一次。補件只回到唯讀需求入口，無法產生通過收據。 */
     public static boolean beforeSubmission(FlowRun f, Node node, JsonNode report, String preflight,
             Function<String,Optional<LiveSupervisor.Concern>> supervisor, Consumer<String> persist) {
-        String key=f.node+"#requirements-"+f.baselineHistory.size();
-        String gap=missingAnswers(answers(report));
+        String key=f.node+"#requirements-"+f.baselineHistory.size()+(f instanceof QuestionReplay test ? "-"+test.question() : "");
+        String gap=missingAnswers(f,answers(f,report));
         if (gap==null) gap=EvidencePlan.problem(f,report);
         if (gap==null) gap=ProjectKnowledge.problem(f,report);
         if (gap==null) gap=DecisionReview.problem(f,report);
@@ -248,10 +271,9 @@ public final class RequirementReview {
     private static String clean(String s) {
         return Diagnostics.clip(Diagnostics.safe(s).replaceAll("[<>@\u0000-\u001f]"," "),340);
     }
-    private static Map<String,String> answers(JsonNode report) { return answers(null,report); }
     private static Map<String,String> answers(FlowRun f,JsonNode report) {
         var out=new LinkedHashMap<String,String>();
-        for(String q:QUESTIONS) {
+        for(String q:questions(f)) {
             JsonNode a=report.path(FIELD).path(q);
             if (a.isTextual() && !a.asText().isBlank()) out.put(q,ProjectUnderstanding.retain(f,a.asText(),340).replaceAll("[<>@\\p{Cntrl}]"," "));
         }
@@ -264,7 +286,7 @@ public final class RequirementReview {
         return f.requirementReviews.stream().filter(e -> e.generation()==f.baselineHistory.size()
                         && f.snapshot.revision().equals(e.configuration()) && !e.verdicts().isEmpty())
                 .reduce((a,b) -> b).map(e -> {
-                    var affected = QUESTIONS.stream().filter(q -> !"PASS".equals(e.verdicts().get(q))
+                    var affected = questions(f).stream().filter(q -> !"PASS".equals(e.verdicts().get(q))
                             || !report.path(FIELD).path(q).asText().equals(e.answers().get(q))
                             || !ProjectUnderstanding.complete(f) && e.answers().getOrDefault(q,"").length()>=340).toList();
                     return "\n前版 "+e.draft()+" 優先重驗題目 "+affected
@@ -281,6 +303,14 @@ public final class RequirementReview {
 
     public static Outcome evaluate(Task task, FlowRun f, JsonNode report, String preflight, String capabilities,
                                    Map<String,String> facts,Reviewer reviewer, Runnable save, Consumer<Entry> notify) {
+        return evaluate(task,f,report,preflight,capabilities,facts,reviewer,(context,schema)-> {
+            throw new IllegalStateException("未提供獨立監督者");
+        },save,notify);
+    }
+
+    public static Outcome evaluate(Task task, FlowRun f, JsonNode report, String preflight, String capabilities,
+                                   Map<String,String> facts,Reviewer reviewer,StructuredReviewer supervisor,
+                                   Runnable save, Consumer<Entry> notify) {
         var p=policy(f.snapshot.definition());
         var log=f.requirementReviews;
         String id=draft(report), request=hash(task.requestText()), revision=f.snapshot.revision();
@@ -291,12 +321,13 @@ public final class RequirementReview {
         var answers=answers(f,report);
         JsonNode repairs=Optional.of(report).filter(r -> EvidencePlan.enabled(f))
                 .map(r -> r.get("repairs")).<JsonNode>map(JsonNode::deepCopy).orElse(null);
+        pinInitial(task,f,report,save);
         if (preflight==null) preflight=SourcePlan.problem(f,report);
         if (preflight==null) preflight=EvidencePlan.problem(f,report);
-        String missing=missingAnswers(answers);
+        String missing=missingAnswers(f,answers);
         if (missing!=null) preflight=missing;
         if (preflight==null && !previous.isEmpty() && previous.getLast().result.equals("PASS")
-                && log.getLast().equals(previous.getLast()) && (!DecisionReview.enabled(f)
+                && log.getLast().equals(previous.getLast()) && AcceptanceControl.matches(f,report,log.getLast()) && (!DecisionReview.enabled(f)
                 || log.getLast().adjudication()!=null && JSON.valueToTree(facts).equals(log.getLast().adjudication().path("facts")))) return Outcome.ACCEPT;
         if (previous.stream().anyMatch(e -> Set.of("REJECT","NEEDS_EVIDENCE").contains(e.result)))
             preflight="重複已退件的草稿，請依原有證據實質修正。"+previous.getLast().reason;
@@ -315,7 +346,8 @@ public final class RequirementReview {
             int index=log.size();
             var decisions=new LinkedHashMap<String,String>();
             var evidence=new LinkedHashMap<String,String>();
-            boolean incomplete=preflight!=null && DraftRevision.enabled(f);
+            if (preflight==null) preflight=AcceptanceControl.check(task,f,report,request,id,supervisor,save);
+            boolean incomplete=preflight!=null && (DraftRevision.enabled(f) || p.changeControl()!=null);
             String result=incomplete ? "PREFLIGHT" : "REJECT", reason=DraftRevision.gaps(f,report,preflight);
             var receipt=DecisionReview.receipt(f,report,facts);
             if (preflight==null) {
@@ -348,9 +380,10 @@ public final class RequirementReview {
                     if (reply==null || !reply.isObject()) throw new IllegalArgumentException();
                     if (fields!=null && reply instanceof com.fasterxml.jackson.databind.node.ObjectNode normalized) DecisionReview.bindRechecks(f,normalized);
                     int fieldsExpected=receipt==null ? 5 : AgentInquiry.enabled(f) ? 8+DecisionReview.regressionFields(f,reply) : 7;
+                    fieldsExpected+=questions(f).size()-QUESTIONS.size();
                     if (reply.size()!=fieldsExpected) throw new IllegalArgumentException();
                     var failures=new ArrayList<String>();
-                    for (String q:QUESTIONS) {
+                    for (String q:questions(f)) {
                         var check=reply.path(q);
                         String verdict=check.path("verdict").asText();
                         var proof=check.path("evidence");
@@ -425,6 +458,7 @@ public final class RequirementReview {
         Entry e=f.requirementReviews.getLast();
         return e.generation==f.baselineHistory.size() && e.task.equals(task.id()) && e.request.equals(hash(task.requestText())) && e.draft.equals(draft(report))
                 && (!DecisionReview.enabled(f) || e.adjudication()!=null && e.adjudication().path("verified").asBoolean())
+                && AcceptanceControl.matches(f,report,e)
                 && e.result.equals("PASS") && QUESTIONS.stream().allMatch(q -> "PASS".equals(e.verdicts.get(q))
                 && !e.evidence.getOrDefault(q,"").isBlank());
     }
@@ -433,11 +467,11 @@ public final class RequirementReview {
         if (!needed(f,node,report)) return;
         if (!passed(task,f,report) || !f.requirementReviews.getLast().configuration.equals(f.snapshot.revision()))
             throw new IllegalStateException("五問審核未通過或草稿已變更");
-        f.requirementSeal=new Seal(task.id(),hash(task.requestText()),f.snapshot.revision(),Traceability.digest(report),draft(report),null);
+        f.requirementSeal=new Seal(task.id(),hash(task.requestText()),f.snapshot.revision(),Traceability.digest(report),draft(report),null,AcceptanceControl.historyDigest(f));
     }
     public static void bindGraph(FlowRun f, String revision) {
         Seal s=f.requirementSeal;
-        if (s!=null) f.requirementSeal=new Seal(s.task,s.request,s.configuration,s.baseline,s.draft,revision);
+        if (s!=null) f.requirementSeal=new Seal(s.task,s.request,s.configuration,s.baseline,s.draft,revision,s.acceptanceHistory);
     }
     public static void verify(Task task, FlowRun f) {
         if (f.dialogue || f.pinReview!=null || policy(f.snapshot.definition())==null) return;
@@ -446,7 +480,7 @@ public final class RequirementReview {
                 || ("human".equals(f.node) && baseline!=null && "human".equals(baseline.path("route").asText()))
                 || ("end".equals(f.node) && baseline!=null && "question".equals(baseline.path("route").asText())))) return;
         Seal s=f.requirementSeal;
-        if (s==null || !passed(task,f,baseline) || !s.task.equals(task.id()) || !s.request.equals(hash(task.requestText()))
+        if (s==null || !Objects.equals(s.acceptanceHistory,AcceptanceControl.historyDigest(f)) || !passed(task,f,baseline) || !s.task.equals(task.id()) || !s.request.equals(hash(task.requestText()))
                 || !s.configuration.equals(f.requirementReviews.getLast().configuration) || !s.draft.equals(draft(baseline))
                 || !s.baseline.equals(f.baselineRevision) || !s.baseline.equals(Traceability.digest(baseline))
                 || !f.snapshot.revision().equals(f.workGraphInstantiated ? s.graph : s.configuration))
