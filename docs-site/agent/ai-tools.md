@@ -79,6 +79,10 @@ skill 是執行步驟，規則本文仍只寫在 `AGENTS.md`；兩者衝突時�
 `virtualbox-control` 原版（上游 commit `3e24062`，只含文件、無腳本），單一來源為 `.agents/skills/virtualbox-control/`。
 它是給開發者在本機管理 VM 的工具 skill，不是 orchestrator 部署通道；Agent VM 日常部署仍依 `service-build` 走 SSH 直連。
 
+### 獨立測試五問
+
+在本專案使用 `$five-question-test <任務編號> 只預覽` 查看主責及審核模型。省略「只預覽」會依原單模型與現行規則重新測試，使用模型額度。指定「審核改用某模型」只改這次審核。見[選模及報告](/docs/configurable-team#獨立五問測試)。
+
 ### 設計稿交給前端 agent
 
 2026-11-13 新增，本專案自建。使用情境：使用者手上有設計好的頁面，要 Slack 上的前端／UI agent 照著實作。
