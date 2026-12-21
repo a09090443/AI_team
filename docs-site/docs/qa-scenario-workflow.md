@@ -1,5 +1,7 @@
 # QA 情境導向流程
 
+收到[技術問題交接](configurable-team.md#技術問題交接與防止重派)時，QA 先依驗收 ID 核對操作、環境和重驗條件。未指定驗法時自行選擇可重現的授權方式，已列為必要的操作則須依原契約核對。若入口不相容，提出替代方案與證據交分流處理，不能直接略過測試。
+
 本文件描述產品開發流程；部署既有服務可走 [服務建置](service-delivery.md)，由 Infrastructure 建置後檢查，不先進 QA 計畫。
 
 流程：PM →（需要時 Architecture）→ QA 測試規劃 → Backend → QA 驗收 → Code Reviewer → 人工 PR 核准。

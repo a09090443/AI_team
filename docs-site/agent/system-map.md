@@ -36,7 +36,7 @@ Slack 通知由 `SlackAudience` 檢查摘要與版面，派工、諮詢與五問
 
 新 v2 任務由 `FlowRun.newTask` 固定 `taskContract`。`WorkBrief` 組裝工作項，`review/TaskContract` 產生當步契約與假設核對 schema，`HandoffContext` 選取證據，`DispatchInput` 核對內容及版本。詳見 [Task Contract](/docs/configurable-team#task-contract)。
 
-啟用 `requirementReview` 時，`FlowReports` 在採納草稿前透過 `ConfiguredExecutor` 做唯讀獨立審核，`RequirementReview` 綁定版本，`FlowEngine` 核對後才派工。啟用五問的新正式任務由 `FlowRun.newTask` 固定 `advisoryReview`，`RiskAdvisor` 每版嘗試一次，`ConfiguredExecutor` 將建議交給執行中監督及決策複核。沒有建議或分析失敗都繼續派工。啟用 `evidencePlanning` 後由 `EvidencePlan` 從同代審核紀錄追蹤退件，`OperationPreflight.preview` 唯讀查核路徑與釘選，正式派工仍須通過沙箱預檢。啟用資源探索時由 `ResourcePolicy` 組合操作、適用節點及入口。真人升級由 `ResourcePolicy` 與 `EvidencePlan` 核對節點、操作及諮詢引用，`AutonomousResolution` 分開計算格式補正與技術重評。`LiveSupervisor` 依共用額度複核，啟用資源查證且補查耗盡時由 `FlowReports` 保存原因並停止。實作代跑依 `ResourcePreparation` 比對探測與補裝收據。
+啟用 `requirementReview` 時，`FlowReports` 在採納草稿前透過 `ConfiguredExecutor` 做唯讀獨立審核，`RequirementReview` 綁定版本，`FlowEngine` 核對後才派工。啟用五問的新正式任務由 `FlowRun.newTask` 固定 `advisoryReview`，`executionRecovery` 固定技術交接模式。`AutonomousResolution` 記錄入口缺口，`TaskContract` 交接到執行角色，`ContractRecovery` 與 `AgentDispatch` 比對已失敗的派工方法。`RiskAdvisor` 每版嘗試一次，`ConfiguredExecutor` 將建議交給執行中監督及決策複核。沒有建議或分析失敗都繼續派工。啟用 `evidencePlanning` 後由 `EvidencePlan` 從同代審核紀錄追蹤退件，`OperationPreflight.preview` 唯讀查核路徑與釘選，正式派工仍須通過沙箱預檢。啟用資源探索時由 `ResourcePolicy` 組合操作、適用節點及入口。真人升級由 `ResourcePolicy` 與 `EvidencePlan` 核對節點、操作及諮詢引用，`AutonomousResolution` 分開計算格式補正與技術重評。`LiveSupervisor` 依共用額度複核，啟用資源查證且補查耗盡時由 `FlowReports` 保存原因並停止。實作代跑依 `ResourcePreparation` 比對探測與補裝收據。
 
 啟用 `capabilityPlanning` 時，`AutonomousResolution` 擴充需求 schema，`Traceability` 核對需求基準及測試計畫。`FlowReports` 在需求定版前比對操作提案，分流派工前透過 `WorkScheduler.inputs` 核對目的節點的前置計畫退件。缺口送回配置的受阻路線，擬訂需求及分流升級前可經 `Consultation` 詢問負責角色。
 

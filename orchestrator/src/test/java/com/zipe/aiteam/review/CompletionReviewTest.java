@@ -59,6 +59,23 @@ class CompletionReviewTest {
         reply.put("contract_quote","keep API").put("diff_line","+invented");
         assertThatThrownBy(()->check((a,d)->response(reply))).hasMessageContaining("尚未確認偏差");
     }
+    @Test void advisoryHintsCannotBecomeContractAndRepeatedProofCannotOrderRework() throws Exception {
+        flow.executionRecovery=true;
+        when(ws.implementationDiff("42","base")).thenReturn(diff);
+        var reply=aligned().put("verdict","DRIFTING").put("contract_quote","keep API")
+                .put("diff_line","+changed").put("evidence","公開 API 已被更名");
+        assertThat(check((a,d)->response(reply))).contains("keep API");
+        reply.put("evidence","同一問題的新說法");
+        assertThat(check((a,d)->response(reply))).contains("交分流","不重複要求返工");
+        when(ws.implementationDiff("42","base")).thenReturn(diff+"\n+new");
+        assertThat(check((a,d)->response(reply))).contains("keep API");
+        var core=json.readTree(start.contract());
+        ((ObjectNode)core).putObject("technical_handoff").put("unverified","only a hint");
+        reply.put("contract_quote","only a hint");
+        assertThatThrownBy(()->CompletionReview.validate(reply,core,diff,json.createArrayNode()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     @Test void everyAttemptChecksAdviceRegardlessOfBudget() throws Exception {
         when(ws.implementationDiff("42","base")).thenReturn(diff);
         flow.advisoryReview=true;

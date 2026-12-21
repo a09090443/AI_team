@@ -6,6 +6,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Collection;
+import java.util.stream.Stream;
+import java.util.function.Consumer;
 import com.zipe.aiteam.runtime.Diagnostics;
 import static com.zipe.aiteam.flow.TeamDefinition.*;
 
@@ -37,6 +41,38 @@ final class ContractRecovery {
                 .add(f.supplements).add(IssueTracker.revision(f)).add(reason);
         StagedDelivery.unique(f, TeamDefinition.Gate.TEST_PLAN).map(f.receipts::get).ifPresent(key::add);
         return id + "#rejected:" + Traceability.digest(key);
+    }
+
+    // 以實際派工內容及輸入版本識別方法。角色、理由、回報摘要、session 和重試次數都不算新證據。
+    static String methodKey(FlowRun f, AgentDispatch.Assignment job, CentralDispatch.Order order, String head) {
+        var id=job.node();
+        var node=f.snapshot.definition().nodes().get(id);
+        var key=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode()
+                .add(id).add(f.snapshot.revision()).add(f.baselineRevision).add(f.supplements)
+                .add(head).add(IssueTracker.revision(f));
+        Stream.concat(Stream.ofNullable(node.plan()), Stream.ofNullable(node.requires()).flatMap(Collection::stream))
+                .distinct().sorted().forEach(dep -> key.add(dep).add(f.receipts.get(dep)));
+        var method=Optional.ofNullable(order);
+        method.map(CentralDispatch.Order::acceptanceIds).stream().flatMap(Collection::stream)
+                .sorted().forEach(key::add);
+        key.add(method.map(CentralDispatch.Order::rework).orElse(job.instruction()).strip().replaceAll("\\s+", " "));
+        return id+"#failed-method:"+Traceability.digest(key);
+    }
+
+    static void rememberMethod(FlowRun f, Consumer<String> audit) {
+        Optional.ofNullable(f.assignments.get(f.node)).filter(job -> f.executionRecovery)
+                .map(job -> methodKey(f,job,f.workOrders.get(f.node),f.attemptHeads.get(f.node)))
+                .ifPresent(key -> {
+                    f.systemRetries.merge(key,1,Integer::sum);
+                    audit.accept("受阻方法已記錄 "+key+"，下次請核對前次證據及重驗條件");
+                });
+    }
+
+    static void requireProgress(FlowRun f, AgentDispatch.Assignment job, CentralDispatch.Order order, String head) {
+        Optional.ofNullable(job).filter(j -> f.executionRecovery && f.blockedFindings.containsKey(j.node()))
+                .map(j -> methodKey(f,j,order,head)).filter(f.systemRetries::containsKey)
+                .ifPresent(key -> { throw new AgentDispatch.HandoffFormat("已受阻方法 "+key+
+                        "，同條件不得只換人或理由。請查前次證據，改派前置修復、諮詢或提出不同方法及重驗條件。"); });
     }
 
     static String repeatedFailure(FlowRun f, String id, String head) {

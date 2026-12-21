@@ -121,6 +121,9 @@ public class FlowRun {
     public String baselineRevision;
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     public boolean advisoryReview;
+    /** 固定新任務的技術交接與防重派語意，缺此欄的快照繼續原流程。 */
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    public boolean executionRecovery;
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     @com.fasterxml.jackson.annotation.JsonIgnore public transient String contextReads = "";
     public boolean taskContract;
@@ -136,6 +139,7 @@ public class FlowRun {
         flow.taskContract = snapshot.definition().version() >= 2;
         flow.requirementMemory = com.zipe.aiteam.review.RequirementMemory.create(flow);
         flow.advisoryReview = RequirementReview.policy(snapshot.definition()) != null;
+        flow.executionRecovery = flow.taskContract && flow.advisoryReview;
         return flow;
     }
 

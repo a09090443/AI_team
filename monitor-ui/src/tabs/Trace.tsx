@@ -27,6 +27,9 @@ type RecoveryData = Shared & {
   issueEvidence?: Record<string, Json>;
   consultations?: Json[];
   automaticHandoffs?: number;
+  executionRecovery?: boolean;
+  consultUsed?: number;
+  automaticHandoffHops?: number;
   assignmentHistory?: { source: string; node: string; role: string; reason: string; instruction: string }[];
   reports?: Record<string, {summary?: string; status?: string; verdict?: string; owner_waiver?: Json}>;
   visits?: Record<string, number>;
@@ -37,8 +40,10 @@ const labels: Record<string, string> = {
 
 export function Recovery({ taskId, refresh }: Props) {
   const {data, error} = useApi<RecoveryData>(`/tasks/${taskId}/recovery`, refresh);
+  const [recoveryOnly, setRecoveryOnly] = useState(false);
   if (error) return <p className="error">排錯紀錄讀取失敗：{error}</p>;
   if (!data) return <Empty>載入排錯紀錄中…</Empty>;
+  const events = recoveryOnly ? data.events.filter(e => ['RECOVERY','REJECTED','DISPATCH'].includes(e.action)) : data.events;
   const blocks = Object.entries(data.blockedFindings ?? {});
   const issues = Object.entries(data.issueInventory ?? {});
   const orders = data.workOrders ?? {};
@@ -48,7 +53,8 @@ export function Recovery({ taskId, refresh }: Props) {
     {data.reports ? <div className="stats">
       <Stat label="保留的受阻發現" value={blocks.length} tone={blocks.length ? 'bad' : ''} />
       <Stat label="問題清單" value={issues.length} hint="含待決、排除及觀察項目" />
-      <Stat label="自動交接" value={data.automaticHandoffs ?? '—'} />
+      <Stat label="自動交接" value={data.automaticHandoffs ?? '—'} hint={data.automaticHandoffHops != null ? `本事件已用 ${data.automaticHandoffHops} 步` : undefined} />
+      {data.executionRecovery && <Stat label="已用諮詢題數" value={data.consultUsed ?? '—'} hint="含共用額度的需求回問" />}
       <Stat label="派工紀錄" value={data.assignmentHistory?.length ?? 0} />
     </div> : <Empty>沒有流程快照，僅列出可用的歷史紀錄。</Empty>}
     {!!data.requirementReviews?.length && <section className="card questions">
@@ -58,7 +64,17 @@ export function Recovery({ taskId, refresh }: Props) {
         <summary>第 {i+1} 筆 · {r.result === 'ADVICE' ? '五問建議' : r.result} · {r.draft.slice(0,12)}　{formatTime(r.at)}</summary>
         <p className="muted">{r.reviewer} · {r.model} · {(r.elapsedMs/1000).toFixed(1)} 秒</p>
         {r.reason && <p>{r.reason}</p>}
-        {r.result === 'ADVICE' ? <Suggestions items={r.adjudication?.suggestions} /> : ['目標','範圍','執行方式','驗收證據','重估條件'].map((title,n) => {
+        {r.result === 'ADVICE' ? <>
+          <Suggestions items={r.adjudication?.suggestions} />
+          <details>
+            <summary>查看需求角色的五問回答</summary>
+            {['需求範圍','現況與分級','執行路線','驗收證據','反證與重估'].map((title,n) => {
+              const q = 'Q'+(n+1);
+              return <div className="question" key={q}><strong>{q} {title}</strong>
+                <div>{r.answers?.[q] || '未提供'}</div></div>;
+            })}
+          </details>
+        </> : ['目標','範圍','執行方式','驗收證據','重估條件'].map((title,n) => {
           const q='Q'+(n+1), old=all[i-1]?.answers[q];
           return <div className="question" key={q}>
             <strong>{q} {title}　<span className={r.verdicts[q]==='PASS'?'':'warn'}>{r.verdicts[q] ?? '未審'}</span></strong>
@@ -89,8 +105,9 @@ export function Recovery({ taskId, refresh }: Props) {
       <section className="card">
         <h2>排錯與狀態紀錄</h2>
         <p className="muted">最新 100 筆相關事件 · 台北時間 · <a href={`#/task/${taskId}/timeline`}>完整時間軸</a></p>
-        {!data.events.length && <Empty>尚無相關稽核事件。</Empty>}
-        <ol className="timeline">{data.events.map(e => <li key={e.id} className={`event ${e.action.toLowerCase()}`}>
+        <label><input type="checkbox" checked={recoveryOnly} onChange={e => setRecoveryOnly(e.target.checked)} /> 只看退回、派工與恢復{recoveryOnly && `（${events.length} 筆）`}</label>
+        {!events.length && <Empty>尚無符合條件的稽核事件。</Empty>}
+        <ol className="timeline">{events.map(e => <li key={e.id} className={`event ${e.action.toLowerCase()}`}>
           <div className="event-head"><span>{formatTime(e.at)}</span><strong>{labels[e.action] ?? e.action}</strong>
             <span>{e.actor}</span><span className="muted">#{e.id}</span></div>
           <div className="event-detail">{e.detail}</div>

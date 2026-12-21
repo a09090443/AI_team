@@ -222,7 +222,7 @@ bash deploy/bootstrap/check-source.sh
 
 [Task Contract](/docs/configurable-team#task-contract) 適用所有新 v2 正式任務，無須額外開關。舊任務續跑沿用原交接模式。
 
-[五問與實作監督](/docs/configurable-team#五問與實作監督) 設在 `project.autonomy.requirementReview`，省略即關閉。新任務每版只嘗試一次，建議交監控者追蹤，分析失敗也繼續。設定獨立 `reviewer`、`maxRevisions`（1 至 3）、`maxReviewRetries`（0 至 1）及選用的 `documentImages`。`evidencePlanning` 預設 false，啟用後共用唯讀查證結果、追蹤退件並核對結構化升級引用。
+[五問與實作監督](/docs/configurable-team#五問與實作監督) 設在 `project.autonomy.requirementReview`，省略即關閉。新任務每版只嘗試一次，分析失敗也繼續。新建 v2 五問任務一併啟用[技術問題交接](/docs/configurable-team#技術問題交接與防止重派)，不需另設團隊欄位。五問歷程中的契約預檢最多補正一次。設定獨立 `reviewer`、`maxRevisions`（1 至 3）、`maxReviewRetries`（0 至 1）及選用的 `documentImages`。`evidencePlanning` 預設 false，啟用後共用唯讀查證結果、追蹤退件並核對結構化升級引用。
 同層 `attachVerifiedImages` 預設 false，須啟用 `evidencePlanning` 並明列 `documentImages`。只在允許將指定圖片提交給 Codex 驗收模型時啟用。
 v2 可在 `collaboration.inquiry` 設 `enabled`（預設 false），選填 `pool`、`methods` 與 `purposeReview`（預設 false，啟用 inquiry 後才生效，新快照一併固定返工指引、`revision-contract=2` 與 `review-continuity=1`，新 Q0 快照另固定 `revision-recovery=1` 和 `attempt-history=1`，不需另設版本鍵）。作用及隔離限制見[全流程查證](/docs/configurable-team#全流程查證)。
 用途審查的新快照自動固定 `link-choices=1`。搭配來源規劃時，主責選取必要性分類，系統寫入 `necessity`。不需另設團隊欄位。

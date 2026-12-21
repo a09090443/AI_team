@@ -16,7 +16,7 @@ description: Slack 上建立與操作任務的指令、按鈕語意，以及維�
 
 啟用[驗收變更監督](/docs/configurable-team#驗收變更監督)後，在任務稽核搜尋「驗收暫定基準」與「驗收變更監督」，比對代次、角色、差異鍵與版本。遭拒時原基準仍有效，逐項理由及證據見授權範圍內的流程快照 `acceptanceChanges`。核准變更不代表五問或正式計畫已通過。
 
-派工或真人升級時可在任務稽核搜尋「決策監督」，核對 DISPATCH、INCIDENT 或五問最後送審前的 FINAL_DRAFT 的判定、失敗或略過原因。若出現 `DRIFTING`，依後方類別核對本輪報告、候選資格與歷史退件；舊稽核可能只有判定。派工前先依目標必要操作篩選角色，模型無法放寬資格。
+派工或真人升級時可在任務稽核搜尋「決策監督」，核對 DISPATCH、INCIDENT 或舊審核流程最後送審前的 FINAL_DRAFT 的判定、失敗或略過原因。若出現 `DRIFTING`，依後方類別核對本輪報告、候選資格與歷史退件；舊稽核可能只有判定。派工前先依目標必要操作篩選角色，模型無法放寬資格。
 
 查派工異議時，依序核對決策監督稽核、`escalationHistory` 的 `dispatch/` 紀錄、下一次交接與獨立收據。補查或要求修正不能證明已解決。
 
@@ -24,7 +24,7 @@ description: Slack 上建立與操作任務的指令、按鈕語意，以及維�
 
 查派工偏差時，先核對 `flow_run.taskContract`，再比對本輪 `prompt.md` 的 [Task Contract](/docs/configurable-team#task-contract)、`input.json` 和查閱檔。核對 `assumptions` 是否逐項有驗收證據。原始需求留在需求入口與獨立需求核對。
 
-查五問爭議時，依需求代次比對 `requirementReviews` 的 `repairs`、逐題 `evidence` 與 `escalationHistory` 的 `review/` 紀錄。監督意見只供查證，`ALIGNED` 不代表審查通過。詳見[五問與實作監督](/docs/configurable-team#五問與實作監督)。
+查[技術交接](/docs/configurable-team#技術問題交接與防止重派)時，從稽核的「技術缺口交接」對照工作單與收據。重派遇到「已受阻方法」時，核對同摘要的失敗原因、實際版本與新證據。新正式任務先查 `requirementReviews` 的 `ADVICE` 原因與建議內容，再比對同版「實作完成核對」稽核。零項建議與分析失敗都可能繼續派工，兩者都不代表驗收通過。查舊版五問退件時，依需求代次比對 `requirementReviews` 的 `repairs`、逐題 `evidence` 與 `escalationHistory` 的 `review/` 紀錄。監督意見只供查證，`ALIGNED` 不代表審查通過。詳見[五問與實作監督](/docs/configurable-team#五問與實作監督)。
 
 執行中若反覆失敗，可在任務稽核搜尋 `RECOVERY` 的「執行中監督」。先核對階段、探測位置與收據，再看角色有沒有改用其他驗證。若判定偏離，依同一檔名核對「已收訖」與「已行動」。缺證時查受阻原因，另看正式驗收收據。[設定與限制](/docs/configurable-team#執行中監督)
 
@@ -445,7 +445,7 @@ Linux 精確 cgroup 清理與獨立 SSH 背景 health 已實測；所有故障�
 
 維護 AI Team 的實例可按[相容分支淘汰](/docs/configurable-team#相容分支淘汰)查詢候選。達標且啟用後，建立 PR 時會在頻道另開維護任務，照原有核准方式處理，不必人工轉派。
 
-啟用[五問與實作監督](/docs/configurable-team#五問與實作監督)時，討論串列出審核輪次、結果、草稿版本和原因。新任務只記錄建議，分析失敗仍繼續，監控者在實作時核對證據。舊任務仍須五項通過。啟用 `evidencePlanning` 後，連續退件可在監督預算內自動複核，不需另下指令。
+啟用[五問與實作監督](/docs/configurable-team#五問與實作監督)時，討論串列出審核輪次、結果、草稿版本和原因。建議模式分析失敗仍繼續，執行者與監控者依職責核對證據。未採用建議模式的舊審核快照仍須五項通過。啟用 `evidencePlanning` 後，連續退件可在監督預算內自動複核，不需另下指令。
 
 選用 [capabilityPlanning](/docs/configurable-team#必要驗收與操作核對) 的團隊會在測試計畫放行前檢查必要操作。受阻時先看驗收 ID、缺少的節點與操作、修復和重驗條件。啟用 `collaboration.agentDecisions` 時查原角色的 `consult` 與 `why`，未啟用時擬訂需求及分流交真人前可自動詢問缺少操作的負責角色。查看諮詢回覆與 RECOVERY 紀錄，分辨待核准的草案與已比對的既有操作。若顯示計畫未獲系統採納，請以系統收據與退件原因為準。分流會在補件額度內修正派工，無須手動重送同一計畫。諮詢 PM 不會核准新權限。
 

@@ -240,7 +240,7 @@ final class AutonomousResolution {
     static JsonNode repairConsultation(FlowRun flow, Node node, JsonNode report) {
         if (!capabilityPlanning(flow) || Collaboration.directed(flow) || !applies(flow, node) || !report.isObject()
                 || !Consultation.offers(flow, node) || Consultation.requested(flow, report)
-                || !(node.gate() == Gate.REQUIREMENTS || node.gate() == Gate.REPORT
+                || !(node.gate() == Gate.REQUIREMENTS && !flow.executionRecovery || node.gate() == Gate.REPORT
                 && (escalates(flow, node, report) || !rejectedPlans(flow).isEmpty()))) return report;
         ObjectNode draft = report.deepCopy();
         var asked = flow.consultations.stream().filter(a -> a.node().equals(flow.node)
@@ -328,7 +328,16 @@ final class AutonomousResolution {
         return targets;
     }
 
-    /** 只在計畫送出時查實際 runtime，不把當時的權限拒絕視為可直接恢復的靜態閘門。 */
+    /** 技術可行性由下游查證。未授權的操作仍在計畫、派工與實際執行前攔截。 */
+    static String intakeProblem(FlowRun f, JsonNode report, ConfiguredExecutor executor,
+                                java.util.function.Consumer<String> audit) {
+        var roles = Collaboration.directed(f) ? executor.eligibility(f,report) : executor.eligibility(f);
+        String gap = draftReason(f, report, roles);
+        if (!f.executionRecovery) return gap;
+        Optional.ofNullable(gap).ifPresent(reason -> audit.accept("技術缺口交接（待查證、不增加授權）：" + com.zipe.aiteam.runtime.Diagnostics.safe(reason)));
+        return null;
+    }
+
     static String draftReason(FlowRun f, JsonNode report, AgentDispatch.Eligibility roles) {
         var d = f.snapshot.definition();
         var conflicts=needs(report).filter(n -> n.pending(f)

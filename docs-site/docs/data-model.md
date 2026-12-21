@@ -379,6 +379,7 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `revisionDraft` | Saved | 選填，含 binding（節點、角色、請求、設定、基準、需求代次、上游回報及可沿用規劃欄位 schema 的摘要）、digest 與待查 draft。完整分析的大型草稿改存 segments，按序合併並核對 digest 後使用。部分保留的最外層規劃陣列以 `null` 佔位，`draft._masked` 只記錄未保存的列位置及安全識別，參與 digest，不能作為回報沿用。新版選填 `citations` 記錄當次 Git head 及已命中的 ID 對應（來源身分摘要與可安全保存的原文定位），用於下次重新查核。`checks.proofs` 可含 `reused`、`submittedDigest`、`candidateLines`，五問 `adjudication.reviewedExclusions` 記下獨立複核排除的原條款 ID，`adjudication.independentLookup` 標示最後一次同版唯讀補查。只保留最近一份可用草稿，通過節點登錄收據時清除。不可作為已核准或已驗證證據。 |
 | `requirementReviews` | List | 新版用途審查的 `PREFLIGHT` 由 system 記錄，沒有模型與逐題判定，佔歷程總額度。五問歷程，含任務、需求代次、原文摘要碼、配置與草稿版本、審核角色與模型、時間、耗時、結果、原因及逐題回答、裁定和證據。啟用 `requirementReview.evidencePlanning` 後重送時可存 `repairs` 陣列，每筆含 finding（草稿摘要碼加題號或 contract，啟用 decisionReview 時以發現 ID 取代題號）、acceptance_id、method、source（配置版本或諮詢摘要碼）、recheck。同時開啟 `resources.enabled` 或 `knowledgeDiscovery.decisionReview` 時重送項另含 `response`（REVISE 或 DISPUTE），不回填舊項。舊紀錄缺欄位時讀為 null，未提供時不輸出。呼叫前先存未完成的 ERROR，回報後更新該筆。空清單省略 |
 | `taskContract` | boolean | 新 v2 正式任務固定為 true，缺省保留舊交接模式。需求收據的 `task_contract` 保存 why、what、done_when、assumptions，禁區沿用 `out_of_scope`。有假設時驗收收據含 `assumption_checks`。不新增資料表 |
+| `executionRecovery` | boolean | 新 v2 正式任務啟用五問時固定為 true。未寫入時為 false，保留舊快照的技術預檢及重派行為。每步的 `technical_handoff` 由契約、建議及工作單組裝，不是獨立的核准收據。 |
 | `advisoryReview` | boolean | 啟用五問的新正式任務寫入 true，缺省沿用全數通過規則。`ADVICE` 只標記紀錄類型，`adjudication.suggestions` 空陣列表示無建議，無資料表示分析未取得有效結果 |
 | `requirementSeal` | Object | 取得符合任務規則的審核紀錄後綁定任務、原文、配置、基準、草稿及動態工作圖版本。需求重建時清空 |
 | `documentReviewTrace` | String | 文件選路的觀察識別，連結同一任務的決策與新文件收據。舊快照無此欄位 |
@@ -603,6 +604,8 @@ OperationJobs 只讀取同 task／node／目前 HEAD 的有效記錄，拒絕 jo
 2026-12-08 起，系統沿用前次沙箱部署時（`serviceTarget.deployUnaffectedPaths`，見[工程流程](engineering-workflow.md#延後驗收與沿用前次結果2026-10-23)），部署收據保留原 `_sandbox_e2e_deployment`，另加 `_sandbox_e2e_carried`：`head`（服務實際部署時的 commit，啟動收據以它查 journal）、`start_job`、`changed`（之後變更的檔案，最多 50 個）；`FlowRun.heads` 中部署節點記目前 commit。部署節點真的執行完成時系統移除此欄位，agent 自行寫入的不算。舊收據沒有此欄位。
 
 流程也用 `systemRetries` 的 `<節點>#rejected:<摘要>` 記錄相同輸入及閘門退件次數，`#document-plan-expanded` 表示實際變更超出純文件範圍，本任務須採完整計畫。團隊快照的 `project.verification.allowDocumentPlan` 未填為 false，預設不序列化。
+
+技術交接沿用 `systemRetries`。鍵 `<節點>#failed-method:<摘要>` 累計已受阻方法，`<節點>#drift:<摘要>` 標記已採納的同版偏差證據。摘要不包含角色名稱或模型判定理由，事件與實際方法另查稽核、派工及階段回報。兩者都不授予額外重試額度。沒有新增資料表。
 
 FlowRun.systemRetries 沿用以下持久鍵。管理者單次沙箱預覽另記 `sandbox-preview:<完整 commit>`，用來拒絕同一任務、同一提交的重複派工；部署與審查使用既有 `owner-forward-*` 回路額度。
 開 PR 前每收到一筆有效的問題回報，就遞增 `pr-feedback-revision`，用來辨識過期核准卡與輸入視窗。舊快照無此鍵時從 0 開始。`pr-feedback-pending` 在重新進入 PR 核准前阻止以文字指令直接開 PR。

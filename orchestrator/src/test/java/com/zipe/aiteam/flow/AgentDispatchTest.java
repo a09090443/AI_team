@@ -22,6 +22,29 @@ class AgentDispatchTest {
         report.putObject("handoff").put("role", role).put("reason", "需要容器環境專業").put("instruction", "設計 SIT 環境並列出可驗收成果");
         return report;
     }
+    @Test void failedMethodsSurviveReloadAndCannotBeRetriedByChangingRoleOrReason() throws Exception {
+        flow.executionRecovery=true;
+        var source=flow.snapshot.definition().nodes().get("intake");
+        var request=report("infrastructure");
+        var job=AgentDispatch.choose(flow,source,"design",request);
+        AgentDispatch.save(flow,job);
+        flow.node="design";
+        flow.attemptHeads.put("design","v1");
+        flow.blockedFindings.put("design",mapper.createObjectNode());
+        ContractRecovery.rememberMethod(flow,s->assertThat(s).contains("受阻方法"));
+        flow=mapper.readValue(mapper.writeValueAsBytes(flow),FlowRun.class);
+        flow.node="intake";
+        ((ObjectNode)request.path("handoff")).put("reason","另一個理由");
+        assertThatThrownBy(()->AgentDispatch.choose(flow,source,"design",request,"v1"))
+                .isInstanceOf(AgentDispatch.HandoffFormat.class).hasMessageContaining("已受阻方法");
+        var other=new AgentDispatch.Assignment("triage","design","another","different",job.instruction());
+        assertThatThrownBy(()->ContractRecovery.requireProgress(flow,other,null,"v1")).isInstanceOf(AgentDispatch.HandoffFormat.class);
+        assertThat(AgentDispatch.choose(flow,source,"design",request,"v2")).isNotNull();
+        ((ObjectNode)request.path("handoff")).put("instruction","核對另一個入口並取得新的執行收據");
+        assertThat(AgentDispatch.choose(flow,source,"design",request,"v1")).isNotNull();
+        assertThat(flow.systemRetries).hasSize(1);
+    }
+
     @Test void blockedAssignmentRequiresChangedInstructionsOrEvidence() {
         var source = flow.snapshot.definition().nodes().get("intake");
         var request = report("infrastructure");

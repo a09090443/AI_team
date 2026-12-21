@@ -163,6 +163,12 @@ public final class RequirementReview {
     public static String instructions(FlowRun f, Node node) {
         if (f.snapshot==null || !intake(f,node)) return "";
         if (f.advisoryReview) return "\n在 five_questions.Q1 至 Q5 簡述目標、現況、做法、驗收與假設。無法確認時留空或列假設，五問僅供建議，不要求補答或核准。"
+                + (f.executionRecovery ? """
+
+                查明原始目標、授權與必要成果。一般技術未知交執行者查證，不因缺少工具或驗法改走 human、question 或 BLOCKED。
+                可逆技術假設放 task_contract.assumptions。確實查過但未取得專案技術來源時，knowledge.sources 可為 []，discovery 寫查找範圍、gaps 寫待查項。不得捏造引文或把缺證視為已確認。
+                delivery_checks 保留必要成果及具名操作，repair 說明缺口與負責角色，recheck 寫要取得的證據。待查方法不等於新增授權。真正改變需求、授權或驗收標準的歧義仍循核准流程。
+                """ : "")
                 +AcceptanceControl.guidance(f)+" 文件附圖允許範圍 "+Objects.toString(policy(f.snapshot.definition()).documentImages(),"[]");
         return (f instanceof QuestionReplay test ? test.instruction() : "\n在 five_questions.Q1 至 Q5 各填一段可核對的結論，") + "含依據、實作與驗收的差別、替代途徑及推翻條件。"
                 + "純問答與待釐清可填空字串。不要為工具追加交付。文件附圖允許範圍 "
@@ -437,7 +443,10 @@ public final class RequirementReview {
             if ("PASS".equals(entry.result)) return Outcome.ACCEPT;
             if (incomplete) {
                 boolean repeated=previous.stream().anyMatch(e -> "PREFLIGHT".equals(e.result));
-                return !repeated && log.size()-offset<1+p.maxRevisions()+p.maxReviewRetries()
+                // 新流程只允許一次契約補正。改寫摘要或換草稿不重設此額度。
+                boolean corrected=f.executionRecovery && log.subList(offset,index).stream()
+                        .anyMatch(e -> "PREFLIGHT".equals(e.result));
+                return !repeated && !corrected && log.size()-offset<1+p.maxRevisions()+p.maxReviewRetries()
                         ? Outcome.REVISE : Outcome.EXHAUSTED;
             }
             // Only the unused reviewer retry may clarify a final evidence-only decision.

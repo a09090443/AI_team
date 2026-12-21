@@ -1136,7 +1136,12 @@ class FlowEngineTest {
         var old = flow.snapshot;
         flow.node = "plan";
         flow.visits.put("plan", old.definition().nodes().get("plan").maxVisits()); flow.repeats.put("plan", old.definition().nodes().get("plan").maxVisits());
-        flow.receipts.put("intake", report(TeamDefinition.Gate.REQUIREMENTS));
+        var intake=(ObjectNode)report(TeamDefinition.Gate.REQUIREMENTS);
+        assertThat(FlowGates.blockingReason(old.definition().nodes().get("intake"),intake,flow)).contains("任務契約");
+        intake.putObject("task_contract").put("why","收件人需要通知").put("what","寄送郵件")
+                .put("done_when","收件人收到一封信").putArray("assumptions");
+        assertThat(FlowGates.blockingReason(old.definition().nodes().get("intake"),intake,flow)).isNull();
+        flow.receipts.put("intake",intake);
         store.saveFlow(task.id(), flow);
         task.state(Task.State.AWAIT_HUMAN); store.save(task);
         List<Runnable> jobs = new ArrayList<>();
@@ -3583,6 +3588,47 @@ class FlowEngineTest {
         RequirementReview.verify(task,f);
         ((ObjectNode)Traceability.baseline(f)).put("summary","changed");
         assertThatThrownBy(()->RequirementReview.verify(task,f)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test void technicalGapPassesIntakeButStillRequiresAuthorizedPlan() throws Exception {
+        enableCollaboration();
+        enableFiveQuestions();
+        var snapshot=store.flow("42").orElseThrow().snapshot;
+        ObjectNode d=mapper.valueToTree(snapshot.definition());
+        for (String id:List.of("intake","triage")) d.withObject("/nodes/"+id).putArray("consultRoles").add("builder");
+        var team=mapper.treeToValue(d,TeamDefinition.class);
+        TeamCatalog.validate(team);
+        var f=FlowRun.newTask(new TeamDefinition.Snapshot("gap",team,snapshot.repository(),snapshot.assets()));
+        assertThat(f.executionRecovery).isTrue();
+        store.saveFlow("42",f);
+        mode="capabilityMissing";
+        when(executor.reviewRequirements(any(),any(),any())).thenReturn(mapper.readTree("{\"suggestions\":[]}"));
+        engine.run(task);
+        f=store.flow("42").orElseThrow();
+        assertThat(calls.stream().filter(c->c.startsWith("intake:"))).hasSize(1);
+        assertThat(calls).containsSubsequence("plan:tester","triage:coordinator")
+                .noneMatch(c->c.startsWith("implementation:") || c.startsWith("deploy:"));
+        assertThat(f.requirementReviews).extracting(RequirementReview.Entry::result).containsExactly("ADVICE");
+        assertThat(f.requirementSeal).isNotNull();
+        assertThat(f.consultations).extracting(Consultation.Answer::node).containsExactly("triage");
+        assertThat(f.blockedFindings).containsKey("plan");
+        var plan=f.snapshot.definition().nodes().get("plan");
+        assertThat(f.contract(plan).render(mapper.createObjectNode(),60))
+                .contains("technical_handoff","service-stop","R1-A1","重新核對收據").doesNotContain("proposed-op");
+        assertThat(f.contract(plan).system()).contains("無進展不重做","requirement_question");
+        verifyNoInteractions(publisher);
+    }
+
+    @Test void changingDraftDoesNotRenewStructuralRetry() throws Exception {
+        enableFiveQuestions();
+        var f=FlowRun.newTask(store.flow("42").orElseThrow().snapshot);
+        for (var expected:List.of(RequirementReview.Outcome.REVISE,RequirementReview.Outcome.EXHAUSTED)) {
+            var draft=mapper.createObjectNode().put("variant",expected.name());
+            assertThat(RequirementReview.evaluate(task,f,draft,"缺少必要來源","",
+                    input->{throw new AssertionError();},()->{},e->{})).isEqualTo(expected);
+        }
+        assertThat(f.requirementSeal).isNull();
+        assertThat(f.requirementReviews).extracting(RequirementReview.Entry::result).containsExactly("PREFLIGHT","PREFLIGHT");
     }
 
     @Test void newTasksHandOffFirstReviewToSupervision() throws Exception {

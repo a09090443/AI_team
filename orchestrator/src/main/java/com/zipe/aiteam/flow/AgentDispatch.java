@@ -165,10 +165,16 @@ public final class AgentDispatch {
         return out.toString();
     }
     static Assignment choose(FlowRun flow, Node source, String next, JsonNode report) {
+        return choose(flow,source,next,report,flow.attemptHeads.get(next));
+    }
+
+    static Assignment choose(FlowRun flow, Node source, String next, JsonNode report, String head) {
         if (CentralDispatch.enabled(flow)) {
             if (!CentralDispatch.coordinator(flow, source)) return null;
             CentralDispatch.Order order = CentralDispatch.parse(flow, source, next, report);
-            return order == null ? null : new Assignment(flow.node, next, order.role(), order.reason(), order.objective());
+            var job = order == null ? null : new Assignment(flow.node, next, order.role(), order.reason(), order.objective());
+            ContractRecovery.requireProgress(flow,job,order,head);
+            return job;
         }
         Node target = flow.snapshot.definition().nodes().get(next);
         JsonNode h = report.get("handoff");
@@ -187,7 +193,8 @@ public final class AgentDispatch {
         String role = resolveRole(flow, target, h.path("role").asText());
         if (role == null) throw new HandoffFormat("角色不具備下一階段派工資格：" + h.path("role").asText());
         var assignment = new Assignment(flow.node, next, role, h.path("reason").asText(), h.path("instruction").asText());
-        if (flow.blockedFindings.containsKey(next) && assignment.equals(flow.assignments.get(next)))
+        ContractRecovery.requireProgress(flow,assignment,null,head);
+        if (!flow.executionRecovery && flow.blockedFindings.containsKey(next) && assignment.equals(flow.assignments.get(next)))
             throw new HandoffFormat("受阻後重複相同派工，請提供新證據、變更條件與重驗方法，或先改派診斷");
         return assignment;
     }

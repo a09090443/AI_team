@@ -128,7 +128,8 @@ public final class SourcePlan {
         if (delivery != null) return delivery;
         if (!valid(plan,"context") || !plan.path("files").isArray() || !plan.path("links").isArray())
             return "請補 source_plan.context、files 與 links，分清使用者原意及推論";
-        String missing=ProjectKnowledge.problem(f,report);
+        // 明列尚未取得的技術資料不構成知識證據。若提交了引用，仍逐一嚴格核對。
+        String missing=deferredKnowledge(f,report) ? null : ProjectKnowledge.problem(f,report);
         if (missing!=null) return missing;
         missing=DecisionReview.problem(f,report);
         if (missing!=null) return missing;
@@ -155,6 +156,14 @@ public final class SourcePlan {
             covered.add(id);
         }
         return covered.containsAll(ids) ? null : "每項需求都要在 source_plan.links 留下來源、必要性與理由";
+    }
+
+    static boolean deferredKnowledge(FlowRun f, JsonNode report) {
+        var k=report.at("/source_plan/knowledge");
+        return f.executionRecovery && ProjectKnowledge.policy(f)!=null
+                && k.path("sources").isArray() && k.path("sources").isEmpty()
+                && k.path("discovery").isTextual() && !k.path("discovery").asText().isBlank()
+                && k.path("gaps").isTextual() && !k.path("gaps").asText().isBlank();
     }
 
     // Keep publication and conditional routes outside the clipped workspace/operation catalog.

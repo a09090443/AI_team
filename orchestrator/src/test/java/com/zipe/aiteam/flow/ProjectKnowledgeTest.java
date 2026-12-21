@@ -394,6 +394,22 @@ class ProjectKnowledgeTest {
         return SourcePlan.problem(f,report);
     }
 
+    @Test void onlyExplicitUnknownTechnicalSourcesCanBeDeferred() {
+        knowledge.putArray("sources");
+        knowledge.put("gaps","需由執行角色查證替代測試入口");
+        assertThat(check()).isNotNull();
+        f.executionRecovery=true;
+        assertThat(check()).isNull();
+        knowledge.put("gaps","");
+        assertThat(check()).isNotNull();
+        knowledge.put("gaps","待查");
+        knowledge.withArray("sources").add(row.put("anchor","this quote does not exist"));
+        assertThat(check()).isNotNull();
+        knowledge.putArray("sources");
+        report.withObject("/source_plan").putArray("links");
+        assertThat(check()).isNotNull();
+    }
+
     @Test void invalidReferenceReturnsOriginalChoicesAndRequiresCorrection() {
         row.withArray("requirements").add("LINK:R1");
         assertThat(check()).contains("K1.requirements","LINK:R1","可用 [R1]");

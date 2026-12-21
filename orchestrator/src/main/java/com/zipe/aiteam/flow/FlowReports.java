@@ -215,13 +215,14 @@ public final class FlowReports {
         var route = block == null ? WorkScheduler.route(flow, node, report) : null;
         String destination = Optional.ofNullable(route).filter(r -> r.deployment() == null)
                 .map(WorkScheduler.Route::destination).orElse(null);
-        String handoffCorrection = AutonomousResolution.dispatchCorrection(flow, node, destination,
-                flow.workspaceReady && destination != null && flow.blockedFindings.containsKey(destination)
-                        ? workspaces.headSha(task.id()) : null);
+        String retryHead = flow.workspaceReady && destination != null && flow.blockedFindings.containsKey(destination)
+                && Optional.ofNullable(flow.snapshot.definition().nodes().get(destination)).map(Node::workspace).orElse(false)
+                ? workspaces.headSha(task.id()) : null;
+        String handoffCorrection = AutonomousResolution.dispatchCorrection(flow, node, destination, retryHead);
         block = Optional.ofNullable(handoffCorrection).orElse(block);
         if (block == null && destination != null) {
             try {
-                assignment = AgentDispatch.choose(flow, node, destination, report);
+                assignment = AgentDispatch.choose(flow, node, destination, report, retryHead);
                 if (assignment != null) {
                     String selector = CentralDispatch.coordinator(flow, node) ? "work_order" : "handoff";
                     TeamCatalog.require(previousFinding == null || !flow.systemRetries.containsKey(flow.node + AgentDispatch.FORMAT_RETRY)
@@ -342,8 +343,8 @@ public final class FlowReports {
                 audit.record(task.id(),node.role(),AuditLog.ACTION_RECOVERY,detail));
         var preflight = firstFailure(() -> Traceability.requirementsReason(report,flow),
                 () -> SourcePlan.problem(flow,report),
-                () -> AutonomousResolution.draftReason(flow,report,Collaboration.directed(flow)
-                        ? executor.eligibility(flow,report) : executor.eligibility(flow)));
+                () -> AutonomousResolution.intakeProblem(flow,report,executor,
+                        detail -> audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, detail)));
         Optional.ofNullable(preflight).ifPresent(reason ->
                 executor.remember(task,flow,Event.PREFLIGHT,Traceability.digest(report),reason));
         var factsByDraft=executor.decisionFacts(flow,report);
@@ -507,7 +508,8 @@ public final class FlowReports {
             if (CentralDispatch.coordinator(flow, node)) {
                 CentralDispatch.Order order = CentralDispatch.parse(flow, node, next, report);
                 CentralDispatch.save(flow, order, flow.workspaceReady ? workspaces.headSha(task.id()) : null);
-                if (order != null) flowNotices.auditDispatch(task, flow, order.node());
+                // choose 只在工作單解析成功後才會產生總控派工。
+                flowNotices.auditDispatch(task, flow, order.node());
             }
             audit.record(task.id(), node.role(), AuditLog.ACTION_STATE, "自主派工：" + assignment);
         }
@@ -592,6 +594,8 @@ public final class FlowReports {
                 return new BlockedRoute(flow.node, true);
             }
         }
+        ContractRecovery.rememberMethod(flow, detail ->
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, detail));
         String next = recovery == null ? node.blocked() : flow.node;
         if (!"human".equals(next)) {
             String head = flow.workspacePath == null ? "" : workspaces.headSha(task.id());

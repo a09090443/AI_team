@@ -216,7 +216,7 @@ public class MonitorController {
         if (tree != null) {
             for (String key : List.of("lastBlockReason", "blockedFindings", "issueInventory", "issueEvidence",
                     "automaticHandoffs", "assignmentHistory", "workOrders", "visits", "heads", "consultations",
-                    "requirementReviews", "requirementSeal"))
+                    "requirementReviews", "requirementSeal", "executionRecovery", "consultUsed", "automaticHandoffHops"))
                 result.set(key, tree.get(key));
             var reports = result.putObject("reports");
             tree.path("receipts").fields().forEachRemaining(e -> {

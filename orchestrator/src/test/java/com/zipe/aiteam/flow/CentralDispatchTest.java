@@ -61,6 +61,30 @@ class CentralDispatchTest {
         assertThat(CentralDispatch.valid(flow, flow.snapshot.definition().nodes().get(flow.node), "head1")).isFalse();
     }
 
+    @ParameterizedTest @ValueSource(strings={"teams/node-web.json","teams/maven-library.json"})
+    void coordinatorCannotRepeatFailedWorkWithCosmeticChanges(String file) throws Exception {
+        flow=configured(file);
+        flow.executionRecovery=true;
+        var source=flow.snapshot.definition().nodes().get("triage");
+        var request=report("implementation");
+        var job=AgentDispatch.choose(flow,source,"implementation",request);
+        AgentDispatch.save(flow,job);
+        CentralDispatch.save(flow,CentralDispatch.parse(flow,source,job.node(),request),"v1");
+        flow.node=job.node();
+        flow.attemptHeads.put(flow.node,"v1");
+        flow.blockedFindings.put(flow.node,json.createObjectNode().put("summary","失敗"));
+        ContractRecovery.rememberMethod(flow,line->{});
+        flow.node="triage";
+        var order=(ObjectNode)request.path("work_order");
+        order.put("objective","更新描述").put("reason","換個理由");
+        assertThatThrownBy(()->AgentDispatch.choose(flow,source,job.node(),request,"v1"))
+                .hasMessageContaining("已受阻方法");
+        assertThat(AgentDispatch.choose(flow,source,job.node(),request,"v2")).isNotNull();
+        order.put("rework","查明不同啟動參數後，以隔離環境重驗");
+        assertThat(AgentDispatch.choose(flow,source,job.node(),request,"v1")).isNotNull();
+        assertThat(flow.assignmentHistory).hasSize(1);
+    }
+
     @Test void workersCannotDispatchOrDirectlyConsultOrClassifyIssues() throws Exception {
         var worker = flow.snapshot.definition().nodes().get("implementation");
         assertThatThrownBy(() -> CentralDispatch.parse(flow, worker, "implementation", report("implementation"))).hasMessageContaining("只有總協調");
