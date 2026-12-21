@@ -46,6 +46,10 @@ public class FlowRun {
     public String beforeHead;
     @com.fasterxml.jackson.annotation.JsonIgnore
     CentralDispatch.Segment dispatchSegment;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    transient com.zipe.aiteam.review.CompletionReview.Start completionStart;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    transient String segmentDrift;
     /**
      * 驗收比較的起點：本任務工作區建立／承接當下的 commit，不隨返工改寫，也不是需求版本雜湊。
      * 系統把新的基準合併進任務分支時（{@link BaseSync}、{@link PullRequestSync}）改成新基準 commit，基準帶進來的變更不算本任務的修改。
@@ -115,6 +119,26 @@ public class FlowRun {
      */
     public String ownerPublishBy;
     public String baselineRevision;
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    public boolean advisoryReview;
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    @com.fasterxml.jackson.annotation.JsonIgnore public transient String contextReads = "";
+    public boolean taskContract;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public com.zipe.aiteam.review.RequirementMemory requirementMemory;
+
+    public com.zipe.aiteam.review.TaskContract contract(TeamDefinition.Node node) {
+        return new com.zipe.aiteam.review.TaskContract(this,node);
+    }
+
+    static FlowRun newTask(TeamDefinition.Snapshot snapshot) {
+        var flow = new FlowRun(snapshot);
+        flow.taskContract = snapshot.definition().version() >= 2;
+        flow.requirementMemory = com.zipe.aiteam.review.RequirementMemory.create(flow);
+        flow.advisoryReview = RequirementReview.policy(snapshot.definition()) != null;
+        return flow;
+    }
+
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     public List<RequirementReview.Entry> requirementReviews = new ArrayList<>();
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
@@ -239,7 +263,7 @@ public class FlowRun {
     @com.fasterxml.jackson.annotation.JsonIgnore
     public ScriptPinReview.Request pinReview;
     /*
-     * 角色諮詢與共享看板（collaboration 未設定時永遠是空值）。空值不寫入 JSON：
+     * 角色諮詢與共享看板。需求釐清可獨立使用諮詢紀錄。空值不寫入 JSON：
      * 沒用到協作的任務，快照仍能被不認得這些欄位的舊 JAR 讀取，回滾時不必還原 DB。
      */
     /** 團隊共享看板：B-<n> → 項目；只增不刪，結案以狀態表示。 */

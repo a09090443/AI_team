@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { formatTime, useApi } from '../api';
-import { Empty } from '../ui';
+import { Suggestions, type Suggestion, Empty } from '../ui';
 
 interface Source {
   id: string; kind: string; path: string; finding: string;
@@ -20,6 +20,7 @@ interface Review {
   evidence: Record<string, string>; verdicts: Record<string, string>;
   reason?: string;
   adjudication?: {
+    suggestions?: Suggestion[];
     verified?: boolean;
     clauses?: { id: string; locator: string; acceptance: string; expected: string; counterexample: string; verification: string }[];
     findings?: { id: string; status?: string; questions: string[]; claim: string; location: string; recheck: string; acceptances: string[] }[];
@@ -106,11 +107,12 @@ export function KnowledgeTab({ taskId, refresh }: { taskId: string; refresh: num
       </table></div>
       <p className="muted">片段命中表示該版本含有引用文字。請另查五問審核，確認結論與驗收方式。</p>
     </div>
-    <div className="card"><h2>任務歷次五問審核</h2>
+    <div className="card"><h2>任務歷次五問紀錄</h2>
       <p>共 {reviews.length} 次 · 審核累計 {Math.round(reviews.reduce((n,r) => n + r.elapsedMs, 0)/1000)} 秒 · {data.baseline ? '已建立需求基準' : '尚未建立需求基準'}</p>
       {reviews.map((r,i) => <details key={i}>
-        <summary>{formatTime(r.at)}　{r.result}　草稿摘要碼 {r.draft.slice(0,12)}</summary>
+        <summary>{formatTime(r.at)}　{r.result === 'ADVICE' ? '五問建議' : r.result}　草稿摘要碼 {r.draft.slice(0,12)}</summary>
         <p className="muted">耗時 {Math.round(r.elapsedMs/1000)} 秒　{r.result === 'ERROR' && '尚未裁定，以下為待查意見'} {r.reason}</p>
+        {r.result === 'ADVICE' && <Suggestions items={r.adjudication?.suggestions} />}
         {r.adjudication?.rulings?.map((v,j) => <p key={'r'+j}>
           <strong>{r.adjudication?.verified ? ({WITHDRAWN:'撤銷誤判',FIXED:'已補正',UPHELD:'維持退件'} as Record<string,string>)[v.decision] || '未決' : '未決'}</strong>
           {' '}<code>{v.finding}</code> {v.replacement !== '-' && ' → '+v.replacement}　{v.proof}

@@ -52,7 +52,8 @@ public final class Traceability {
     }
     /** 只檢查需求契約形狀。缺少操作仍保存基準，讓後續規劃能帶著原目標交回分流。 */
     static String requirementsReason(JsonNode report, FlowRun flow) {
-        String reason = requirementsReason(report);
+        String reason = firstProblem(() -> requirementsReason(report),
+                () -> com.zipe.aiteam.review.TaskContract.problem(report,flow));
         if (reason != null || !AutonomousResolution.capabilityPlanning(flow)) return reason;
         Set<String> ids = new LinkedHashSet<>();
         report.path("requirements").forEach(r -> r.path("acceptance_items").forEach(i -> ids.add(i.path("id").asText())));
@@ -91,11 +92,10 @@ public final class Traceability {
     }
 
     static String planReason(JsonNode plan, FlowRun flow, Collection<String> matchingPlans) {
-        String invalid = java.util.stream.Stream.<java.util.function.Supplier<String>>of(
+        String invalid = firstProblem(
                 () -> QaGate.planReason(plan), () -> requirementsReason(baseline(flow), flow),
                 () -> FileComparison.planReason(plan), () -> JsonAdditionsComparison.planReason(plan, flow.snapshot.definition()),
-                () -> ProtectedPathFallback.planReason(plan))
-                .map(java.util.function.Supplier::get).filter(Objects::nonNull).findFirst().orElse(null);
+                () -> ProtectedPathFallback.planReason(plan));
         if (invalid != null) return invalid;
         if (flow.baselineRevision == null || !flow.baselineRevision.equals(plan.path("baseline_revision").asText()))
             return "測試計畫引用的需求基準版本不符";
@@ -168,13 +168,18 @@ public final class Traceability {
         }
         return SandboxE2e.planReason(flow, plan);
     }
+    @SafeVarargs
+    private static String firstProblem(java.util.function.Supplier<String>... checks) {
+        return Arrays.stream(checks).map(java.util.function.Supplier::get).filter(Objects::nonNull).findFirst().orElse(null);
+    }
+
     public static String executionReason(Node node, JsonNode report, FlowRun flow) {
         JsonNode plan = flow.receipts.get(node.plan());
         String invalid = planReason(plan, flow, Collections.singleton(node.plan()));
         if (invalid != null) return invalid;
         if (!Objects.equals(flow.baselineRevision, report.path("baseline_revision").asText())
                 || !digest(plan).equals(report.path("plan_revision").asText())) return "驗收引用舊需求或舊測試計畫";
-        return QaGate.executionReason(plan, report);
+        return firstProblem(() -> flow.contract(node).check(report), () -> QaGate.executionReason(plan, report));
     }
     public static String digest(JsonNode value) {
         try {

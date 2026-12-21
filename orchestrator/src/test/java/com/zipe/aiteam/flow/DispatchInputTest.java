@@ -77,6 +77,41 @@ class DispatchInputTest {
         assertThat(inspect()).isEmpty();
     }
 
+    @ParameterizedTest @ValueSource(strings={"teams/node-web.json","teams/maven-library.json"})
+    void taskContractBindsOnlyCurrentEvidenceAndDetectsSubstitution(String team) throws Exception {
+        fixture(team);
+        flow=FlowRun.newTask(flow.snapshot);
+        flow.node="triage";
+        var baseline=json.createObjectNode().put("summary","UPSTREAM_BODY");
+        baseline.putArray("out_of_scope").add("keep public API");
+        var contract=baseline.putObject("task_contract").put("why","lost sessions").put("what","restore sessions")
+                .put("done_when","reconnect test passes");
+        contract.putArray("assumptions").add("existing client");
+        flow.receipts.put("intake",baseline);
+        flow.baselineRevision=Traceability.digest(baseline);
+        flow.receipts.put("unrelated",json.createObjectNode().put("summary","OTHER_HISTORY"));
+        flow.issueInventory.put("I1",json.createObjectNode().put("detail","ISSUE_DETAIL_SENTINEL"));
+        flow.issueEvidence.put("I1",json.createObjectNode().put("proof","HISTORY_EVIDENCE_SENTINEL"));
+        assemble();
+        system=com.zipe.aiteam.review.TaskContract.DATA_RULE+system;
+        var brief=WorkBrief.notice(flow,node());
+        request=request(request.prompt().replace(task.requestText(),brief),request.jsonSchema());
+        assertThat(request.prompt()).doesNotContain("UPSTREAM_BODY","OTHER_HISTORY","ORIGINAL_REQUEST","ISSUE_DETAIL_SENTINEL","HISTORY_EVIDENCE_SENTINEL");
+        assertThat(Files.readString(handoff)).contains("UPSTREAM_BODY","ISSUE_DETAIL_SENTINEL","HISTORY_EVIDENCE_SENTINEL").doesNotContain("OTHER_HISTORY");
+        assertThat(inspect()).isEmpty();
+        Files.writeString(handoff,"{}");
+        assertThat(inspect()).extracting(DispatchInput.Problem::code).contains("HANDOFF_FILE");
+        request=request(request.prompt().replace(brief,""),request.jsonSchema());
+        assertThat(inspect()).extracting(DispatchInput.Problem::code).contains("WORK_BRIEF");
+        var verification=flow.contract(flow.snapshot.definition().nodes().get("verification"));
+        assertThat(verification.check(json.createObjectNode())).contains("A1");
+        assertThat(verification.check(json.readTree("{\"assumption_checks\":{\"A1\":\"unit test passed\"}}"))).isNull();
+        assertThat(json.readTree(verification.schema("{\"properties\":{},\"required\":[]}"))
+                .at("/properties/assumption_checks/required/0").asText()).isEqualTo("A1");
+        contract.remove("why");
+        assertThat(com.zipe.aiteam.review.TaskContract.problem(baseline)).contains("why");
+    }
+
     @Test void missingAssetRejectsBeforeAssemblyAndLeavesEvidence() throws Exception {
         var assets = new TreeMap<>(flow.snapshot.assets()); assets.remove(node().instructions()); assets(assets);
         Path call = Files.createDirectory(tmp.resolve("call"));

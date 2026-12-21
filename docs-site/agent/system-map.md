@@ -34,7 +34,9 @@ Slack 通知由 `SlackAudience` 檢查摘要與版面，派工、諮詢與五問
 
 啟用 [驗收變更監督](/docs/configurable-team#驗收變更監督) 時，`FlowReports` 在補件前呼叫 `RequirementReview.pinInitial`，`review/AcceptanceControl.java` 比對版本，必要時由 `ConfiguredExecutor.reviewAcceptanceChange` 另開唯讀監督，完成逐項核准後才進入本版五問。封存及派工核對驗收歷程。
 
-啟用 `requirementReview` 時，`FlowReports` 在採納草稿前透過 `ConfiguredExecutor` 做唯讀獨立審核，`RequirementReview` 綁定版本，`FlowEngine` 核對後才派工。啟用 `evidencePlanning` 後由 `EvidencePlan` 從同代審核紀錄追蹤退件，`OperationPreflight.preview` 唯讀查核路徑與釘選，正式派工仍須通過沙箱預檢。啟用資源探索時由 `ResourcePolicy` 組合操作、適用節點及入口。真人升級由 `ResourcePolicy` 與 `EvidencePlan` 核對節點、操作及諮詢引用，`AutonomousResolution` 分開計算格式補正與技術重評。`LiveSupervisor` 依共用額度複核，啟用資源查證且補查耗盡時由 `FlowReports` 保存原因並停止。實作代跑依 `ResourcePreparation` 比對探測與補裝收據。
+新 v2 任務由 `FlowRun.newTask` 固定 `taskContract`。`WorkBrief` 組裝工作項，`review/TaskContract` 產生當步契約與假設核對 schema，`HandoffContext` 選取證據，`DispatchInput` 核對內容及版本。詳見 [Task Contract](/docs/configurable-team#task-contract)。
+
+啟用 `requirementReview` 時，`FlowReports` 在採納草稿前透過 `ConfiguredExecutor` 做唯讀獨立審核，`RequirementReview` 綁定版本，`FlowEngine` 核對後才派工。啟用五問的新正式任務由 `FlowRun.newTask` 固定 `advisoryReview`，`RiskAdvisor` 每版嘗試一次，`ConfiguredExecutor` 將建議交給執行中監督及決策複核。沒有建議或分析失敗都繼續派工。啟用 `evidencePlanning` 後由 `EvidencePlan` 從同代審核紀錄追蹤退件，`OperationPreflight.preview` 唯讀查核路徑與釘選，正式派工仍須通過沙箱預檢。啟用資源探索時由 `ResourcePolicy` 組合操作、適用節點及入口。真人升級由 `ResourcePolicy` 與 `EvidencePlan` 核對節點、操作及諮詢引用，`AutonomousResolution` 分開計算格式補正與技術重評。`LiveSupervisor` 依共用額度複核，啟用資源查證且補查耗盡時由 `FlowReports` 保存原因並停止。實作代跑依 `ResourcePreparation` 比對探測與補裝收據。
 
 啟用 `capabilityPlanning` 時，`AutonomousResolution` 擴充需求 schema，`Traceability` 核對需求基準及測試計畫。`FlowReports` 在需求定版前比對操作提案，分流派工前透過 `WorkScheduler.inputs` 核對目的節點的前置計畫退件。缺口送回配置的受阻路線，擬訂需求及分流升級前可經 `Consultation` 詢問負責角色。
 
@@ -64,6 +66,8 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 啟用 `candidateRoles` 的階段由上游 agent 依能力選擇負責角色，`AgentDispatch` 驗證並保存交接；
 執行仍經中央排程與原階段的權限／驗收契約，詳見 [自主派工](/docs/configurable-team#agent-自主派工)。
 啟用 `project.focusedHandoffs` 時，`HandoffContext` 依本輪派工與階段依賴挑選提示報告；未解證據及有效需求、計畫與核准仍由系統提供。同一個開關也讓 runtime 會自行載入的專案規則檔不重複附上，服務部署歷史、檔案比對用法與看板已結項目只附給用得到的階段。
+`RequirementMemory` 將需求釐清綁定同任務的基準、補充及決策。`FlowEngine.runConsultations` 先核對歷史答案，未命中時才由 `ConfiguredExecutor.consult` 將原文及歷史交給需求入口。提問者沿用原續跑機制。
+
 設定了 `collaboration` 的團隊另外提供兩種協作：
 - **自主選角**（`collaboration.agentDecisions`）由 `OperationContract.scoped` 限定實作操作，`Consultation` 依角色提問交接，`RequirementReview` 與 `LiveSupervisor` 核對退件。新受阻事件由 `ProjectMemory` 排入 `ExperienceLearner`，只存待驗線索。
 - **角色諮詢**（`Consultation`）：節點可以暫停，向 `consultRoles` 裡的角色唯讀提問，再用原本的 session 接著做，不計次。
@@ -92,6 +96,10 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 `FlowEngine` 在這條路線啟動部署前核對已提交 Runner 與工作區檔案；已提交內容改版時由 `ScriptPinChange` 停下請負責人核准，核准後只修改 `FlowRun.taskPins` 與任務快照。`FlowSuccessors` 對承接版本重新查證，`FlowPublication` 收到 PR 合併證據後重查發布條件，再由 `PinnedConfigUpdater` 比對遠端基準、同步寫回 overlay 與線上 teams，`TeamCatalog.reload` 確認版本後才提供給新任務（見[釘選腳本改版的核准](/docs/browser-e2e#釘選腳本改版的核准)）。QA 選用的本機固定操作由 `IndependentVerifier` 在隔離副本試跑，成功證據可按配置重用。詳見 [QA 配置試跑](/docs/baseline-verification#接入部署後-qa-時的試跑)。
 未經獨立內容核可時，`SlackNotifier.uploadConfigured` 不傳送附件，不影響驗收收據。詳見[附件上傳到討論串](/docs/configurable-team#附件上傳到討論串2026-11-03)。
 反方向：使用者 @訊息的附檔由 `SlackListener` 經 `InboundFiles` 登錄（不連網），`FlowDialogue.stageInbox` 在執行 agent 前以 `SlackNotifier.downloadFile` 下載並放進工作目錄的 `.ai-team-inbox/`（git exclude），PDF／Office 另由 `DocumentMarkdown` 轉出 `.md` 輔助版本。附件索引保存在 `FlowRun.attachments`。`ConfiguredExecutor.invoke` 透過 `InboundFiles.acquire` 為獨立審核、諮詢及一般派工核對版本並補回副本。Linux 可讓 PDF 優先在隔離環境使用本機 `pdf2md`，失敗回退 PDFBox。詳見[接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06)。
+
+`FlowWorkspace` 在實作開始時保存當步契約與起始差異，`CompletionReview` 透過獨立唯讀 session 查核實際變更及同版建議。`FlowReports` 在採納成果前處理已確認的偏差。新任務的實作段不再使用選用的工作圖觀察額度。
+
+`experience/SharedContext` 供新 v2 的 ConfiguredExecutor 與 DispatchInput 共用。SkillReads 核對讀檔事件，CompletionReview 取得當輪實作證據。任務釐清仍由 RequirementMemory 管理。
 
 設定了 `project.dynamicPlan` 的團隊採任務導向動態拆解：planner 節點產出工作計畫（`DynamicPlan` 驗證），`FlowEngine` 在 planner 完成後停下請真人核准工作圖（`GraphApproval`），核准後以管理者範本把工作項實例化成全新 v2 定義（`DynamicPlan.instantiate`／`regenerate`，通過完整 `TeamCatalog.validate`）並重生該任務快照，之後原樣驅動；權限只來自範本，重生後 `dynamicPlan` 清空。動態工作項在建立工作單前由 `WorkGraph.prerequisites` 列出核准計畫內所有上游，再由 `FlowEngine.checkNodeDependencies` 核對契約；同一輪續跑不重複派工。工作圖模型與排程判斷在 `WorkGraph`／`WorkItem`／`WorkScheduler`；觀察者（`WorkObserver`）在驅動期回報工作圖進度（第 6 點），並在 `observeDriftBudget`&gt;0 時以唯讀 AI（有界 budget）判斷工作項是否偏離目標，偏離則循既有 `blocked` 路由交 triage，不自行擴權。記憶採兩層：共同記憶（`flow_run` 快照裡的看板、問題清單、交接、報告收據、工作計畫與觀察者狀態）持久且跨 CLI／角色／session，是唯一交接面；角色私有記憶（各 CLI 的對話 session）僅限單次會話、非交接面。未設定＝停用、既有配置不變。已在隔離 Slack 實例驗證工作圖核准、實例化、範本固定操作綁定與專用語意觀察者呼叫。詳見[任務導向動態拆解](/docs/configurable-team#任務導向動態拆解2026-12-10)與其中的[記憶分層](/docs/configurable-team#記憶分層)。
 

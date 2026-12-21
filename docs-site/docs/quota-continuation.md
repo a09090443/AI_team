@@ -1,6 +1,6 @@
 # 額度暫停與自動續跑
 
-啟用 [完整分析](project-understanding.md) 後，五問呼叫若遇到明確額度錯誤，移除本次未完成標記並保存既有裁定與預算。交回原有檢查點機制處理，不能以額度錯誤代替退件或通過。
+新正式任務的五問建議遇到額度不足時，記錄原因並繼續派工。舊任務啟用 [完整分析](project-understanding.md) 後，五問呼叫若遇到明確額度錯誤，移除本次未完成標記並保存既有裁定與預算。交回原有檢查點機制處理，不能以額度錯誤代替退件或通過。
 
 ## 什麼算額度用盡
 
@@ -33,8 +33,8 @@ triage 只跑 2 輪就花約 US$2。中斷又常是額度用完造成的，續�
 因此配置式流程（`ConfiguredExecutor`）續跑前，先找 runtime 自己寫的對話紀錄檔（`AgentRuntime.sessionTranscript`），
 以最後修改時間計算閒置多久，超過 `AI_TEAM_RESUME_IDLE_MINUTES`（預設 60，`0`＝停用）就不接回舊 session，改開新 session：
 
-- 需求、依任務配置挑選的上游報告、交接紀錄與受阻發現每次都會重新組裝，新 session 與續跑使用相同的提示選取規則。
-- 少掉的只有上一輪自己的推理與工具輸出：系統把舊對話紀錄複製到工作目錄的 `.ai-team-context/previous-session-<id>.jsonl`
+- 新 v2 任務下游重新組裝 [Task Contract](configurable-team.md#task-contract) 和相關證據參照，開新 session 時不複製舊對話。接回同一 session 時由 CLI 沿用自身狀態。
+- 舊模式及需求入口會嘗試把舊對話紀錄複製到工作目錄的 `.ai-team-context/previous-session-<id>.jsonl`
   （寫入 `.git/info/exclude`，不會被 commit 或帶進 PR；目錄是符號連結時拒絕寫入），提示裡請 agent 先核實 git 現況，
   需要時用 grep 查舊紀錄，不要整份讀入。舊副本保留，連續多次長時間中斷也查得到更早的對話。複製失敗不阻擋續跑。
 - 支援 Claude（`~/.claude/projects/*/<session>.jsonl`）與 Codex（`~/.codex/sessions/**/rollout-*-<thread>.jsonl`）；

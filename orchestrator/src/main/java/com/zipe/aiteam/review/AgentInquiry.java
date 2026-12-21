@@ -242,7 +242,7 @@ public final class AgentInquiry {
         if (scoped(f)) {
             var shared=purpose(f);
             if (!shared.isMissingNode()) context.append("\n任務理解（待核實，基準 ").append(f.baselineRevision)
-                    .append("，版本 ").append(hash(shared)).append("）").append(shared).append("\n");
+                    .append("，版本 ").append(hash(shared)).append("）").append(f.taskContract && node!=null && node.gate()!=Gate.REQUIREMENTS ? "按需查閱需求收據 inquiry.purpose" : shared).append("\n");
         }
         context.append("來源索引 ").append(sources(f)).append(" 待裁定鍵 ").append(answers(f).keySet())
                 .append(" 方法目錄 ").append(policy(d).methods());

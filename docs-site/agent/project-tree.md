@@ -190,6 +190,7 @@ agent_team/
 │   │   │   ├── LearningEvents.java   # 整理原始事件、核對逐組覆核及檢索依據
 │   │   │   ├── LearningFollowup.java # 結案缺項、檢索重驗、補學習預算與停止通知
 │   │   │   ├── MemoryPolicy.java     # 快照設定與角色、預算驗證
+│   │   │   ├── SharedContext.java # 工作區記憶與技能版本及讀取證據
 │   │   │   ├── SkillReads.java       # 從四種 CLI 的本輪工具事件核對專案技能讀取
 │   │   │   ├── SkillLearning.java    # 追蹤專案 skill 版本與使用回饋，組合審查歷史
 │   │   │   ├── ProjectMemory.java    # 專案隔離、檢索、查詢與運用回饋
@@ -227,7 +228,7 @@ agent_team/
 │   │   │   ├── FlowGates.java        # 依工作契約（gate）驗證節點報告
 │   │   │   ├── FlowContext.java      # 滾動的交接紀錄 flow.context
 │   │   │   ├── HandoffContext.java   # 依交接來源與階段契約挑選提示報告
-│   │   │   ├── ResumeFreshness.java  # 長時間中斷後改開新 session，舊對話全文複製到 .ai-team-context/
+│   │   │   ├── ResumeFreshness.java  # 長時間中斷後改開新 session，舊模式可交接對話副本
 │   │   │   ├── ConfiguredExecutor.java # 執行配置節點與角色對話：組 prompt、呼叫 runtime
 │   │   │   ├── DispatchInput.java    # 最終派工輸入核對、相容契約與每次呼叫的獨立留存
 │   │   │   ├── CentralDispatch.java  # 配置式單一協調角色、版本綁定工作單與派工權限核對
@@ -309,6 +310,10 @@ agent_team/
 │   │   │   ├── ProjectKnowledge.java  # 需求前探索、版控引用核對與跨角色知識交接
 │   │   │   ├── ProjectUnderstanding.java # Q0 專案理解摘要與來源定位核對
 │   │   │   ├── SourcePlan.java        # 需求與附件來源、授權範圍及缺證診斷
+│   │   │   ├── CompletionReview.java  # 實作完成後獨立核對契約、差異與建議
+│   │   │   ├── RequirementMemory.java # 任務內需求釐清、來源與重用版本
+│   │   │   ├── RiskAdvisor.java       # 唯讀五問建議與監督交接
+│   │   │   ├── TaskContract.java      # 需求摘要、當步資料邊界與假設核對
 │   │   │   ├── RequirementReview.java # 五問審核、重送額度與版本收據
 │   │   │   └── DocumentImages.java   # 文件附圖的路徑、Git 物件與 PNG 查核
 │   │   ├── runtime/                  # 各 agent CLI 的 adapter
@@ -418,6 +423,7 @@ agent_team/
 │   ├── src/test/java/com/zipe/aiteam/ # 測試，套件結構同主程式
 │   │   ├── SpringWiringTest.java
 │   │   ├── experience/
+│   │   │   ├── SharedContextTest.java # 版本、缺檔及事件歸屬
 │   │   │   ├── SkillLearningTest.java # 專案技能回饋、隔離及舊快照回歸
 │   │   │   └── ProjectMemoryTest.java # SQLite 學習、隔離、維護、預算與刪除回歸
 │   │   ├── agent/
@@ -439,6 +445,7 @@ agent_team/
 │   │   │   ├── ServiceArtifactsTest.java # 部署檔保存排除機密、只補缺檔、竄改與超量
 │   │   │   └── ServiceSupportTest.java # 入口對應、對話回覆與交付閘門測試
 │   │   ├── review/
+│   │   │   ├── CompletionReviewTest.java # Git 取證、監控失敗與偏差證據
 │   │   │   └── FiveQuestionReplayTest.java # CLI 隔離、原單唯讀與附件回歸
 │   │   ├── runtime/
 │   │   │   ├── LiveSupervisorTest.java # 執行中介入、收據矛盾、節流、續跑及隔離

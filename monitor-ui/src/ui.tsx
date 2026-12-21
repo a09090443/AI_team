@@ -55,6 +55,21 @@ export function JsonBlock({ value, open = false, summary }: { value: Json | unde
   );
 }
 
+export type Suggestion = {
+  id: string; source: string; type: string; priority: string;
+  description: string; recommendation: string; check_when: string[]; affected_roles: string[];
+};
+
+export function Suggestions({items}: {items?: Suggestion[]}) {
+  return <>{items?.map(item => <div className="question" key={item.id}>
+    <strong>{item.id} · {item.source} · {item.type} · {item.priority}</strong>
+    <div>{item.description}
+      <div>建議　{item.recommendation}</div>
+      <small>{[item.check_when.join('、'), item.affected_roles.join('、')].filter(Boolean).join(' · ')}</small>
+    </div>
+  </div>)}</>;
+}
+
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="muted">{children}</p>;
 }

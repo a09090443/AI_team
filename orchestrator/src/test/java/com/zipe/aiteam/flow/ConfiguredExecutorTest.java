@@ -15,7 +15,149 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
+import com.zipe.aiteam.review.RequirementMemory;
+
 class ConfiguredExecutorTest {
+    @Test void memoryRoundTripReadsSourcesOnlyForAnalystAndReusesCurrentEvidence() throws Exception {
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        flow=FlowRun.newTask(flow.snapshot);
+        flow.node="plan";
+        flow.visits.put("plan",1);
+        var task=new Task("42","c","t","u","RAW_SOURCE no logout");
+        var baseline=json.createObjectNode().put("summary","DECISION_SENTINEL");
+        baseline.putObject("task_contract").put("why","reconnect").put("what","refresh")
+                .put("done_when","session preserved").putArray("assumptions").add("compatible");
+        flow.receipts.put("intake",baseline);
+        flow.baselineRevision=Traceability.digest(baseline);
+        RequirementMemory.supplement(flow,"user","USER_SUPPLEMENT");
+        RequirementMemory.supplement(flow,"github_issue","EXTERNAL_REPLY");
+        flow.context="unrelated chat";
+        var n=flow.snapshot.definition().nodes().get("plan");
+        var raw=json.readTree("""
+                {"summary":"draft","requirement_question":{"question":"Should other devices log out?","why":"test design"}}
+                """);
+        var questions=Consultation.parse(flow,n,raw);
+        assertThat(questions.getFirst().role()).isEqualTo("coordinator");
+        var p=Consultation.begin(flow,n,questions,raw);
+        var answer=json.readTree("""
+                {"answer":"PRESERVE_DEVICES","confidence":"HIGH","evidence":"original request","source_quote":"no logout","reuse_scope":"TASK"}
+                """);
+        when(runtime.execute(any(),any())).thenAnswer(c->{
+            AgentRuntime.RuntimeRequest r=c.getArgument(0);
+            assertThat(r.prompt()).contains("RAW_SOURCE","USER_SUPPLEMENT","EXTERNAL_REPLY","DECISION_SENTINEL","compatible",
+                    "Should other devices log out?").doesNotContain("unrelated chat");
+            assertThat(r.jsonSchema()).contains("reuse_scope","source_quote");
+            assertThat(r.allowedTools()).containsExactly("Read","Grep","Glob");
+            assertThat(r.resumeSessionId()).isNull();
+            return new AgentRuntime.RuntimeResult("s","",answer,null,false,null,null,null);
+        });
+        var q=questions.getFirst();
+        var result=RequirementMemory.answer(task,flow,q,()->executor.consult(task,flow,p,0));
+        var a=Consultation.record(flow,p,0,result.result().structuredOutput());
+        RequirementMemory.remember(task,flow,a,result);
+        assertThat(Consultation.answers(flow)).contains("PRESERVE_DEVICES");
+        flow=json.readValue(json.writeValueAsBytes(flow),FlowRun.class);
+        assertThat(RequirementMemory.context(task,flow,"tester")).isEmpty();
+        assertThat(RequirementMemory.context(task,flow,"coordinator")).contains("PRESERVE_DEVICES");
+        assertThat(RequirementMemory.stage(task,flow,n,Set.of("plan"))).contains("PRESERVE_DEVICES").doesNotContain("RAW_SOURCE","USER_SUPPLEMENT");
+        flow.node="implementation";
+        var hit=RequirementMemory.answer(task,flow,q,()->{throw new AssertionError();});
+        assertThat(hit.source()).isZero();
+        assertThat(hit.result().structuredOutput().path("answer").asText()).isEqualTo("PRESERVE_DEVICES");
+        var miss=new java.util.concurrent.atomic.AtomicInteger();
+        RequirementMemory.Ask ask=()->{miss.incrementAndGet();return result.result();};
+        RequirementMemory.answer(new Task("43","c","t","u",task.requestText()),flow,q,ask);
+        RequirementMemory.answer(task,flow,new Consultation.Question(q.role(),"new question",q.why()),ask);
+        flow.baselineRevision="different";
+        RequirementMemory.answer(task,flow,q,ask);
+        flow.baselineRevision=Traceability.digest(baseline);
+        RequirementMemory.supplement(flow,"user","changed");
+        RequirementMemory.answer(task,flow,q,ask);
+        assertThat(miss.get()).isEqualTo(4);
+        flow.node="plan";
+        assertThat(Consultation.answers(flow)).doesNotContain("PRESERVE_DEVICES");
+        assertThat(RequirementMemory.context(task,flow,"coordinator")).contains("\"current\":false");
+        verify(runtime).execute(any(),any());
+    }
+
+    @Test void memoryNeverReusesUncertainLocalOrUnverifiedClarifications() throws Exception {
+        flow=FlowRun.newTask(flow.snapshot);
+        flow.node="plan";
+        var task=new Task("42","c","t","u","original requirement");
+        var n=flow.snapshot.definition().nodes().get(flow.node);
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        var q=new Consultation.Question("coordinator","Which policy?","planning");
+        for (String kind:List.of("LOW","LOCAL","forged","missing")) {
+            var r=json.createObjectNode().put("answer","local").put("confidence",kind.equals("LOW")?"LOW":"HIGH")
+                    .put("reuse_scope",kind.equals("LOCAL")?"LOCAL":"TASK").put("source_quote",kind.equals("forged")?"invented":"original")
+                    .put("evidence",kind.equals("missing")?"":"user");
+            var pending=Consultation.begin(flow,n,List.of(q),r);
+            var result=new AgentRuntime.RuntimeResult("s","",r,null,false,null,null,null);
+            var a=Consultation.record(flow,pending,0,r);
+            RequirementMemory.remember(task,flow,a,new RequirementMemory.Reply(result,null));
+            assertThat(RequirementMemory.answer(task,flow,q,()->result).source()).isNull();
+        }
+    }
+
+    @Test void memoryQuestionIsSeparateFromDelegationAndHonorsLimits() throws Exception {
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        for(String team:List.of("node-web","node-web-dynamic","maven-library","gradle-fullstack")) {
+            var snapshot=TeamCatalog.load(Path.of("teams/"+team+".json"),key->repo.toString());
+            flow=FlowRun.newTask(snapshot);
+            flow.node=team.equals("node-web-dynamic")?"planner":"implementation";
+            var n=snapshot.definition().nodes().get(flow.node);
+            var q=json.readTree("""
+                    {"requirement_question":{"question":"release scope?","why":"public contract"}}
+                    """);
+            assertThat(RequirementMemory.extend(flow,n,0,"{\"properties\":{}}",new StringBuilder())).contains("requirement_question");
+            assertThat(Consultation.requested(flow,q)).isTrue();
+            assertThat(CentralDispatch.controlViolation(flow,n,q)).isNull();
+            assertThat(Consultation.parse(flow,n,q).getFirst().role()).isEqualTo("coordinator");
+            var both=q.deepCopy();
+            ((com.fasterxml.jackson.databind.node.ObjectNode)both).putArray("consult").addObject();
+            assertThatThrownBy(()->Consultation.parse(flow,n,both)).isInstanceOf(Consultation.Format.class);
+            flow.consultUsed=12;
+            assertThatThrownBy(()->Consultation.parse(flow,n,q)).isInstanceOf(Consultation.Format.class);
+            assertThat(RequirementMemory.extend(new FlowRun(snapshot),n,0,"{}",new StringBuilder())).isEqualTo("{}");
+        }
+    }
+
+
+    @Test void completionReviewUsesReadOnlyFreshSessionWithoutLiveSupervisor() throws Exception {
+        flow=FlowRun.newTask(flow.snapshot);
+        flow.node="implementation";
+        flow.workspaceReady=true;
+        flow.beforeHead="a".repeat(40);
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        var baseline=json.createObjectNode();
+        baseline.putObject("task_contract").put("why","restore session").put("what","change reconnect")
+                .put("done_when","test reconnect").putArray("assumptions");
+        baseline.putArray("out_of_scope").add("no migrations");
+        flow.receipts.put("intake",baseline);
+        flow.baselineRevision=Traceability.digest(baseline);
+        var n=flow.snapshot.definition().nodes().get(flow.node);
+        var task=new Task("42","c","t","u","RAW_SENTINEL");
+        var audit=mock(com.zipe.aiteam.store.AuditLog.class);
+        var fw=new FlowWorkspace(null,props,store,executor,workspace,null,audit,null,null);
+        when(workspace.implementationDiff("42",flow.beforeHead)).thenReturn("","diff --git a/a b/a\n+restore");
+        when(runtime.execute(any(),any())).thenAnswer(c->{
+            AgentRuntime.RuntimeRequest request=c.getArgument(0);
+            assertThat(request.role()).endsWith(".completion");
+            assertThat(request.resumeSessionId()).isNull();
+            assertThat(request.allowedTools()).doesNotContain("Edit","Write","Bash");
+            assertThat(request.prompt().split("【Task Contract",-1)).hasSize(2);
+            assertThat(request.prompt()).contains("+restore","restore session","no migrations","五問建議").doesNotContain("RAW_SENTINEL");
+            var result=json.readTree("""
+                    {"verdict":"ALIGNED","contract_quote":"","diff_line":"","evidence":"checked","checks":[]}
+                    """);
+            return new AgentRuntime.RuntimeResult("s","",result,null,false,null,null,null);
+        });
+        fw.startReview(task,flow,n);
+        assertThat(fw.reviewImplementation(task,flow,n,json.createObjectNode())).isNull();
+        verify(runtime).execute(any(),any());
+    }
+
+
     @Test void acceptanceSupervisorHasIndependentReadOnlySession() throws Exception {
         var json=new com.fasterxml.jackson.databind.ObjectMapper();
         var d=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(flow.snapshot.definition());
@@ -99,6 +241,27 @@ class ConfiguredExecutorTest {
         assertThat(captured.getValue().allowedTools()).containsExactly("Read","Grep","Glob");
         assertThat(captured.getValue().resumeSessionId()).isNull();
         assertThat(flow.assignments).isEmpty();
+    }
+
+    @Test void riskAdvisorRequestsOnlySuggestionsInReadOnlySession() throws Exception {
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        var def=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(flow.snapshot.definition());
+        var role=flow.snapshot.definition().nodes().get("intake").role();
+        def.withObject("/project/autonomy/requirementReview").put("reviewer","inspector")
+                .put("maxRevisions",3).put("maxReviewRetries",1);
+        def.withObject("/roles").set("inspector",def.at("/roles/"+role).deepCopy());
+        flow=FlowRun.newTask(new TeamDefinition.Snapshot("test",json.treeToValue(def,TeamDefinition.class),repo.toString(),flow.snapshot.assets()));
+        var reply=json.readTree("{\"suggestions\":[]}");
+        when(runtime.execute(any(),any())).thenAnswer(call->{
+            AgentRuntime.RuntimeRequest req=call.getArgument(0);
+            assertThat(req.allowedTools()).doesNotContain("Write","Edit","Bash");
+            assertThat(req.resumeSessionId()).isNull();
+            assertThat(Files.readString(req.systemPromptFile())).contains("Risk Advisor","無否決權");
+            assertThat(req.jsonSchema()).contains("suggestions","affected_roles","check_when","VERIFICATION")
+                    .doesNotContain("verdict","REJECT","NEEDS_EVIDENCE","PASS");
+            return new AgentRuntime.RuntimeResult("sid","",reply,null,false,null,null,null);
+        });
+        assertThat(executor.reviewRequirements(new Task("42","c","t","u","核對"),flow,"需求")).isEqualTo(reply);
     }
 
     @Test void reviewReadsPinnedTextAfterIntakeAndOnlyAcceptsNegativeFeedbackOnCommandFailure() throws Exception {
@@ -257,6 +420,64 @@ class ConfiguredExecutorTest {
         assertThat(executor.activeCalls()).isEmpty();
         assertThat(request.getValue().sandboxPolicy().writablePaths()).containsExactly(tmp.resolve("user/.gemini/antigravity-cli"));
         verify(runtime, never()).execute(any(), any());
+    }
+
+    @Test void taskContractReachesRuntimeWithoutRawRequestOrHistory() throws Exception {
+        flow=FlowRun.newTask(TeamCatalog.load(Path.of("teams/node-web.json"),key->repo.toString()));
+        var task=new Task("42","c","t","u","RAW_REQUEST_SENTINEL");
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        var captured=new AtomicReference<AgentRuntime.RuntimeRequest>();
+        when(runtime.execute(any(),any())).thenAnswer(c->{captured.set(c.getArgument(0));return null;});
+        executor.execute(task,flow,flow.snapshot.definition().nodes().get("intake"));
+        assertThat(captured.get().prompt()).contains("RAW_REQUEST_SENTINEL","task_contract");
+        assertThat(json.readTree(captured.get().jsonSchema()).path("required").toString()).contains("task_contract");
+        var baseline=json.createObjectNode().put("summary","OLD_REPORT_SENTINEL");
+        baseline.putArray("out_of_scope").add("禁止修改登入 API");
+        baseline.putObject("task_contract").put("why","重連會登出").put("what","修正刷新").put("done_when","重連維持登入")
+                .putArray("assumptions").add("舊版相容");
+        flow.receipts.put("intake",baseline);
+        flow.baselineRevision=Traceability.digest(baseline);
+        flow.context="CHAT_HISTORY_SENTINEL";
+        flow.node="triage";
+        var node=flow.snapshot.definition().nodes().get(flow.node);
+        executor.execute(task,flow,node);
+        var input=captured.get();
+        assertThat(input.jsonSchema()).contains("requirement_question");
+        assertThat(input.prompt()).contains("Task Contract","重連會登出","修正刷新","禁止修改登入 API","重連維持登入","舊版相容",
+                "timeout_seconds","writable_paths","Artifacts").doesNotContain("RAW_REQUEST_SENTINEL","OLD_REPORT_SENTINEL","CHAT_HISTORY_SENTINEL");
+        assertThat(Files.readString(input.systemPromptFile())).contains(com.zipe.aiteam.review.TaskContract.DATA_RULE);
+    }
+
+    @Test void taskContractMonitorSeesCurrentCriteriaWithoutOriginalOrOtherWorkItems() throws Exception {
+        flow=FlowRun.newTask(flow.snapshot);
+        flow.node="plan";
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        var baseline=json.createObjectNode();
+        baseline.putArray("out_of_scope").add("NO_MIGRATIONS");
+        baseline.putObject("task_contract").put("why","WHY_SENTINEL").put("what","GLOBAL_ACTION")
+                .put("done_when","OVERALL_CHECK").putArray("assumptions").add("VERIFY_COMPATIBILITY");
+        baseline.putArray("requirements").addObject().putArray("acceptance_items").addObject()
+                .put("id","AC1").put("criterion","TARGET_CHECK");
+        flow.receipts.put("intake",baseline);
+        flow.baselineRevision=Traceability.digest(baseline);
+        flow.workPlan=json.readTree("""
+                {"items":[{"id":"plan","objective":"CURRENT_ACTION","acceptance_ids":["AC1"]},
+                          {"id":"other","objective":"UNRELATED_ACTION"}]}
+                """);
+        Files.createDirectories(props.homePath().resolve("flow-assets/42").resolve(flow.snapshot.revision()));
+        when(props.logsPath()).thenReturn(tmp.resolve("logs"));
+        when(runtime.permitsCommand(any(),any())).thenReturn(true);
+        var monitor=new LiveSupervisor(props,mock(com.zipe.aiteam.store.AuditLog.class),true,true);
+        org.springframework.test.util.ReflectionTestUtils.setField(executor,"supervisor",monitor);
+        var verdict=json.createObjectNode().put("verdict","ALIGNED").put("evidence","有測試計畫");
+        when(runtime.execute(any(),any())).thenReturn(new AgentRuntime.RuntimeResult("fresh","",verdict,null,false,null,null,null));
+        var task=new Task("42","c","t","u","RAW_REQUEST_SENTINEL");
+        executor.reviewAssignment(task,flow,flow.snapshot.definition().nodes().get("plan"),
+                new AgentDispatch.Assignment("plan","implementation","builder","修正","修正頁面"),json.createObjectNode());
+        var captured=org.mockito.ArgumentCaptor.forClass(AgentRuntime.RuntimeRequest.class);
+        verify(runtime).execute(captured.capture(),any());
+        assertThat(captured.getValue().prompt()).contains("WHY_SENTINEL","CURRENT_ACTION","TARGET_CHECK","NO_MIGRATIONS","VERIFY_COMPATIBILITY")
+                .doesNotContain("RAW_REQUEST_SENTINEL","UNRELATED_ACTION","GLOBAL_ACTION");
     }
 
     @Test void currentWorkItemObjectiveAndAcceptanceReachTheActualRuntime() throws Exception {

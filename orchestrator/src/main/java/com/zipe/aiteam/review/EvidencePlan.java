@@ -22,7 +22,7 @@ public final class EvidencePlan {
     private static Map<String,Consultation.Answer> answers(FlowRun f) {
         var out = new LinkedHashMap<String,Consultation.Answer>();
         f.consultations.stream().filter(a -> a.node().equals(f.node)
-                && a.visit()==f.visits.getOrDefault(f.node,0))
+                && a.visit()==f.visits.getOrDefault(f.node,0) && RequirementMemory.current(f,a))
                 .forEach(a -> out.put(Traceability.digest(JSON.valueToTree(List.of(f.snapshot.revision(),
                         f.baselineHistory.size(),a))),a));
         return out;

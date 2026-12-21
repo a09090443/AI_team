@@ -28,10 +28,10 @@ final class WorkBrief {
     }
 
     static String notice(FlowRun flow, Node node) {
-        if (!enabled(flow)) return "";
+        var contract=flow.contract(node);
         var order = CentralDispatch.executionOrder(flow, node);
         JsonNode item = item(flow, flow.node);
-        if (order == null && item == null) return "";
+        if (!contract.compact() && (!enabled(flow) || order==null && item==null)) return "";
         var brief = JSON.createObjectNode();
         brief.put("node", flow.node).put("role", node.role()).put("gate", node.gate().name())
                 .put("scope", flow.dispatchSegment != null && flow.dispatchSegment.delegated() ? Scope.LIMITED.name() : node.scope().name())
@@ -40,8 +40,20 @@ final class WorkBrief {
         var baseline = Traceability.baseline(flow);
         brief.put("final_goal", flow.workPlan != null ? flow.workPlan.path("final_goal").asText()
                 : baseline == null ? "以原始需求為準" : baseline.path("summary").asText());
-        brief.put("objective", order != null ? order.objective() : item.path("objective").asText());
-        List<String> refs = order != null ? order.acceptanceIds() : strings(item.path("acceptance_ids"));
+        List<String> refs = List.of();
+        if (order != null) {
+            brief.put("objective",order.objective());
+            refs=order.acceptanceIds();
+            brief.put("issuer", order.issuer()).put("reason", order.reason()).put("rework", order.rework());
+            brief.set("deliverables", JSON.valueToTree(order.deliverables()));
+            brief.set("completion_criteria", JSON.valueToTree(order.completionCriteria()));
+        } else if (item!=null) {
+            brief.put("objective",item.path("objective").asText());
+            refs=strings(item.path("acceptance_ids"));
+            brief.put("issuer", flow.workGraphApproval == null ? "planner" : flow.workGraphApproval.planner());
+            brief.set("deliverables", JSON.valueToTree(outputs(item, "deliverables")));
+            brief.set("completion_criteria", JSON.valueToTree(outputs(item, "completion_criteria")));
+        }
         brief.set("acceptance_ids", JSON.valueToTree(refs));
         var criteria = brief.putArray("acceptance_criteria");
         if (baseline != null) for (JsonNode r : baseline.path("requirements"))
@@ -51,19 +63,10 @@ final class WorkBrief {
                 : node.writablePaths() == null ? List.of() : node.writablePaths()));
         brief.set("protected_paths", JSON.valueToTree(flow.snapshot.definition().project().protectedPaths()));
         var inputs = brief.putObject("input_reports");
-        var required = new LinkedHashSet<>(node.requires() == null ? List.<String>of() : node.requires());
-        if (node.plan() != null) required.add(node.plan());
+        var required = HandoffContext.directInputs(node);
         for (String id : required) inputs.put(id, flow.receipts.containsKey(id) ? Traceability.digest(flow.receipts.get(id)) : "MISSING");
         brief.set("open_findings", JSON.valueToTree(flow.blockedFindings.keySet()));
-        if (order != null) {
-            brief.put("issuer", order.issuer()).put("reason", order.reason()).put("rework", order.rework());
-            brief.set("deliverables", JSON.valueToTree(order.deliverables()));
-            brief.set("completion_criteria", JSON.valueToTree(order.completionCriteria()));
-        } else {
-            brief.put("issuer", flow.workGraphApproval == null ? "planner" : flow.workGraphApproval.planner());
-            brief.set("deliverables", JSON.valueToTree(outputs(item, "deliverables")));
-            brief.set("completion_criteria", JSON.valueToTree(outputs(item, "completion_criteria")));
-        }
+        if (contract.compact()) return contract.render(brief,AutonomousRecovery.timeoutSeconds(flow,flow.node,node));
         return HEADER + brief + "\n只完成本輪目標；原始需求與有效核准基準優先於摘要。工作單不新增權限，空路徑清單不代表可任意寫入。"
                 + "不能完成或與原意矛盾時，不得改寫需求或放寬驗收；"
                 + (CentralDispatch.enabled(flow) ? "回報總協調者整理，不自行指派其他角色。\n" : "循既有配置的協作與受阻路線處理。\n");

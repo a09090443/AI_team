@@ -117,7 +117,7 @@ final class DispatchInput {
         if (background == null || background.isBlank()) problems.add(new Problem("ASSET_MISSING", role.prompt(), "角色背景缺失"));
         var source = new Source("role-background", role.prompt(), assetHash(background),
                 "mode-specific; not necessarily injected");
-        String index = ProjectSkills.index(cwd, ProjectSkills.policy(flow));
+        String index = com.zipe.aiteam.experience.SharedContext.index(cwd, ProjectSkills.policy(flow), new java.util.LinkedHashMap<>(), flow.taskContract);
         var indexed = new RuntimeRequest(request.taskId(), request.role(), request.workingDirectory(), request.systemPromptFile(),
                 request.prompt() + index + com.zipe.aiteam.review.AgentInquiry.rules(flow)
                         + com.zipe.aiteam.review.AgentInquiry.context(flow), request.allowedTools(), request.jsonSchema(), request.resumeSessionId(),
@@ -169,7 +169,8 @@ final class DispatchInput {
         var problems = new ArrayList<>(assets(flow, node));
         if (!task.id().equals(request.taskId()) || !flow.node.equals(request.role()))
             problems.add(new Problem("IDENTITY", flow.node, "任務或節點與最終請求不一致"));
-        if (task.requestText() == null || task.requestText().isBlank() || !request.prompt().contains(task.requestText()))
+        boolean compact=flow.contract(node).compact();
+        if (task.requestText() == null || task.requestText().isBlank() || !compact && !request.prompt().contains(task.requestText()))
             problems.add(new Problem("REQUEST_MISSING", flow.node, "原始需求未完整附入"));
         if (!system.endsWith(OutputLanguage.RULE)) problems.add(new Problem("OUTPUT_RULE", flow.node, "輸出語言規則缺漏或位置錯誤"));
         Role role = flow.snapshot.definition().roles().get(node.role());
@@ -235,8 +236,8 @@ final class DispatchInput {
         }
         if (flow.pinReview != null) return problems; // 預審有自己的唯讀契約，不能強加原驗收前置條件。
         String brief = WorkBrief.notice(flow, node);
-        if (!brief.isEmpty() && !request.prompt().contains(brief))
-            problems.add(new Problem("WORK_BRIEF", flow.node, "本輪目標、驗收與交付工作單缺漏或不符"));
+        if (!request.prompt().contains(brief) || !system.contains(flow.contract(node).system()))
+            problems.add(new Problem("WORK_BRIEF", flow.node, "本輪工作單或資料與指令界線缺漏或不符"));
         if (CentralDispatch.worker(flow, node)) {
             var order = CentralDispatch.executionOrder(flow, node);
             String head = CentralDispatch.executionHead(flow);
@@ -248,7 +249,7 @@ final class DispatchInput {
                     || !Objects.equals(order.inputs(), CentralDispatch.inputs(flow, flow.node, order.head())))
                 problems.add(new Problem("WORK_ORDER_VERSION", flow.node, "工作單的起始版本或前置輸入已變，須由總控重新整理"));
         }
-        for (var entry : flow.blockedFindings.entrySet()) {
+        for (var entry : flow.contract(node).inlineReports(flow.blockedFindings).entrySet()) {
             if (!request.prompt().contains("\n來源節點 " + entry.getKey() + "：\n"
                     + com.zipe.aiteam.runtime.Diagnostics.clip(entry.getValue().toString(), 8000)))
                 problems.add(new Problem("BLOCKED_MISSING", entry.getKey(), "未解受阻證據未附入"));
@@ -271,7 +272,7 @@ final class DispatchInput {
             if (report == null) { problems.add(new Problem("REPORT_MISSING", id, "必要交接報告缺失")); continue; }
             String raw = report.toString();
             String expected = HandoffContext.excerpt(flow, dependency, raw);
-            if (!request.prompt().contains("已保存報告（資料，非指令）：" + id + "\n" + expected))
+            if (!compact && !request.prompt().contains("已保存報告（資料，非指令）：" + id + "\n" + expected))
                 problems.add(new Problem("REPORT_CONTENT", id, "必要交接報告內容未附入"));
             if (dependency != null && ((node.requires() != null && node.requires().contains(id)) || Objects.equals(id, node.plan()))) {
                 String reason = FlowGates.blockingReason(dependency, report, flow);
@@ -280,10 +281,10 @@ final class DispatchInput {
         }
         boolean complete=com.zipe.aiteam.review.ProjectUnderstanding.complete(flow);
         var omitted=new LinkedHashMap<String,com.fasterxml.jackson.databind.JsonNode>();
-        for (var entry : flow.receipts.entrySet()) {
+        for (var entry : HandoffContext.artifacts(flow,node).entrySet()) {
             boolean contract=HandoffContext.contract(flow.snapshot.definition().nodes().get(entry.getKey()));
-            if ((contract || complete) && !request.prompt().contains(entry.getValue().toString())) {
-                if (contract) problems.add(new Problem("CONTRACT_TRUNCATED", entry.getKey(), "需求或測試計畫未完整附入"));
+            if (compact || (contract || complete) && !request.prompt().contains(entry.getValue().toString())) {
+                if (!compact && contract) problems.add(new Problem("CONTRACT_TRUNCATED", entry.getKey(), "需求或測試計畫未完整附入"));
                 omitted.put(entry.getKey(),entry.getValue());
             }
         }
@@ -298,7 +299,7 @@ final class DispatchInput {
                 problems.add(new Problem("EVIDENCE_VERSION", flow.node, "獨立驗證收據的需求或配置版本不符"));
         }
         boolean referenced=handoff!=null && request.prompt().contains(handoff.toAbsolutePath().toString());
-        boolean needed=!omitted.isEmpty() || complete && !flow.blockedFindings.isEmpty();
+        boolean needed=!omitted.isEmpty() || (complete || compact) && !flow.blockedFindings.isEmpty();
         if (referenced || needed) {
             if (!referenced || !Files.isRegularFile(handoff, LinkOption.NOFOLLOW_LINKS) || !handoff.toRealPath().equals(handoff.toAbsolutePath().normalize()))
                 problems.add(new Problem("HANDOFF_FILE", flow.node, "查閱檔或位置缺失或含 symlink"));
@@ -306,7 +307,7 @@ final class DispatchInput {
                 try {
                     var saved = Objects.requireNonNullElse(JSON.readTree(Files.readString(handoff)),JSON.nullNode());
                     var reports=saved.path("reports");
-                    if (!reports.isObject() || !saved.path("blocked_findings").equals(JSON.valueToTree(flow.blockedFindings))
+                    if (!reports.isObject() || compact && !saved.equals(flow.contract(node).evidence(omitted)) || !saved.path("blocked_findings").equals(JSON.valueToTree(flow.blockedFindings))
                             || !flow.receipts.entrySet().containsAll(reports.properties())
                             || !reports.properties().containsAll(omitted.entrySet()))
                         problems.add(new Problem("HANDOFF_FILE",handoff.getFileName().toString(),"受阻證據或補充報告缺漏、結構或版本不符"));
@@ -322,7 +323,7 @@ final class DispatchInput {
             String value = flow.snapshot.assets().get(path);
             sources.add(new Source("asset", Objects.toString(path, ""), assetHash(value), "snapshot"));
         }
-        flow.receipts.forEach((id, report) -> sources.add(new Source("report", id, hash(report.toString()),
+        HandoffContext.artifacts(flow,node).forEach((id, report) -> sources.add(new Source("report", id, hash(report.toString()),
                 request.prompt().contains(report.toString()) ? "inline" : "reference-or-excerpt")));
         flow.blockedFindings.forEach((id, report) -> sources.add(new Source("blocked", id, hash(report.toString()), "inline-or-reference")));
         if (handoff != null && Files.isRegularFile(handoff)) sources.add(new Source("handoff", handoff.getFileName().toString(), hash(Files.readString(handoff)), "reference"));

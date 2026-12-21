@@ -28,6 +28,13 @@ final class SkillReads {
         offered.keySet().forEach(name -> paths.put(this.cwd.resolve(directory).resolve(name).resolve("SKILL.md"), name));
     }
 
+    SkillReads(Path cwd, Map<String,String> sources, Instant started) {
+        this.cwd = cwd.toAbsolutePath().normalize();
+        this.bodies = sources;
+        this.started = started;
+        sources.keySet().forEach(path -> paths.put(this.cwd.resolve(path),path));
+    }
+
     void collect(AgentRuntime runtime, RuntimeRequest request, String session, AiTeamProperties props) throws Exception {
         String id = runtime.id();
         Path log = switch (id) {

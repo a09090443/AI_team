@@ -9,7 +9,7 @@
 
 開啟 [專案技能分析](configurable-team.md#專案-skill-索引與提案) 時，依各 CLI 的工具紀錄比對工作目錄內索引所列的來源。Claude Code 使用本輪 session 的 Read 和成功回覆配對，OpenCode 使用完成的 read，Antigravity 使用完成的 read_file。Codex 使用成功完成且指令含檔案路徑、輸出含來源全文的命令事件。這些都是觀察訊號，不能作為授權或驗收收據。原生技能自動載入未產生上述紀錄時不作推論。
 
-隔離測試以合成專案內的 SKILL.md 保存隨機識別碼，四種 CLI 依指定路徑回傳並比對，另重播工具紀錄。Antigravity 對工作區外的測試檔拒絕讀取，移入工作區後通過。未驗證原生探索、所有模型或正式 Slack 任務採用率。
+新 v2 的[共用索引](configurable-team.md#專案-skill-索引與提案)也使用上述事件判讀記憶與技能，獨立於學習開關。隔離測試將不同隨機識別碼分別寫入 `.ai/context.md` 和技能主本 `SKILL.md`，四種 CLI 各自在唯讀沙箱回傳兩碼，並核對讀檔事件與版本。Antigravity 對工作區外的測試檔拒絕讀取，移入工作區後通過。未驗證原生探索、所有模型或正式 Slack 任務採用率。
 
 ## Antigravity CLI（唯讀選用）
 
@@ -206,7 +206,7 @@ Maven 與 Gradle 內附範例啟用；node-web 維持關閉。部署後，續跑
 | `TOOL_PERMISSIONS` | ✔ | — | — | 完全交給外層沙箱 |
 | `COST_REPORTING` | ✔ | — | ✔（實際金額） | 成本欄位為 null，呼叫端必須容忍 |
 | `MODEL_SELECTION` | ✔ | ✔ | ✔ | — |
-| `NATIVE_AGENTS_MAP` | — | ✔ | ✔ | legacy 模式由呼叫端把 `AGENTS.md` 附進 prompt；配置式模式不論能力一律附上（截斷至 16000 字） |
+| `NATIVE_AGENTS_MAP` | — | ✔ | ✔ | legacy 模式由呼叫端把 `AGENTS.md` 附進 prompt；配置式主派工精簡交接可略過原生已載入的全文，其餘合規檔案最多附 16000 字。新 v2 另共用工作區索引 |
 
 原則：**降級後的語意要一致**，呼叫端不需要知道底下是哪個 runtime；差別只在可靠度與成本。
 

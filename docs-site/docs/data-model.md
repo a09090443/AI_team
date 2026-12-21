@@ -330,6 +330,7 @@ snapshot.definition.project.operations 的 `isolatedBuild` 為選填布林值，
 | `boardSeq` | 下一個看板編號 |
 | `escalationHistory` | 選填，配置版本、節點、到訪次數與需求版本對應最近一次嚴格複核的 id、verdict、concern、evidence。另以 `review/配置/節點/需求代次/草稿摘要碼/監督類型` 保存一般五問監督意見，與嚴格複核分開，不能用來核准。派工以 `dispatch/配置/節點/到訪次數/需求版本/識別碼` 分筆保存，含 `NEEDS_EVIDENCE`，不覆蓋嚴格裁定。空值省略，歷程另見 audit_log。 |
 | `consultations` | 已完成的問答，型別是 `Consultation.Answer`，以 node、visit、round、index 定位。交付核對開啟時，需求及分流諮詢的非空 `operation_proposals` 以未授權草案附在 evidence，草案預設最多保留 4,000 字元（完整分析保留經安全處理的全文），完整回覆見 stage_result |
+| `requirementMemory` | [任務需求記憶](configurable-team.md#任務需求記憶)。新 v2 正式任務的補充來源及文字存於 `supplements`，`clarifications` 記錄版本、問答索引、能否重用及 `reusedFrom`。索引從 0 開始，指向同一快照的 `consultations`。原文沿用任務的 `request_text`，核准及基準沿用既有收據。舊快照缺省時不回填。 |
 | `pendingConsult` | 還沒答完的一輪，型別是 `Consultation.Pending` |
 | `consultUsed` | 整個任務已用掉的諮詢額度，含工具委託、審查、測試及選用分類。snapshot.definition.collaboration.workshop 可含 lifecycle、runnerSha256、instructions 和 imports，省略時沿用舊設定。產物與使用紀錄存於檔案，見[工具委託](configurable-team.md#工具與-skill-委託) |
 | `serviceCommittedPaths` | 只部署的 service 由系統提交的部署檔路徑（2026-10-31）；service_triage 改派開發時據此移出，空值不寫入 |
@@ -377,7 +378,9 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `baselineRevision` | String | 需求基準摘要。需求節點產出後建立；需求變更會清空並連帶清掉 `receipts`／`heads` |
 | `revisionDraft` | Saved | 選填，含 binding（節點、角色、請求、設定、基準、需求代次、上游回報及可沿用規劃欄位 schema 的摘要）、digest 與待查 draft。完整分析的大型草稿改存 segments，按序合併並核對 digest 後使用。部分保留的最外層規劃陣列以 `null` 佔位，`draft._masked` 只記錄未保存的列位置及安全識別，參與 digest，不能作為回報沿用。新版選填 `citations` 記錄當次 Git head 及已命中的 ID 對應（來源身分摘要與可安全保存的原文定位），用於下次重新查核。`checks.proofs` 可含 `reused`、`submittedDigest`、`candidateLines`，五問 `adjudication.reviewedExclusions` 記下獨立複核排除的原條款 ID，`adjudication.independentLookup` 標示最後一次同版唯讀補查。只保留最近一份可用草稿，通過節點登錄收據時清除。不可作為已核准或已驗證證據。 |
 | `requirementReviews` | List | 新版用途審查的 `PREFLIGHT` 由 system 記錄，沒有模型與逐題判定，佔歷程總額度。五問歷程，含任務、需求代次、原文摘要碼、配置與草稿版本、審核角色與模型、時間、耗時、結果、原因及逐題回答、裁定和證據。啟用 `requirementReview.evidencePlanning` 後重送時可存 `repairs` 陣列，每筆含 finding（草稿摘要碼加題號或 contract，啟用 decisionReview 時以發現 ID 取代題號）、acceptance_id、method、source（配置版本或諮詢摘要碼）、recheck。同時開啟 `resources.enabled` 或 `knowledgeDiscovery.decisionReview` 時重送項另含 `response`（REVISE 或 DISPUTE），不回填舊項。舊紀錄缺欄位時讀為 null，未提供時不輸出。呼叫前先存未完成的 ERROR，回報後更新該筆。空清單省略 |
-| `requirementSeal` | Object | 通過後綁定任務、原文、配置、基準、草稿及動態工作圖版本。需求重建時清空 |
+| `taskContract` | boolean | 新 v2 正式任務固定為 true，缺省保留舊交接模式。需求收據的 `task_contract` 保存 why、what、done_when、assumptions，禁區沿用 `out_of_scope`。有假設時驗收收據含 `assumption_checks`。不新增資料表 |
+| `advisoryReview` | boolean | 啟用五問的新正式任務寫入 true，缺省沿用全數通過規則。`ADVICE` 只標記紀錄類型，`adjudication.suggestions` 空陣列表示無建議，無資料表示分析未取得有效結果 |
+| `requirementSeal` | Object | 取得符合任務規則的審核紀錄後綁定任務、原文、配置、基準、草稿及動態工作圖版本。需求重建時清空 |
 | `documentReviewTrace` | String | 文件選路的觀察識別，連結同一任務的決策與新文件收據。舊快照無此欄位 |
 | `baselineHistory` | List | 歷次需求基準報告的深拷貝，不覆蓋 |
 | `receipts` | Map&lt;節點,報告&gt; | 各節點**通過**時的結構化報告；受阻報告不寫進來。例外：驗收負責人以「開 PR」放行的審查報告會寫進來，帶 `owner_waiver`（放行者、時間、原因），被放行的 finding 改列 `LOW` 並帶 `waived_from` 原等級（2026-10-06 起，見 [review-gate](review-gate.md#負責人命令開-pr-與放行提醒等級2026-10-06)）；放行未核實事項的驗收報告也會寫進來，`uncertainties` 清空、原項目移到 `waived_uncertainties`，帶 `owner_waiver`（2026-10-08 起） |
@@ -398,7 +401,7 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `planApprovals` | Map&lt;節點,`PlanApproval`&gt; | 測試計畫核准收據含 `plan`、`planRevision`、`baseline`、`configuration`、`user`、`at`。由真人核准或配置允許的系統檢查建立。`user` 綁定驗收負責人，實際核准來源查 `audit_log`，不接受 agent 報告裡的 `approved` 欄位 |
 | `workGraphApproval` | `GraphApproval` | 工作圖真人核准收據（`project.dynamicPlan` 啟用時）：綁 planner 計畫 digest／基準／配置／負責人。空值不寫入 JSON，舊 JAR 可讀（2026-12-10） |
 | `workGraphInstantiated` | boolean | 動態工作圖已核准並重生快照（重生後 `dynamicPlan` 已清空，`enabled` 轉 false）；防重入與稽核用。預設 false 不寫入 JSON |
-| `observerChecksUsed` | int | 已用的語意偏離觀察者（唯讀 AI）次數；受 `observeDriftBudget` 上限約束（Phase C2b）。預設 0 不寫入 JSON |
+| `observerChecksUsed` | int | 已用的選用語意偏離觀察者（唯讀 AI）次數，不含實作完工核對；受 `observeDriftBudget` 上限約束（Phase C2b）。預設 0 不寫入 JSON |
 | `observeDriftBudget` | int | 語意偏離觀察次數上限，重生快照時從 `dynamicPlan.observeDriftBudget` 複製（重生後 `dynamicPlan` 已清空，故存此）。0＝關閉 |
 | `observerRole` | String | 執行語意偏離觀察者的角色 ID（重生時取 planner 的角色）；空值不寫入 JSON |
 | `workPlan` | JsonNode | 已核准的工作計畫（planner 產出）：重生後供觀察者取各工作項 `objective` 與 `final_goal`；空值不寫入 JSON |

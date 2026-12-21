@@ -51,6 +51,17 @@ final class FlowWorkspace {
         String chosen = flow.roleOverrides.get(flow.node);
         return chosen == null ? node : node.withRole(chosen);
     }
+    void startReview(Task task,FlowRun flow,Node runner) throws Exception {
+        flow.completionStart = com.zipe.aiteam.review.CompletionReview.start(flow,runner,workspaces,task.id(),
+                CentralDispatch.executionHead(flow),()->WorkBrief.notice(flow,runner));
+    }
+
+    String reviewImplementation(Task task,FlowRun flow,Node runner,JsonNode report) throws Exception {
+        return com.zipe.aiteam.review.CompletionReview.check(flow,runner,flow.completionStart,workspaces,task.id(),
+                report,(actor,data)->executor.inspectImplementation(task,flow,actor,data),
+                (actor,event)->audit.record(task.id(),actor,AuditLog.ACTION_STATE,event));
+    }
+
     void commitAssignedImplementation(Task task, FlowRun flow, Node node) throws Exception {
         if (!AgentDispatch.enabled(node) || node.scope() != Scope.WORKSPACE
                 || !"codex".equals(flow.snapshot.definition().roles().get(node.role()).runtime())) return;
@@ -190,6 +201,7 @@ final class FlowWorkspace {
         AgentRuntime.RuntimeResult result;
         try (var progress = new StageProgress(slack, store, task, FlowNotices.stepName(flow), props.progressIntervalSeconds(), true)) {
             flow.dispatchSegment = new CentralDispatch.Segment(delegate.role(), segmentHead, need.delegated());
+            startReview(task,flow,delegate);
             result = executor.execute(task, flow, delegate);
         } catch (Exception e) {
             if (!(e instanceof DispatchInput.Rejected))
@@ -209,11 +221,12 @@ final class FlowWorkspace {
         // 卻因 status=PARTIAL 被當成整個實作的結果，主實作段一次都沒跑，流程在分流與實作之間空轉。
         // PARTIAL 只在受保護檔案確實有改（本輪提交或本任務先前已提交）時才算完成，避免什麼都沒改就放行。
         String partStatus = report == null ? "" : report.path("status").asText();
-        boolean reported = report != null && FailureReport.blockingReason("generic", report) == null
+        boolean reported = report != null && !com.zipe.aiteam.review.RequirementMemory.requested(flow,report)
+                && FailureReport.blockingReason("generic", report) == null
                 && !report.hasNonNull("boundary_conflict");
         boolean completed = reported && ("SUCCESS".equals(partStatus)
                 || ("PARTIAL".equals(partStatus) && delegatedFilesChanged(task, flow, need.delegated(), files)));
-        if (!completed) {
+        if (!completed || (flow.segmentDrift=reviewImplementation(task,flow,delegate,report))!=null) {
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "分段改派的改派段未完成，以它的報告作為節點 " + flow.node + " 的結果");
             return result;
         }

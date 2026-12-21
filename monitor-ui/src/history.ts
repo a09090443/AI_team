@@ -60,7 +60,7 @@ export async function loadHistory(id:string, read:<T>(path:string)=>Promise<T>, 
   }
   for(const [index,review] of ((task.evidence.requirementReviews ?? []) as Fields[]).entries()){
     add({key:'review #'+(index+1),at:String(review.at ?? ''),actor:String(review.reviewer ?? ''),
-      kind:'審核',title:[review.result,review.reason || '五問審核'].join(' · '),
+      kind:'審核',title:[review.result === 'ADVICE' ? '五問建議' : review.result,review.reason || '五問審核'].join(' · '),
       alert:warning.has(String(review.result)),data:review});
   }
   for(const [name,approval] of Object.entries((task.evidence.planApprovals??{}) as Record<string,Fields>)){

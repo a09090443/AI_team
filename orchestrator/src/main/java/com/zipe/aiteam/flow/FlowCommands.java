@@ -364,6 +364,7 @@ final class FlowCommands {
         }
         flow.context = FlowContext.append(flow.context, "使用者 " + user + " 補充：" + Objects.toString(feedback, "額度恢復，續跑原階段"));
         // 真人給了新資訊，一定算成新的輸入，否則節點會因為「輸入相同」而拒絕重跑。
+        com.zipe.aiteam.review.RequirementMemory.supplement(flow,"user",feedback);
         flow.supplements++;
         // Slack 上已補充：之前在 issue 的提問不再等回覆，避免之後的留言再觸發一次續跑。
         if (flow.githubIssue != null) flow.githubIssue.awaitingReply = false;

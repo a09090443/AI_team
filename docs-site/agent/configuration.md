@@ -109,7 +109,9 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 | `questionsPerRound` | 1～3 | 每輪最多幾題 |
 | `boardMaxEntries` | 1～200 | 看板最多幾筆 |
 
-沒設定時，整個功能關閉，舊配置的 revision 也不會變動。行為說明見[角色諮詢與共享看板](/docs/configurable-team#角色諮詢與共享看板2026-10-17)。
+所有新 v2 派工都索引工作區記憶，不需啟用諮詢。技能依 `project.projectSkills.directory` 主本，詳[來源限制](/docs/configurable-team#專案-skill-索引與提案)。
+
+沒設定時不啟用一般諮詢與共享看板。新 v2 任務仍可回問需求入口，預設每次到訪兩輪、每任務十二題，詳見[任務需求記憶](/docs/configurable-team#任務需求記憶)。舊配置的 revision 不變。行為說明見[角色諮詢與共享看板](/docs/configurable-team#角色諮詢與共享看板2026-10-17)。
 
 `attachments` 是選填欄位，讓 agent 在報告宣告的檔案經系統驗證後上傳到討論串（2026-11-03 起）：
 
@@ -172,7 +174,7 @@ repo 由主 repo 的 `origin` 判斷，token 需要 **Issues: Read and write**�
 | `systemOperations` | 選填，預設不啟用。`true` 時本實作節點的固定操作由協調器在外層沙箱代跑，模型只送操作 ID（`system-op.py run <ID>`）。限 `IMPLEMENTATION`、`workspace: true`、未開 `localTestNetwork`，`requiredTools` 須含 `python3`。固定操作可另設 `project.operations.<id>.isolatedBuild`（預設 false），僅支援 WORKSPACE 實作節點代跑的非釘選操作，驗證後丟棄副本。見[系統代跑](/docs/local-test-capabilities#實作節點的固定操作由系統代跑systemoperations2026-12-06) |
 
 Antigravity 可在配置式角色指定 `runtime: "antigravity"`，選填 `model`，並設定可執行的絕對路徑 `ANTIGRAVITY_BIN`。
-只允許 `READ_ONLY` 節點與 Read／Grep／Glob 工具；仍須先完成本人登入。 動態流程可用 `project.dynamicPlan.observerRole` 指定語意觀察的唯讀角色；省略沿用 planner。見[多 Runtime 設計](/docs/multi-runtime#antigravity-cli唯讀選用)。
+只允許 `READ_ONLY` 節點與 Read／Grep／Glob 工具；仍須先完成本人登入。 啟用 Task Contract 時各團隊的實作完工核對獨立執行，無須設定觀察額度。動態流程可用 `project.dynamicPlan.observerRole` 指定語意觀察的唯讀角色；省略沿用 planner。見[多 Runtime 設計](/docs/multi-runtime#antigravity-cli唯讀選用)。
 | `plan` | 驗收節點引用的計畫節點 |
 | `next`、`blocked`、`routes` | 成功、受阻時的下一站，以及 agent 可回傳的 route 鍵；保留目標 `human`、`end`。需求節點可加 `"light": "plan"` 讓小修改略過設計（只能略過未執行的 REPORT 節點），見[團隊名單與精簡路線](/docs/configurable-team#團隊名單與精簡路線2026-10-28) |
 | `requires` | 必須先有有效收據的前置節點；`APPROVAL` 節點至少要涵蓋實作、計畫、驗收、審查 |
@@ -218,7 +220,9 @@ bash deploy/bootstrap/check-source.sh
 
 選用 [驗收變更監督](/docs/configurable-team#驗收變更監督) 時設定 `project.autonomy.requirementReview.changeControl.supervisor`，同層 `maxBatches` 預設 2、`maxPerItem` 預設 1，皆不可超過 `maxRevisions`，每項不可超過每代批次。省略 `changeControl` 關閉。
 
-[五問強制審核](/docs/configurable-team#五問強制審核) 設在 `project.autonomy.requirementReview`，省略即關閉。設定獨立 `reviewer`、`maxRevisions`（1 至 3）、`maxReviewRetries`（0 至 1）及選用的 `documentImages`。`evidencePlanning` 預設 false，啟用後共用唯讀查證結果、追蹤退件並核對結構化升級引用。
+[Task Contract](/docs/configurable-team#task-contract) 適用所有新 v2 正式任務，無須額外開關。舊任務續跑沿用原交接模式。
+
+[五問與實作監督](/docs/configurable-team#五問與實作監督) 設在 `project.autonomy.requirementReview`，省略即關閉。新任務每版只嘗試一次，建議交監控者追蹤，分析失敗也繼續。設定獨立 `reviewer`、`maxRevisions`（1 至 3）、`maxReviewRetries`（0 至 1）及選用的 `documentImages`。`evidencePlanning` 預設 false，啟用後共用唯讀查證結果、追蹤退件並核對結構化升級引用。
 同層 `attachVerifiedImages` 預設 false，須啟用 `evidencePlanning` 並明列 `documentImages`。只在允許將指定圖片提交給 Codex 驗收模型時啟用。
 v2 可在 `collaboration.inquiry` 設 `enabled`（預設 false），選填 `pool`、`methods` 與 `purposeReview`（預設 false，啟用 inquiry 後才生效，新快照一併固定返工指引、`revision-contract=2` 與 `review-continuity=1`，新 Q0 快照另固定 `revision-recovery=1` 和 `attempt-history=1`，不需另設版本鍵）。作用及隔離限制見[全流程查證](/docs/configurable-team#全流程查證)。
 用途審查的新快照自動固定 `link-choices=1`。搭配來源規劃時，主責選取必要性分類，系統寫入 `necessity`。不需另設團隊欄位。

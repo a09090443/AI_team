@@ -89,7 +89,7 @@ public class FlowEngine {
         catch (Exception e) { return false; }
     }
     public void prepare(Task task) {
-        FlowRun flow = new FlowRun(catalog.snapshot()); flow.acceptanceOwner = task.requesterUserId();
+        FlowRun flow = FlowRun.newTask(catalog.snapshot()); flow.acceptanceOwner = task.requesterUserId();
         com.zipe.aiteam.publish.InternalDelivery.protectThread(flow,props.homePath(),task);
         store.saveFlow(task.id(), flow);
         audit.record(task.id(), task.requesterUserId(), AuditLog.ACTION_STATE, "固定配置版本 " + catalog.snapshot().revision());
@@ -704,6 +704,7 @@ public class FlowEngine {
                 && !runConsultations(task, flow)) return StepResult.stop();
         AgentRuntime.RuntimeResult result;
         long started = System.nanoTime();
+        flow.segmentDrift = null;
         Node runner = flowWorkspace.actingNode(task, flow, node);
         // 分段改派：受保護檔案先交給改派角色；改派段沒完成時以它的結果當本節點結果，交一般判定處理。
         try { result = runner == node ? flowWorkspace.runDelegatedPart(task, flow, node) : null; }
@@ -719,6 +720,7 @@ public class FlowEngine {
                 var part = flow.delegatedParts.get(flow.node);
                 if (runner == node && part != null && Objects.equals(part.startHead(), flow.beforeHead))
                     flow.dispatchSegment = new CentralDispatch.Segment(runner.role(), workspaces.headSha(task.id()), List.of());
+                flowWorkspace.startReview(task,flow,runner);
                 result = executor.execute(task, flow, runner);
             }
             catch (DispatchInput.Rejected rejected) { return routeRejectedInput(task, flow, node, attempt, rejected); }
@@ -782,24 +784,26 @@ public class FlowEngine {
     boolean runConsultations(Task task, FlowRun flow) throws Exception {
         Consultation.Pending pending = flow.pendingConsult;
         if (pending == null) return true;
-        Role asker = flow.snapshot.definition().roles().get(pending.asker());
+
         for (int index = Consultation.nextIndex(flow, pending); index < pending.questions().size(); index++) {
             if (flowNotices.aborted(task) || stopForInterrupt(task, flow)) return false;
             Consultation.Question question = pending.questions().get(index);
-            Role role = flow.snapshot.definition().roles().get(question.role());
+            int current=index;
             long started = System.nanoTime();
-            AgentRuntime.RuntimeResult result;
+            com.zipe.aiteam.review.RequirementMemory.Reply reply;
             try (var progress = new StageProgress(slack, store, task, FlowNotices.stepName(flow),
                     props.progressIntervalSeconds(), true)) {
-                result = executor.consult(task, flow, pending, index);
+                reply = com.zipe.aiteam.review.RequirementMemory.answer(task,flow,question,()->executor.consult(task,flow,pending,current));
             }
             if (flowNotices.aborted(task)) return false;
+            var result=reply.result();
             requireRuntimeResult(result,"諮詢回答 ");
             Consultation.Answer answer = Consultation.record(flow, pending, index, result.structuredOutput());
+            com.zipe.aiteam.review.RequirementMemory.remember(task,flow,answer,reply);
             executor.rememberHandoff(task,flow,answer);
             store.saveStage(task.id(), new StageOutcome(Consultation.stage(pending, index), result.sessionId(), result.structuredOutput(),
                     result.costEstimate(), (System.nanoTime() - started) / 1_000_000_000));
-            audit.record(task.id(), question.role(), AuditLog.ACTION_RUNTIME, "回答節點 " + pending.node() + " 的諮詢；配置="
+            audit.record(task.id(), question.role(), AuditLog.ACTION_RUNTIME, Optional.ofNullable(reply.source()).map(i->"重用需求釐清 #"+i+" ").orElse("")+"回答節點 " + pending.node() + " 的諮詢；配置="
                     + flow.snapshot.revision(), result.costEstimate(), result.sessionId());
             store.saveFlow(task.id(), flow);
         }

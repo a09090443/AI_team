@@ -469,23 +469,27 @@ public class WorkspaceManager {
         try {
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.directory(cwd.toFile());
-            pb.redirectErrorStream(true);
             p = pb.start();
-
-            byte[] bytes;
-            try (var in = p.getInputStream()) {
-                bytes = in.readAllBytes();
-            }
+            // Git 的換行警告等診斷不能混入 NUL 檔名、物件內容或監控用 diff。
+            var process = p;
+            var stdout = new java.util.concurrent.FutureTask<>(() -> process.getInputStream().readAllBytes());
+            var stderr = new java.util.concurrent.FutureTask<>(() -> process.getErrorStream().readAllBytes());
+            Thread.startVirtualThread(stdout);
+            Thread.startVirtualThread(stderr);
             if (!p.waitFor(props.gitTimeout().toSeconds(), TimeUnit.SECONDS)) {
                 p.destroyForcibly();
                 throw new WorkspaceException("git 逾時：" + String.join(" ", cmd));
             }
+            byte[] bytes = stdout.get();
+            byte[] errors = stderr.get();
             if (p.exitValue() != 0 && !(conflictExit && p.exitValue() == 1)) {
                 throw new WorkspaceException(
                         "git 失敗（結束碼 " + p.exitValue() + "）：" + String.join(" ", cmd)
-                    + System.lineSeparator() + new String(bytes, StandardCharsets.UTF_8));
+                    + System.lineSeparator() + new String(errors, StandardCharsets.UTF_8) + new String(bytes, StandardCharsets.UTF_8));
             }
             return bytes;
+        } catch (java.util.concurrent.ExecutionException e) {
+            throw new WorkspaceException("無法讀取 git 輸出", e);
         } catch (WorkspaceException e) {
             throw e;
         } catch (InterruptedException e) {
@@ -514,6 +518,27 @@ public class WorkspaceManager {
     }
 
     // ------------------------------------------------------------------ 變更稽核
+
+    /** 工作樹和起始 commit 的實際差異，包含未追蹤檔，不寫入 index，也不執行外部 diff。 */
+    public String implementationDiff(String taskId, String base) throws WorkspaceException {
+        if (base == null || !base.matches("[0-9a-f]{40,64}"))
+            throw new WorkspaceException("缺少實作起始版本", null);
+        Path ws = pathFor(taskId);
+        var patch = new StringBuilder(gitOutput(ws,false,true,"--no-replace-objects","-c","core.quotePath=false",
+                "diff","--no-ext-diff","--no-textconv","--full-index","--no-renames",base,"--"));
+        String untracked = gitOutput(ws,false,true,"ls-files","--others","--exclude-standard","-z");
+        for (String path : untracked.split("\u0000")) {
+            if (path.isEmpty()) continue;
+            Path file = ws.resolve(path);
+            if (!Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(file))
+                throw new WorkspaceException("未追蹤項目無法核對", null);
+            var addition = gitOutput(ws,true,true,"-c","core.quotePath=false","diff","--no-index",
+                    "--no-ext-diff","--no-textconv","--full-index","--","/dev/null",path);
+            if (addition.lines().noneMatch(line -> line.startsWith("diff --git "))) throw new WorkspaceException("新增檔案差異不可用", null);
+            patch.append('\n').append(addition);
+        }
+        return patch.toString();
+    }
 
     public String headSha(String taskId) throws WorkspaceException {
         return gitOutput(pathFor(taskId), "rev-parse", "HEAD");

@@ -86,8 +86,7 @@ final class CentralDispatch {
         Node n = AgentDispatch.effective(f, id);
         var raw = new StringBuilder(id).append('|').append(f.snapshot.revision()).append('|').append(f.baselineRevision)
                 .append('|').append(head).append('|').append(f.supplements).append('|').append(IssueTracker.enabled(f) ? IssueTracker.revision(f) : "");
-        var deps = new LinkedHashSet<>(n.requires() == null ? List.<String>of() : n.requires());
-        if (n.plan() != null) deps.add(n.plan());
+        var deps = HandoffContext.directInputs(n);
         for (String dep : deps) raw.append('|').append(dep).append('=').append(f.receipts.containsKey(dep) ? Traceability.digest(f.receipts.get(dep)) : "");
         f.blockedFindings.forEach((key, value) -> raw.append('|').append(key).append('=').append(Traceability.digest(value)));
         return DispatchInput.hash(raw.toString());

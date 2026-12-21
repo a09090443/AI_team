@@ -155,7 +155,7 @@ final class FlowSuccessors {
         if (thread == null) throw new IllegalStateException("無法在頻道建立新任務的討論串");
 
         Task successor = new Task(id, task.slackChannel(), thread, user, task.requestText());
-        FlowRun child = new FlowRun(next);
+        FlowRun child = FlowRun.newTask(next);
         child.acceptanceOwner = flow.acceptanceOwner;
         child.continuationOf = task.id();
         child.internalOnly = flow.internalOnly || com.zipe.aiteam.publish.InternalDelivery.protectedInput(next.definition(),flow.attachments);
@@ -306,7 +306,7 @@ final class FlowSuccessors {
         if (thread == null) throw new IllegalStateException("無法在頻道建立新任務的討論串");
 
         Task child = new Task(id, task.slackChannel(), thread, user, item);
-        FlowRun cf = new FlowRun(next);
+        FlowRun cf = FlowRun.newTask(next);
         cf.acceptanceOwner = user;
         cf.spinoffOf = task.id();
         cf.internalOnly = flow.internalOnly;

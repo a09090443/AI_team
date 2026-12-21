@@ -27,7 +27,9 @@ QA 規劃在 Backend 與工作區建立之前，以需求和既有契約設計�
 （`WorkspaceManager.changedPathsSinceBase`，系統查得）。配置不能自行宣告同名操作（`OperationContract.INSPECT_CONTENT`）。
 以上為常見例子。靜態內容若能由授權工具實際讀取並留下可核對的紀錄，也可使用此方式。須記錄檔案版本、位置或區域、觀察結果和比對來源。看不到內容時不能只依檔案存在、格式、雜湊或產圖角色自述判定。程式執行結果仍需以正式操作驗證。
 
-[選用驗收附圖](configurable-team.md#五問強制審核) 時，每個已變更的指定附圖各有一個情境。`command` 填 `inspect-content：images/guide.png:左側導覽區` 等確切位置，`evidence` 填系統提供的完整 SHA-256 及對照來源，`actual_result` 描述實際特徵與反例判定。系統核對交付版本、檔案和回報引用，QA 判讀內容，審查者另核對判斷依據。選用此功能不涵蓋任意檔案格式，也不證明截圖來源或互動流程。
+新 v2 任務若 [Task Contract](configurable-team.md#task-contract) 有假設，驗收時依序在 `assumption_checks` 的 A1、A2 等欄位記錄結論及證據。缺項或空白不採納，矛盾或無法驗證時依既有驗收流程回報。
+
+[選用驗收附圖](configurable-team.md#五問與實作監督) 時，每個已變更的指定附圖各有一個情境。`command` 填 `inspect-content：images/guide.png:左側導覽區` 等確切位置，`evidence` 填系統提供的完整 SHA-256 及對照來源，`actual_result` 描述實際特徵與反例判定。系統核對交付版本、檔案和回報引用，QA 判讀內容，審查者另核對判斷依據。選用此功能不涵蓋任意檔案格式，也不證明截圖來源或互動流程。
 
 **系統內建 `compare-unchanged-files`**（2026-10-10 實作，部署狀態見交接紀錄）：驗證指定既有檔案未被修改。
 計畫在情境的 `operation_ids` 引用此 ID，`unchanged_paths` 填 1–100 個明確的 repo 相對檔案路徑；

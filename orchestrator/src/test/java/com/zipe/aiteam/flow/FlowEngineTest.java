@@ -325,6 +325,8 @@ class FlowEngineTest {
         assertThat(done.snapshot.revision()).isNotEqualTo(skeletonRevision);
         assertThat(done.snapshot.definition().project().dynamicPlan()).isNull(); // 重生後已清空
         assertThat(done.snapshot.definition().nodes().keySet()).contains("wp", "wi", "wv", "wr");
+        verify(executor).inspectImplementation(any(),any(),anyString(),contains("+work"));
+        assertThat(done.observerChecksUsed).isZero();
         assertThat(calls).containsSubsequence("planner:coordinator", "wp:tester", "wi:builder", "wv:tester", "wr:security_auditor");
         assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
         verify(slack).post(any(), any(), any(), contains("請核准才會推分支與開 PR"), any());
@@ -1481,6 +1483,7 @@ class FlowEngineTest {
 
         engine.run(task);
 
+        verify(executor,atLeast(2)).inspectImplementation(any(),any(),anyString(),contains("+work"));
         assertThat(calls).containsSubsequence("implementation:builder_codex", "implementation:builder");
         assertThat(store.flow(task.id()).orElseThrow().delegatedParts).containsKey("implementation");
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
@@ -1959,6 +1962,11 @@ class FlowEngineTest {
         workspaceClean = true; workspaceHead = "head1";
         when(workspace.pathFor("42")).thenReturn(tmp.resolve("work"));
         when(workspace.headSha("42")).thenAnswer(c -> workspaceHead);
+        when(workspace.implementationDiff(eq("42"),anyString())).thenReturn("diff --git a/file b/file\n+work");
+        when(executor.inspectImplementation(any(),any(),anyString(),anyString())).thenAnswer(c ->
+                new AgentRuntime.RuntimeResult(null,"",mapper.readTree("""
+                    {"verdict":"ALIGNED","contract_quote":"","diff_line":"","evidence":"核對本次變更","checks":[]}
+                    """),null,false,null,null,null));
         when(workspace.clean("42")).thenAnswer(c -> workspaceClean);
         when(workspace.origin("42")).thenReturn("https://github.com/test/example.git");
         when(workspace.currentBranch("42")).thenReturn("feature/task42"); when(workspace.baseBranch("42")).thenReturn("main");
@@ -2129,6 +2137,9 @@ class FlowEngineTest {
             if (flow.node.equals("design")) ((ObjectNode)report).put("route", "ready");
             if (mode.startsWith("protectedRule") && node.gate() == TeamDefinition.Gate.TEST_PLAN)
                 ((ObjectNode)report).putArray("protected_path_changes").add(".claude/rules/api-endpoints.md");
+            if (flow.taskContract && node.gate()==TeamDefinition.Gate.REQUIREMENTS)
+                ((ObjectNode)report).putObject("task_contract").put("why","收件人需要通知").put("what","寄送郵件")
+                        .put("done_when","收件人收到一封信").putArray("assumptions");
             if (mode.startsWith("protectedRule") && flow.node.equals("intake"))
                 ((ObjectNode)report).put("summary", "把 `.claude/rules/api-endpoints.md` 第 49 行的 all 改成 admin");
             // #1054：改派段照指示不建置，如實回報 PARTIAL／verify_passed=false。
@@ -2340,6 +2351,9 @@ class FlowEngineTest {
                     tracked.withArray("issue_updates").addObject().put("id", "I1").put("description", "problem 1；已決定接受")
                             .put("scope", "REPAIR").put("evidence", "x").put("reason", "y").putArray("requirement_ids").add("R1");
             }
+            if (mode.equals("memory") && node.gate()==TeamDefinition.Gate.IMPLEMENTATION
+                    && calls.stream().filter(s->s.startsWith(flow.node+":")).count()==1)
+                ((ObjectNode)report).putObject("requirement_question").put("question","What is the email policy?").put("why","scope");
             if (mode.startsWith("consult") && flow.node.equals("plan")) {
                 long plans = calls.stream().filter(s -> s.startsWith("plan:")).count();
                 boolean bad = mode.equals("consultBadTwice") || (mode.equals("consultBadOnce") && plans == 1);
@@ -2389,6 +2403,9 @@ class FlowEngineTest {
         when(executor.consult(any(), any(), any(), anyInt())).thenAnswer(c -> {
             Consultation.Pending pending = c.getArgument(2); int index = c.getArgument(3);
             consults.add(pending.questions().get(index).role());
+            if (mode.equals("memory")) return new AgentRuntime.RuntimeResult("consult-session","",mapper.readTree("""
+                    {"answer":"email failover","confidence":"HIGH","evidence":"original request","reuse_scope":"TASK","source_quote":"email failover"}
+                    """),0.05,false,null,null,null);
             if (mode.equals("consultQuota") && consults.size() == 1) throw new QuotaExceeded("usage_limit_reached");
             if (mode.equals("consultInterrupt") && consults.size() == 1) engine.interrupt(c.getArgument(0), "u");
             if (mode.equals("capabilityMissing")) {
@@ -3536,6 +3553,79 @@ class FlowEngineTest {
         assertThat(output.at("/questions/Q0/revisions").asInt()).isZero();
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"malformed","timeout","quota","empty","offline","null"})
+    void fiveQuestionsNeverBlockNewTasks(String response) throws Exception {
+        enableFiveQuestions();
+        store.saveFlow("42",FlowRun.newTask(store.flow("42").orElseThrow().snapshot));
+        when(executor.reviewRequirements(any(),any(),any())).thenAnswer(call->switch(response) {
+            case "timeout" -> throw new java.util.concurrent.TimeoutException();
+            case "quota" -> throw new com.zipe.aiteam.runtime.QuotaExceeded("quota");
+            case "offline" -> throw new IllegalStateException("sensitive");
+            case "null" -> null;
+            case "empty" -> mapper.readTree("{\"suggestions\":[]}");
+            default -> fiveVerdicts("REJECT");
+        });
+        engine.run(task);
+        var f=store.flow("42").orElseThrow();
+        verify(executor,times(1)).reviewRequirements(any(),any(),any());
+        assertThat(f.requirementReviews).extracting(RequirementReview.Entry::result).containsExactly("ADVICE");
+        var advice=f.requirementReviews.getFirst();
+        assertThat(advice.verdicts()).isEmpty();
+        assertThat(advice.reason()).doesNotContain("sensitive");
+        if ("empty".equals(response)) assertThat(advice.reason()).contains("0 項建議");
+        else assertThat(advice.reason()).contains("無可用建議");
+        assertThat(f.requirementSeal).isNotNull();
+        assertThat(calls.stream().filter(s->s.startsWith("intake:")).count()).isEqualTo(1);
+        assertThat(calls).anyMatch(s -> s.startsWith("implementation:"));
+        assertThat(RequirementReview.supervisionBudget(f,f.snapshot.definition().nodes().get("implementation"))).isEmpty();
+        f.requirementReviews.clear();
+        RequirementReview.verify(task,f);
+        ((ObjectNode)Traceability.baseline(f)).put("summary","changed");
+        assertThatThrownBy(()->RequirementReview.verify(task,f)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test void newTasksHandOffFirstReviewToSupervision() throws Exception {
+        enableFiveQuestions();
+        var fresh=FlowRun.newTask(store.flow("42").orElseThrow().snapshot);
+        store.saveFlow("42",fresh);
+        var reply=mapper.readTree("""
+                {"suggestions":[{"id":"S-001","source":"Q5","type":"RISK","priority":"HIGH",
+                "description":"更新失敗可能遺失狀態","recommendation":"模擬更新失敗",
+                "check_when":["VERIFICATION"],"affected_roles":["tester"]}]}
+                """);
+        when(executor.reviewRequirements(any(),any(),any())).thenReturn(reply);
+        engine.run(task);
+        var f=store.flow("42").orElseThrow();
+        assertThat(f.requirementReviews).hasSize(1);
+        assertThat(f.requirementReviews.getFirst().adjudication()).isEqualTo(reply);
+        assertThat(f.requirementSeal).isNotNull();
+        assertThat(calls).anyMatch(s -> s.startsWith("implementation:"));
+        RequirementReview.verify(task,f);
+        assertThat(RequirementReview.supervisionBudget(f,f.snapshot.definition().nodes().get("implementation")))
+                .contains("Q5","S-001","HIGH","模擬更新失敗","實作差異").doesNotContain("REJECT","NEEDS_EVIDENCE");
+        f.advisoryReview=false;
+        assertThatThrownBy(()->RequirementReview.verify(task,f)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test void fiveQuestionsIncompleteAnswersAndReplayDoNotRequireAnotherCall() throws Exception {
+        enableFiveQuestions();
+        var f=FlowRun.newTask(store.flow("42").orElseThrow().snapshot);
+        var draft=mapper.createObjectNode().put("summary","示例");
+        draft.putObject("five_questions").put("Q1","查核");
+        var node=f.snapshot.definition().nodes().get(f.node);
+        assertThat(RequirementReview.beforeSubmission(f,node,draft,null,ignored->{throw new AssertionError();},ignored->{})).isFalse();
+        var count=new java.util.concurrent.atomic.AtomicInteger();
+        for(int i=0;i<2;i++) {
+            var outcome=RequirementReview.evaluate(task,f,draft,null,"",input->{
+                count.incrementAndGet();
+                return mapper.readTree("{\"suggestions\":[]}");
+            },()->{},entry->{});
+            assertThat(outcome).isEqualTo(RequirementReview.Outcome.ACCEPT);
+        }
+        assertThat(count.get()).isEqualTo(1);
+    }
+
     @Test void fiveQuestionsRejectBeforeFreezingThenIndependentlyApprove() throws Exception {
         enableFiveQuestions();
         when(executor.reviewRequirements(any(),any(),any())).thenReturn(fiveVerdicts("REJECT"),fiveVerdicts("PASS"));
@@ -3882,8 +3972,43 @@ class FlowEngineTest {
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
         assertThat(store.flow("42").orElseThrow().independentEvidence.head()).isEqualTo("head-qa-tests");
     }
+    @Test void memoryReusesAnalystReplyAcrossImplementationAndFrontend() throws Exception {
+        mode="memory";
+        engine.run(task);
+        assertThat(consults).containsExactly("coordinator");
+        var saved=store.flow("42").orElseThrow();
+        assertThat(saved.consultations).hasSize(2);
+        assertThat(saved.requirementMemory.clarifications.getLast().reusedFrom()).isZero();
+        assertThat(saved.visits.get("implementation")).isEqualTo(1);
+        assertThat(saved.visits.get("frontend")).isEqualTo(1);
+        assertThat(saved.consultUsed).isEqualTo(2);
+        assertThat(saved.pendingConsult).isNull();
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+    }
+
+    @Test void completionConfirmedDriftRoutesToTriageBeforeNextAgent() throws Exception {
+        when(executor.inspectImplementation(any(),any(),anyString(),anyString())).thenAnswer(c ->
+                new AgentRuntime.RuntimeResult(null,"",mapper.readTree("""
+                    {"verdict":"DRIFTING","contract_quote":"寄送郵件","diff_line":"+work","evidence":"變更未實作寄送郵件","checks":[]}
+                    """),null,false,null,null,null));
+        engine.run(task);
+        assertThat(calls).startsWith("intake:coordinator","plan:tester","implementation:builder","triage:coordinator");
+        assertThat(calls).doesNotContain("frontend:frontend","verification:tester");
+        verifyNoInteractions(publisher);
+    }
+
+    @Test void completionUnavailableDoesNotSendImplementationForRepairOrAcceptIt() throws Exception {
+        when(executor.inspectImplementation(any(),any(),anyString(),anyString())).thenThrow(new IllegalStateException());
+        engine.run(task);
+        verify(executor,times(2)).inspectImplementation(any(),any(),anyString(),anyString());
+        assertThat(calls).containsExactly("intake:coordinator","plan:tester","implementation:builder");
+        assertThat(store.flow("42").orElseThrow().receipts).doesNotContainKey("implementation");
+        verifyNoInteractions(publisher);
+    }
+
     @Test void arbitraryFrontendAndReviewerExecuteFromConfiguration() throws Exception {
         engine.run(task);
+        verify(executor,times(2)).inspectImplementation(any(),any(),eq("security_auditor"),contains("+work"));
         assertThat(calls).containsExactly("intake:coordinator", "plan:tester", "implementation:builder", "frontend:frontend", "verification:tester", "review:security_auditor");
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL); verifyNoInteractions(publisher);
         verify(verifier, times(1)).verify(any(), any());
@@ -3898,8 +4023,9 @@ class FlowEngineTest {
         assertThat(store.flow(task.id()).orElseThrow().receipts.get("plan").path("scenarios").get(0).path("operation_ids").get(0).asText())
                 .isEqualTo(OperationContract.INSPECT_CONTENT);
     }
-    @Test void springConfigurationUsesSameEngineWithDifferentRolesAndNodes() {
+    @Test void springConfigurationUsesSameEngineWithDifferentRolesAndNodes() throws Exception {
         engine.run(task);
+        verify(executor).inspectImplementation(any(),any(),eq("inspector"),contains("+work"));
         assertThat(calls).containsExactly("intake:coordinator", "design:architect", "plan:tester", "implementation:builder", "verification:tester", "review:inspector");
         assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL); verifyNoInteractions(publisher);
     }

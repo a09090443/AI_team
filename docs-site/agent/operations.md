@@ -22,7 +22,9 @@ description: Slack 上建立與操作任務的指令、按鈕語意，以及維�
 
 啟用[專案知識探索](/docs/configurable-team#專案知識探索)後，可在[專案知識分頁](/docs/monitor-dashboard#專案知識)比對草稿、來源版本、未命中的引用與審核反證。啟用 `decisionReview` 時，展開各版五問查看條款、撤銷、補正及未決結果。
 
-查五問爭議時，依需求代次比對 `requirementReviews` 的 `repairs`、逐題 `evidence` 與 `escalationHistory` 的 `review/` 紀錄。監督意見只供查證，`ALIGNED` 不代表審查通過。詳見[五問強制審核](/docs/configurable-team#五問強制審核)。
+查派工偏差時，先核對 `flow_run.taskContract`，再比對本輪 `prompt.md` 的 [Task Contract](/docs/configurable-team#task-contract)、`input.json` 和查閱檔。核對 `assumptions` 是否逐項有驗收證據。原始需求留在需求入口與獨立需求核對。
+
+查五問爭議時，依需求代次比對 `requirementReviews` 的 `repairs`、逐題 `evidence` 與 `escalationHistory` 的 `review/` 紀錄。監督意見只供查證，`ALIGNED` 不代表審查通過。詳見[五問與實作監督](/docs/configurable-team#五問與實作監督)。
 
 執行中若反覆失敗，可在任務稽核搜尋 `RECOVERY` 的「執行中監督」。先核對階段、探測位置與收據，再看角色有沒有改用其他驗證。若判定偏離，依同一檔名核對「已收訖」與「已行動」。缺證時查受阻原因，另看正式驗收收據。[設定與限制](/docs/configurable-team#執行中監督)
 
@@ -286,6 +288,8 @@ Claude Code 與 Codex 明確回報額度用盡時，任務會進入 `WAITING_QUO
 
 實例的 `env.sh` 或 `team.env` 設 `AI_TEAM_MONITOR_ENABLED=true`（必要時加 `AI_TEAM_MONITOR_PORT`）後重啟服務，
 在自己電腦執行 `ssh -N -L 8787:127.0.0.1:8787 agent@<vm>`，再開 `http://127.0.0.1:8787/monitor/`。
+核對新 v2 工作區記憶及技能時，比對派工目錄的 `prompt.md` 與 `context-reads.json`。前者列可用參照，後者列有工具事件的版本。是否採用仍需查實作差異與完工監控。
+
 首頁顯示整個實例的狀態統計、專案角色、CLI、模型與執行中的呼叫。點任務可看動態流程、[執行歷程與離線匯出](/docs/monitor-dashboard#執行歷程與匯出)、自主排錯、需求驗收、工作圖、任務內容、提示詞、記憶分層、模型用量與來回次數。頁面全唯讀，核准與操作仍在 Slack。
 在「工作圖」按「重播工作圖」，可逐步追蹤派工與階段回報，按「下一個異常」跳到受阻或返工紀錄。按「返回即時」恢復更新。重播不重新執行任務。
 見[唯讀監控頁](/docs/monitor-dashboard)。
@@ -441,7 +445,7 @@ Linux 精確 cgroup 清理與獨立 SSH 背景 health 已實測；所有故障�
 
 維護 AI Team 的實例可按[相容分支淘汰](/docs/configurable-team#相容分支淘汰)查詢候選。達標且啟用後，建立 PR 時會在頻道另開維護任務，照原有核准方式處理，不必人工轉派。
 
-啟用[五問強制審核](/docs/configurable-team#五問強制審核)時，討論串列出審核輪次、結果、草稿版本和原因。退件由需求角色自行修正，歷次依據可從監控頁查核。未有通過收據前不進入實作。啟用 `evidencePlanning` 後，連續退件可在監督預算內自動複核，不需另下指令。
+啟用[五問與實作監督](/docs/configurable-team#五問與實作監督)時，討論串列出審核輪次、結果、草稿版本和原因。新任務只記錄建議，分析失敗仍繼續，監控者在實作時核對證據。舊任務仍須五項通過。啟用 `evidencePlanning` 後，連續退件可在監督預算內自動複核，不需另下指令。
 
 選用 [capabilityPlanning](/docs/configurable-team#必要驗收與操作核對) 的團隊會在測試計畫放行前檢查必要操作。受阻時先看驗收 ID、缺少的節點與操作、修復和重驗條件。啟用 `collaboration.agentDecisions` 時查原角色的 `consult` 與 `why`，未啟用時擬訂需求及分流交真人前可自動詢問缺少操作的負責角色。查看諮詢回覆與 RECOVERY 紀錄，分辨待核准的草案與已比對的既有操作。若顯示計畫未獲系統採納，請以系統收據與退件原因為準。分流會在補件額度內修正派工，無須手動重送同一計畫。諮詢 PM 不會核准新權限。
 
@@ -453,7 +457,7 @@ Linux 精確 cgroup 清理與獨立 SSH 背景 health 已實測；所有故障�
 
 ## 專案長期經驗
 
-若同類錯誤重複發生，先核對 [受阻來源與採用紀錄](/docs/data-model#專案經驗表)、配置版本及操作項目。稽核中的「送審前契約衝突」代表系統先退回修正，沒有消耗監督模型額度。用量門檻的本機提醒不代表已呼叫觀察者。
+若同類錯誤重複發生，先核對 [受阻來源與採用紀錄](/docs/data-model#專案經驗表)、配置版本及操作項目。稽核中的「送審前契約衝突」代表系統先退回修正，沒有消耗監督模型額度。用量門檻的本機提醒不代表已呼叫觀察者。稽核紀錄的「重用需求釐清」標出原始問答索引，可與同任務 `consultations` 及 `requirementMemory.clarifications` 比對。實作交接前另查「實作完成核對」的角色、版本、差異摘要碼、各項建議與判斷依據。
 
 依[設定參考](/agent/configuration#專案長期經驗設定)啟用後由新任務自動使用，無新增 Slack 指令。授權維運者可查[工作、證據與使用結果](/docs/data-model#專案經驗表)。若僅見候選，先核對發布版本與指令或純文件驗證收據。已啟用[自動補學習](/docs/configurable-team#結案自動補學習)時，先查 `LEARNING_CHECK` 和最新 AUTO 工作的 `reason.gaps`、`checks` 及 `status`。仍在 PENDING 時等候排程，不必手動補單。若為 PARTIAL，先查原始證據或事件數量上限。若為 EXHAUSTED，查各輪的 `events`、`coverage`、`checks` 及 `gaps`。依事件識別回查來源，未列出的事件仍待核對。已完成但未提取或有遺漏的 LOW 任務可依[歷史補學習](/docs/configurable-team#純文件證據與歷史補學習)重驗，確認額外用量授權後再指定單一版本。已存來源欲補缺項時加 `--incremental`，逐筆查 `experience_source` 的審查、遺漏說明和來源比對。使用 LOW 時，另查兩個工作區節點的角色、最後一次 session 及通過的報告。PR 建立後先等待合併，結案工作 calls 為 0 屬預期。停用設定可停止後續檢索與背景領單，不清除歷史資料。
 

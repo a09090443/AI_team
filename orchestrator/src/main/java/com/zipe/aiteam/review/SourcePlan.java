@@ -176,6 +176,8 @@ public final class SourcePlan {
 
     public static String context(FlowRun f) {
         if (!enabled(f)) return "";
+        if (f.contract(f.snapshot.definition().nodes().get(f.node)).compact())
+            return boundaries(f)+"\n來源授權限制依需求收據 source_plan 查核，缺授權不得使用。";
         var baseline=Optional.ofNullable(Traceability.baseline(f)).map(r -> r.path("source_plan")).orElse(null);
         if (baseline instanceof ObjectNode plan && plan.has("knowledge")) {
             ObjectNode summary=plan.deepCopy();

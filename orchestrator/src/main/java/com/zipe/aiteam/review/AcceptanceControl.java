@@ -248,8 +248,13 @@ public final class AcceptanceControl {
     static boolean matches(FlowRun f,JsonNode report,RequirementReview.Entry e) {
         Policy p=policy(f);
         if (p==null) return true;
+        return matches(f,report,e.task(),e.request(),e.configuration());
+    }
+    static boolean matches(FlowRun f,JsonNode report,String task,String request,String configuration) {
+        Policy p=policy(f);
+        if (p==null) return true;
         var log=history(f);
-        return !log.isEmpty() && valid(log,p,e.task(),e.request(),e.configuration())
+        return !log.isEmpty() && valid(log,p,task,request,configuration)
                 && current(log).criteria().equals(criteria(report));
     }
 }

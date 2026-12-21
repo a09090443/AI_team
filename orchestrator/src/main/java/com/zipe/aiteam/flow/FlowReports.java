@@ -117,7 +117,7 @@ public final class FlowReports {
         if (operation == OperationDisposition.STOP) return StepResult.stop();
         if (operation == OperationDisposition.RESUME) return StepResult.recheck();
         String centralViolation = CentralDispatch.controlViolation(flow, node, report);
-        StepResult<String> consultation = handleReportConsultation(task, flow, node, report, centralViolation, attempt);
+        StepResult<String> consultation = handleReportConsultation(task, flow, runner, report, centralViolation, attempt);
         if (consultation.action() != StepAction.PROCEED) return new StepResult<>(consultation.action(), null);
         String consultBlock = consultation.value();
         boolean reviewable = consultBlock == null && centralViolation == null && operation != OperationDisposition.FAILED;
@@ -135,7 +135,7 @@ public final class FlowReports {
         }
         // 只被節點閘門否決（之後的系統核對都還沒跑）時另外記下：之後重新檢查通過可自動恢復（ContractRecovery.GATE_ONLY）。
         String block = operation == OperationDisposition.FAILED ? flow.lastBlockReason
-                : firstFailure(() -> centralViolation, () -> consultBlock, () -> issueBlock, () -> executor.supervisionBlock(task.id()));
+                : firstFailure(() -> flow.segmentDrift, () -> centralViolation, () -> consultBlock, () -> issueBlock, () -> executor.supervisionBlock(task.id()));
         String gateReason = null;
         if (block == null) {
             AutonomousResolution.bindProposals(flow, node, report, detail ->
@@ -204,7 +204,7 @@ public final class FlowReports {
                 block = contradiction; blockAudited = true;
                 audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, "節點 " + flow.node + "：" + contradiction);
                 flow.context = FlowContext.append(flow.context, "系統核對指令紀錄：" + contradiction);
-            }
+            } else block = flowWorkspace.reviewImplementation(task,flow,runner,report);
         }
         AgentDispatch.Assignment assignment = null;
         if (block == null && SandboxE2e.isQa(flow.snapshot.definition(), flow.node)
@@ -255,7 +255,8 @@ public final class FlowReports {
         }
         // 工作圖觀察者（Phase C2b，opt-in＋有界 budget）：決定性檢查都過後，對動態工作項喚唯讀 AI 判是否偏離目標；
         // 判定 DRIFTING 時 block 轉非空，交既有 blocked 路由（工作項的 blocked＝triage），觀察者本身不擴權、不停人。
-        if (block == null && flow.workGraphInstantiated && WorkObserver.canObserve(flow))
+        if (block == null && flow.workGraphInstantiated && WorkObserver.canObserve(flow)
+                && !com.zipe.aiteam.review.CompletionReview.required(flow,runner))
             block = engine.observeDrift(task, flow, report);
         if (block == null) flowWorkspace.commitAssignedImplementation(task, flow, node);
         // PR 衝突同步：合併結果由系統核對，不採信實作角色的自陳（#1056）。

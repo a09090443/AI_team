@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { formatTime, useApi } from '../api';
 import type { AuditRow, Json } from '../types';
-import { Empty, JsonBlock, Stat } from '../ui';
+import { Suggestions, type Suggestion, Empty, JsonBlock, Stat } from '../ui';
 
 type Props = { taskId: string; refresh: number };
 type Issue = { description: string; scope: string; source_node?: string; requirement_ids?: string[]; evidence?: Json; reason?: string };
@@ -13,6 +13,7 @@ type Shared = {
 };
 type Review = {
   draft: string; at: string; model: string; reviewer: string; result: string; reason: string; elapsedMs: number;
+  adjudication?: { suggestions?: Suggestion[] };
   answers: Record<string,string>; verdicts: Record<string,string>; evidence: Record<string,string>;
 };
 type RecoveryData = Shared & {
@@ -51,13 +52,13 @@ export function Recovery({ taskId, refresh }: Props) {
       <Stat label="派工紀錄" value={data.assignmentHistory?.length ?? 0} />
     </div> : <Empty>沒有流程快照，僅列出可用的歷史紀錄。</Empty>}
     {!!data.requirementReviews?.length && <section className="card questions">
-      <h2>五問審核 · {data.requirementReviews.length} 筆</h2>
+      <h2>五問紀錄 · {data.requirementReviews.length} 筆</h2>
       <p className="muted">{data.requirementSeal ? '已採納基準 ' + data.requirementSeal.baseline.slice(0,12) : '尚無採納收據'} · 最近的審核列在上方</p>
       {data.requirementReviews.map((r,i,all) => <details key={r.at + i} open={i === all.length-1}>
-        <summary>第 {i+1} 筆 · {r.result} · {r.draft.slice(0,12)}　{formatTime(r.at)}</summary>
+        <summary>第 {i+1} 筆 · {r.result === 'ADVICE' ? '五問建議' : r.result} · {r.draft.slice(0,12)}　{formatTime(r.at)}</summary>
         <p className="muted">{r.reviewer} · {r.model} · {(r.elapsedMs/1000).toFixed(1)} 秒</p>
         {r.reason && <p>{r.reason}</p>}
-        {['目標','範圍','執行方式','驗收證據','重估條件'].map((title,n) => {
+        {r.result === 'ADVICE' ? <Suggestions items={r.adjudication?.suggestions} /> : ['目標','範圍','執行方式','驗收證據','重估條件'].map((title,n) => {
           const q='Q'+(n+1), old=all[i-1]?.answers[q];
           return <div className="question" key={q}>
             <strong>{q} {title}　<span className={r.verdicts[q]==='PASS'?'':'warn'}>{r.verdicts[q] ?? '未審'}</span></strong>
