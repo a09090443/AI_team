@@ -105,7 +105,8 @@ function ExecutionPath({ taskId, refresh, graph }: { taskId: string; refresh: nu
           const last = calls[calls.length - 1];
           const role = first.config_revision === graph.revision && roles.get(first.actor);
           return <li key={first.id}>
-            <button aria-pressed={active === v} onClick={() => select(first.id)}>
+            <button className={last.status === 'RUNNING' ? 'status-running' : undefined}
+              aria-pressed={active === v} onClick={() => select(first.id)}>
               <b>{i + 1}</b>
               <span><strong className="mono">{first.node}</strong> · 第 {first.visit} 次<br />
                 {role || first.actor}{v.route && <em>選路 {v.route}</em>}</span>

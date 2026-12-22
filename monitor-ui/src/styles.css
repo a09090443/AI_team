@@ -126,6 +126,30 @@ td.request { max-width: 560px; overflow: hidden; text-overflow: ellipsis; white-
 .agent-grid article { background: var(--bg); padding: 10px; border-radius: 6px; overflow-wrap: anywhere; }
 .agent-grid .badge { float: right; margin-left: 6px; }
 .agent-grid .mono { margin-top: 6px; }
+.agent-grid article:has(> .badge.running), .execution-path button.status-running {
+  position: relative;
+  background: var(--running-bg);
+}
+.agent-grid article:has(> .badge.running)::after,
+.execution-path button.status-running::after,
+.react-flow__node.status-running::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--running), 0 0 10px var(--running);
+}
+@keyframes agent-pulse {
+  50% { opacity: .15; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .agent-grid article:has(> .badge.running)::after,
+  .execution-path button.status-running::after,
+  .react-flow__node.status-running::after {
+    animation: agent-pulse 1.8s ease-in-out infinite;
+  }
+}
 .stats.overview { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
 .overview .stat:first-child { border-top: 3px solid var(--accent); }
 .trace { overflow-wrap: anywhere; }
@@ -181,7 +205,7 @@ dl.kv dd { margin: 0; }
 .react-flow__node.status-blocked { background: var(--bad-bg); border-color: var(--bad); }
 .react-flow__node.status-ready { background: var(--ready-bg); border-color: var(--accent); }
 .react-flow__node.status-pending { background: var(--pending-bg); }
-.react-flow__node.current { box-shadow: 0 0 0 3px var(--running); }
+.react-flow__node.current:not(.status-running) { box-shadow: 0 0 0 3px var(--running); }
 .react-flow__node.selected { outline: 2px dashed var(--accent); }
 .react-flow__node.terminal { background: transparent; border-style: dashed; color: var(--muted); display: flex; align-items: center; justify-content: center; }
 .react-flow__edge-text { font-size: 11px; }
