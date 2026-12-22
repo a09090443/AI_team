@@ -1,10 +1,11 @@
-﻿import { useEffect, useMemo, useState } from 'react';
-import { Background, Controls, MarkerType, Position, ReactFlow, type Edge, type Node } from '@xyflow/react';
+﻿﻿﻿﻿import { useEffect, useMemo, useRef, useState } from 'react';
+import { Background, Controls, MarkerType, Position, ReactFlow, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
 import dagre from '@dagrejs/dagre';
 import { Robot } from '../Robot';
 import { formatTime, useApi, useRoster } from '../api';
-import type { Call } from '../replay';
-import type { Brief, GraphEdge, GraphNode, GraphResult } from '../types';
+import { eventKey, eventNode, type Call, type Frame } from '../replay';
+import { StageStats, useLiveEvents, WorkflowEvents } from './WorkflowEvents';
+import type { Brief, GraphEdge, GraphResult } from '../types';
 import { runningSteps, taskPlan } from '../taskPlan';
 import { JsonBlock } from '../ui';
 import { readStages, ReplayControls, ReplayDetail, useReplay } from './Replay';
@@ -137,6 +138,56 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
   }, [planning, replay.plan, live.data, brief.data, error]);
   const running = useMemo(() => active && data ? runningSteps(taskId, data.nodes, active) : undefined,
     [taskId, data, active]);
+  const activity = JSON.stringify(active?.filter(c => c.taskId === taskId));
+  const feed = useLiveEvents(taskId, workshop && planning, refresh, activity);
+  const [pinned, pin] = useState<string>();
+  const [filter, setFilter] = useState<string>();
+  const [atFrame, setAtFrame] = useState<Frame>();
+  const events = useMemo(() => view ? replay.events.slice(0, replay.index + 1) : feed.events,
+    [view, replay.events, replay.index, feed.events]);
+  const currentFrame = events.at(-1);
+  useEffect(() => {
+    if (atFrame && currentFrame !== atFrame) {
+      setAtFrame(undefined);
+      setFilter(undefined);
+    }
+  }, [atFrame, currentFrame]);
+  const filtered = data?.nodes.find(n => n.id === filter && (view ? atFrame === currentFrame : !atFrame));
+  const event = pinned && !view ? events.find(e => eventKey(e) === pinned)
+    : filtered && data ? [...events].reverse().find(e => eventNode(data, e)?.id === filtered.id) : currentFrame;
+  const linked = event && data ? eventNode(data, event) : undefined;
+  const focus = !workshop ? selected : view ? filtered?.id ?? view.focus : pinned ? linked?.id :
+    filtered?.id ?? (linked && running?.has(linked.id) ? linked.id : running?.values().next().value) ?? data?.activeNode ?? linked?.id ?? data?.current;
+  const node = data?.nodes.find(n => n.id === focus);
+  const replayNode = filtered ?? view?.node;
+  const currentCall = active?.find(c => c.taskId === taskId && c.stage === node?.id && c.role === node.role);
+  const canvas = useRef<ReactFlowInstance | null>(null);
+
+  const board = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const instance = canvas.current;
+    const pos = focus && instance?.getNode(focus)?.position;
+    if (!workshop || !pos || !instance || !board.current) return;
+    const { x, y, zoom } = instance.getViewport();
+    const { clientWidth, clientHeight } = board.current;
+    if (x + pos.x * zoom < 0 || y + pos.y * zoom < 0 ||
+        x + (pos.x + WIDTH) * zoom > clientWidth || y + (pos.y + height) * zoom > clientHeight)
+      void instance.setCenter(pos.x + WIDTH / 2, pos.y + height / 2, { zoom });
+  }, [focus, height, workshop]);
+
+  function follow() {
+    setFilter(undefined);
+    setAtFrame(undefined);
+    pin(undefined);
+  }
+
+  function pickEvent(e: Frame) {
+    if (!data) return;
+    follow();
+    if (view) replay.seek(replay.events.indexOf(e));
+    else pin(eventKey(e));
+  }
+
   const showGraph = mode !== 'order' || !!view;
   const position = useMemo(() => data && showGraph && layout(data, planning || !!replay.plan, height), [data, showGraph, planning, replay.plan, height]);
 
@@ -171,7 +222,7 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
             </div>
           ),
         },
-        className: `status-${status}${current ? ' current' : ''}${!view && selected === n.id ? ' selected' : ''}`,
+        className: `status-${status}${current ? ' current' : ''}${focus === n.id && (!view || workshop) ? ' selected' : ''}`,
         style: { width: WIDTH, height },
       };
     });
@@ -186,10 +237,10 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
         markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--running)' } });
     }
     return { nodes, edges };
-  }, [data, position, selected, showControl, view, planning, workshop, running, height]);
+  }, [data, position, focus, showControl, view, planning, workshop, running, height]);
 
   const graphKey = planning || view ? JSON.stringify(data?.nodes.map(n => n.id)) : mode;
-  const node: GraphNode | undefined = data?.nodes.find((n) => n.id === selected);
+
 
   return (
     <div>
@@ -203,9 +254,9 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
           <button className={configured ? 'chip active' : 'chip'} aria-pressed={configured}
             onClick={() => setMode('full')}>完整配置圖</button>
         </>}
-        {!view && live.data && <button className="chip active" disabled={live.loading || !!error} onClick={() => replay.load(live.data)}>重播工作圖</button>}
+        {!view && live.data && <button className="chip active" disabled={live.loading || !!error} onClick={() => { follow(); replay.load(live.data); }}>重播工作圖</button>}
         {(planning || view) && <label className="small">
-          <input type="checkbox" checked={robots} onChange={e => setRobots(e.target.checked)} /> 機器人
+          <input type="checkbox" checked={robots} onChange={e => { follow(); setRobots(e.target.checked); }} /> 機器人
         </label>}
         {showGraph && data && <span className="mono small">{view ? '配置 ' + data.revision.slice(0, 10) : data.progress}</span>}
         {data?.warning && <span className="error">{data.warning}</span>}
@@ -227,17 +278,25 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
         {roster.error ? '無法確認 Agent 呼叫，已停止工作動畫。' :
           '工作動畫依本任務的步驟與角色比對目前呼叫，每 5 秒更新。流動虛線標示該步驟的依賴，非交接紀錄。'}
       </p>}
-      {view && <ReplayControls p={replay} />}
+      {view && !workshop && <ReplayControls p={replay} />}
       {!showGraph ? data && <ExecutionPath taskId={taskId} refresh={refresh} graph={data} /> : planning && !data ? (
         !error && <p>讀取本次規劃中…</p>
       ) : (planning || (view && !replay.loading)) && !data?.nodes.length ? (
         <p>目前沒有可確認的 Agent 步驟。</p>
       ) : <>
-      <div className={view ? 'graph-layout replay-layout' : 'graph-layout'}>
-        <div className={workshop ? 'graph workshop' : 'graph'}>
+      <div className={workshop ? 'workshop-layout' : view ? 'graph-layout replay-layout' : 'graph-layout'}>
+        <div ref={board} className={workshop ? 'graph workshop' : 'graph'}>
           {data && (
-            <ReactFlow key={`${height}-${graphKey}-${data.revision}-${showControl}-${!!view}`} nodes={flow.nodes} edges={flow.edges} fitView fitViewOptions={{ padding: workshop ? 0.08 : planning ? 0.3 : 0.15 }} minZoom={0.2} nodesDraggable={false} nodesConnectable={false}
+            <ReactFlow key={`${height}-${graphKey}-${data.revision}-${showControl}-${!!view}`} nodes={flow.nodes} edges={flow.edges} fitView fitViewOptions={{ padding: workshop ? 0.18 : planning ? 0.3 : 0.15 }} minZoom={0.2} nodesDraggable={false} nodesConnectable={false}
+              onInit={instance => { canvas.current = instance; }}
               onNodeClick={(_, n) => {
+                if (workshop) {
+                  pin(undefined);
+                  setFilter(n.id);
+                  setAtFrame(view ? currentFrame : undefined);
+                  if (view) replay.play(false);
+                  return;
+                }
                 if (!view) setSelected(n.id);
                 else {
                   const event = view.last.get(n.id);
@@ -249,28 +308,45 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
             </ReactFlow>
           )}
         </div>
-        {view ? <aside className="graph-side" key={replay.index}><ReplayDetail p={replay} /></aside> : <aside className="graph-side">
-          {!node && <p className="muted">點選節點看工作單、目標與造訪次數。</p>}
+        {view && workshop && <ReplayControls p={replay} />}
+        <div className={workshop ? 'workshop-panels' : 'graph-details'}>
+        {view ? <aside className="graph-side" key={replay.index}>
+          {workshop && <h3>角色資訊 · {event?.role || replayNode?.roleName || replayNode?.role || '事件'}</h3>}
+          <ReplayDetail p={replay} filter={workshop ? filtered : undefined} />
+          {workshop && data && replayNode && currentFrame &&
+            <StageStats graph={data} node={replayNode}
+              role={event?.role || replayNode.role || ''}
+              stages={replay.stages} events={events} at={currentFrame.at} />}
+        </aside> : <aside className="graph-side">
+          {!node && <p className="muted">{pinned ? "此事件無法定位到目前版本的節點。" : "點選節點看工作單、目標與造訪次數。"}</p>}
           {node && (
             <div>
-              <h3>{node.id}</h3>
+              <h3>{workshop && '角色資訊 · '}{node.id}</h3>
               <dl className="kv">
                 {workshop && <><dt>呼叫</dt><dd>{!running ? '未知' : running?.has(node.id) ? '執行中' : '無執行中呼叫'}</dd></>}
                 <dt>狀態</dt><dd>{STATUS_LABEL[node.status]}{node.current ? '（目前節點）' : ''}</dd>
                 <dt>角色</dt><dd>{node.roleName ?? (node.role ? '' : node.kind)} <span className="mono small">{node.role}</span></dd>
-                <dt>Runtime</dt><dd className="mono">{node.runtime ?? '—'} {node.model ?? ''}</dd>
+                <dt>{currentCall ? '執行環境' : '配置環境'}</dt>
+                <dd className="mono">{currentCall ? `${currentCall.runtime} · ${currentCall.model || 'CLI 預設'}`
+                  : `${node.runtime ?? '—'} ${node.model ?? ''}`}</dd>
                 <dt>契約／權限</dt><dd className="mono">{node.gate ?? '—'} / {node.scope ?? '—'}</dd>
                 <dt>造訪</dt><dd>{node.visits}／{node.maxVisits}</dd>
                 <dt>收據</dt><dd>{node.hasReceipt ? '有' : '無'}{node.blocked ? '，有未解受阻' : ''}</dd>
               </dl>
+              {workshop && data && !feed.error && !feed.loading && <StageStats key={node.id} graph={data} node={node} role={node.role || ''}
+                stages={feed.stages} events={events} />}
               {node.objective && (<><h4>目標</h4><p>{node.objective}</p></>)}
               <h4>工作單</h4>
               <JsonBlock value={node.workOrder} open />
             </div>
           )}
         </aside>}
+        {workshop && data && <WorkflowEvents graph={data} events={events} filter={filtered} selected={event}
+          onSelect={pickEvent} onClear={() => { follow(); void canvas.current?.fitView({ padding: 0.18 }); }}
+          live={view ? undefined : feed} />}
+        </div>
       </div>
-      {view ? <p className="legend small">「執行中」＝當時正在呼叫，紫框標示本步或執行中的節點，紫線＝相鄰不同節點的紀錄順序，紅色＝異常。點節點回到最近紀錄。上方任務摘要仍為即時資料。</p> : <p className="legend small">
+      {view ? <p className="legend small">「執行中」＝當時正在呼叫，紫框標示本步或執行中的節點，紫線＝相鄰不同節點的紀錄順序，紅色＝異常。{workshop ? '點機器人篩選事件，點事件定位並回到該時刻。' : '點節點回到最近紀錄。'}上方任務摘要仍為即時資料。</p> : <p className="legend small">
         <span className="dot status-done" />完成 <span className="dot status-running" />執行中 <span className="dot status-blocked" />受阻
         <span className="dot status-ready" />可開始 <span className="dot status-pending" />未開始 ｜ 虛線＝依賴、實線＝下一步{!planning && '、紅虛線＝受阻去處'}、藍線＝分支
       </p>}

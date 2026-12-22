@@ -355,3 +355,29 @@ ol.sequence li.switch { border-color: var(--running); background: var(--running-
 @media (prefers-reduced-motion: reduce) {
   .workshop .react-flow__edge.animated path { animation: none; }
 }
+
+.graph-details { min-width: 0; }
+.workshop-layout .graph { height: clamp(300px, 42vh, 510px); }
+.workshop-layout .replay { margin: 10px 0 0; }
+.workshop-panels { display: grid; grid-template-columns: minmax(280px, 2fr) minmax(0, 3fr); gap: 12px; margin-top: 12px; }
+.workshop-panels .graph-side, .workflow-events { max-height: 350px; overflow-wrap: anywhere; }
+.workshop-panels h3 { margin: 0 0 10px; }
+.workflow-events { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; }
+.workflow-events .toolbar { margin-bottom: 8px; }
+.workflow-events .toolbar strong { margin-right: auto; }
+.workflow-list { position: relative; overflow: auto; overscroll-behavior: contain; }
+.workflow-list button[aria-pressed] {
+  display: grid; width: 100%; grid-template-columns: 124px minmax(0, 1fr); border: 0; border-top: 1px solid var(--line);
+  background: none; color: var(--fg); padding: 9px; text-align: left; font: inherit; font-size: 13px; cursor: pointer;
+}
+.workflow-list button[aria-pressed]:hover { background: var(--ready-bg); }
+.workflow-list button[aria-pressed=true] { background: var(--running-bg); box-shadow: inset 3px 0 var(--running); }
+.workflow-list time, .workflow-list small { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
+.workflow-list small, .workflow-list .event-detail { display: block; margin-top: 3px; }
+.workflow-list .event-detail { max-height: 100px; overflow: auto; }
+.workflow-list em { margin-left: 6px; font-style: normal; }
+@media (max-width: 760px) {
+  .workshop-panels { grid-template-columns: minmax(0, 1fr); }
+  .workshop-panels .graph-side { max-height: 260px; }
+  .workflow-list button[aria-pressed] { grid-template-columns: minmax(0, 1fr); }
+}

@@ -1,6 +1,10 @@
-import type { AuditRow, GraphResult } from './types';
+﻿import type { AuditRow, GraphResult } from './types';
 
-export type Call = { id: number; at: string; finished_at?: string | null; node: string; visit: number; actor: string; call_type: string; status: string; config_revision: string };
+export type Call = {
+  runtime?: string; requested_model?: string; elapsed_ms?: number;
+  usage?: { input?: number; output?: number }[];
+  id: number; at: string; finished_at?: string | null; node: string; visit: number; actor: string; call_type: string; status: string; config_revision: string;
+};
 export type Attempt = { id: number; at: string; node: string; report?: { status?: string; verdict?: string; summary?: string } };
 export type Frame = {
   id: number; at: string; action: string; actor?: string; detail: string; node?: string;
@@ -29,7 +33,7 @@ function reportFrame({ id, at, node, report }: Attempt): Frame {
   return { id, at, node, action: 'REPORT', result, issue, detail: String(report?.summary ?? '') };
 }
 
-function matches(graph: GraphResult, revision?: string) {
+export function matches(graph: GraphResult, revision?: string) {
   return revision ? revision === graph.revision : graph.history.length === 0;
 }
 
@@ -84,4 +88,35 @@ export function project(graph: GraphResult, events: Frame[], index: number, stag
       running.set(c.node, c.actor);
   }
   return { running, last, focus, previous, node: focus ? nodes.get(focus) : undefined };
+}
+
+/** 三種來源的流水號互不相干，開始與結束也會共用同一呼叫編號。 */
+export function eventKey(e: Frame) {
+  return JSON.stringify([e.action, e.id, e.at]);
+}
+
+export function eventNode(graph: GraphResult, e: Frame) {
+  return e.node && matches(graph, e.revision) ? graph.nodes.find(n => n.id === e.node) : undefined;
+}
+
+export function callStats(calls: Call[], graph: GraphResult, node: string, role: string, at: number) {
+  const callsHere = calls.filter(c => c.node === node && c.actor === role && matches(graph, c.config_revision)
+    && Date.parse(c.at) <= at);
+  const last = callsHere.at(-1);
+  let tokens = 0, covered = 0, finished = 0, elapsed = 0;
+  for (const c of callsHere) {
+    const start = Date.parse(c.at);
+    const end = Date.parse(c.finished_at ?? '');
+    if (!(end >= start && end <= at)) {
+      if (end > at || c.status === 'RUNNING') elapsed += at - start;
+      continue;
+    }
+    elapsed += c.elapsed_ms ?? end - start;
+    finished++;
+    if (Array.isArray(c.usage) && c.usage.length && c.usage.every(u => Number.isSafeInteger(u?.input) && Number.isSafeInteger(u?.output))) {
+      covered++;
+      for (const u of c.usage) tokens += u.input! + u.output!;
+    }
+  }
+  return { last, covered, finished, tokens, elapsed };
 }

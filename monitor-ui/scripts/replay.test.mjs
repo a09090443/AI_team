@@ -1,7 +1,7 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import test from 'node:test';
 import { taskPlan } from '../src/taskPlan.ts';
-import { frames, participants, project } from '../src/replay.ts';
+import { callStats, eventKey, eventNode, frames, participants, project } from '../src/replay.ts';
 
 const graph = { revision: 'v2', history: [], nodes: [{id:'compile'}, {id:'check'}] };
 const at = i => new Date(i * 1000).toISOString();
@@ -68,4 +68,29 @@ test('歷史版本不借用其他版本的角色，跨批次可還原已開始�
 test('中斷缺少結束時間與不同版本的呼叫不會持續閃爍', () => {
   const stages = [stage(1, 'compile', 1, null, 'INTERRUPTED'), stage(2, 'check', 1, 8, 'OK', 'v1')];
   assert.equal(project(graph, frames([call], [], stages), 2, stages).running.size, 0);
+});
+
+test('事件定位只採用同版本節點，呼叫開始、結束和同號回報可分別選取', () => {
+  const events = frames([], [report], [{ id: 1, actor: 'worker', node: 'check', config_revision: 'v2',
+    at: at(1), finished_at: at(3), status: 'OK' }]);
+  assert.equal(new Set(events.map(eventKey)).size, 3);
+  assert.equal(eventNode(graph, events[0]).id, 'check');
+  assert.equal(eventNode({ ...graph, revision: 'v3' }, events[0]), undefined);
+  assert.equal(eventNode({ ...graph, history: ['v1'] }, events[2]), undefined);
+  assert.equal(eventNode(graph, { actor: 'worker', detail: 'check' }), undefined);
+});
+
+test('倒退重播不帶入稍後完成的耗時、Token、其他角色與版本', () => {
+  const first = { actor: 'packer', node: 'compile', config_revision: 'v2', at: at(1),
+    finished_at: at(4), elapsed_ms: 2800, usage: [{input: 30, output: 12, read: 7}] };
+  const calls = [first, { ...first, actor: 'audit' }, { ...first, config_revision: 'v1' },
+    { ...first, at: at(5), finished_at: at(8), usage: [{ input: 81 }] }];
+  const stats = i => callStats(calls, graph, 'compile', 'packer', Date.parse(at(i)));
+  assert.equal(stats(8).finished, 2);
+  assert.equal(stats(8).covered, 1);
+  assert.equal(stats(8).tokens, 42);
+  assert.equal(stats(4).elapsed, 2800);
+  assert.equal(stats(2).elapsed, 1000);
+  assert.equal(stats(2).tokens, 0);
+  assert.equal(stats(0).last, undefined);
 });

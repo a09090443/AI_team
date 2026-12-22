@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+﻿﻿import { useEffect, useMemo, useState } from 'react';
 import { formatTime, getJson } from '../api';
 import { frames, participants, project, type Call, type Attempt } from '../replay';
 import { taskPlan } from '../taskPlan';
-import type { Brief, AuditRow, GraphResult } from '../types';
+import type { Brief, AuditRow, GraphNode, GraphResult } from '../types';
 import { ACTION_LABEL } from './Timeline';
 
 type Manifest = { revision: string; bounds: { execution: number }; evidence?: { receipts?: Record<string, { route?: string }>; visits?: Record<string, number> } };
@@ -121,7 +121,7 @@ export function useReplay(taskId: string, historical: boolean) {
     setLoading(!!snapshot);
     setRetry(n => n + 1);
   }
-  return { graph, plan, load, view, events, index, speed, setSpeed, playing, play, seek, end, issues,
+  return { graph, plan, load, view, events, stages, index, speed, setSpeed, playing, play, seek, end, issues,
     error, loading, more, after, cursor: rows[rows.length - 1]?.id };
 }
 
@@ -161,10 +161,11 @@ export function ReplayControls({ p }: { p: Player }) {
   </section>;
 }
 
-export function ReplayDetail({ p }: { p: Player }) {
-  const e = p.events[p.index];
-  if (!e || !p.view) return null;
-  const n = p.view.node;
+export function ReplayDetail({ p, filter }: { p: Player; filter?: GraphNode }) {
+  if (!p.view) return null;
+  const e = filter ? p.view.last.get(filter.id) : p.events[p.index];
+  if (!e) return <p>{filter?.id} 截至此刻沒有可定位的事件。</p>;
+  const n = filter ?? p.view.node;
   const config = n && (!e.role || e.role === n.role) ? n : null;
   return <>
     <div className="small muted">{e.action === 'REPORT' ? '階段回報' : e.action === 'STAGE_START' || e.action === 'STAGE_END' ? '階段呼叫' : '稽核事件'} #{e.id} · {formatTime(e.at)}</div>
