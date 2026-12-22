@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+﻿import { useEffect, useRef, useState } from 'react';
 
 const BASE = '/monitor/api';
 
@@ -31,7 +31,14 @@ export function useApi<T>(path: string | null, refreshKey = 0) {
   const lastPath = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!path) return;
+    // 暫停查詢（例如進入重播）後不可沿用舊呼叫，返回即時時重新取樣。
+    if (!path) {
+      lastPath.current = null;
+      setData(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     if (lastPath.current !== path) {
       setData(null);
@@ -147,4 +154,27 @@ export function formatTime(iso: string | null | undefined) {
   if (!iso) return '';
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : taipei.format(date);
+}
+
+type Engine = { runtime: string; model: string | null };
+type Roster = {
+  project: string | null;
+  roles: (Engine & { id: string; name: string })[];
+  active: (Engine & { taskId: string; role: string; stage: string; startedAt: string })[];
+};
+
+export function useRoster(refresh: number, enabled = true) {
+  const [tick, setTick] = useState(0);
+  const roster = useApi<Roster>(enabled ? '/agents' : null, tick + refresh);
+  useEffect(() => {
+    if (!enabled) return;
+    const update = () => { if (!document.hidden) setTick(n => n + 1); };
+    const timer = window.setInterval(update, 5000);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [enabled]);
+  return roster;
 }

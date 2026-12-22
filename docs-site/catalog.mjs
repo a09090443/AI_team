@@ -101,7 +101,7 @@ export const docs = [
     status: 'current',
     summary: '選用、預設關閉、只綁本機的監控網頁：總覽、Agent 狀態、執行歷程與離線匯出、本次規劃、實際執行順序、完整配置圖、重播執行時段與各分頁的實際操作截圖、資料來源及判讀方式。',
     readWhen: '要開啟或使用監控頁、解讀來回次數等指標，或修改監控 API／前端。',
-    code: ['orchestrator/src/main/java/com/zipe/aiteam/runtime/ExecutionMetrics.java', 'orchestrator/src/main/java/com/zipe/aiteam/runtime/ModelUsage.java', 'orchestrator/src/main/java/com/zipe/aiteam/monitor/', 'orchestrator/src/main/java/com/zipe/aiteam/flow/ConfiguredExecutor.java', 'monitor-ui/', 'monitor-ui/src/taskPlan.ts', 'monitor-ui/scripts/taskPlan.test.mjs', 'monitor-ui/src/history.ts', 'monitor-ui/src/tabs/HistoryTab.tsx', 'monitor-ui/src/tabs/KnowledgeTab.tsx', 'monitor-ui/src/tabs/Trace.tsx', 'monitor-ui/scripts/history.test.mjs', 'orchestrator/src/main/resources/static/monitor/'],
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/runtime/ExecutionMetrics.java', 'orchestrator/src/main/java/com/zipe/aiteam/runtime/ModelUsage.java', 'orchestrator/src/main/java/com/zipe/aiteam/monitor/', 'orchestrator/src/main/java/com/zipe/aiteam/flow/ConfiguredExecutor.java', 'monitor-ui/', 'monitor-ui/src/Robot.tsx', 'monitor-ui/src/tabs/GraphTab.tsx', 'monitor-ui/src/taskPlan.ts', 'monitor-ui/scripts/taskPlan.test.mjs', 'monitor-ui/src/history.ts', 'monitor-ui/src/tabs/HistoryTab.tsx', 'monitor-ui/src/tabs/KnowledgeTab.tsx', 'monitor-ui/src/tabs/Trace.tsx', 'monitor-ui/scripts/history.test.mjs', 'orchestrator/src/main/resources/static/monitor/'],
   },
 
   // 配置式團隊與工程流程

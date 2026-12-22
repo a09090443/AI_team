@@ -304,3 +304,54 @@ ol.sequence li.switch { border-color: var(--running); background: var(--running-
 .hist-time {display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:13px}
 .hist-time span {font-weight:600;color:var(--accent)}
 @media(max-width:620px){.hist-list li {grid-template-columns:minmax(0,1fr)}.hist-time {flex-direction:row;gap:10px}.hist-export {margin-left:0}.history .search{min-width:0;width:100%}}
+
+/* 工作圖與即時呼叫共用相同的角色造型。只有確認的呼叫時段驅動工具。 */
+.robot { width: 124px; display: block; margin: auto; pointer-events: none; }
+.robot .ink { stroke: #233939; stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; }
+.robot .head { transform-origin: 100px 85px; }
+.robot .arm { transform-origin: 129px 100px; }
+.robot.stalled .head { transform: rotate(-14deg); }
+.robot-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 12px; font-size: 13px; }
+.robot-strip > div { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.robot-strip .robot { width: 76px; flex: none; }
+.graph.workshop {
+  background-color: #f1eddf;
+  background-image: linear-gradient(26.565deg, transparent 49%, #dedccb 50%, transparent 51%),
+                    linear-gradient(-26.565deg, transparent 49%, #dedccb 50%, transparent 51%);
+  background-size: 64px 32px;
+  min-width: 0;
+}
+.workshop .react-flow__node-default { padding: 0; border: none; background: transparent; }
+.workshop .gnode { color: #203735; }
+.workshop .gnode-id, .workshop .gnode-role, .workshop .gnode-status {
+  background: #fffdf4; padding: 0 6px; line-height: 23px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font-size: 14px; color: #203735;
+}
+.workshop .gnode-id { border-radius: 8px 8px 0 0; margin-top: 6px; }
+.workshop .gnode-status { border-radius: 0 0 8px 8px; background: #516763; color: white; font-size: 13px; }
+.workshop .status-running .gnode-status { background: #6441b0; }
+.workshop .status-blocked .gnode-status { background: #ac392a; }
+.workshop .status-done .gnode-status { background: #297150; }
+.workshop .status-ready .gnode-status { background: #365d89; }
+.workshop .react-flow__edge-path { stroke-width: 2; }
+@media (prefers-color-scheme: dark) {
+  .graph.workshop { background-color: #1b2b2a; background-image: radial-gradient(#3d5552 1px, transparent 1px); background-size: 20px 20px; }
+}
+@keyframes robot-read { to { transform: rotate(15deg); } }
+@keyframes robot-draw { to { transform: translate(-7px, 5px) rotate(8deg); } }
+@keyframes robot-turn { from { transform: rotate(-22deg); } to { transform: rotate(20deg); } }
+@keyframes robot-scan { to { transform: translate(-14px, -14px); } }
+@keyframes robot-stamp { 0%, 44%, 100% { transform: translateY(-8px); } 58%, 72% { transform: translateY(20px); } }
+@keyframes robot-nod { to { transform: rotate(6deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  .robot.working .head { animation: robot-nod 1.1s ease-in-out infinite alternate; }
+  .robot.working .arm { animation: robot-read 1s ease-in-out infinite alternate; }
+  .robot.working.tool-1 .arm { animation: robot-draw .55s ease-in-out infinite alternate; }
+  .robot.working.tool-2 .arm { animation: robot-turn .85s ease-in-out infinite alternate; }
+  .robot.working.tool-3 .arm { animation: robot-scan 1.25s ease-in-out infinite alternate; }
+  .robot.working.tool-4 .arm { animation: robot-stamp 1.6s ease-in-out infinite; }
+}
+.workshop .react-flow__edge.animated .react-flow__edge-path { stroke: var(--running) !important; stroke-width: 3; }
+@media (prefers-reduced-motion: reduce) {
+  .workshop .react-flow__edge.animated path { animation: none; }
+}

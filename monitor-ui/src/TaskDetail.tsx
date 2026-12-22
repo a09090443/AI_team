@@ -1,6 +1,7 @@
+﻿import { Robot } from './Robot';
 import { Metrics } from './Metrics';
 import { useState } from 'react';
-import { formatTime, useApi, useStream } from './api';
+import { formatTime, useApi, useRoster, useStream } from './api';
 import type { TaskSummary } from './types';
 import { StateBadge } from './ui';
 import { HistoryTab } from './tabs/HistoryTab';
@@ -27,6 +28,20 @@ export const TABS = [
   { id: 'roundtrips', label: '來回次數' },
 ] as const;
 export type TabId = (typeof TABS)[number]['id'];
+
+function ActiveAgents({ taskId, refresh }: { taskId: string; refresh: number }) {
+  const { data, error } = useRoster(refresh);
+  const calls = !error && data?.active.filter(call => call.taskId === taskId);
+  return <div className="robot-strip">
+    <a href={`#/task/${taskId}/graph`}>查看機器人工作圖 →</a>
+    {error ? <span className="error">無法確認執行中的 Agent</span> : !calls ? '讀取呼叫中…'
+      : calls.length === 0 ? '目前沒有執行中的配置式呼叫' : calls.map((call, index) =>
+        <div key={index}>
+          <Robot role={call.role} working />
+          <span><strong>{call.role}</strong> · 執行中<br />{call.stage} · {call.runtime}</span>
+        </div>)}
+  </div>;
+}
 
 export function TaskDetail({ taskId, tab }: { taskId: string; tab: TabId }) {
   const [refresh, setRefresh] = useState(0);
@@ -79,6 +94,7 @@ export function TaskDetail({ taskId, tab }: { taskId: string; tab: TabId }) {
         {tab === 'history' && <HistoryTab key={taskId} taskId={taskId} refresh={refresh} />}
         {tab === 'recovery' && <Recovery taskId={taskId} refresh={refresh} />}
         {tab === 'acceptance' && <Acceptance taskId={taskId} refresh={refresh} />}
+        {tab === 'timeline' && flow && <ActiveAgents taskId={taskId} refresh={refresh} />}
         {tab === 'timeline' && <Timeline taskId={taskId} refresh={refresh} />}
         {tab === 'graph' && <GraphTab key={taskId} taskId={taskId} refresh={refresh} />}
         {tab === 'brief' && <BriefTab taskId={taskId} refresh={refresh} />}

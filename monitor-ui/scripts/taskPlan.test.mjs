@@ -1,6 +1,6 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
-import { taskPlan } from '../src/taskPlan.ts';
+import { runningSteps, taskPlan } from '../src/taskPlan.ts';
 
 const step = (id, fields = {}) => ({ id, role: id, status: 'READY', ...fields });
 const edge = (from, to, type = 'next') => ({ from, to, type });
@@ -33,4 +33,15 @@ test('動態計畫只納入本次工作項、有效派工與工作單，改派�
   assert.equal(plan.nodes[2].model, null);
   assert.equal(plan.nodes[2].runtime, null);
   assert.deepEqual(plan.edges, [graph.edges[1]]);
+});
+
+test('呼叫依任務、步驟與改派後角色比對，支援平行與舊收據上的返工', () => {
+  const graph = { nodes: [step('build', { status: 'DONE', hasReceipt: true }),
+    step('check', { status: 'RUNNING' }), step('other', { role: 'audit' })], edges: [] };
+  const { nodes } = taskPlan(graph, { assignments: { build: { role: 'packer' }, other: { role: 'audit' } } });
+  const call = (stage, role, taskId = '1') => ({ taskId, stage, role });
+  assert.deepEqual([...runningSteps('1', nodes, [call('check', 'check', '2'), call('build', 'build'),
+    call('check', 'audit'), call('unknown', 'packer')])], []);
+  assert.deepEqual([...runningSteps('1', nodes, [call('build', 'packer'), call('other', 'audit')])], ['build', 'other']);
+  assert.equal(runningSteps('1', nodes, []).size, 0);
 });

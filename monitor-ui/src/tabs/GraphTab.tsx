@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+﻿import { useEffect, useMemo, useState } from 'react';
 import { Background, Controls, MarkerType, Position, ReactFlow, type Edge, type Node } from '@xyflow/react';
 import dagre from '@dagrejs/dagre';
-import { formatTime, useApi } from '../api';
+import { Robot } from '../Robot';
+import { formatTime, useApi, useRoster } from '../api';
 import type { Call } from '../replay';
 import type { Brief, GraphEdge, GraphNode, GraphResult } from '../types';
-import { taskPlan } from '../taskPlan';
+import { runningSteps, taskPlan } from '../taskPlan';
 import { JsonBlock } from '../ui';
 import { readStages, ReplayControls, ReplayDetail, useReplay } from './Replay';
 import { ACTION_LABEL } from './Timeline';
@@ -14,11 +15,11 @@ const WIDTH = 190;
 const HEIGHT = 74;
 
 /** 本次規劃保留角色之間的分支排版，完整配置圖與重播只依賴「依賴」與「下一步」。 */
-function layout(graph: GraphResult, planning: boolean) {
+function layout(graph: GraphResult, planning: boolean, height: number) {
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir: 'LR', nodesep: 28, ranksep: 70 });
   g.setDefaultEdgeLabel(() => ({}));
-  for (const n of graph.nodes) g.setNode(n.id, { width: WIDTH, height: HEIGHT });
+  for (const n of graph.nodes) g.setNode(n.id, { width: WIDTH, height });
   for (const t of graph.terminals) g.setNode(t, { width: 90, height: 40 });
   for (const e of graph.edges) if (e.type === 'depends' || e.type === 'next' || (planning && e.type === 'route')) g.setEdge(e.from, e.to);
   dagre.layout(g);
@@ -122,6 +123,11 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
   const { view } = replay;
   const live = useApi<GraphResult>(replay.graph ? null : path, refresh);
   const planning = mode === 'plan' && !view;
+  const [robots, setRobots] = useState(true);
+  const workshop = robots && (planning || !!view);
+  const height = workshop ? 200 : HEIGHT;
+  const roster = useRoster(refresh, workshop && planning);
+  const active = workshop && planning && !roster.error ? roster.data?.active : undefined;
   const brief = useApi<Brief>(planning ? `/tasks/${taskId}/brief` : null, refresh);
   const error = !view && (live.error || (planning && brief.error));
   const data = useMemo(() => {
@@ -129,8 +135,10 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
     if (!live.data || !brief.data || error) return null;
     return taskPlan(live.data, brief.data);
   }, [planning, replay.plan, live.data, brief.data, error]);
+  const running = useMemo(() => active && data ? runningSteps(taskId, data.nodes, active) : undefined,
+    [taskId, data, active]);
   const showGraph = mode !== 'order' || !!view;
-  const position = useMemo(() => data && showGraph && layout(data, planning || !!replay.plan), [data, showGraph, planning, replay.plan]);
+  const position = useMemo(() => data && showGraph && layout(data, planning || !!replay.plan, height), [data, showGraph, planning, replay.plan, height]);
 
   const flow = useMemo(() => {
     if (!data || !position) return { nodes: [] as Node[], edges: [] as Edge[] };
@@ -138,7 +146,12 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
       const event = view?.last.get(n.id);
       const actor = view?.running.get(n.id);
       const role = actor || event?.role;
-      const status = actor ? 'running' : view ? event?.issue ? 'blocked' : event ? 'ready' : 'pending' : n.status.toLowerCase();
+      const working = view ? !!actor : !!running?.has(n.id);
+      const status = working ? 'running' : view ? event?.issue ? 'blocked' : event ? 'ready' : 'pending' : n.status.toLowerCase();
+      let label: string = STATUS_LABEL[n.status];
+      if (view) label = event ? event.issue || event.result || ACTION_LABEL[event.action] : '未知';
+      else if (workshop && n.status === 'RUNNING') label = '步驟執行中';
+      if (working) label = workshop ? '呼叫執行中' : '執行中';
       const current = view ? view.focus === n.id : n.current;
       return {
         id: n.id,
@@ -147,32 +160,33 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
         targetPosition: planning || view ? Position.Left : Position.Top,
         data: {
           label: (
-            <div className="gnode">
+            <div className="gnode" title={`${n.id} · ${role || n.roleName || n.role || n.kind}`}>
+              {workshop && <Robot role={role || n.role || n.kind} working={working} blocked={status === 'blocked'} />}
               <div className="gnode-id">{n.id}</div>
               <div className="gnode-role">{role && role !== n.role ? role : n.roleName ?? n.role ?? n.kind}</div>
               <div className="gnode-status">
-                {actor ? '執行中' : view ? event ? event.issue || event.result || ACTION_LABEL[event.action] : '未知' : STATUS_LABEL[n.status]}
+                {label}
                 {!view && n.visits > 0 && ` · ${n.visits}/${n.maxVisits} 次`}
               </div>
             </div>
           ),
         },
         className: `status-${status}${current ? ' current' : ''}${!view && selected === n.id ? ' selected' : ''}`,
-        style: { width: WIDTH, height: HEIGHT },
+        style: { width: WIDTH, height },
       };
     });
     for (const t of data.terminals)
       nodes.push({ id: t, position: position(t), data: { label: t === 'end' ? '結束' : t === 'human' ? '等人處理' : t }, className: 'terminal', style: { width: 90, height: 40 } });
     const edges: Edge[] = data.edges
       .filter((e) => planning || showControl || e.type === 'depends' || e.type === 'next')
-      .map((e, i) => ({ id: `${e.from}-${e.to}-${e.type}-${i}`, source: e.from, target: e.to, markerEnd: { type: MarkerType.ArrowClosed }, ...edgeStyle(e) }));
+      .map((e, i) => ({ animated: e.type === 'depends' && running?.has(e.to), id: `${e.from}-${e.to}-${e.type}-${i}`, source: e.from, target: e.to, markerEnd: { type: MarkerType.ArrowClosed }, ...edgeStyle(e) }));
     if (view?.focus && view.previous) {
       edges.push({ id: 'replay-path', source: view.previous, target: view.focus, animated: true,
         type: 'smoothstep', style: { stroke: 'var(--running)', strokeWidth: 3 },
         markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--running)' } });
     }
     return { nodes, edges };
-  }, [data, position, selected, showControl, view, planning]);
+  }, [data, position, selected, showControl, view, planning, workshop, running, height]);
 
   const graphKey = planning || view ? JSON.stringify(data?.nodes.map(n => n.id)) : mode;
   const node: GraphNode | undefined = data?.nodes.find((n) => n.id === selected);
@@ -190,6 +204,9 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
             onClick={() => setMode('full')}>完整配置圖</button>
         </>}
         {!view && live.data && <button className="chip active" disabled={live.loading || !!error} onClick={() => replay.load(live.data)}>重播工作圖</button>}
+        {(planning || view) && <label className="small">
+          <input type="checkbox" checked={robots} onChange={e => setRobots(e.target.checked)} /> 機器人
+        </label>}
         {showGraph && data && <span className="mono small">{view ? '配置 ' + data.revision.slice(0, 10) : data.progress}</span>}
         {data?.warning && <span className="error">{data.warning}</span>}
         {(view || configured) && <label className="small">
@@ -206,6 +223,10 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
           </select>
         )}
       </div>
+      {workshop && planning && <p className="small muted">
+        {roster.error ? '無法確認 Agent 呼叫，已停止工作動畫。' :
+          '工作動畫依本任務的步驟與角色比對目前呼叫，每 5 秒更新。流動虛線標示該步驟的依賴，非交接紀錄。'}
+      </p>}
       {view && <ReplayControls p={replay} />}
       {!showGraph ? data && <ExecutionPath taskId={taskId} refresh={refresh} graph={data} /> : planning && !data ? (
         !error && <p>讀取本次規劃中…</p>
@@ -213,9 +234,9 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
         <p>目前沒有可確認的 Agent 步驟。</p>
       ) : <>
       <div className={view ? 'graph-layout replay-layout' : 'graph-layout'}>
-        <div className="graph">
+        <div className={workshop ? 'graph workshop' : 'graph'}>
           {data && (
-            <ReactFlow key={`${graphKey}-${data.revision}-${showControl}-${!!view}`} nodes={flow.nodes} edges={flow.edges} fitView fitViewOptions={{ padding: planning ? 0.3 : 0.15 }} minZoom={0.2} nodesDraggable={false} nodesConnectable={false}
+            <ReactFlow key={`${height}-${graphKey}-${data.revision}-${showControl}-${!!view}`} nodes={flow.nodes} edges={flow.edges} fitView fitViewOptions={{ padding: workshop ? 0.08 : planning ? 0.3 : 0.15 }} minZoom={0.2} nodesDraggable={false} nodesConnectable={false}
               onNodeClick={(_, n) => {
                 if (!view) setSelected(n.id);
                 else {
@@ -223,7 +244,7 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
                   if (event) replay.seek(replay.events.indexOf(event));
                 }
               }} proOptions={{ hideAttribution: true }}>
-              <Background />
+              {!workshop && <Background />}
               <Controls showInteractive={false} />
             </ReactFlow>
           )}
@@ -234,6 +255,7 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
             <div>
               <h3>{node.id}</h3>
               <dl className="kv">
+                {workshop && <><dt>呼叫</dt><dd>{!running ? '未知' : running?.has(node.id) ? '執行中' : '無執行中呼叫'}</dd></>}
                 <dt>狀態</dt><dd>{STATUS_LABEL[node.status]}{node.current ? '（目前節點）' : ''}</dd>
                 <dt>角色</dt><dd>{node.roleName ?? (node.role ? '' : node.kind)} <span className="mono small">{node.role}</span></dd>
                 <dt>Runtime</dt><dd className="mono">{node.runtime ?? '—'} {node.model ?? ''}</dd>

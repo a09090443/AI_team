@@ -36,3 +36,10 @@ export function taskPlan(graph: GraphResult, brief: Partial<Brief>, participants
     && e.type !== 'blocked' && !(e.type === 'next' && branches.has(e.from)));
   return { ...graph, nodes, edges, terminals: [], progress: `本次 ${new Set(nodes.map(n => n.role)).size} 個角色 · ${nodes.length} 個步驟` };
 }
+
+/** 只有同一任務、同一步驟、同一派工角色的 runtime 呼叫能驅動機器人。 */
+export function runningSteps(taskId: string, nodes: GraphNode[],
+  calls: readonly { taskId: string; stage: string; role: string }[]) {
+  const assigned = new Map(nodes.map(n => [n.id, n.role]));
+  return new Set(calls.filter(c => c.taskId === taskId && assigned.get(c.stage) === c.role).map(c => c.stage));
+}

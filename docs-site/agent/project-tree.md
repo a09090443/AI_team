@@ -594,6 +594,7 @@ agent_team/
 │   │   └── stamp.mjs                 # 計算原始碼戳記；--check 核對產物是否過期
 │   └── src/                          # 監控總覽、任務列表、任務詳情與十一個分頁
 │       ├── Metrics.tsx               # 效能、Session 成本、用量、比較與跨專案彙總
+│       ├── Robot.tsx                 # 工作圖與動態流程共用的復古角色造型及工具
 │       ├── taskPlan.ts               # 依任務計畫、派工與進度篩選工作圖
 │       ├── history.ts                # 彙整任務事件、標明資料缺口與產生離線報告
 │       ├── tabs/KnowledgeTab.tsx     # 專案知識來源、需求對應與五問審核
@@ -712,7 +713,7 @@ agent_team/
     │   ├── configuration.md          # 設定參考
     │   ├── contributing.md           # 修改專案的規則
     │   └── ai-tools.md               # 各 AI 工具的規則、skills、MCP 設定與同步
-    ├── docs/                         # 所有原始文件（/docs/），清單見文件目錄，img/monitor/ 收錄監控操作截圖（含 advice.png 五問展開、recovery-filter.png 排錯事件篩選、graph-plan.png 本次規劃、replay-running.png 重播執行時段、graph-order.png 實際執行順序、graph.png 完整配置圖、metrics-sessions.png 與 db-*.png 本機管理與 fleet-*.png 多主機管理畫面）
+    ├── docs/                         # 所有原始文件（/docs/），清單見文件目錄，img/monitor/ 收錄監控操作截圖（含 advice.png 五問展開、recovery-filter.png 排錯事件篩選、robot-live.png 動態流程即時呼叫、graph-plan.png 本次規劃、replay-running.png 重播執行時段、graph-order.png 實際執行順序、graph.png 完整配置圖、metrics-sessions.png 與 db-*.png 本機管理與 fleet-*.png 多主機管理畫面）
     │   ├── agent-troubleshooting.md  # 以換圖案例教學多角色自主排錯與重驗
     │   ├── agent-supervision.md  # 監督機制：比對監督時點、反證轉送與階段定義，確認介入是否改變派工。
     │   ├── agent-memory.md  # 記憶機制：從不完整的產物索引回查來源、版本與使用紀錄，驗證重用成效。

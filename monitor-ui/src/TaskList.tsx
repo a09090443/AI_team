@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { formatTime, useApi, useStream } from './api';
+﻿import { useState } from 'react';
+import { formatTime, useApi, useRoster, useStream } from './api';
 import type { TaskRow } from './types';
 import { Stat, StateBadge } from './ui';
 
@@ -18,25 +18,8 @@ const FILTERS = [
 
 const PAGE = 100;
 
-type Engine = { runtime: string; model: string | null };
-type Roster = {
-  project: string | null;
-  roles: (Engine & { id: string; name: string })[];
-  active: (Engine & { taskId: string; role: string; stage: string; startedAt: string })[];
-};
-
 function Agents({ refresh }: { refresh: number }) {
-  const [tick, setTick] = useState(0);
-  const { data, error } = useApi<Roster>('/agents', tick + refresh);
-  useEffect(() => {
-    const update = () => { if (!document.hidden) setTick(n => n + 1); };
-    const timer = window.setInterval(update, 5000);
-    document.addEventListener('visibilitychange', update);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', update);
-    };
-  }, []);
+  const { data, error } = useRoster(refresh);
   if (error) return <p className="error">Agent 狀態讀取失敗：{error}</p>;
   if (!data) return <p className="muted">載入 Agent 狀態中…</p>;
   const running = new Set(data.active.map(a => a.role));
