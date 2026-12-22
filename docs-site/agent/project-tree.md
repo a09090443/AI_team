@@ -588,11 +588,13 @@ agent_team/
 │   ├── tsconfig.json
 │   ├── vite.config.ts                # base /monitor/、輸出目錄、開發時轉送 API
 │   ├── scripts/
+│   │   ├── taskPlan.test.mjs         # 本次規劃的角色與分支篩選回歸
 │   │   ├── history.test.mjs          # 歷程分頁、資料缺口與匯出安全回歸
 │   │   ├── replay.test.mjs           # 回歸測試：重播倒退、配置版本與返工辨識
 │   │   └── stamp.mjs                 # 計算原始碼戳記；--check 核對產物是否過期
 │   └── src/                          # 監控總覽、任務列表、任務詳情與十一個分頁
 │       ├── Metrics.tsx               # 效能、Session 成本、用量、比較與跨專案彙總
+│       ├── taskPlan.ts               # 依任務計畫、派工與進度篩選工作圖
 │       ├── history.ts                # 彙整任務事件、標明資料缺口與產生離線報告
 │       ├── tabs/KnowledgeTab.tsx     # 專案知識來源、需求對應與五問審核
 │       ├── tabs/HistoryTab.tsx       # 執行歷程、查詢篩選與 HTML / JSON 下載
@@ -710,7 +712,7 @@ agent_team/
     │   ├── configuration.md          # 設定參考
     │   ├── contributing.md           # 修改專案的規則
     │   └── ai-tools.md               # 各 AI 工具的規則、skills、MCP 設定與同步
-    ├── docs/                         # 所有原始文件（/docs/），清單見文件目錄，img/monitor/ 收錄監控操作截圖（含 advice.png 五問展開、recovery-filter.png 排錯事件篩選、graph-order.png 實際執行順序、graph.png 完整配置圖、metrics-sessions.png 與 db-*.png 本機管理與 fleet-*.png 多主機管理畫面）
+    ├── docs/                         # 所有原始文件（/docs/），清單見文件目錄，img/monitor/ 收錄監控操作截圖（含 advice.png 五問展開、recovery-filter.png 排錯事件篩選、graph-plan.png 本次規劃、graph-order.png 實際執行順序、graph.png 完整配置圖、metrics-sessions.png 與 db-*.png 本機管理與 fleet-*.png 多主機管理畫面）
     │   ├── agent-troubleshooting.md  # 以換圖案例教學多角色自主排錯與重驗
     │   ├── agent-supervision.md  # 監督機制：比對監督時點、反證轉送與階段定義，確認介入是否改變派工。
     │   ├── agent-memory.md  # 記憶機制：從不完整的產物索引回查來源、版本與使用紀錄，驗證重用成效。

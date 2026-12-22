@@ -131,7 +131,17 @@ ssh -N -L 8787:127.0.0.1:8787 agent@<vm>
 
 ### 工作圖
 
-預設開啟「實際執行順序」。沿編號往下讀，點選步驟可查看執行角色、呼叫編號、時間與結果。
+預設開啟「本次規劃」，只列出這次任務的 Agent 步驟。同一角色負責多個步驟時，角色數只計一次。點選節點可在右側查看工作單與狀態。
+
+![本次規劃顯示規劃、開發與驗收三個角色，選取開發步驟後右側列出執行狀態。](./img/monitor/graph-plan.png)
+
+*Chrome 模擬資料。五個配置角色中，未選用的設計與分流角色不顯示。開發中的紫框會閃爍，驗收尚未開始。*
+
+- 保留目前快照內已參與、受阻、已派工或有工作單的角色步驟。改派後優先顯示有效派工的角色 ID。
+- 動態計畫依已對應到快照節點的工作項顯示。固定流程從目前位置沿下一步展開，遇到分支就停止推算，單憑「可開始」不會列入。
+- 連線表示保留節點間的配置關係，不代表已走過該路線。沒有可確認的角色時顯示空白提示。
+
+切換「實際執行順序」。沿編號往下讀，點選步驟可查看執行角色、呼叫編號、時間與結果。
 同一配置、節點、造訪次數和角色的連續呼叫合併顯示，重試明細留在右側。返工再次造訪會另列一步。
 最後一次造訪與現存收據相符時才顯示選路。清單上的狀態取自該步驟最後一次呼叫，`OK` 不保證驗收通過。
 
@@ -149,7 +159,7 @@ ssh -N -L 8787:127.0.0.1:8787 agent@<vm>
 
 *同一組模擬資料。設計節點雖顯示可開始，這次沒有執行。*
 
-執行中的步驟和節點會以紫色外框緩慢閃爍，文字保持清晰。「實際執行順序」依每一步最後一次呼叫的 `RUNNING` 狀態顯示，「完整配置圖」依節點的 `RUNNING` 狀態顯示。選取步驟不會觸發閃爍。系統開啟「減少動態效果」時，外框保持靜態。
+執行中的步驟和節點會以紫色外框緩慢閃爍，文字保持清晰。「實際執行順序」依每一步最後一次呼叫的 `RUNNING` 狀態顯示，「本次規劃」和「完整配置圖」依節點的 `RUNNING` 狀態顯示。選取步驟不會觸發閃爍。系統開啟「減少動態效果」時，外框保持靜態。
 
 ![實際執行順序中，第二步 build 的紫框亮起，已完成的 plan 維持靜態。](./img/monitor/pulse-steps.png)
 
@@ -339,7 +349,7 @@ Codex 輸入及快取讀取量完整且相容時，展開逐次呼叫的「證�
 | 需求驗收 | 凍結節點、`receipts`、`workOrders`、`issueInventory`、`independentEvidence` | 逐項情境、證據、版本及缺口 |
 | 執行歷程 | `audit_log`、`stage_attempt`、`agent_execution`、`agent_model_usage`、快照選定欄位與 `flow-assets` | 輸入、回報、監督、審核、用量、收據及離線報告 |
 | 動態流程 | `audit_log`（依 id 遞增，`after` 游標分頁，單次上限 500）、`task.state`、`flow_run` 的 `node`／`activeNode`／`lastBlockReason` | 時間軸，可依 action 篩選；SSE 有新事件時自動補拉 |
-| 工作圖 | 預設取歷程的 `execution` 分頁中 `STAGE` 呼叫，搭配 `evidence.visits`、`receipts`。完整配置圖取 `WorkGraph.fromDefinition` 和 `WorkObserver.statuses(graph, flow)` | 實際順序依開始時間排列，同時以紀錄編號排序。配置圖以 dagre 排版，可切換 `migrationHistory` 的舊版 |
+| 工作圖 | 本次規劃比對 graph 與 brief 的工作計畫和派工。實際執行順序取歷程的 `execution` 分頁中 `STAGE` 呼叫，搭配 `evidence.visits`、`receipts`。完整配置圖取 `WorkGraph.fromDefinition` 和 `WorkObserver.statuses(graph, flow)` | 實際順序依開始時間排列，同時以紀錄編號排序。配置圖以 dagre 排版，可切換 `migrationHistory` 的舊版 |
 | 任務內容 | `task.request_text`、`flow.context` 中的真人補充、`workPlan`、`workOrders`（每節點最新一張）、`assignmentHistory`、`assignments` | 原始需求 → 工作計畫 → 工作單對照 |
 | 提示詞 | 凍結版：快照 `assets[role.prompt()]`＋`sharedInstructions`；現行版：`TeamCatalog.snapshot().assets()`；實際送出：`AI_TEAM_HOME/flow-assets/<task>/<rev>/<node>-call-*/` 的 `system.md`、`prompt.md`、`schema.json`、`input.json`、`rejected.json` | 依角色看凍結版／現行版與逐行差異；依呼叫時間列出實際送出的檔案 |
 | 專案知識 | `understanding`、`stage_attempt.result.source_plan.knowledge`、`requirementReviews`、`requirementSeal` | 顯示版本、引用與相依，切換草稿查看補件差異，不回傳逐字引用 |
