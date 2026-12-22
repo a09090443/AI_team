@@ -1,7 +1,7 @@
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
 import { taskPlan } from '../src/taskPlan.ts';
-import { callStats, eventKey, eventNode, frames, participants, project } from '../src/replay.ts';
+import { replaySteps, callStats, eventKey, eventNode, frames, participants, project } from '../src/replay.ts';
 
 const graph = { revision: 'v2', history: [], nodes: [{id:'compile'}, {id:'check'}] };
 const at = i => new Date(i * 1000).toISOString();
@@ -93,4 +93,23 @@ test('倒退重播不帶入稍後完成的耗時、Token、其他角色與版本
   assert.equal(stats(2).elapsed, 1000);
   assert.equal(stats(2).tokens, 0);
   assert.equal(stats(0).last, undefined);
+});
+
+test('highlights group only ordinary events and preserve the full cursor', () => {
+  const state = (id, to) => audit(id, 'STATE_CHANGE', 'STAGE_RUNNING → ' + to);
+  const events = frames([audit(0,'RECOVERY',''), audit(1,'RECOVERY',''), call,
+    state(3,'WAITING_QUOTA'), state(4,'AWAIT_PR_APPROVAL'), audit(5,'REJECTED',''),
+    audit(6,'RECOVERY',''),state(7,'STAGE_RUNNING'),state(8,'COMPLETED')], []);
+  const steps = replaySteps(graph, events);
+  assert.deepEqual(steps.map(s => s.kind), ['system','system','agent','wait','wait','alert','system','system','done']);
+  assert.deepEqual(steps.map(s => s.count), [2,1,1,1,1,1,2,1,1]);
+  assert.equal(events.length, 9);
+  assert.equal(project(graph, events, 1).focus, undefined);
+  assert.equal(project(graph, events, 2).focus, 'compile');
+});
+test('failed calls and unmapped revisions are separate stops', () => {
+  const events = frames([], [], [{id:1, node:'compile', actor:'dev', at:at(1), finished_at:at(2),
+    config_revision:'v1', status:'ERROR'}]);
+  assert.deepEqual(replaySteps(graph, events).map(s => s.kind), ['notice','alert']);
+  assert.equal(project(graph,events,0).running.size,0);
 });

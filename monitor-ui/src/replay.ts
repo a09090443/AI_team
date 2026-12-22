@@ -54,7 +54,8 @@ export function frames(rows: AuditRow[], attempts: Attempt[], stages: Call[] = [
     const finish = Date.parse(c.finished_at ?? '');
     if (start > since && start <= until) boundaries.push({ ...base, at: c.at, action: 'STAGE_START', detail: '階段呼叫開始' });
     if (c.finished_at && finish >= start && finish > since && finish <= until)
-      boundaries.push({ ...base, at: c.finished_at, action: 'STAGE_END', detail: '階段呼叫結束', result: c.status });
+      boundaries.push({ ...base, at: c.finished_at, action: 'STAGE_END', detail: '階段呼叫結束', result: c.status,
+        issue: ['ERROR', 'FAILED', 'FAIL', 'BLOCKED'].includes(c.status) ? '呼叫異常' : undefined });
   }
   return [...boundaries, ...rows.map(auditFrame), ...attempts.map(reportFrame)].sort((a, b) =>
     times(a.at) - times(b.at) || (a.action === 'REPORT' ? 1 : 0) - (b.action === 'REPORT' ? 1 : 0) || a.id - b.id);
@@ -119,4 +120,30 @@ export function callStats(calls: Call[], graph: GraphResult, node: string, role:
     }
   }
   return { last, covered, finished, tokens, elapsed };
+}
+
+export function replaySignal(graph: GraphResult, e: Frame) {
+  if (e.issue) return { kind: 'alert', label: e.issue };
+  const state = e.action === 'STATE_CHANGE' && /^[A-Z_]+ → ([A-Z_]+)$/.exec(e.detail)?.[1];
+  if (state === 'COMPLETED') return { kind: 'done', label: '任務完成' };
+  if (state === 'FAILED') return { kind: 'alert', label: '任務失敗' };
+  if (state && /^(AWAIT_|WAITING_)/.test(state)) {
+    const label = state === 'WAITING_QUOTA' ? '等待額度' : state.includes('APPROVAL') ? '等待核准' : '等待處理';
+    return { kind: 'wait', label };
+  }
+  const node = eventNode(graph, e);
+  if (node) return { kind: 'agent', label: node.id };
+  if (e.node || e.action === 'BUTTON' || e.action === 'RECEIVED' || e.action === 'OWNER_CLOSE')
+    return { kind: 'notice', label: e.node ? '未對應節點' : '任務事件' };
+  return { kind: 'system', label: '系統事件' };
+}
+
+// 只壓縮自動播放的停靠點，所有索引仍指向原始事件。
+export function replaySteps(graph: GraphResult, events: Frame[]) {
+  const steps = events.map(e => ({ ...replaySignal(graph, e), count: 1 }));
+  for (let i = steps.length - 2; i >= 0; i--) {
+    if (steps[i].kind === 'system' && steps[i + 1].kind === 'system')
+      steps[i].count += steps[i + 1].count;
+  }
+  return steps;
 }

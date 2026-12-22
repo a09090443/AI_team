@@ -1,6 +1,6 @@
 ﻿﻿import { useEffect, useMemo, useState } from 'react';
 import { formatTime, getJson } from '../api';
-import { frames, participants, project, type Call, type Attempt } from '../replay';
+import { replaySteps, frames, participants, project, type Call, type Attempt } from '../replay';
 import { taskPlan } from '../taskPlan';
 import type { Brief, AuditRow, GraphNode, GraphResult } from '../types';
 import { ACTION_LABEL } from './Timeline';
@@ -37,6 +37,8 @@ export function useReplay(taskId: string, historical: boolean) {
   const [more, setMore] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [highlights, setHighlights] = useState(false);
+  const [groupSize, setGroupSize] = useState(1);
   const [speed, setSpeed] = useState(1);
   const [index, setIndex] = useState(0);
   const [playing, play] = useState(false);
@@ -97,15 +99,22 @@ export function useReplay(taskId: string, historical: boolean) {
     [graph, brief, events, stages]);
   const issues = useMemo(() => events.flatMap((e, i) => e.issue ? [i] : []), [events]);
   const view = useMemo(() => plan && project(plan, events, index, stages), [plan, events, index, stages]);
+  const steps = useMemo(() => plan ? replaySteps(plan, events) : [], [plan, events]);
+  const step = steps[index];
   const end = events.length - 1;
+  const delay = highlights && step?.kind === 'system' ? 700 : 1500;
   useEffect(() => {
     if (!playing) return;
     if (index >= end) { play(false); return; }
-    const timer = window.setTimeout(() => setIndex(index + 1), 1500 / speed);
+    const count = highlights ? steps[index + 1].count : 1;
+    const timer = window.setTimeout(() => {
+      setGroupSize(count);
+      setIndex(index + count);
+    }, delay / speed);
     return () => window.clearTimeout(timer);
-  }, [playing, index, end, speed]);
+  }, [playing, index, end, speed, highlights, steps, delay]);
 
-  function seek(i: number) { play(false); setIndex(i); }
+  function seek(i: number) { play(false); setGroupSize(1); setIndex(i); }
   function load(snapshot: GraphResult | null, cursor = 0) {
     seek(0);
     if (!cursor) setSince(0);
@@ -121,11 +130,30 @@ export function useReplay(taskId: string, historical: boolean) {
     setLoading(!!snapshot);
     setRetry(n => n + 1);
   }
-  return { graph, plan, load, view, events, stages, index, speed, setSpeed, playing, play, seek, end, issues,
+  return { highlights, setHighlights, step, groupSize, graph, plan, load, view, events, stages, index, speed, setSpeed, playing, play, seek, end, issues,
     error, loading, more, after, cursor: rows[rows.length - 1]?.id };
 }
 
 type Player = ReturnType<typeof useReplay>;
+
+const symbols: Record<string, string> = { wait: '◷', alert: '!', done: '✓', agent: '◆', notice: '◈', system: '◎' };
+
+export function ReplaySignal({ p }: { p: Player }) {
+  const { step, index, events, highlights, groupSize } = p;
+  if (!step) return null;
+  const count = highlights ? groupSize : 1;
+  const { action, detail } = events[index];
+  const transition = action === 'STATE_CHANGE' && /^[A-Z_]+ → [A-Z_]+$/.test(detail);
+  const title = transition ? detail : ACTION_LABEL[action] ?? action;
+  return <div className="signal-strip">
+    <div key={index} className={'replay-signal ' + step.kind}>
+      <b aria-hidden="true">{symbols[step.kind]}</b>
+      <strong>{step.label}</strong>
+      <span>{count > 1 ? count + ' 筆 · 最後一筆 ' : ''}{title}</span>
+      <small>#{index + 1}</small>
+    </div>
+  </div>;
+}
 
 export function ReplayControls({ p }: { p: Player }) {
   const { index, end, seek, playing, play, events, issues } = p;
@@ -135,6 +163,10 @@ export function ReplayControls({ p }: { p: Player }) {
     <div className="toolbar">
       <strong>事件重播</strong>
       {e && <>
+        <div className="replay-modes" role="group" aria-label="重播模式">
+          {[false, true].map(value => <button key={String(value)} aria-pressed={p.highlights === value}
+            onClick={() => p.setHighlights(value)}>{value ? '精華重播' : '完整重播'}</button>)}
+        </div>
         <button className="chip" disabled={!index} onClick={() => seek(index - 1)}>上一步</button>
         <button className="chip active" disabled={!end} onClick={() => {
           if (index === end) seek(0);

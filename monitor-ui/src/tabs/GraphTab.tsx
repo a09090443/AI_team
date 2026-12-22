@@ -8,7 +8,7 @@ import { StageStats, useLiveEvents, WorkflowEvents } from './WorkflowEvents';
 import type { Brief, GraphEdge, GraphResult } from '../types';
 import { runningSteps, taskPlan } from '../taskPlan';
 import { JsonBlock } from '../ui';
-import { readStages, ReplayControls, ReplayDetail, useReplay } from './Replay';
+import { readStages, ReplaySignal, ReplayControls, ReplayDetail, useReplay } from './Replay';
 import { ACTION_LABEL } from './Timeline';
 
 const STATUS_LABEL: Record<string, string> = { PENDING: '未開始', READY: '可開始', RUNNING: '執行中', DONE: '完成', BLOCKED: '受阻' };
@@ -232,7 +232,7 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
       .filter((e) => planning || showControl || e.type === 'depends' || e.type === 'next')
       .map((e, i) => ({ animated: e.type === 'depends' && running?.has(e.to), id: `${e.from}-${e.to}-${e.type}-${i}`, source: e.from, target: e.to, markerEnd: { type: MarkerType.ArrowClosed }, ...edgeStyle(e) }));
     if (view?.focus && view.previous) {
-      edges.push({ id: 'replay-path', source: view.previous, target: view.focus, animated: true,
+      edges.push({ id: 'replay-path', className: 'replay-packet', source: view.previous, target: view.focus, animated: true,
         type: 'smoothstep', style: { stroke: 'var(--running)', strokeWidth: 3 },
         markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--running)' } });
     }
@@ -285,7 +285,8 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
         <p>目前沒有可確認的 Agent 步驟。</p>
       ) : <>
       <div className={workshop ? 'workshop-layout' : view ? 'graph-layout replay-layout' : 'graph-layout'}>
-        <div ref={board} className={workshop ? 'graph workshop' : 'graph'}>
+        <div ref={board} className={(workshop ? 'graph workshop' : 'graph') + (view ? ' replay-board' : '')}>
+          {view && <ReplaySignal p={replay} />}
           {data && (
             <ReactFlow key={`${height}-${graphKey}-${data.revision}-${showControl}-${!!view}`} nodes={flow.nodes} edges={flow.edges} fitView fitViewOptions={{ padding: workshop ? 0.18 : planning ? 0.3 : 0.15 }} minZoom={0.2} nodesDraggable={false} nodesConnectable={false}
               onInit={instance => { canvas.current = instance; }}
