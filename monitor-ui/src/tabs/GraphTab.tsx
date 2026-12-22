@@ -164,6 +164,22 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
   const canvas = useRef<ReactFlowInstance | null>(null);
 
   const board = useRef<HTMLDivElement>(null);
+  const autoStart = useRef(window.location.hash === '#/task/' + taskId + '/graph/highlights');
+  useEffect(() => {
+    if (!autoStart.current) return;
+    if (!replay.graph) {
+      if (!live.data || live.loading || error) return;
+      replay.setHighlights(true);
+      replay.load(live.data);
+      return;
+    }
+    if (replay.loading) return;
+    autoStart.current = false;
+    if (replay.end > 0) {
+      replay.play(true);
+      board.current?.scrollIntoView({ block: 'start' });
+    }
+  }, [live.data, live.loading, error, replay.graph, replay.loading, replay.end]);
   useEffect(() => {
     const instance = canvas.current;
     const pos = focus && instance?.getNode(focus)?.position;
