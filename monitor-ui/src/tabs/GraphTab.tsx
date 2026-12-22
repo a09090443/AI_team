@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Background, Controls, MarkerType, Position, ReactFlow, type Edge, type Node } from '@xyflow/react';
 import dagre from '@dagrejs/dagre';
-import { formatTime, getJson, useApi } from '../api';
+import { formatTime, useApi } from '../api';
+import type { Call } from '../replay';
 import type { Brief, GraphEdge, GraphNode, GraphResult } from '../types';
 import { taskPlan } from '../taskPlan';
 import { JsonBlock } from '../ui';
-import { ReplayControls, ReplayDetail, useReplay } from './Replay';
+import { readStages, ReplayControls, ReplayDetail, useReplay } from './Replay';
 import { ACTION_LABEL } from './Timeline';
 
 const STATUS_LABEL: Record<string, string> = { PENDING: '未開始', READY: '可開始', RUNNING: '執行中', DONE: '完成', BLOCKED: '受阻' };
@@ -40,26 +41,9 @@ function edgeStyle(e: GraphEdge): Partial<Edge> {
   }
 }
 
-type Call = { id: number; at: string; node: string; visit: number; actor: string; call_type: string; status: string; config_revision: string };
 type Visit = { first: Call; calls: Call[]; route?: string };
-type Manifest = { revision: string; bounds: { execution: number }; evidence?: { receipts?: Record<string, { route?: string }>; visits?: Record<string, number> } };
-
 async function readVisits(taskId: string, signal: AbortSignal) {
-  const base = '/tasks/' + taskId + '/history';
-  const { bounds, evidence, revision } = await getJson<Manifest>(base);
-  const stages: Call[] = [];
-  let after = 0;
-  while (after < bounds.execution) {
-    signal.throwIfAborted();
-    const page = await getJson<Call[]>(base + '/execution?after=' + after + '&until=' + bounds.execution);
-    if (!page.length) throw new Error('執行紀錄不完整');
-    for (const call of page) {
-      if (!(call.id > after && call.id <= bounds.execution)) throw new Error('執行紀錄順序異常');
-      after = call.id;
-      if (call.call_type === 'STAGE' && call.node) stages.push(call);
-    }
-  }
-  stages.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id);
+  const { stages, evidence, revision } = await readStages(taskId, signal);
   const visits: Visit[] = [];
   for (const call of stages) {
     const prev = visits[visits.length - 1];
@@ -134,38 +118,40 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
   const configured = mode === 'full';
   const [showControl, setShowControl] = useState(true);
   const path = `/tasks/${taskId}/graph${history == null ? '' : `?history=${history}`}`;
-  const replay = useReplay(taskId);
+  const replay = useReplay(taskId, history !== null);
   const { view } = replay;
   const live = useApi<GraphResult>(replay.graph ? null : path, refresh);
   const planning = mode === 'plan' && !view;
   const brief = useApi<Brief>(planning ? `/tasks/${taskId}/brief` : null, refresh);
   const error = !view && (live.error || (planning && brief.error));
   const data = useMemo(() => {
-    if (!planning) return replay.graph ?? live.data;
+    if (!planning) return replay.plan ?? live.data;
     if (!live.data || !brief.data || error) return null;
     return taskPlan(live.data, brief.data);
-  }, [planning, replay.graph, live.data, brief.data, error]);
+  }, [planning, replay.plan, live.data, brief.data, error]);
   const showGraph = mode !== 'order' || !!view;
-  const position = useMemo(() => data && showGraph && layout(data, planning), [data, showGraph, planning]);
+  const position = useMemo(() => data && showGraph && layout(data, planning || !!replay.plan), [data, showGraph, planning, replay.plan]);
 
   const flow = useMemo(() => {
     if (!data || !position) return { nodes: [] as Node[], edges: [] as Edge[] };
     const nodes: Node[] = data.nodes.map((n) => {
       const event = view?.last.get(n.id);
-      const status = view ? event?.issue ? 'blocked' : event ? 'ready' : 'pending' : n.status.toLowerCase();
+      const actor = view?.running.get(n.id);
+      const role = actor || event?.role;
+      const status = actor ? 'running' : view ? event?.issue ? 'blocked' : event ? 'ready' : 'pending' : n.status.toLowerCase();
       const current = view ? view.focus === n.id : n.current;
       return {
         id: n.id,
         position: position(n.id),
-        sourcePosition: planning ? Position.Right : Position.Bottom,
-        targetPosition: planning ? Position.Left : Position.Top,
+        sourcePosition: planning || view ? Position.Right : Position.Bottom,
+        targetPosition: planning || view ? Position.Left : Position.Top,
         data: {
           label: (
             <div className="gnode">
               <div className="gnode-id">{n.id}</div>
-              <div className="gnode-role">{n.roleName ?? n.role ?? n.kind}</div>
+              <div className="gnode-role">{role && role !== n.role ? role : n.roleName ?? n.role ?? n.kind}</div>
               <div className="gnode-status">
-                {view ? event ? event.issue || event.result || ACTION_LABEL[event.action] : '未知' : STATUS_LABEL[n.status]}
+                {actor ? '執行中' : view ? event ? event.issue || event.result || ACTION_LABEL[event.action] : '未知' : STATUS_LABEL[n.status]}
                 {!view && n.visits > 0 && ` · ${n.visits}/${n.maxVisits} 次`}
               </div>
             </div>
@@ -188,7 +174,7 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
     return { nodes, edges };
   }, [data, position, selected, showControl, view, planning]);
 
-  const graphKey = planning ? JSON.stringify(data?.nodes.map(n => n.id)) : mode;
+  const graphKey = planning || view ? JSON.stringify(data?.nodes.map(n => n.id)) : mode;
   const node: GraphNode | undefined = data?.nodes.find((n) => n.id === selected);
 
   return (
@@ -207,7 +193,7 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
         {showGraph && data && <span className="mono small">{view ? '配置 ' + data.revision.slice(0, 10) : data.progress}</span>}
         {data?.warning && <span className="error">{data.warning}</span>}
         {(view || configured) && <label className="small">
-          <input type="checkbox" checked={showControl} onChange={(e) => setShowControl(e.target.checked)} /> 顯示受阻與分支邊
+          <input type="checkbox" checked={showControl} onChange={(e) => setShowControl(e.target.checked)} /> {view ? '顯示分支邊' : '顯示受阻與分支邊'}
         </label>}
         {!view && configured && data && data.history.length > 0 && (
           <select value={history ?? ''} onChange={(e) => setHistory(e.target.value === '' ? null : Number(e.target.value))}>
@@ -223,7 +209,7 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
       {view && <ReplayControls p={replay} />}
       {!showGraph ? data && <ExecutionPath taskId={taskId} refresh={refresh} graph={data} /> : planning && !data ? (
         !error && <p>讀取本次規劃中…</p>
-      ) : planning && !data?.nodes.length ? (
+      ) : (planning || (view && !replay.loading)) && !data?.nodes.length ? (
         <p>目前沒有可確認的 Agent 步驟。</p>
       ) : <>
       <div className={view ? 'graph-layout replay-layout' : 'graph-layout'}>
@@ -262,7 +248,7 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
           )}
         </aside>}
       </div>
-      {view ? <p className="legend small">紫框＝本步節點，紫線＝相鄰不同節點的紀錄順序，紅色＝異常。點節點回到最近紀錄。上方任務摘要仍為即時資料。</p> : <p className="legend small">
+      {view ? <p className="legend small">「執行中」＝當時正在呼叫，紫框標示本步或執行中的節點，紫線＝相鄰不同節點的紀錄順序，紅色＝異常。點節點回到最近紀錄。上方任務摘要仍為即時資料。</p> : <p className="legend small">
         <span className="dot status-done" />完成 <span className="dot status-running" />執行中 <span className="dot status-blocked" />受阻
         <span className="dot status-ready" />可開始 <span className="dot status-pending" />未開始 ｜ 虛線＝依賴、實線＝下一步{!planning && '、紅虛線＝受阻去處'}、藍線＝分支
       </p>}

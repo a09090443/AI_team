@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { frames, project } from '../src/replay.ts';
+import { taskPlan } from '../src/taskPlan.ts';
+import { frames, participants, project } from '../src/replay.ts';
 
 const graph = { revision: 'v2', history: [], nodes: [{id:'compile'}, {id:'check'}] };
 const at = i => new Date(i * 1000).toISOString();
@@ -33,4 +34,38 @@ test('first dispatch is not rework and blocked reports are independent events', 
   assert.deepEqual(events.map(e => e.issue), [undefined, '受阻', '返工']);
   assert.equal(events[0].role, 'dev');
   assert.equal(project(graph, events, 2).previous, 'check');
+});
+
+const stage = (id, node, start, end, status = 'OK', config_revision = 'v2') => ({
+  id, node, actor: node + '-agent', at: at(start), finished_at: end ? at(end) : null, status, config_revision
+});
+
+test('重播依起訖重建同時執行、返工和倒退，派工與單獨回報不會閃爍', () => {
+  const stages = [stage(1, 'compile', 2, 5), stage(2, 'check', 4, 6), stage(3, 'compile', 7, null, 'RUNNING')];
+  const events = frames([audit(1, 'DISPATCH', '節點=compile；角色=dev'), audit(8, 'STATE_CHANGE', '')], [report], stages);
+  const active = i => [...project(graph, events, i, stages).running.keys()];
+  assert.deepEqual(active(0), []);
+  assert.deepEqual(active(2), ['compile']);
+  assert.deepEqual(active(3), ['compile', 'check']);
+  assert.deepEqual(active(4), ['check']);
+  assert.deepEqual(active(5), []);
+  assert.deepEqual(active(7), ['compile']);
+  assert.deepEqual(active(1), ['compile']);
+  assert.deepEqual(active(0), []);
+});
+
+test('歷史版本不借用其他版本的角色，跨批次可還原已開始的呼叫', () => {
+  const stages = [stage(1, 'compile', 1, 5), stage(2, 'check', 2, 6, 'OK', 'v1')];
+  const events = frames([audit(4, 'STATE_CHANGE', '')], [], stages, 3000, 5000);
+  assert.deepEqual(events.map(e => e.action), ['STATE_CHANGE', 'STAGE_END']);
+  const old = { ...graph, history: ['v1'], edges: [], nodes: graph.nodes.map(n => ({...n, role:n.id})) };
+  const plan = taskPlan(old, {}, participants(old, events, stages));
+  assert.deepEqual(plan.nodes.map(n => n.id), ['compile']);
+  assert.equal(project(plan, events, 0, stages).running.get('compile'), 'compile-agent');
+  assert.equal(project(plan, events, 1, stages).running.size, 0);
+});
+
+test('中斷缺少結束時間與不同版本的呼叫不會持續閃爍', () => {
+  const stages = [stage(1, 'compile', 1, null, 'INTERRUPTED'), stage(2, 'check', 1, 8, 'OK', 'v1')];
+  assert.equal(project(graph, frames([call], [], stages), 2, stages).running.size, 0);
 });

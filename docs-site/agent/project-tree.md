@@ -712,7 +712,7 @@ agent_team/
     │   ├── configuration.md          # 設定參考
     │   ├── contributing.md           # 修改專案的規則
     │   └── ai-tools.md               # 各 AI 工具的規則、skills、MCP 設定與同步
-    ├── docs/                         # 所有原始文件（/docs/），清單見文件目錄，img/monitor/ 收錄監控操作截圖（含 advice.png 五問展開、recovery-filter.png 排錯事件篩選、graph-plan.png 本次規劃、graph-order.png 實際執行順序、graph.png 完整配置圖、metrics-sessions.png 與 db-*.png 本機管理與 fleet-*.png 多主機管理畫面）
+    ├── docs/                         # 所有原始文件（/docs/），清單見文件目錄，img/monitor/ 收錄監控操作截圖（含 advice.png 五問展開、recovery-filter.png 排錯事件篩選、graph-plan.png 本次規劃、replay-running.png 重播執行時段、graph-order.png 實際執行順序、graph.png 完整配置圖、metrics-sessions.png 與 db-*.png 本機管理與 fleet-*.png 多主機管理畫面）
     │   ├── agent-troubleshooting.md  # 以換圖案例教學多角色自主排錯與重驗
     │   ├── agent-supervision.md  # 監督機制：比對監督時點、反證轉送與階段定義，確認介入是否改變派工。
     │   ├── agent-memory.md  # 記憶機制：從不完整的產物索引回查來源、版本與使用紀錄，驗證重用成效。

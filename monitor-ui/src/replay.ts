@@ -1,5 +1,6 @@
 import type { AuditRow, GraphResult } from './types';
 
+export type Call = { id: number; at: string; finished_at?: string | null; node: string; visit: number; actor: string; call_type: string; status: string; config_revision: string };
 export type Attempt = { id: number; at: string; node: string; report?: { status?: string; verdict?: string; summary?: string } };
 export type Frame = {
   id: number; at: string; action: string; actor?: string; detail: string; node?: string;
@@ -28,14 +29,34 @@ function reportFrame({ id, at, node, report }: Attempt): Frame {
   return { id, at, node, action: 'REPORT', result, issue, detail: String(report?.summary ?? '') };
 }
 
+function matches(graph: GraphResult, revision?: string) {
+  return revision ? revision === graph.revision : graph.history.length === 0;
+}
+
+export function participants(graph: GraphResult, events: Frame[], stages: Call[]) {
+  const ids = new Set<string>();
+  for (const e of events) if (e.node && matches(graph, e.revision)) ids.add(e.node);
+  for (const c of stages) if (matches(graph, c.config_revision)) ids.add(c.node);
+  return ids;
+}
+
 // Reports have independent IDs. Never join by proximity or assume a call implies a pass.
-export function frames(rows: AuditRow[], attempts: Attempt[]) {
+export function frames(rows: AuditRow[], attempts: Attempt[], stages: Call[] = [], since = -Infinity, until = Infinity) {
   const times = (at: string) => Date.parse(at) || 0;
-  return [...rows.map(auditFrame), ...attempts.map(reportFrame)].sort((a, b) =>
+  const boundaries: Frame[] = [];
+  for (const c of stages) {
+    const base = { id: c.id, node: c.node, role: c.actor, actor: c.actor, revision: c.config_revision };
+    const start = Date.parse(c.at);
+    const finish = Date.parse(c.finished_at ?? '');
+    if (start > since && start <= until) boundaries.push({ ...base, at: c.at, action: 'STAGE_START', detail: '階段呼叫開始' });
+    if (c.finished_at && finish >= start && finish > since && finish <= until)
+      boundaries.push({ ...base, at: c.finished_at, action: 'STAGE_END', detail: '階段呼叫結束', result: c.status });
+  }
+  return [...boundaries, ...rows.map(auditFrame), ...attempts.map(reportFrame)].sort((a, b) =>
     times(a.at) - times(b.at) || (a.action === 'REPORT' ? 1 : 0) - (b.action === 'REPORT' ? 1 : 0) || a.id - b.id);
 }
 
-export function project(graph: GraphResult, events: Frame[], index: number) {
+export function project(graph: GraphResult, events: Frame[], index: number, stages: Call[] = []) {
   const nodes = new Map(graph.nodes.map(n => [n.id, n]));
   const last = new Map<string, Frame>();
   let previous: string | undefined;
@@ -43,7 +64,7 @@ export function project(graph: GraphResult, events: Frame[], index: number) {
   for (let i = 0; i <= index && i < events.length; i++) {
     const e = events[i];
     if (!e.node) continue;
-    if (!nodes.has(e.node) || (e.revision ? e.revision !== graph.revision : graph.history.length > 0)) {
+    if (!nodes.has(e.node) || !matches(graph, e.revision)) {
       previous = focus = undefined;
       continue;
     }
@@ -54,5 +75,13 @@ export function project(graph: GraphResult, events: Frame[], index: number) {
     last.set(e.node, e);
   }
   if (!events[index]?.node) focus = undefined;
-  return { last, focus, previous, node: focus ? nodes.get(focus) : undefined };
+  // 用半開區間重算，跳步、倒退和跨批次時都不沿用後一刻的狀態。
+  const running = new Map<string, string>();
+  const time = Date.parse(events[index]?.at ?? '');
+  for (const c of stages) {
+    if (!nodes.has(c.node) || !matches(graph, c.config_revision)) continue;
+    if (Date.parse(c.at) <= time && (c.finished_at ? time < Date.parse(c.finished_at) : c.status === 'RUNNING'))
+      running.set(c.node, c.actor);
+  }
+  return { running, last, focus, previous, node: focus ? nodes.get(focus) : undefined };
 }

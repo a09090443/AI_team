@@ -1,10 +1,34 @@
 import { useEffect, useMemo, useState } from 'react';
 import { formatTime, getJson } from '../api';
-import { frames, project, type Attempt } from '../replay';
-import type { AuditRow, GraphResult } from '../types';
+import { frames, participants, project, type Call, type Attempt } from '../replay';
+import { taskPlan } from '../taskPlan';
+import type { Brief, AuditRow, GraphResult } from '../types';
 import { ACTION_LABEL } from './Timeline';
 
-export function useReplay(taskId: string) {
+type Manifest = { revision: string; bounds: { execution: number }; evidence?: { receipts?: Record<string, { route?: string }>; visits?: Record<string, number> } };
+
+export async function readStages(taskId: string, signal: AbortSignal) {
+  const base = '/tasks/' + taskId + '/history';
+  const { bounds, evidence, revision } = await getJson<Manifest>(base);
+  const stages: Call[] = [];
+  let after = 0;
+  while (after < bounds.execution) {
+    signal.throwIfAborted();
+    const page = await getJson<Call[]>(base + '/execution?after=' + after + '&until=' + bounds.execution);
+    if (!page.length) throw new Error('執行紀錄不完整');
+    for (const call of page) {
+      if (!(call.id > after && call.id <= bounds.execution)) throw new Error('執行紀錄順序異常');
+      after = call.id;
+      if (call.call_type === 'STAGE' && call.node) stages.push(call);
+    }
+  }
+  stages.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id);
+  return { stages, evidence, revision };
+}
+
+export function useReplay(taskId: string, historical: boolean) {
+  const [stages, setStages] = useState<Call[]>([]);
+  const [brief, setBrief] = useState<Partial<Brief>>({});
   const [graph, setGraph] = useState<GraphResult | null>(null);
   const [rows, setRows] = useState<AuditRow[]>([]);
   const [attempts, setAttempts] = useState<Attempt[]>([]);
@@ -21,6 +45,7 @@ export function useReplay(taskId: string) {
   useEffect(() => {
     if (!graph) return;
     let cancelled = false;
+    const controller = new AbortController();
     const base = `/tasks/${taskId}`;
     setLoading(true);
     setError('');
@@ -34,26 +59,44 @@ export function useReplay(taskId: string) {
         if (page.length < 500) break;
         cursor = page[page.length - 1].id;
       }
+      const warnings: string[] = [];
+      const [history, plan] = await Promise.all([
+        readStages(taskId, controller.signal).catch(() => {
+          warnings.push('階段執行紀錄讀取失敗，無法標示執行時段。');
+          return { stages: [] as Call[] };
+        }),
+        historical ? {} : getJson<Brief>(base + '/brief').catch(() => {
+          warnings.push('工作計畫讀取失敗，僅依快照與事件顯示。');
+          return {};
+        }),
+      ]);
+      if (cancelled) return;
       let reports: Attempt[] = [];
       try {
         reports = (await getJson<{ attempts?: Attempt[] }>(base + '/recovery')).attempts ?? [];
       } catch {
-        if (!cancelled) setError('階段回報讀取失敗，目前只顯示稽核事件。');
+        warnings.push('階段回報讀取失敗。');
       }
       if (cancelled) return;
       const full = batch.length === 5000;
+      setError(warnings.join(' '));
+      setBrief(plan);
+      setStages(history.stages);
       setMore(full);
       setRows(batch);
       setAttempts(reports.filter(r => (!after || Date.parse(r.at) > since)
         && (!full || Date.parse(r.at) <= Date.parse(batch[batch.length - 1].at))));
     })().catch(e => { if (!cancelled) setError(String(e)); })
       .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [graph, taskId, after, since, retry]);
+    return () => { cancelled = true; controller.abort(); };
+  }, [graph, taskId, after, since, retry, historical]);
 
-  const events = useMemo(() => frames(rows, attempts), [rows, attempts]);
+  const events = useMemo(() => frames(rows, attempts, stages, after ? since : -Infinity,
+    more ? Date.parse(rows[rows.length - 1].at) : Infinity), [rows, attempts, stages, after, since, more]);
+  const plan = useMemo(() => graph && taskPlan(graph, brief, participants(graph, events, stages)),
+    [graph, brief, events, stages]);
   const issues = useMemo(() => events.flatMap((e, i) => e.issue ? [i] : []), [events]);
-  const view = useMemo(() => graph && project(graph, events, index), [graph, events, index]);
+  const view = useMemo(() => plan && project(plan, events, index, stages), [plan, events, index, stages]);
   const end = events.length - 1;
   useEffect(() => {
     if (!playing) return;
@@ -70,13 +113,15 @@ export function useReplay(taskId: string) {
     setGraph(snapshot);
     setRows([]);
     setAttempts([]);
+    setStages([]);
+    setBrief({});
     setAfter(cursor);
     setMore(false);
     setError('');
     setLoading(!!snapshot);
     setRetry(n => n + 1);
   }
-  return { graph, load, view, events, index, speed, setSpeed, playing, play, seek, end, issues,
+  return { graph, plan, load, view, events, index, speed, setSpeed, playing, play, seek, end, issues,
     error, loading, more, after, cursor: rows[rows.length - 1]?.id };
 }
 
@@ -122,7 +167,7 @@ export function ReplayDetail({ p }: { p: Player }) {
   const n = p.view.node;
   const config = n && (!e.role || e.role === n.role) ? n : null;
   return <>
-    <div className="small muted">{e.action === 'REPORT' ? '階段回報' : '稽核事件'} #{e.id} · {formatTime(e.at)}</div>
+    <div className="small muted">{e.action === 'REPORT' ? '階段回報' : e.action === 'STAGE_START' || e.action === 'STAGE_END' ? '階段呼叫' : '稽核事件'} #{e.id} · {formatTime(e.at)}</div>
     <h3>{ACTION_LABEL[e.action] ?? e.action} {e.issue && <span className="replay-alert">{e.issue}</span>}</h3>
     <dl className="kv">
       <dt>節點</dt><dd>{e.node ?? '未知'}{e.node && !n && '（無法比對版本）'}</dd>
