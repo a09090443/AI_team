@@ -16,7 +16,17 @@ type Review = {
   adjudication?: { suggestions?: Suggestion[] };
   answers: Record<string,string>; verdicts: Record<string,string>; evidence: Record<string,string>;
 };
+type DispatchIncident = {
+  source: string; target: string; producer: string; kind: string; field: string; actual: string;
+  eligible: string[]; state: string; note: string; action?: string; owner?: string;
+  evidence?: string; verify?: string; selected?: string;
+};
+const repairStates: Record<string,string> = {
+  DETECTED:'已發現', DIAGNOSED:'已判定', ASSIGNED:'已指派，待收據', RETURNED:'已回覆',
+  VERIFYING:'重驗中', VERIFIED:'派工重驗通過', BLOCKED:'仍受阻',
+};
 type RecoveryData = Shared & {
+  dispatchIncidents?: Record<string,DispatchIncident>;
   requirementReviews?: Review[];
   requirementSeal?: {baseline: string; draft: string};
   attempts: {id: number; node: string; at: string; report?: {summary?: string; status?: string; verdict?: string;
@@ -43,6 +53,7 @@ export function Recovery({ taskId, refresh }: Props) {
   const [recoveryOnly, setRecoveryOnly] = useState(false);
   if (error) return <p className="error">排錯紀錄讀取失敗：{error}</p>;
   if (!data) return <Empty>載入排錯紀錄中…</Empty>;
+  const incidents = Object.entries(data.dispatchIncidents ?? {}).reverse();
   const events = recoveryOnly ? data.events.filter(e => ['RECOVERY','REJECTED','DISPATCH'].includes(e.action)) : data.events;
   const blocks = Object.entries(data.blockedFindings ?? {});
   const issues = Object.entries(data.issueInventory ?? {});
@@ -57,6 +68,20 @@ export function Recovery({ taskId, refresh }: Props) {
       {data.executionRecovery && <Stat label="已用諮詢題數" value={data.consultUsed ?? '—'} hint="含共用額度的需求回問" />}
       <Stat label="派工紀錄" value={data.assignmentHistory?.length ?? 0} />
     </div> : <Empty>沒有流程快照，僅列出可用的歷史紀錄。</Empty>}
+    {incidents.length > 0 && <section className="card questions">
+      <h2>派工異常 · {incidents.length} 筆</h2>
+      <p className="muted">最新事件在上方。重驗只核對派工決策，實際接手與執行請查對應的派工紀錄。</p>
+      {incidents.map(([id,item],index) => <details key={id} open={index===0}>
+        <summary>{item.source} → {item.target}　<span className={item.state==='BLOCKED'?'warn':''}>{repairStates[item.state] ?? item.state}</span>　{id.slice(0,12)}</summary>
+        <div className="question"><strong>原始問題 · {item.producer} / {item.field} · {item.kind}</strong>
+          <div>{item.actual}<small>合格候選　{item.eligible?.join('、') || '無'}</small></div>
+        </div>
+        {item.action && <div className="question"><strong>監督決策 · {item.action}　{item.owner || '未指派'}</strong>
+          <div>{item.evidence}<small>重驗方式　{item.verify}</small></div>
+        </div>}
+        <div className="question"><strong>處理結果{item.selected && ' · 回覆人選 '+item.selected}</strong><div>{item.note}</div></div>
+      </details>)}
+    </section>}
     {!!data.requirementReviews?.length && <section className="card questions">
       <h2>五問紀錄 · {data.requirementReviews.length} 筆</h2>
       <p className="muted">{data.requirementSeal ? '已採納基準 ' + data.requirementSeal.baseline.slice(0,12) : '尚無採納收據'} · 最近的審核列在上方</p>
