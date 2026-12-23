@@ -1,5 +1,8 @@
 package com.zipe.aiteam.flow;
 
+import com.zipe.aiteam.agents.AgentPolicy;
+import com.zipe.aiteam.agents.DispatchRecovery;
+import com.zipe.aiteam.agents.AgentRouting;
 import com.zipe.aiteam.review.RequirementReview;
 import com.zipe.aiteam.review.AgentInquiry;
 import com.zipe.aiteam.review.DecisionReview;
@@ -66,6 +69,10 @@ public class ConfiguredExecutor {
                             "附件已核對 " + kind + " " + request.role() + " 共 " + flow.attachments.files().size() + " 份"));
             if (store != null && System.getenv("AI_TEAM_ARTIFACT_SCOPE") != null)
                 store.archiveDispatch(props.homePath(),task.id(),request.systemPromptFile());
+            Optional.ofNullable(attachmentAudit).filter(log->task!=null && flow!=null && flow.snapshot!=null)
+                    .map(log->AgentRouting.audit(flow,role,kind,runtime.id(),request.model(),request.reasoningEffort()))
+                    .filter(message->!message.isEmpty()).ifPresent(message->attachmentAudit.record(task.id(),role,
+                            com.zipe.aiteam.store.AuditLog.ACTION_STATE,message));
             var contextReads = com.zipe.aiteam.experience.SharedContext.observe(flow,kind,runtime,request,props);
             var reads = skillLearning.observe(task, flow, runtime, request, props);
             var check = com.zipe.aiteam.review.ProjectUnderstanding.begin(flow,kind,role,request,workspaces);
@@ -237,7 +244,7 @@ public class ConfiguredExecutor {
     }
 
     AgentDispatch.Eligibility eligibility(FlowRun flow,JsonNode baseline) {
-        return (node,role) -> missingOperations(flow,role,OperationContract.scoped(flow,node,baseline).entrySet());
+        return (node,role) -> AgentPolicy.missing(flow,node,role,missingOperations(flow,role,OperationContract.scoped(flow,node,baseline).entrySet()));
     }
 
     // 需求角色同時提交操作範圍與派工建議。此處只產生選單，採用前另核對同版完整草稿。
@@ -246,18 +253,31 @@ public class ConfiguredExecutor {
         return (id,role) -> {
             var target=flow.snapshot.definition().nodes().get(id);
             if (Collaboration.directed(flow) && source.gate()==Gate.REQUIREMENTS && target.gate()==Gate.IMPLEMENTATION)
-                return missingOperations(flow,role,List.of());
+                return AgentPolicy.missing(flow,id,role,missingOperations(flow,role,List.of()));
             return check.missing(id,role);
         };
     }
 
     void reviewAssignment(Task task, FlowRun flow, Node source, AgentDispatch.Assignment assignment, JsonNode report) {
+        reviewCorrected(task,flow,source,assignment,report,null,"");
+    }
+
+    JsonNode repairDispatch(Task task,FlowRun flow,Node source,DispatchRecovery.Request request) throws Exception {
+        var role=DispatchRecovery.role(flow,request);
+        return DispatchRecovery.supervise(supervisor,task.id(),flow,RequirementReview.reserveFinal(flow,source),request,()->
+                DispatchRecovery.checked(observeReadOnly(task,flow,request.actor(),".dispatch-"+request.id().substring(0,12)+"-"+request.actor(),
+                        request.system(),flow.contract(source).goal(task.requestText())+"\n"+request.facts(),
+                        request.schema(),"DISPATCH_RECOVERY",180,role,()->"")));
+    }
+
+    void reviewCorrected(Task task,FlowRun flow,Node source,AgentDispatch.Assignment assignment,JsonNode report,
+                         JsonNode decision,String incidentId) {
         var d = flow.snapshot.definition();
         String id = assignment.node();
         Node target = d.nodes().get(id);
         boolean incident = flow.blockedFindings.containsKey(id) || flow.lastBlockReason != null;
-        if (!incident && target.scope() == Scope.READ_ONLY) return;
-        var eligible = eligibility(flow,source.gate()==Gate.REQUIREMENTS ? report : Traceability.baseline(flow)).eligible(id,target);
+        if (!incident && target.scope() == Scope.READ_ONLY && d.systemAgents()==null) return;
+        var eligible = eligibility(flow,DispatchRecovery.baseline(flow,source,report)).eligible(id,target);
         String facts = "本輪已通過節點檢查，尚未採納。報告摘要碼 " + Traceability.digest(report)
                 + "，本輪情境操作 " + Diagnostics.clip(report.path("scenarios").findValues("operation_ids").toString(), 1400)
                 + "，本輪摘要 " + Diagnostics.clip(report.path("summary").asText(), 600)
@@ -266,11 +286,18 @@ public class ConfiguredExecutor {
                     Diagnostics.clip(d.roles().get(role).capabilities(), 180)).toList()
                 + "，擬派工 " + Diagnostics.clip(assignment.toString(), 1000)
                 + "，前次 " + Diagnostics.clip(Objects.toString(flow.assignments.get(id)), 400);
-        review(task, flow, source, incident ? LiveSupervisor.Priority.INCIDENT : LiveSupervisor.Priority.DISPATCH, facts, false, ResourcePolicy.active(flow))
-                .ifPresent(reason -> {
-                    throw new AgentDispatch.HandoffFormat("監督判定派工偏離 " + reason + "：" + reason.guidance
-                            + " 目標 " + id + "，擬派 " + assignment.role() + "，合格候選 " + eligible + "。不得重做成功操作。");
-                });
+        java.util.function.Consumer<String> record=message->auditAgent(task,AgentPolicy.COORDINATOR,message);
+        String confirmation=AgentPolicy.confirmOrRecheck(flow,source.role(),eligible,assignment.role(),facts,decision,
+                (coordinator,prompt,context,schema)->observeReadOnly(task,flow,AgentPolicy.COORDINATOR,".dispatch",prompt,
+                        flow.contract(source).goal(task.requestText())+context,schema,"DISPATCH",180,coordinator,()->""),
+                record,AgentDispatch.HandoffFormat::new);
+        review(task, flow, source, incident || !incidentId.isEmpty() ? LiveSupervisor.Priority.INCIDENT : LiveSupervisor.Priority.DISPATCH,
+                facts+confirmation+DispatchRecovery.recheckFacts(flow,incidentId),false,ResourcePolicy.active(flow) || !incidentId.isEmpty(),!incidentId.isEmpty())
+                .ifPresent(reason -> { throw DispatchRecovery.refusal(flow,reason,AgentDispatch.HandoffFormat::new); });
+    }
+
+    private void auditAgent(Task task,String actor,String message) {
+        if(attachmentAudit!=null) attachmentAudit.record(task.id(),actor,com.zipe.aiteam.store.AuditLog.ACTION_STATE,message);
     }
 
     Optional<LiveSupervisor.Concern> reviewDecision(Task task, FlowRun flow, Node node, LiveSupervisor.Priority priority, String facts) {
@@ -285,11 +312,15 @@ public class ConfiguredExecutor {
 
     private Optional<LiveSupervisor.Concern> review(Task task, FlowRun flow, Node node, LiveSupervisor.Priority priority,
                                                     String facts, boolean strict, boolean dispatch) {
+        return review(task,flow,node,priority,facts,strict,dispatch,strict);
+    }
+    private Optional<LiveSupervisor.Concern> review(Task task, FlowRun flow, Node node, LiveSupervisor.Priority priority,
+                                                    String facts, boolean strict, boolean dispatch, boolean required) {
         var role = node.executionRole(flow.snapshot.definition());
         String evidence = facts + resources(flow,node.role()) + memory.reference(task,flow) + AutonomousResolution.supervisionContext(flow) + "，當前角色 " + node.role() + "，歷史阻礙（非本輪結果） " + Diagnostics.clip(flow.lastBlockReason, 500)
                 + "，系統收據 " + lastSystemOperations(task.id()).stream().limit(10)
                     .map(r -> r.operation() + "=" + r.exitCode()).toList();
-        return supervisor.decision(task.id(), flow.node, priority, evidence, RequirementReview.reserveFinal(flow,node), strict, input -> {
+        return supervisor.decision(task.id(), flow.node, priority, evidence, RequirementReview.reserveFinal(flow,node), required, input -> {
             var binding=supervisor.forReview(flow,runtimes,priority);
             var runtime = binding.reviewer(runtimes.require(role.runtime()));
             Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
@@ -300,8 +331,8 @@ public class ConfiguredExecutor {
             var result = binding.assessDecision(runtime, subject, flow.contract(node).goal(Diagnostics.safe(task.requestText())), shared(task,flow,node)+RequirementReview.supervisionBudget(flow,node)+input+handoff, strict, dispatch,
                     Optional.of(priority).filter(p -> p==LiveSupervisor.Priority.FINAL_DRAFT && Collaboration.directed(flow))
                             .map(p -> EvidencePlan.open(flow).keySet()).orElse(Set.of()), review ->
-                    invoke(task, flow, "LIVE_REVIEW", node.role(), runtime,
-                            DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {}));
+                    DispatchRecovery.verified(invoke(task, flow, "LIVE_REVIEW", AgentPolicy.supervisor(flow,node.role()), runtime,
+                            DispatchInput.readOnly(task, flow, AgentPolicy.supervisor(flow,node.role()), review, root,runtime.id()), ignored -> {}), required && dispatch));
             java.util.function.Consumer<DecisionHistory.Entry> remember = entry ->
                     memory.observe(task,flow,ProjectMemory.Event.ADVISORY,entry.id(),entry.verdict()+" "+entry.concern()+" "+entry.evidence());
             if (dispatch) return DecisionHistory.dispatch(flow,result,remember);
@@ -320,8 +351,8 @@ public class ConfiguredExecutor {
         var target = flow.snapshot.definition().nodes().get(assignment.node());
         var eligible = check.eligible(assignment.node(), target);
         String reason = "所選角色缺少必要操作 " + missing + " 的工具權限：" + assignment.role() + "，合格候選 " + eligible;
-        if (eligible.isEmpty() || CentralDispatch.enabled(flow)) throw new IllegalArgumentException(reason);
-        throw new AgentDispatch.HandoffFormat(reason);
+        throw DispatchRecovery.failure(flow,eligible.isEmpty() || CentralDispatch.enabled(flow)
+                ? IllegalArgumentException::new : AgentDispatch.HandoffFormat::new,DispatchRecovery.Kind.ELIGIBILITY,reason);
     }
     void validateQaRehearsal(FlowRun flow, Node qa, List<Map.Entry<String, Operation>> operations) {
         var missing = missingOperations(flow, qa.role(), operations);
@@ -351,7 +382,7 @@ public class ConfiguredExecutor {
         Path call = Files.createTempDirectory(root, flow.node + "-call-");
         DispatchInput.requireAssets(flow, node, call);
         Role role = flow.dialogue ? flow.snapshot.definition().roles().get(node.role())
-                : node.executionRole(flow.snapshot.definition());
+                : AgentRouting.stage(flow,node,node.executionRole(flow.snapshot.definition()));
         AgentRuntime runtime = runtimes.require(role.runtime());
         Path cwd = checkedDirectory(task,flow,node,!flow.dialogue);
         String remoteNotice = remoteFreshness(flow, cwd);
@@ -417,14 +448,17 @@ public class ConfiguredExecutor {
         context.append(executionFacts(task, flow, node));
         context.append(remoteNotice);
         int timeoutSeconds = AutonomousRecovery.timeoutSeconds(flow, flow.node, node);
-        if (!flow.dialogue) context.append(AutonomousRecovery.timeBudgetNotice(flow, timeoutSeconds));
-        if (evidence != null) context.append("\n系統派工前證據（不是建置成功或真人核准）：").append(evidence);
+        String operationHead = !flow.dialogue && flow.workspaceReady ? workspaces.headSha(task.id()) : null;
+        boolean systemOperations = !flow.dialogue && !delegated && node.runsSystemOperations();
         if (flow.dialogue) {
             context.append(parentWorkspaceState(flow));
             // 每次組提示都重新查，改寫回覆時拿到的也是當下現況；不存進 flow.context，避免單筆上限截掉清單。
             context.append(DialogueReferences.collect(role.references()));
         } else {
-            context.append("\n本階段可使用／規畫的操作契約：").append(availableOperations(flow, node));
+            context.append(AutonomousRecovery.timeBudgetNotice(flow, timeoutSeconds));
+            if (evidence != null) context.append("\n系統派工前證據（不是建置成功或真人核准）：").append(evidence);
+            var operations = availableOperations(flow, node);
+            context.append("\n本階段可使用／規畫的操作契約：").append(operations);
             context.append(inspectionNotice(flow, node));
             context.append(projectVerificationNotice(flow, node));
             context.append(IssueTracker.continuationReviewNotice(flow, node, task.id()));
@@ -432,15 +466,16 @@ public class ConfiguredExecutor {
             context.append(ServiceDelivery.notice(flow, node, pendingCommits(task, flow, node)));
             context.append(SandboxE2e.notice(flow, node));
             context.append(DynamicPlan.plannerNotice(flow, node));
+            context.append(AgentPolicy.assignmentNotice(flow.snapshot.definition(), node));
+            context.append(ScriptPinChange.agentNotice(flow.snapshot.definition(), node));
+            context.append(OperationJobs.instruction());
+            context.append(new OperationJobs(props.homePath()).read(task.id(), flow.node, operationHead).notice());
+            context.append(commandPatterns(role, runtime, operations,
+                    !delegated && node.localTestNetwork(), systemOperations ? props.homePath() : null));
+            context.append(protectedPathNotice(flow.snapshot.definition(), flow.node, node.role(), runtimes::require));
         }
         context.append(CentralDispatch.notice(flow, node, eligibility(flow)));
         context.append(WorkBrief.notice(flow, node));
-        if (!flow.dialogue) context.append(ScriptPinChange.agentNotice(flow.snapshot.definition(), node));
-        String operationHead = !flow.dialogue && flow.workspaceReady ? workspaces.headSha(task.id()) : null;
-        if (!flow.dialogue) {
-            context.append(OperationJobs.instruction());
-            context.append(new OperationJobs(props.homePath()).read(task.id(), flow.node, operationHead).notice());
-        }
         if (flow.snapshot.definition().project().serviceTarget() != null) {
             String target = flow.snapshot.definition().project().serviceTarget().name();
             if (HandoffContext.needsServiceHistory(flow, node))
@@ -478,12 +513,6 @@ public class ConfiguredExecutor {
             context.append(DocOnlyChanges.implementationNotice(flow.snapshot.definition().project().verification().docOnlyPaths()))
                     .append(RequirementReview.imageNotice(flow));
         if (!flow.dialogue && node.gate() == Gate.VERIFICATION) context.append(changedFiles(task, flow));
-        boolean systemOperations = !flow.dialogue && !delegated && node.runsSystemOperations();
-        if (!flow.dialogue) {
-            context.append(commandPatterns(role, runtime, availableOperations(flow, node),
-                    !delegated && node.localTestNetwork(), systemOperations ? props.homePath() : null));
-            context.append(protectedPathNotice(flow.snapshot.definition(), flow.node, node.role(), runtimes::require));
-        }
         // 同一角色常同時負責訂計畫與驗收，角色提示會提到驗收要引用 plan_revision；
         // 但 plan_revision 是系統在計畫完成後依計畫內容計算的，訂計畫時本來就不存在。
         // boundary_conflict 會讓整份實作不被採用。#1016／#1017 的實作都成功了，卻把
@@ -663,8 +692,8 @@ public class ConfiguredExecutor {
                         var assessment=binding.assessLive(observer, request, view.goal(task.requestText()),
                                 shared(task,flow,node)+RequirementReview.supervisionBudget(flow,node)+facts+"\n"+progress
                                 +resources(flow,node.role())+memory.reference(task,flow), review ->
-                            invoke(task, flow, "LIVE_REVIEW", node.role(), observer,
-                                    DispatchInput.readOnly(task, flow, node.role(), review, root,observer.id()), ignored -> {}));
+                            invoke(task, flow, "LIVE_REVIEW", AgentPolicy.supervisor(flow,node.role()), observer,
+                                    DispatchInput.readOnly(task, flow, AgentPolicy.supervisor(flow,node.role()), review, root,observer.id()), ignored -> {}));
                         assessment.recordDrift(objection,facts+"\n"+progress);
                         return assessment.verdict(); });
             result = invoke(task, flow, "STAGE", node.role(), runtime, request, callback);
@@ -826,7 +855,7 @@ public class ConfiguredExecutor {
         Path dir=root.resolve(stage+"-support-"+pending.visit());
         return Workshop.route(flow,question,props.homePath(),dir,
                 (id,phase,instructions,schema) -> {
-                    var specialist=flow.snapshot.definition().roles().get(id);
+                    var specialist=AgentRouting.specialist(flow.snapshot.definition(),id,phase);
                     var client=runtimes.require(specialist.runtime());
                     String name=stage+"-"+pending.visit()+"-"+phase;
                     Path system=dir.resolve(phase+".md");
@@ -878,7 +907,7 @@ public class ConfiguredExecutor {
     }
 
     public AgentRuntime.RuntimeResult observeDraft(Task task, FlowRun flow, JsonNode draft, SandboxE2e.ReceiptRoute route) throws Exception {
-        String roleId = flow.snapshot.definition().project().dynamicPlan().observerRole();
+        String roleId = AgentPolicy.supervisor(flow, flow.snapshot.definition().project().dynamicPlan().observerRole());
         String name = flow.snapshot.definition().roles().get(roleId).name();
         return observeReadOnly(task, flow, roleId, ".observe-draft", WorkObserver.draftSystem(name),
                 WorkObserver.draftContext(draft, route, Traceability.baseline(flow)));
@@ -899,9 +928,37 @@ public class ConfiguredExecutor {
     }
 
     AgentRuntime.RuntimeResult inspectImplementation(Task task,FlowRun flow,String actor,String data) throws Exception {
+        if(flow.snapshot.definition().systemAgents()!=null && !AgentPolicy.INSPECTOR.equals(actor)) {
+            var team=flow.snapshot.definition();
+            var reader=com.zipe.aiteam.agents.EvidenceWork.reader(team,flow.node,actor);
+            var op=team.systemAgents().evidenceOperations().get(flow.node);
+            var result=observeReadOnly(task,flow,actor,".evidence",com.zipe.aiteam.agents.EvidenceWork.PROMPT,
+                    data+"\n可申請補驗的固定操作："+Objects.toString(op,"無"),com.zipe.aiteam.agents.EvidenceWork.SCHEMA,"EVIDENCE",180,reader,()->"");
+            recheckEvidence(task,flow,reader,result,op);
+            return result;
+        }
         return observeReadOnly(task,flow,actor,".completion",com.zipe.aiteam.review.CompletionReview.PROMPT,
                 data,com.zipe.aiteam.review.CompletionReview.SCHEMA,"OBSERVER",300,
-                flow.snapshot.definition().roles().get(actor),()->"");
+                AgentRouting.inspect(flow,actor),()->"");
+    }
+
+    private void recheckEvidence(Task task,FlowRun flow,Role reader,AgentRuntime.RuntimeResult result,String key) throws Exception {
+        var start=Objects.requireNonNull(flow.completionStart);
+        var node=AgentDispatch.effective(flow,flow.node);
+        if(!com.zipe.aiteam.agents.EvidenceWork.requested(flow,start,node,result,key)) return;
+        var team=flow.snapshot.definition();
+        var runtime=runtimes.require(reader.runtime());
+        var owner=team.roles().get(node.role());
+        var permitted=grantedOperations(reader,runtime,grantedOperations(owner,runtimes.require(owner.runtime()),OperationContract.forExecution(flow)));
+        var op=Objects.requireNonNull(permitted.get(key),"補驗操作超出授權");
+        var cwd=checkedDirectory(task,flow,node,true);
+        var proof=com.zipe.aiteam.review.OperationProof.create(flow,task.id(),workspaces,start);
+        var readOnly=SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()),runtime.escalationPins(props.userHome())));
+        var receipt=SystemOperationRunner.recheck(task.id(),flow.node,props.unitPrefix(),cwd,props.homePath(),key,op,
+                systemOperationPolicy(flow,cwd,readOnly,op),launcher(),Math.min(180,node.timeoutSeconds()),proof);
+        proof.remember(flow,start,List.of(receipt));
+        store.saveFlow(task.id(),flow);
+        auditAgent(task,com.zipe.aiteam.store.AuditLog.ACTOR_SYSTEM,"獨立補驗 "+receipt.auditLine(flow.node));
     }
 
     JsonNode reviewRequirements(Task task, FlowRun flow, String context) throws Exception {
@@ -954,7 +1011,7 @@ public class ConfiguredExecutor {
         var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt, background.get()
                 + ProjectKnowledge.handoff(flow,workspaces,cwd) + context + DecisionReview.observerFacts(flow,kind,() -> planningFacts(flow,cwd)) + resources(flow,roleId) + memory.reference(task,flow)
                 + Workshop.reviewOutputs(flow,root),
-                List.of("Read", "Grep", "Glob").stream().filter(tool -> !RequirementReview.intake(flow,current)
+                List.of("Read", "Grep", "Glob").stream().filter(tool -> !RequirementReview.intake(flow,current) && !DispatchRecovery.repairCall(kind)
                         || role.tools()!=null && role.tools().contains(tool)).toList(), schema, null, 10, Duration.ofSeconds(seconds),
                 SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
                 Objects.toString(role.model(), ""), role.reasoningEffort());

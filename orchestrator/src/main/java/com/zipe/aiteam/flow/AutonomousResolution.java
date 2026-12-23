@@ -324,7 +324,7 @@ final class AutonomousResolution {
                     涉及畫面時區分取得來源、擷取、匯出、實作寫入與獨立重驗。優先使用授權沙箱，不以自己的權限推論其他角色的能力。
                     已知操作仍要比對實際 argv、執行位置與證據，不可只憑 ID 認定能完成需求。
                     """);
-            out.append("團隊角色 ID（派工仍限合格候選）：").append(flow.snapshot.definition().roles().keySet()).append('\n');
+            out.append("團隊角色 ID（派工仍限合格候選）：").append(com.zipe.aiteam.agents.AgentPolicy.projectRoles(flow.snapshot.definition()).keySet()).append('\n');
             appendOperations(flow, out);
         }
         if (humanExit(node)) out.append("交真人時 resolution 放一筆，其他情形填 []。交代 problem、attempt、alternative、collaboration、")

@@ -129,9 +129,7 @@ public final class HumanOptions {
                     "說明如何檢閱驗收腳本，不會改變任務狀態。", ScriptPinChange.DIFF));
             if (canSupplement) options.add(new Option(SUPPLEMENT, "告訴它還缺什麼",
                     "新版不對時用：寫下要怎麼改，會交由分流重新派工；改完會再請你核准。", null));
-            if (briefReports) options.add(new Option(REPORT, "看結果摘要",
-                    "只顯示結果摘要，不會改變任務狀態。", "檢視完整報告"));
-            return List.copyOf(options);
+            return withReport(options, briefReports);
         }
 
         // 自動處理次數全部用完時，任何選項都不會讓任務往下跑；只提供承接成新任務。
@@ -149,11 +147,8 @@ public final class HumanOptions {
                             + "需求與測試計畫依新任務重新確認，開 PR 依新任務設定辦理。", SUCCESSOR_COMMAND));
             // 開 PR 與裁定待決問題都只往 PR 核准走，換手次數用完也能用（往前走的步數另給有界額度）。
             options.addAll(issueDecisionOptions(flow, ws));
-            String publish = publishHint(flow, ws);
-            if (publish != null) options.add(new Option(PUBLISH, "開 PR", publish, PUBLISH_COMMAND));
-            if (briefReports) options.add(new Option(REPORT, "看結果摘要",
-                    "只顯示結果摘要，不會改變任務狀態。", "檢視完整報告"));
-            return List.copyOf(options);
+            addPublish(options, flow, ws);
+            return withReport(options, briefReports);
         }
 
         boolean stuck = stuckAtLimit(flow);
@@ -191,9 +186,7 @@ public final class HumanOptions {
         if (!stuck) options.addAll(decisionOptions(flow, ws));
 
         // 開 PR 不重跑任何 agent 節點，卡在上限也能用。agent 的 publish 選項已經是同一個指令時不重複。
-        String publish = publishHint(flow, ws);
-        if (publish != null && options.stream().noneMatch(o -> PUBLISH_COMMAND.equals(o.command())))
-            options.add(new Option(PUBLISH, "開 PR", publish, PUBLISH_COMMAND));
+        addPublish(options, flow, ws);
 
         String restorable = flow.snapshot == null ? null : ContractRecovery.candidate(flow, ws.head(), ws.clean());
         if (restorable != null && ContractRecovery.resumeDeploy(flow, restorable, ws.head())) restorable = null;
@@ -262,6 +255,16 @@ public final class HumanOptions {
                             + "次數重新計算，需求與測試計畫依新任務重新確認，開 PR 依新任務設定辦理。", SUCCESSOR_COMMAND));
         }
 
+        return withReport(options, briefReports);
+    }
+
+    private static void addPublish(List<Option> options, FlowRun flow, Workspace ws) {
+        String publish = publishHint(flow, ws);
+        if (publish != null && options.stream().noneMatch(o -> PUBLISH_COMMAND.equals(o.command())))
+            options.add(new Option(PUBLISH, "開 PR", publish, PUBLISH_COMMAND));
+    }
+
+    private static List<Option> withReport(List<Option> options, boolean briefReports) {
         if (briefReports) options.add(new Option(REPORT, "看結果摘要",
                 "只顯示結果摘要，不會改變任務狀態。", "檢視完整報告"));
 

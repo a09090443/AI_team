@@ -1,6 +1,7 @@
 package com.zipe.aiteam.flow;
 
 import com.zipe.aiteam.review.RequirementReview;
+import com.zipe.aiteam.agents.DispatchRecovery;
 import com.zipe.aiteam.experience.ProjectMemory.Event;
 import com.zipe.aiteam.review.EvidencePlan;
 import com.zipe.aiteam.review.SourcePlan;
@@ -123,7 +124,8 @@ public final class FlowReports {
         boolean reviewable = consultBlock == null && centralViolation == null && operation != OperationDisposition.FAILED;
         if (reviewable) {
             var review = reconsiderEscalation(task, flow, node, report, result.permissionDenials());
-            if (review == StepAction.PROCEED && RequirementReview.needed(flow,node,report))
+            if (review == StepAction.PROCEED && RequirementReview.needed(flow,node,report)
+                    && !RequirementReview.resumingDispatch(task,flow,report))
                 review = reviewDraft(task,flow,node,report);
             if (review!=StepAction.PROCEED) return new StepResult<>(review,null);
         }
@@ -219,26 +221,18 @@ public final class FlowReports {
                 && Optional.ofNullable(flow.snapshot.definition().nodes().get(destination)).map(Node::workspace).orElse(false)
                 ? workspaces.headSha(task.id()) : null;
         String handoffCorrection = AutonomousResolution.dispatchCorrection(flow, node, destination, retryHead);
-        block = Optional.ofNullable(handoffCorrection).orElse(block);
         if (block == null && destination != null) {
             try {
-                assignment = AgentDispatch.choose(flow, node, destination, report, retryHead);
-                if (assignment != null) {
-                    String selector = CentralDispatch.coordinator(flow, node) ? "work_order" : "handoff";
-                    TeamCatalog.require(previousFinding == null || !flow.systemRetries.containsKey(flow.node + AgentDispatch.FORMAT_RETRY)
-                                    || !previousFinding.path("route").equals(report.path("route"))
-                                    || !previousFinding.path(selector).equals(report.path(selector)),
-                            "原樣重送已退回的派工，請依證據改派或調整方法");
-                    String written = report.path(selector).path("role").asText("");
-                    if (!written.equals(assignment.role()))
-                        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
-                                "節點 " + flow.node + " 的 " + selector + ".role 填「" + Diagnostics.clip(written, 200)
-                                        + "」，系統對應為唯一合格角色 " + assignment.role());
-                    if (Collaboration.directed(flow) && node.gate()==Gate.REQUIREMENTS)
-                        executor.validateAssignment(flow,assignment,report);
-                    else executor.validateAssignment(flow,assignment);
-                    executor.reviewAssignment(task, flow, node, assignment, report);
-                }
+                var checked=checkDispatch(task,flow,node,destination,report,retryHead,previousFinding,handoffCorrection,result.permissionDenials(),runner.role());
+                assignment=checked.assignment();
+                flow.pendingDispatchReview=null;
+                var recheck=RequirementReview.recheckDispatch(flow,node,report,checked.report(),
+                        () -> reviewDraft(task,flow,node,checked.report()));
+                if (recheck!=StepAction.PROCEED) return new StepResult<>(recheck,null);
+                report=checked.report();
+                handoffCorrection=null;
+            } catch (DispatchRecovery.Fault rejected) {
+                block=rejected.getMessage();
             } catch (IllegalArgumentException e) {
                 block = "自主派工未通過：" + e.getMessage();
                 if (CentralDispatch.coordinator(flow, node)) {
@@ -249,17 +243,18 @@ public final class FlowReports {
             }
         }
 
-        if (block == null) {
-            flow.systemRetries.remove(flow.node + AgentDispatch.FORMAT_RETRY);
-            flow.systemRetries.remove(flow.node + SandboxE2e.MISSING_RUN_RETRY); // 下一次部署換代可再補跑一次
-            flow.systemRetries.remove(flow.node + ReviewCoverage.RETRY);
-        }
+        flow.pendingDispatchReview=null;
         // 工作圖觀察者（Phase C2b，opt-in＋有界 budget）：決定性檢查都過後，對動態工作項喚唯讀 AI 判是否偏離目標；
         // 判定 DRIFTING 時 block 轉非空，交既有 blocked 路由（工作項的 blocked＝triage），觀察者本身不擴權、不停人。
         if (block == null && flow.workGraphInstantiated && WorkObserver.canObserve(flow)
                 && !com.zipe.aiteam.review.CompletionReview.required(flow,runner))
             block = engine.observeDrift(task, flow, report);
-        if (block == null) flowWorkspace.commitAssignedImplementation(task, flow, node);
+        if (block == null) {
+            flowWorkspace.commitAssignedImplementation(task, flow, node);
+            flow.systemRetries.remove(flow.node + AgentDispatch.FORMAT_RETRY);
+            flow.systemRetries.remove(flow.node + SandboxE2e.MISSING_RUN_RETRY);
+            flow.systemRetries.remove(flow.node + ReviewCoverage.RETRY);
+        }
         // PR 衝突同步：合併結果由系統核對，不採信實作角色的自陳（#1056）。
         if (block == null && PullRequestSync.resolving(flow, flow.node)) {
             var round = flow.pullRequestSync;
@@ -332,6 +327,52 @@ public final class FlowReports {
         }
         return StepResult.ready(new ReportDecision(report, block, consultBlock, issueBlock, gateReason,
                 blockAudited, coverage, previousFinding, assignment, handoffCorrection, route));
+    }
+
+    DispatchRecovery.Outcome checkDispatch(Task task,FlowRun flow,Node node,String destination,
+                                                    JsonNode original,String retryHead,JsonNode previousFinding,String preflight,JsonNode denials,String producer) {
+        String selector=CentralDispatch.coordinator(flow,node)?"work_order":"handoff";
+        var context=new DispatchRecovery.Context(flow,task.id(),producer,destination,selector,flow.node+AgentDispatch.FORMAT_RETRY,
+                () -> {
+                    var check=executor.eligibility(flow,DispatchRecovery.baseline(flow,node,original));
+                    var target=flow.snapshot.definition().nodes().get(destination);
+                    return DispatchRecovery.qualifications(target,role->check.missing(destination,role));
+                },()->CentralDispatch.inputs(flow,destination,DispatchRecovery.head(flow,retryHead,()->workspaces.headSha(task.id()))),new DispatchRecovery.Channel() {
+                    public JsonNode call(DispatchRecovery.Request request) throws Exception {
+                        return executor.repairDispatch(task,flow,node,request);
+                    }
+                    public void checkpoint(DispatchRecovery.Event event) {
+                        DispatchRecovery.pin(flow,event,original,denials,producer);
+                        store.saveFlow(task.id(),flow);
+                        audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,DispatchRecovery.receipt(flow,event));
+                    }
+                });
+        return DispatchRecovery.execute(context,original,(report,decision,incident)->{
+            DispatchRecovery.preflight(preflight);
+            return verifyDispatch(task,flow,node,destination,report,retryHead,previousFinding,selector,decision,incident);
+        });
+    }
+
+    private AgentDispatch.Assignment verifyDispatch(Task task,FlowRun flow,Node node,String destination,JsonNode report,
+            String retryHead,JsonNode previousFinding,String selector,JsonNode decision,String incident) {
+        var assignment = AgentDispatch.choose(flow, node, destination, report, retryHead);
+        if (assignment != null) {
+            TeamCatalog.require(previousFinding == null || !flow.systemRetries.containsKey(flow.node + AgentDispatch.FORMAT_RETRY)
+                            || !previousFinding.path("route").equals(report.path("route"))
+                            || !previousFinding.path(selector).equals(report.path(selector)),
+                    "原樣重送已退回的派工，請依證據改派或調整方法");
+            String written = report.path(selector).path("role").asText("");
+            if (!written.equals(assignment.role()))
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+                        "節點 " + flow.node + " 的 " + selector + ".role 填「" + Diagnostics.clip(written, 200)
+                                + "」，系統對應為唯一合格角色 " + assignment.role());
+            if (Collaboration.directed(flow) && node.gate()==Gate.REQUIREMENTS)
+                executor.validateAssignment(flow,assignment,report);
+            else executor.validateAssignment(flow,assignment);
+            if (incident.isEmpty()) executor.reviewAssignment(task, flow, node, assignment, report);
+            else executor.reviewCorrected(task,flow,node,assignment,report,decision,incident);
+        }
+        return assignment;
     }
 
     private StepAction reviewDraft(Task task, FlowRun flow, Node node, JsonNode report) throws Exception {

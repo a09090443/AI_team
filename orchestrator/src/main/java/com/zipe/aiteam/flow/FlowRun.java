@@ -9,11 +9,20 @@ import java.util.*;
 public class FlowRun {
     /** Telemetry correlation only. Never restore a pending call from a task snapshot. */
     @com.fasterxml.jackson.annotation.JsonIgnore public transient String metricExecution;
+    @com.fasterxml.jackson.annotation.JsonIgnore public transient String lastDispatchExecution;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public com.zipe.aiteam.review.DraftRevision.Saved revisionDraft;
     public TeamDefinition.Snapshot snapshot;
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Map<String,com.zipe.aiteam.agents.AgentRouting.Selection> modelSelections = new LinkedHashMap<>();
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Map<String,com.zipe.aiteam.agents.EvidenceWork> evidenceWork = new LinkedHashMap<>();
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public com.zipe.aiteam.slack.InboundFiles.Index attachments;
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Map<String,com.zipe.aiteam.agents.DispatchRecovery.Event> dispatchIncidents = new LinkedHashMap<>();
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public com.zipe.aiteam.agents.DispatchRecovery.Pending pendingDispatchReview;
     public String node;
     /** 由引擎在準備工作驗收後綁定，舊快照無此欄位。 */
     public record FinalDelivery(String node, String review, String head, String planRevision) {}
@@ -149,7 +158,7 @@ public class FlowRun {
         flow.requirementMemory = com.zipe.aiteam.review.RequirementMemory.create(flow);
         flow.advisoryReview = RequirementReview.policy(snapshot.definition()) != null;
         flow.executionRecovery = flow.taskContract && flow.advisoryReview;
-        flow.evidenceRecovery = flow.executionRecovery;
+        flow.evidenceRecovery = flow.executionRecovery || snapshot.definition().systemAgents()!=null;
         return flow;
     }
 

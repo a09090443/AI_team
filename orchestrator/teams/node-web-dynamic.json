@@ -1,5 +1,30 @@
 {
   "version": 2,
+  "systemAgents": {
+    "enabled": false,
+    "dispatchers": [
+      "planner",
+      "triage"
+    ],
+    "skills": {
+      "builder": ["backend.implement"],
+      "tester": [
+        "evidence.collect",
+        "test.plan",
+        "test.verify"
+      ],
+      "security_auditor": ["code.review"]
+    },
+    "requires": {
+      "impl-tmpl": ["backend.implement"],
+      "plan-tmpl": ["test.plan"],
+      "verify-tmpl": ["test.verify"],
+      "review-tmpl": ["code.review"]
+    },
+    "evidenceOwners": {
+      "impl-tmpl": "tester"
+    }
+  },
   "id": "node-web-dynamic",
   "coordination": { "dispatcher": "triage" },
   "project": {

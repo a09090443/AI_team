@@ -197,6 +197,12 @@ agent_team/
 │   │   │   ├── InlineLearning.java   # 低用量模式沿用驗收與審查回合並核對來源
 │   │   │   ├── MemoryMaintenance.java # 停薦、證據重驗、修正合併及保存期限
 │   │   │   └── ExperienceLearner.java # 結案補單、萃取、獨立驗證與保存
+│   │   ├── agents/                   # 系統角色與工作能力配置
+│   │   │   ├── AgentPolicy.java      # 編譯角色及專業資格，套用到任務快照
+│   │   │   ├── DispatchRecovery.java # 派工異常的修正單、證據、檢查點及重驗
+│   │   │   ├── AgentRouting.java     # 工作選模、續跑固定與稽核原因
+│   │   │   ├── EvidenceWork.java     # 建立獨立唯讀補證單與查重
+│   │   │   └── ModelPolicy.java      # 驗證模型、推理強度及環境覆寫
 │   │   ├── flow/                     # 配置式（v2）流程引擎與工作契約
 │   │   │   ├── AutonomousResolution.java # 工作圖驗收預檢與真人升級前的證據核對
 │   │   │   ├── ReportRecovery.java   # 隔離既有回報補件契約、重送鍵與優先順序
@@ -405,6 +411,8 @@ agent_team/
 │   │       ├── WorkspaceManager.java # 每任務獨立 clone 工作區
 │   │       └── WorkspaceReclaimer.java # 磁碟不足／閒置時回收工作區建置產物
 │   ├── src/main/resources/
+│   │   ├── system-agents/
+│   │   │   └── models.json           # 系統角色各項工作的模型預設值
 │   │   ├── application.yml           # Spring 設定：SQLite 路徑、預設無 HTTP server（監控頁開啟時才啟用）
 │   │   ├── system-operations/
 │   │   │   ├── isolated-build.py     # 在私有暫存區預檢、建置並比對原始碼，產物不回寫
@@ -436,6 +444,8 @@ agent_team/
 │   │   │   ├── DeliveryPolicyTest.java # 分類、混合來源及審查效力回歸
 │   │   │   ├── InternalDeliveryTest.java # 角色異議、交付限制與竄改回歸
 │   │   │   ├── AcceptanceControlTest.java # 核准、變更預算、重啟與驗收差異回歸
+│   │   │   ├── SystemAgentsTest.java # 系統與專案分離、模型快照及跨專案補證回歸
+│   │   │   ├── DispatchRecoveryTest.java # 派工異常的跨角色修正、權限及重啟測試
 │   │   │   ├── FlowBranchBudgetTest.java # javac 統計流程分支與新增字串特判
 │   │   │   ├── FlowEngineTest.java   # 流程、重驗、相容分支評估及派工回歸
 │   │   │   ├── RulesProposalTest.java   # rules 提案路徑、原文雜湊、符號／硬連結與 Linux 套用測試
@@ -518,6 +528,7 @@ agent_team/
 │   │   ├── prompts/                  # 節點提示
 │   │   │   ├── shared.md             # 所有角色共用的工作分類、任務效率與協作規則（sharedInstructions）
 │   │   │   ├── coordinator.md        # PM 協調角色的共用提示（需求、分流與直接對話共用）
+│   │   │   ├── dispatch-recovery.md # 唯讀派工異常監督指示
 │   │   │   ├── requirement-review.md # 唯讀需求審核指示
 │   │   │   ├── intake.md             # 需求整理的階段指示（只掛在需求節點）
 │   │   │   ├── design.md             # 設計（Architecture）
@@ -534,6 +545,7 @@ agent_team/
 │   │   │   ├── triage.md             # 受阻分流（PM）
 │   │   │   └── planner.md            # 任務導向動態拆解 planner 的規劃提示（dynamicPlan）
 │   │   └── schemas/                  # 節點輸出 JSON schema
+│   │       ├── dispatch-recovery.json # 監督者指派修正工作的契約
 │   │       ├── service.json          # 服務目標與逐項可用性證據
 │   │       ├── requirement-review.json # 五問逐題判定與查證依據
 │   │       ├── requirements.json
@@ -730,7 +742,7 @@ agent_team/
     │   ├── configuration.md          # 設定參考
     │   ├── contributing.md           # 修改專案的規則
     │   └── ai-tools.md               # 各 AI 工具的規則、skills、MCP 設定與同步
-    ├── docs/                         # 所有原始文件（/docs/），清單見文件目錄，img/monitor/ 收錄監控操作截圖（含 advice.png 五問展開、recovery-filter.png 排錯事件篩選、robot-live.png 動態流程即時呼叫、graph-plan.png 本次規劃、graph-event.png 事件反查角色、replay-running.png 重播執行時段、replay-highlights.png 精華重播合併事件、graph-order.png 實際執行順序、graph.png 完整配置圖、metrics-sessions.png 與 db-*.png 本機管理與 fleet-*.png 多主機管理畫面）
+    ├── docs/                         # 所有原始文件（/docs/），清單見文件目錄，img/monitor/ 收錄監控操作截圖（含 advice.png 五問展開、dispatch-recovery.png 派工異常重驗、recovery-filter.png 排錯事件篩選、robot-live.png 動態流程即時呼叫、graph-plan.png 本次規劃、graph-event.png 事件反查角色、replay-running.png 重播執行時段、replay-highlights.png 精華重播合併事件、graph-order.png 實際執行順序、graph.png 完整配置圖、metrics-sessions.png 與 db-*.png 本機管理與 fleet-*.png 多主機管理畫面）
     │   ├── agent-troubleshooting.md  # 以換圖案例教學多角色自主排錯與重驗
     │   ├── agent-supervision.md  # 監督機制：比對監督時點、反證轉送與階段定義，確認介入是否改變派工。
     │   ├── agent-memory.md  # 記憶機制：從不完整的產物索引回查來源、版本與使用紀錄，驗證重用成效。

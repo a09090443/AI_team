@@ -141,7 +141,7 @@ public class FlowEngine {
     String observeDraft(Task task, FlowRun flow, JsonNode report) {
         var receiptRoute = DynamicPlan.draftReceiptRoute(flow, report);
         if (receiptRoute == null) return null;
-        String role = flow.snapshot.definition().project().dynamicPlan().observerRole();
+        String role = com.zipe.aiteam.agents.AgentPolicy.supervisor(flow, flow.snapshot.definition().project().dynamicPlan().observerRole());
         try {
             var result = executor.observeDraft(task, flow, report, receiptRoute);
             var verdict = result.structuredOutput();
@@ -242,8 +242,8 @@ public class FlowEngine {
         // 重生後 dynamicPlan 會清空：先把觀察者需要的 budget、角色與計畫存進 flow（取自目前骨架的政策）。
         var policy = flow.snapshot.definition().project().dynamicPlan();
         flow.observeDriftBudget = policy.observeDriftBudget();
-        flow.observerRole = policy.observerRole() == null
-                ? flow.snapshot.definition().nodes().get(policy.planner()).role() : policy.observerRole();
+        flow.observerRole = com.zipe.aiteam.agents.AgentPolicy.supervisor(flow, policy.observerRole() == null
+                ? flow.snapshot.definition().nodes().get(policy.planner()).role() : policy.observerRole());
         flow.workPlan = plan;
         var newSnapshot = DynamicPlan.regenerate(flow.snapshot.definition(), plan, Traceability.baseline(flow),
                 flow.snapshot.repository(), flow.snapshot.assets(), intakeId);
@@ -374,7 +374,11 @@ public class FlowEngine {
         StepAction preparation = prepareNode(task, flow, node, attempt);
         if (preparation != StepAction.PROCEED) return preparation;
 
-        StepResult<NodeExecution> execution = executeNode(task, flow, node, attempt);
+        StepResult<NodeExecution> execution = com.zipe.aiteam.agents.DispatchRecovery.resume(flow,node,task,
+                target->CentralDispatch.inputs(flow,target,com.zipe.aiteam.agents.DispatchRecovery.head(flow,null,
+                        ()->workspaces.headSha(task.id()))),
+                ()->executeNode(task,flow,node,attempt),
+                saved->StepResult.ready(new NodeExecution(node,saved,saved.structuredOutput())));
         if (execution.action() != StepAction.PROCEED) return execution.action();
 
         StepResult<ReportDecision> decision = flowReports.validateNodeReport(task, flow, node, execution.value(), attempt);

@@ -50,6 +50,19 @@ class RoleProgressTest {
         });
     }
 
+    @Test void systemProgressUsesMainAppAndNeverMentionsProjectReviewer() throws Exception {
+        var team=flow.snapshot.definition();
+        var system=new Role("AI Team｜獨立查核","codex","model","prompt",null,null,List.of("Read"),"medium",null);
+        when(team.systemAgents()).thenReturn(mock(com.zipe.aiteam.agents.AgentPolicy.class));
+        when(team.roles()).thenReturn(Map.of("system_inspector",system,"verify",checker));
+        when(slack.post(eq(SlackNotifier.Identity.SYSTEM),eq("channel"),eq("parent"),anyString())).thenReturn("system-ts");
+        run("system_inspector","LIVE_REVIEW","ADVICE");
+        progress.flush();
+        verify(slack).post(eq(SlackNotifier.Identity.SYSTEM),eq("channel"),eq("parent"),contains("獨立查核｜五問風險分析"));
+        verify(slack,atLeastOnce()).updateSystemProgress(eq("channel"),eq("system-ts"),anyString());
+        verify(slack,never()).postConfigured(any(),any(),any(),any());
+    }
+
     @AfterEach void close() { progress.close(); }
 
     RuntimeResult run(String actor, String kind, String verdict) {

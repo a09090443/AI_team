@@ -3,6 +3,7 @@ package com.zipe.aiteam.monitor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zipe.aiteam.config.AiTeamProperties;
 import com.zipe.aiteam.flow.FlowRun;
+import com.zipe.aiteam.agents.DispatchRecovery.*;
 import com.zipe.aiteam.flow.TeamCatalog;
 import com.zipe.aiteam.store.AuditLog;
 import com.zipe.aiteam.store.TaskStore;
@@ -118,6 +119,21 @@ class MonitorControllerTest {
                 .andExpect(jsonPath("$.flow.node").value("implementation"))
                 .andExpect(jsonPath("$.flow.project").exists());
         mvc.perform(get("/monitor/api/tasks/1002")).andExpect(status().isOk()).andExpect(jsonPath("$.flow").doesNotExist());
+    }
+
+    @Test void recoveryShowsAssignmentAndVerificationWithoutRawReplies() throws Exception {
+        var flow = store.flow("1001").orElseThrow();
+        flow.dispatchIncidents.put("incident",new Event("incident","intake","plan","coordinator",
+                Kind.PROPOSAL,"handoff","invalid",java.util.List.of("tester"),"version",State.VERIFIED,
+                new Order("incident","REVISE","coordinator","evidence","private instructions","recheck"),
+                JSON.createObjectNode().put("role","tester").put("reason","private response"),"verified"));
+        store.saveFlow("1001",flow);
+        mvc.perform(get("/monitor/api/tasks/1001/recovery"))
+                .andExpect(jsonPath("$.dispatchIncidents.incident.state").value("VERIFIED"))
+                .andExpect(jsonPath("$.dispatchIncidents.incident.owner").value("coordinator"))
+                .andExpect(jsonPath("$.dispatchIncidents.incident.selected").value("tester"))
+                .andExpect(content().string(not(containsString("private instructions"))))
+                .andExpect(content().string(not(containsString("private response"))));
     }
 
     @Test void overviewAndRecoverySeparateHumanWaitFromBlockedFindings() throws Exception {

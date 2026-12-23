@@ -13,7 +13,7 @@ import org.slf4j.LoggerFactory;
 public final class RoleProgress implements AutoCloseable {
     private record ThreadKey(String channel, String thread, String task) {}
     private record Key(ThreadKey thread, String node, int visit, String account) {}
-    private record Work(Key key, Role role, String label, boolean stage, boolean delegated) {}
+    private record Work(Key key, Role role, String label, boolean stage, boolean delegated, boolean main) {}
     private static final class Card {
         String ts, handoff = "", last;
         boolean switched;
@@ -82,19 +82,22 @@ public final class RoleProgress implements AutoCloseable {
         var fallback = node.protectedPathFallback();
         boolean delegated = fallback != null && id.equals(fallback.role());
         Role role = team.roles().get(delegated ? node.role() : id);
-        if (role == null || !slack.independent(role)) return null;
+        boolean main=com.zipe.aiteam.agents.AgentPolicy.system(team,id);
+        if (role == null || !main && !slack.independent(role)) return null;
         String label = switch (kind) {
             case "STAGE" -> SlackAudience.stageName(node);
             case "RULES" -> "實作前準備";
             case "OBSERVER" -> "獨立核對";
-            case "LIVE_REVIEW" -> "執行中複核";
+            case "LIVE_REVIEW" -> com.zipe.aiteam.agents.AgentPolicy.INSPECTOR.equals(id) && main ? "五問風險分析" : "執行中複核";
+            case "EVIDENCE" -> "獨立補證";
+            case "DISPATCH" -> "派工核對";
             case "CONSULT", "SUPPORT" -> "協作查證";
             default -> null;
         };
         if (label == null) return null;
         var thread = new ThreadKey(task.slackChannel(), task.slackThreadTs(), task.id());
-        var key = new Key(thread, flow.node, flow.visits.getOrDefault(flow.node, 0), role.botTokenEnv());
-        return new Work(key,role,label,kind.equals("STAGE"),delegated);
+        var key = new Key(thread, flow.node, flow.visits.getOrDefault(flow.node, 0), main?id:role.botTokenEnv());
+        return new Work(key,role,main?role.name()+"｜"+label:label,kind.equals("STAGE"),delegated,main);
     }
 
     public static final class Call implements AutoCloseable {
@@ -143,7 +146,7 @@ public final class RoleProgress implements AutoCloseable {
         active.put(work.key,work);
         Work from = previous.get(work.key.thread);
         if (work.stage) previous.remove(work.key.thread);
-        if (card.handoff.isEmpty() && from != null && !from.key.account.equals(work.key.account)) {
+        if (card.handoff.isEmpty() && from != null && !from.main && !from.key.account.equals(work.key.account)) {
             String mention = slack.mentionConfigured(from.role);
             if (mention != null && mention.matches("<@[UW][A-Z0-9]+>")) card.handoff = "接續 " + mention + " 的工作。";
         }
@@ -166,8 +169,10 @@ public final class RoleProgress implements AutoCloseable {
         if (text.equals(card.last)) return;
         try {
             if (card.ts == null) {
-                card.ts = slack.postConfigured(work.role,thread.channel,thread.thread,text);
+                card.ts = work.main ? slack.post(SlackNotifier.Identity.SYSTEM,thread.channel,thread.thread,text) : slack.postConfigured(work.role,thread.channel,thread.thread,text);
                 if (card.ts == null) return;
+            } else if (work.main) {
+                if (!slack.updateSystemProgress(thread.channel,card.ts,text)) return;
             } else if (!slack.updateConfigured(work.role,thread.channel,card.ts,text)) {
                 if (card.calls > 0 || !slack.updateConfigured(work.role,thread.channel,card.ts,text)) return;
             }
@@ -187,7 +192,7 @@ public final class RoleProgress implements AutoCloseable {
             this.slack=slack; this.task=task; this.flow=flow; this.observer=observer;
         }
         @Override public RuntimeResult inspect(String actor,String data) throws Exception {
-            try { inspector=work(slack,task,flow,actor,"OBSERVER"); }
+            try { if (flow.snapshot.definition().systemAgents()==null || com.zipe.aiteam.agents.AgentPolicy.INSPECTOR.equals(actor)) inspector=work(slack,task,flow,actor,"OBSERVER"); }
             catch (RuntimeException e) { failure(); }
             return observer.inspect(actor,data);
         }

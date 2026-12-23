@@ -218,6 +218,17 @@ public class MonitorController {
                     "automaticHandoffs", "assignmentHistory", "workOrders", "visits", "heads", "consultations",
                     "requirementReviews", "requirementSeal", "executionRecovery", "consultUsed", "automaticHandoffHops"))
                 result.set(key, tree.get(key));
+            var incidents = result.putObject("dispatchIncidents");
+            tree.path("dispatchIncidents").fields().forEachRemaining(entry -> {
+                var incident=entry.getValue();
+                var view=incidents.putObject(entry.getKey());
+                for (String field : List.of("source","target","producer","kind","field","actual","eligible","state","note"))
+                    if (incident.hasNonNull(field)) view.set(field, incident.get(field));
+                var order=incident.path("order");
+                for (String field : List.of("action","owner","evidence","verify"))
+                    if (order.hasNonNull(field)) view.set(field,order.get(field));
+                if (incident.at("/reply/role").isTextual()) view.put("selected",incident.at("/reply/role").asText());
+            });
             var reports = result.putObject("reports");
             tree.path("receipts").fields().forEachRemaining(e -> {
                 var report = reports.putObject(e.getKey());

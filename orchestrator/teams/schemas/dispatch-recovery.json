@@ -1,0 +1,41 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "incident": {
+      "type": "string"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "REVISE",
+        "EVIDENCE",
+        "REPLAN",
+        "BLOCK"
+      ]
+    },
+    "owner": {
+      "type": "string"
+    },
+    "evidence": {
+      "type": "string",
+      "minLength": 1
+    },
+    "instruction": {
+      "type": "string",
+      "minLength": 1
+    },
+    "verify": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "incident",
+    "action",
+    "owner",
+    "evidence",
+    "instruction",
+    "verify"
+  ]
+}

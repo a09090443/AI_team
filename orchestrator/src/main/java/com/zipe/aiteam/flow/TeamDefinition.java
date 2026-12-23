@@ -21,7 +21,17 @@ public record TeamDefinition(int version, String id, Project project, Map<String
                              /** 選填：唯一派工角色的入口節點；舊快照省略時沿用上游交接。 */
                              @JsonInclude(JsonInclude.Include.NON_NULL) Coordination coordination,
                              @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.experience.MemoryPolicy experienceMemory,
-                             @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.review.ResourcePolicy resources) {
+                             @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.review.ResourcePolicy resources,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.agents.AgentPolicy systemAgents) {
+    public TeamDefinition {
+        if (systemAgents != null && !systemAgents.enabled()) systemAgents=null;
+    }
+    public TeamDefinition(int version, String id, Project project, Map<String, Role> roles,
+                          String entry, int maxTransitions, Map<String, Node> nodes, Collaboration collaboration,
+                          String sharedInstructions, AttachmentPolicy attachments, GithubIssues githubIssues, Coordination coordination,
+                          com.zipe.aiteam.experience.MemoryPolicy memory, com.zipe.aiteam.review.ResourcePolicy resources) {
+        this(version,id,project,roles,entry,maxTransitions,nodes,collaboration,sharedInstructions,attachments,githubIssues,coordination,memory,resources,null);
+    }
     public TeamDefinition(int version, String id, Project project, Map<String, Role> roles,
                           String entry, int maxTransitions, Map<String, Node> nodes, Collaboration collaboration,
                           String sharedInstructions, AttachmentPolicy attachments, GithubIssues githubIssues, Coordination coordination,
@@ -261,13 +271,14 @@ public record TeamDefinition(int version, String id, Project project, Map<String
                            @JsonInclude(JsonInclude.Include.NON_NULL) RequirementReview.Policy requirementReview,
                            @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean autoCreatePullRequest,
                            @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.publish.InternalDelivery.Policy internalDelivery,
-                           @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.review.ProjectKnowledge.Policy knowledgeDiscovery) {
+                           @JsonInclude(JsonInclude.Include.NON_NULL) com.zipe.aiteam.review.ProjectKnowledge.Policy knowledgeDiscovery,
+                           @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean dispatchRecovery) {
         public Autonomy(int recoveries, int timeout, int continuations, boolean change, boolean routing,
                         boolean defer, int rounds, boolean sync, boolean coverage, boolean pin, boolean resolution,
                         boolean capability, RequirementReview.Policy review, boolean autoPr,
                         com.zipe.aiteam.publish.InternalDelivery.Policy delivery) {
             this(recoveries,timeout,continuations,change,routing,defer,rounds,sync,coverage,pin,resolution,
-                    capability,review,autoPr,delivery,null);
+                    capability,review,autoPr,delivery,null,false);
         }
         public Autonomy(int modelTimeoutRecoveries, int maxTimeoutSeconds, int verificationContinuations,
                         boolean requirementChangeOptions, boolean channelCommandRouting, boolean deferUnverifiable,

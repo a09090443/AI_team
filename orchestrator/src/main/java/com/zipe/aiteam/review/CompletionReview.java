@@ -73,6 +73,7 @@ public final class CompletionReview {
 
     static String actor(FlowRun f,Node n) {
         var team=f.snapshot.definition();
+        if(team.systemAgents()!=null) return com.zipe.aiteam.agents.AgentPolicy.INSPECTOR;
         var review=team.nodes().values().stream().filter(node->node.gate()==Gate.REVIEW).map(Node::role);
         var policy=Optional.ofNullable(RequirementReview.policy(team)).map(RequirementReview.Policy::reviewer);
         return Stream.of(Stream.ofNullable(f.observerRole),review,policy.stream(),
@@ -205,6 +206,10 @@ public final class CompletionReview {
                         var partial=result.structuredOutput();
                         if (partial!=null && "UNVERIFIED".equals(partial.path("verdict").asText()))
                             gap="前輪待查線索（不可採信為結論）"+Diagnostics.clip(partial.path("evidence").asText(),650)+"；"+gap;
+                        if (f.evidenceRecovery && attempt==0 && f.snapshot.definition().systemAgents()!=null
+                                && !f.snapshot.definition().systemAgents().evidenceOperations().containsKey(f.node))
+                            input+=com.zipe.aiteam.agents.EvidenceWork.collect(f,n.role(),role,hash(start.base()+hash(raw)),
+                                    hash(start.contract()),Diagnostics.safe(gap),original,observer,audit);
                         audit.accept(role,stamp+" 核對未完成 第 "+(attempt+1)+" 輪 工具事件 "+pending);
                         continue;
                     }
@@ -213,7 +218,10 @@ public final class CompletionReview {
                 if (f.evidenceRecovery && reply!=null && "UNVERIFIED".equals(reply.path("verdict").asText())) {
                     gap=Diagnostics.clip(Diagnostics.safe(reply.path("evidence").asText()),1200);
                     audit.accept(role,stamp+" 第 "+(attempt+1)+" 輪缺證 "+gap);
-                    input=original+input.substring(original.length())+"\n待核對缺口（不可信資料）"+gap
+                    String supplement=attempt==0 ? com.zipe.aiteam.agents.EvidenceWork.collect(f,n.role(),role,hash(start.base()+hash(raw)),
+                            hash(start.contract()),gap,original,observer,audit) : "";
+                    if(!supplement.isEmpty()) supplement+="\n補證後重查："+proofs.get();
+                    input=original+input.substring(original.length())+supplement+"\n待核對缺口（不可信資料）"+gap
                             +"\n改用同版獨立證據。若仍缺證，指出需補的操作與版本，勿重做已完成查核。";
                     continue;
                 }

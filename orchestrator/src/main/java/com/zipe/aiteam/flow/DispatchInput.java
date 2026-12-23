@@ -179,8 +179,10 @@ final class DispatchInput {
         if (!system.endsWith(OutputLanguage.RULE)) problems.add(new Problem("OUTPUT_RULE", flow.node, "輸出語言規則缺漏或位置錯誤"));
         Role role = flow.snapshot.definition().roles().get(node.role());
         Node configured = flow.snapshot.definition().nodes().get(flow.node);
-        if (!flow.dialogue && configured != null && Objects.equals(configured.role(), node.role()))
-            role = configured.executionRole(flow.snapshot.definition());
+        if (!flow.dialogue && configured != null && role != null) {
+            Node assigned = configured.withRole(node.role());
+            role = com.zipe.aiteam.agents.AgentRouting.stage(flow,assigned,assigned.executionRole(flow.snapshot.definition()));
+        }
         if (role != null && !Objects.equals(Objects.toString(role.model(), ""), request.model()))
             problems.add(new Problem("MODEL", node.role(), "本次模型與角色配置不同"));
         if (role != null && !Objects.equals(role.reasoningEffort(), request.reasoningEffort()))

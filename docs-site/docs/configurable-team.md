@@ -89,9 +89,65 @@ node-web 的 `frontend` 角色 2026-11-08 起使用 UI/UX prompt `prompts/fronte
 
 overlay 本身的版本管理（私有 repo 或本機紀錄）由各實例的維運者決定。
 
+## 系統與專案角色分離
+
+v2 的四個內附範例預設關閉。先核對團隊 JSON 的 `systemAgents`，在服務的非機密環境設定 `AI_TEAM_SYSTEM_AGENTS=true`，重啟後建立新任務。既有快照不會重編。自訂配置先補齊下列欄位，參考 `teams/node-web.json`。以下只展示一個實作節點。
+
+```json
+{
+  "systemAgents": {
+    "enabled": true,
+    "dispatchers": ["triage"],
+    "skills": {"builder": ["backend.implement"], "tester": ["evidence.collect"]},
+    "requires": {"implementation": ["backend.implement"]},
+    "evidenceOwners": {"implementation": "tester"}
+  }
+}
+```
+
+| 身分 | 責任與觸發條件 |
+|---|---|
+| 專案 PM | 保留入口、需求基準、直接對話與初始提案。原角色 ID 可繼續使用 coordinator。 |
+| `system_coordinator` | 接手 dispatchers 指定的原 PM 固定唯讀 REPORT 節點，含規劃與分流。多位合格候選時獨立核對上游提案，意見不同退回重判。 |
+| `system_inspector` | 已設定 requirementReview 時負責五問建議，完工時獨立核證。專案 Code Reviewer 僅承接專案審查等獲授權工作。 |
+| `system_supervisor` | 執行既有監督與變更監督。保留原啟用條件、時限與核准。 |
+| `system_toolsmith` | 僅接手已配置的工作坊製作與修復，沿用原製作者工具清單。 |
+
+保留的系統 ID 由載入器產生，不可列入專案角色、代理或候選。實作及多人選節點須逐一設定 requires，動態規劃使用範本 ID。角色須具備全部專業，同時通過原候選、操作及權限檢查。工具相同或曾經失敗都不足以改派。
+
+總控獨立核對派工時，`role` 必須與合格候選 ID 完全相符，`reason` 必須是非空白字串。稽核摘要節錄 500 個字元並列出摘要碼，完整安全處理後的理由交給派工複核。資格、回覆格式、無人適任與人選分歧分開判定。原始輸出仍受 runtime 的總資源與完整性限制。
+
+啟用既有補證流程時，首次缺證可由 evidenceOwners 指派具有 evidence.collect 及 Read、Grep、Glob 的非作者唯讀查證。每個節點、來源與契約組合只建立一次紀錄。查核者重判，回報不能代替收據。可選的 `evidenceOperations` 將固定節點 ID 對應至一個已授權操作 ID，須開啟 systemOperations、在操作 nodes 清單內且 isolatedBuild 為 true。僅明確提出重驗且雙方權限允許時隔離代跑。動態工作圖不繼承代跑授權。
+
+若總控使用 Claude Code，授權維運者可在 `<logsPath>/<taskId>/<node>.dispatch.stdout.json` 與同名的 `.previous-*` 歷次檔案查核 `structured_output.role`、`structured_output.reason`。依執行時段、模型及用量交叉比對呼叫，並對照當次 `flow-assets` 中的 `prompt.md`、`system.md` 及 `schema.json`。原始輸出留在受限環境，對外只回報必要的判斷結果。其他 runtime 須依其實際輸出格式查證。
+
+### 派工異常監督
+
+在已啟用系統角色分離的 v2 團隊設定 `project.autonomy.dispatchRecovery: true`，載入時一併封存 `teams/prompts/dispatch-recovery.md` 和 `teams/schemas/dispatch-recovery.json`。預設關閉，舊快照不回填。關閉時沿用原本一次交接補正；理由顯示長度與選角資格分開的修正適用所有獨立總控核對。
+
+新模式在上游選角、集中工作單、操作資格、總控回覆或派工監督未通過時，先記錄同版證據。監督者透過 `INCIDENT` 額度選擇合法的修正動作與負責角色。它不能改變候選、操作授權、驗收或核准。僅適用實際進入派工驗證的交接，已核准的動態工作圖不會因此重新規劃或擴權。
+
+| 動作 | 執行與限制 |
+|---|---|
+| `REVISE` | 原決策者唯讀重送角色與理由。只改合格候選或補明依據，保留原始報告；其餘工作單欄位不變。重驗資格、操作及獨立監督，全部通過才可正式派工。 |
+| `EVIDENCE` | 只指定該目標已配置且符合獨立性的補證者。查證結果交受阻路線重新判斷，不當作操作收據。 |
+| `REPLAN` | 由系統總控唯讀提出替代方案，轉既有受阻路線。不得自行改變正式路由、啟動工具或核准計畫。 |
+| `BLOCK` | 沒有合法可行方式時說明缺口，保留受阻證據。 |
+
+同一輪與一般交接共用一次修正機會，異常監督與重驗沿用現有預算和末輪保留。監督無法執行、回覆無效、越權、版本改變或額度不足時均不能以缺少異議當作重驗通過。只有被拒的派工才進入這段流程，成功派工不增加監督呼叫。
+
+### 選模與環境設定
+
+預設工作表在 `src/main/resources/system-agents/models.json`。由低至高套用方案、`systemAgents.models` 同名完整工作設定、系統角色環境變數、層級及個別工作環境變數。例見 `deploy/env.sh.template`。切換 runtime 須同時給模型。推理強度只適用 Codex。
+
+- `AI_TEAM_SYSTEM_PROFILE` 可選 balanced、economy、quality。後兩者分別統一總控預設為 standard 或 deep。一般派工用 dispatch，有待重判介入用 incident，完工仍缺證且有受阻紀錄用 replanning。
+- `AI_TEAM_SYSTEM_INSPECTOR_REQUIREMENT_EFFORT`、`COMPLETION_EFFORT` 和 `EVIDENCE_EFFORT`（後兩者同前綴）預設均為 gpt-6.2-sol 的 medium。當前節點有待重判的監督介入才用 deep（high），同時有待核對完工基準才用 critical（xhigh）。五問不隨重試升級。
+- `AI_TEAM_PROJECT_BUILDER_DEEP_MODEL` 示範專案角色的選用層級。依有證據引用的 task_assessment，L0、L1 且風險與不確定性均低可用 fast，L3、L4、風險或不確定性高，或有監督異議用 deep。異議與高風險或高不確定性並存可用 critical。未配置層級回角色原設定。動態層級沿用同一 runtime。
+- `AI_TEAM_MODEL_ROUTING_ENABLED=false` 停用上述情境調整。監督仍按工作種類選 live、dispatch、incident、dispute，工作坊按製作或修復選模。`AI_TEAM_MODEL_MAX_ESCALATIONS` 為最高升級層級（0 至 2，預設 2），不按失敗次數累加。主階段選擇按快照版本、節點、到訪及角色固定。額度耗盡不自動切換供應商。
+
 ### 同一角色在不同節點使用不同模型
 
-可在固定角色的唯讀 AGENT 節點設定 `nodes.<id>.model`。例如同一協調角色負責需求、規劃與分流時，可只設定 `nodes.triage.model`，讓需求及規劃繼續使用角色預設模型。分流每次都套用同一設定，不會依失敗次數自動升級。先用該角色的 runtime 確認模型名稱、推理參數與帳號可用性。
+可在固定角色的唯讀 AGENT 節點設定 `nodes.<id>.model`。例如同一協調角色負責需求、規劃與分流時，可只設定 `nodes.triage.model`，讓需求及規劃繼續使用角色預設模型。未分離時分流每次都套用同一設定，不會依失敗次數自動升級。先用該角色的 runtime 確認模型名稱、推理參數與帳號可用性。
 
 欄位不可空白，也不可與非空的 `candidateRoles` 並用。動態工作圖重建保留既有節點的選擇，範本換角色時不沿用原模型。只覆寫該次正式節點執行的模型，runtime、推理強度、工具、Slack 身分與核准方式不變。直接對話與諮詢仍用角色設定。新任務保存這項設定，舊快照不變。
 
@@ -266,7 +322,7 @@ App-Level Token 留空**：發言與交接 tag 使用同一個角色身分，不
   - 動態工作項首次派工或返工前，系統依拓樸序核對該項的直接、間接前置契約與配置要求，再建立工作單。缺少有效結果時沿用原恢復、重做與次數限制。核准圖內的依賴不可當作未走的選用路線略過。續接執行中的同一輪沿用原檢查。
   - 新 v2 任務每段實作都執行[完工核對](agent-supervision.md#實作完成後的獨立核對)。以下選用的語意觀察只適用於其他工作項與舊流程。
   - 語意偏離（opt-in，`observeDriftBudget`&gt;0）：每個工作項完成、且決定性檢查（越界／權限／契約）都過後，喚唯讀 AI 觀察者（只給 Read／Grep／Glob）判斷它實際做的事是否仍服務宣告的目標與最終目標，受每任務 budget 約束。判定偏離時寫受阻發現、循**既有 `blocked` 路由**交 triage 重新處置；觀察者**不核准、不授權、不改快照、不停給真人**。
-    `project.dynamicPlan.observerRole` 可指定專用唯讀角色，語意觀察採用該角色在任務快照中的 runtime、model 與 reasoningEffort；省略時沿用 planner 角色。專用觀察者不列為工作項候選。`node-web-dynamic.json` 使用 Antigravity 的 `gemini-4-neon-medium`，由主 App 回報系統進度，沒有獨立角色 App，無法直接 @ 觀察者。工作圖進度由系統依流程狀態產生，不呼叫模型。
+    啟用系統角色分離時，工作圖的核准前審閱及語意觀察由 `system_supervisor` 執行，沿用原觸發條件與觀察額度，原 `observerRole` 仍排除於工作項候選。未分離時，`project.dynamicPlan.observerRole` 可指定專用唯讀角色，語意觀察採用該角色在任務快照中的 runtime、model 與 reasoningEffort；省略時沿用 planner 角色。專用觀察者不列為工作項候選。`node-web-dynamic.json` 未分離時使用 Antigravity 的 `gemini-4-neon-medium`，由主 App 回報系統進度，沒有獨立角色 App，無法直接 @ 觀察者。工作圖進度由系統依流程狀態產生，不呼叫模型。
     觀察者只在有明確證據時回 `DRIFTING`。不確定時提示要求回 `ALIGNED`，執行失敗則記錄略過。這是完工後的偏離偵測，`ALIGNED` 不能證明角色已理解所有要求。
 
 沙箱 E2E 工作圖另有核准前收據分工核對。設定專用 `observerRole`、正數 `observeDriftBudget`，且讓骨架的分流 `routes.plan` 指回 planner，可在送核准前再做一次唯讀語意審閱。觀察者提出具體工作項與分工偏離的證據後，既有 blocked 路線交總控修正。每份通過結構檢查的草稿隨 planner 到訪次數審閱，完工後的觀察額度依原設定計算。詳見[沙箱 E2E](browser-e2e.md#使用已部署的沙箱驗收)。
@@ -334,7 +390,7 @@ App-Level Token 留空**：發言與交接 tag 使用同一個角色身分，不
 
 ### 單一協調角色派工（2026-12-11）
 
-頂層選填 `"coordination": { "dispatcher": "triage" }`，以配置指定的唯讀 REPORT 節點為總控；角色取自該節點，不寫死 PM 或特定專案。需求、planner（如有）與 dispatcher 必須屬同一角色；專業節點受阻一律回同一協調角色，dispatcher 的配置路線必須涵蓋所有專業工作。總控不能兼任實作、驗收或審查，也不能成為專業節點候選人。
+頂層選填 `"coordination": { "dispatcher": "triage" }`，以配置指定的唯讀 REPORT 節點為總控；角色取自該節點，不寫死 PM 或特定專案。未分離時需求、planner（如有）與 dispatcher 必須屬同一角色。分離後需求由專案 PM 負責；專業節點受阻一律回同一協調角色，dispatcher 的配置路線必須涵蓋所有專業工作。總控不能兼任實作、驗收或審查，也不能成為專業節點候選人。
 
 - 靜態流程：專業工作沒有符合目前版本的工作單時先回總控；總控以既有 `route` 選配置路線，核發 `work_order`：`node`、`role`、`objective`、`acceptance_ids`、`deliverables`、`completion_criteria`、`reason`、`rework`。非專業工作路線填 null。系統核對目標、候選角色、驗收連結及有界文字，不接受工作單自訂權限或操作。
 - 動態流程：真人核准的 planner 工作圖是同一總控角色預先安排的佇列；首次執行各工作項時直接建立工作單，不為正常轉移增加總控模型呼叫。有問題或既有工作單輸入失效時，再回總控整理與重派。這沿用既有工作圖核准，沒有新增真人確認。
@@ -567,7 +623,7 @@ IssueTracker 驗證穩定 ID、需求對應及逐項證據；FlowEngine 保存�
 設計對簡單變更只寫必要修改點、測試計畫的情境數以能判斷 acceptance 為準、實作不順手重構、審查限本次變更與其影響。
 這些都是提示層級的要求，流程節點與 `requires` 不變；修改會改變配置 revision，需重新部署 teams 才生效，尚未在真實任務驗證。
 
-PM 角色同時負責需求、分流與直接對話。角色提示 `prompts/coordinator.md` 只寫三者共用的職責，
+未分離時 PM 角色同時負責需求、分流與直接對話。角色提示 `prompts/coordinator.md` 只寫三者共用的職責，
 需求專用的規則放在 `prompts/intake.md`，由需求節點的 `instructions` 引用（2026-11-11 起），
 分流與對話不必每次重讀需求規則。自訂配置若仍把 `prompts/intake.md` 當角色提示也能運作，只是分流會多讀這一份。
 
@@ -578,7 +634,7 @@ PM 角色同時負責需求、分流與直接對話。角色提示 `prompts/coor
 
 以上同樣只是提示層級的要求，尚未在真實任務驗證。
 
-未啟用 `coordination` 時，派工決策分散在配置的 `next`／`routes`、上游 `handoff`、受阻時的分流，以及啟用動態拆解時 planner 的工作計畫；實際呼叫下一位角色仍統一由 `FlowEngine` 執行，agent 不直接啟動其他 agent。啟用後派工決策只接受同一協調角色，正常動態轉移可沿用其核准佇列。
+未啟用 `coordination` 時，派工決策分散在配置的 `next`／`routes`、上游 `handoff`、受阻時的分流，以及啟用動態拆解時 planner 的工作計畫；實際呼叫下一位角色仍統一由 `FlowEngine` 執行，agent 不直接啟動其他 agent。啟用後由協調角色派工，分離模式允許入口 PM 提出初始工作單，正常動態轉移可沿用其核准佇列。
 `AgentDispatch.Assignment` 保存 `source`、`node`、`role`、`reason`、`instruction`，後兩者為文字說明；它本身沒有結構化的工作範圍、驗收連結、交付證據與返工差異欄位，需求與操作契約由其他既有資料補足。
 所以「中央執行佇列」不等於「只有一個角色具有派工決策權」；PM 在需求與受阻分流接手，也不代表每個正常完成的工作都先交 PM 重新整理再派工。
 

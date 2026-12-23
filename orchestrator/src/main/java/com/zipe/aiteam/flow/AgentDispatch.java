@@ -192,7 +192,7 @@ public final class AgentDispatch {
                 || h.path(key).asText().length() > (key.equals("instruction") ? 4000 : 1000))
             throw new HandoffFormat("handoff 缺少有效的 " + key);
         String role = resolveRole(flow, target, h.path("role").asText());
-        if (role == null) throw new HandoffFormat("角色不具備下一階段派工資格：" + h.path("role").asText());
+        if (role == null || !com.zipe.aiteam.agents.AgentPolicy.missing(flow,next,role,List.of()).isEmpty()) throw new HandoffFormat("角色不具備下一階段派工資格：" + h.path("role").asText());
         var assignment = new Assignment(flow.node, next, role, h.path("reason").asText(), h.path("instruction").asText());
         ContractRecovery.requireProgress(flow,assignment,null,head);
         if (!flow.executionRecovery && flow.blockedFindings.containsKey(next) && assignment.equals(flow.assignments.get(next)))

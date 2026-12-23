@@ -88,14 +88,20 @@ public class SlackNotifier {
 
     boolean updateConfigured(com.zipe.aiteam.flow.TeamDefinition.Role role,String channel,String ts,String text) {
         if (!independent(role)) return false;
+        return updateProgress(props.secretReference(role.botTokenEnv()),channel,ts,text);
+    }
+    boolean updateSystemProgress(String channel,String ts,String text) {
+        return updateProgress(props.slackBotToken(),channel,ts,text);
+    }
+    private boolean updateProgress(String token,String channel,String ts,String text) {
         try {
             String safe = SlackLinks.wrap(com.zipe.aiteam.runtime.Diagnostics.safe(SlackAudience.outbound(text)));
-            var response = slack.methods(props.secretReference(role.botTokenEnv())).chatUpdate(r ->
+            var response = slack.methods(token).chatUpdate(r ->
                     r.channel(channel).ts(ts).text(safe));
-            if (!response.isOk()) log.warn("角色 {} 更新進度失敗：{}",role.name(),response.getError());
+            if (!response.isOk()) log.warn("角色更新進度失敗：{}",response.getError());
             return response.isOk();
         } catch (Exception e) {
-            log.warn("角色 {} 更新進度失敗",role.name());
+            log.warn("角色更新進度失敗");
             return false;
         }
     }

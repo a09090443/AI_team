@@ -134,6 +134,8 @@ public class ExecutionMetrics {
         if (db == null) return runtime.execute(req,session);
         String id = UUID.randomUUID().toString();
         if (flow != null && "STAGE".equals(kind)) flow.metricExecution=id;
+        if (flow != null && Set.of("DISPATCH","DISPATCH_RECOVERY","LIVE_REVIEW").contains(kind))
+            flow.lastDispatchExecution=id;
         safe(() -> {
             var snap = flow == null ? null : flow.snapshot;
             var node = snap == null ? null : snap.definition().nodes().get(flow.node);

@@ -501,6 +501,16 @@ public final class RequirementReview {
                 +"後續操作須查入口、角色、前置與替代方案。將可行做法升格為唯一要求前須查明原文依據。";
     }
 
+    public static com.zipe.aiteam.flow.FlowEngine.StepAction recheckDispatch(FlowRun f,Node node,JsonNode before,
+            JsonNode after,java.util.concurrent.Callable<com.zipe.aiteam.flow.FlowEngine.StepAction> review) throws Exception {
+        return before!=after && needed(f,node,after) && !draft(before).equals(draft(after))
+                ? review.call() : com.zipe.aiteam.flow.FlowEngine.StepAction.PROCEED;
+    }
+    public static boolean resumingDispatch(Task task,FlowRun f,JsonNode report) {
+        return f.pendingDispatchReview!=null && f.pendingDispatchReview.reportDigest().equals(Traceability.digest(report))
+                && reviewed(task,f,report,f.snapshot.revision());
+    }
+
     private static boolean reviewed(Task task,FlowRun f,JsonNode report,String configuration) {
         if (f.advisoryReview) return report!=null && AcceptanceControl.matches(f,report,task.id(),hash(task.requestText()),configuration);
         if (f.requirementReviews.isEmpty() || report==null) return false;

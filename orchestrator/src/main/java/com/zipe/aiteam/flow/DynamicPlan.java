@@ -108,6 +108,8 @@ public final class DynamicPlan {
             if (!text(item, "role") || !definition.roles().containsKey(item.path("role").asText()))
                 return "工作項 " + id + " 指派了不存在的角色：" + item.path("role").asText();
             var policy = definition.project().dynamicPlan();
+            if (!com.zipe.aiteam.agents.AgentPolicy.projectCandidate(definition,item.path("template").asText(),item.path("role").asText()))
+                return "工作項 "+id+" 不具備範本要求的專業資格";
             if (policy != null && item.path("role").asText().equals(policy.observerRole()))
                 return "工作項 " + id + " 不可指派給專用觀察者";
             if (!text(item, "objective")) return "工作項 " + id + " 缺少 objective";
@@ -343,7 +345,7 @@ public final class DynamicPlan {
                 pj.autonomy(), pj.jsonAdditionsComparison(), pj.focusedHandoffs(), pj.projectSkills(), pj.browserE2e());
         return new TeamDefinition(base.version(), base.id(), cleared, base.roles(), intakeId,
                 base.maxTransitions(), nodes, base.collaboration(), base.sharedInstructions(), base.attachments(),
-                base.githubIssues(), base.coordination(), base.experienceMemory(), com.zipe.aiteam.review.ResourcePolicy.bind(base,keptOps));
+                base.githubIssues(), base.coordination(), base.experienceMemory(), com.zipe.aiteam.review.ResourcePolicy.bind(base,keptOps), com.zipe.aiteam.agents.AgentPolicy.materialize(base,templateOf));
     }
 
     /** 依路線名把 triage 的舊靜態目標映射到新工作項：requirements→intake、其餘→該 gate 的第一個工作項；無對應回 null。 */
@@ -447,7 +449,7 @@ public final class DynamicPlan {
         out.append("服務工作項須使用該範本的預設角色。驗收工作項須直接依賴一個測試計畫工作項。\n");
         out.append("角色：\n");
         flow.snapshot.definition().roles().forEach((id, r) -> {
-            if (!id.equals(policy.observerRole())) out.append("・").append(id).append("（").append(r.name()).append("）：")
+            if (!id.equals(policy.observerRole()) && !com.zipe.aiteam.agents.AgentPolicy.system(flow.snapshot.definition(),id)) out.append("・").append(id).append("（").append(r.name()).append("）：")
                     .append(r.capabilities() == null || r.capabilities().isBlank() ? r.runtime() : r.capabilities()).append('\n');
         });
         out.append("規則：每個工作項選一個範本與一個角色（可寫範本的角色須有 Write／Edit 工具）；"

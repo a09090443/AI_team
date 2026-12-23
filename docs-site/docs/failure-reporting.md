@@ -1,5 +1,7 @@
 # 全角色具體失敗回報契約
 
+遇到派工退件，依 [派工異常監督](configurable-team.md#派工異常監督) 的 `RECOVERY` 事件 ID 依序比對 `DETECTED`、`DIAGNOSED`、`ASSIGNED`、`RETURNED`、`VERIFYING`、`VERIFIED` 或 `BLOCKED`。只有 `VERIFIED` 表示局部修正通過派工重驗，後續仍須核對正式交接與執行收據。
+
 啟用[技術問題交接](configurable-team.md#技術問題交接與防止重派)的執行者在受阻摘要交代已試方法、失敗證據、替代方案及重驗條件。工作單 `rework` 或派工 `instruction` 應說明有何改變。系統拒絕重複方法時，查 `RECOVERY` 的方法摘要及 `REJECTED` 的原因。一般交接格式補正仍沿用原有上限。
 
 啟用 [Q0](project-understanding.md) 的配置式唯讀節點若引文未通過，可使用原諮詢格式修正機會補查。寫入節點與獨立複核不因 Q0 自動重做副作用，缺證時拒用該次判斷。

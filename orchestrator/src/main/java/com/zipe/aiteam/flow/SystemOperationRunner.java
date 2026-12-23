@@ -216,6 +216,17 @@ public final class SystemOperationRunner implements AutoCloseable {
         }
     }
 
+    /** 只供已授權的獨立補證使用，沒有背景佇列、模型指令或額外準備步驟。 */
+    static Receipt recheck(String task,String node,String prefix,Path cwd,Path home,String key,TeamDefinition.Operation op,
+                           SandboxPolicy policy, Launcher launcher,long timeout,com.zipe.aiteam.review.OperationProof proof) throws IOException {
+        if (!op.isolatedBuild()) throw new IllegalArgumentException("獨立補證須隔離執行");
+        try (var runner=new SystemOperationRunner(task,node,prefix,cwd,home,Map.of(key,op),
+                ignored->policy,launcher,timeout,false,Map.of(),proof)) {
+            runner.run(UUID.randomUUID().toString().replace("-",""),key,op);
+            return runner.receipts().getFirst();
+        }
+    }
+
     private void handle(Path file, String id) throws IOException {
         String reason = null; JsonNode request = null;
         if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > 2048)

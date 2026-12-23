@@ -50,6 +50,23 @@ class SystemOperationRunnerTest {
         return file;
     }
 
+    @Test void evidenceRecheckUsesOnlyIsolatedPinnedCommandAndRecordsExit() throws Exception {
+        var proof=com.zipe.aiteam.review.OperationProof.disabled();
+        var op=new TeamDefinition.Operation(List.of("implementation"),"backend",List.of("tool","--rerun"),List.of("backend/build"),null,null,true);
+        SystemOperationRunner.Launcher launcher=(unit,p,directory,argv,log,timeout)->{
+            assertThat(argv).endsWith("tool","--rerun");
+            assertThat(p.writablePaths()).isEmpty();
+            Files.writeString(log,"result");
+            return 3;
+        };
+        assertThatThrownBy(()->SystemOperationRunner.recheck("42","implementation","test-",workspace,home,"test",
+                operations.get("backend-compile"),policy,launcher,60,proof)).isInstanceOf(IllegalArgumentException.class);
+        var receipt=SystemOperationRunner.recheck("42","implementation","test-",workspace,home,"test",op,policy,launcher,60,proof);
+        assertThat(receipt.exitCode()).isEqualTo(3);
+        assertThat(receipt.argv()).containsExactly("tool","--rerun");
+        assertThat(json.readTree(Path.of(receipt.receiptPath()).toFile()).path("log_sha256").asText()).hasSize(64);
+    }
+
     @Test void runsTheConfiguredArgvAndWritesATrustedReceiptOutsideTheWorkspace() throws Exception {
         var runner = runner("42");
         String id = "a".repeat(32);

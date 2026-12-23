@@ -1,5 +1,7 @@
 # 建立 Slack App（主 App 與角色 App）
 
+[系統內建角色](configurable-team.md#系統與專案角色分離) 共用主 App，沒有個別 manifest、Bot Token 或 App-Level Token，不能直接 @。安裝主 App 並邀入頻道後，重啟服務，在新任務核對主 App 的職責標示。專案 PM、QA、Code Reviewer 等仍依下方方式設定獨立 App 並測試直接 @。
+
 :::info[「主 App」（也寫作「主機器人」）是哪一個？]
 
 主 App 是用 `deploy/slack-app-manifest.yaml` 建立的 Slack App，每個服務實例（每個專案頻道）只有一個；

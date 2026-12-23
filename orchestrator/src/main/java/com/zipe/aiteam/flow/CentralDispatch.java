@@ -53,7 +53,7 @@ final class CentralDispatch {
     static boolean enabled(FlowRun f) { return f.snapshot.definition().coordination() != null && !f.dialogue; }
     static String dispatcher(FlowRun f) { return f.snapshot.definition().coordination().dispatcher(); }
     static String role(TeamDefinition d) { return d.nodes().get(d.coordination().dispatcher()).role(); }
-    static boolean coordinator(FlowRun f, Node n) { return enabled(f) && n != null && Objects.equals(role(f.snapshot.definition()), n.role()); }
+    static boolean coordinator(FlowRun f, Node n) { return enabled(f) && n != null && (Objects.equals(role(f.snapshot.definition()), n.role()) || n.gate()==Gate.REQUIREMENTS); }
     static boolean worker(FlowRun f, Node n) { return enabled(f) && n != null && n.kind() == Kind.AGENT && !coordinator(f, n); }
 
     static void validate(TeamDefinition d) {
@@ -63,10 +63,10 @@ final class CentralDispatch {
         TeamCatalog.require(d.version() >= 2 && dispatcher != null && dispatcher.kind() == Kind.AGENT
                 && dispatcher.gate() == Gate.REPORT && dispatcher.scope() == Scope.READ_ONLY, "coordination.dispatcher 須為 v2 唯讀 REPORT 節點");
         String role = dispatcher.role();
-        TeamCatalog.require(Objects.equals(d.nodes().get(d.entry()).role(), role), "需求與總控必須是同一協調角色");
+        TeamCatalog.require(com.zipe.aiteam.agents.AgentPolicy.validDispatcher(d, role), "需求與總控必須是同一協調角色，啟用系統分工時須分離");
         d.nodes().forEach((id, n) -> {
             if (n.kind() != Kind.AGENT) return;
-            if (role.equals(n.role())) {
+            if (role.equals(n.role()) || id.equals(d.entry())) {
                 TeamCatalog.require(n.scope() == Scope.READ_ONLY && Set.of(Gate.REPORT, Gate.REQUIREMENTS).contains(n.gate()), "總控不能兼任實作或獨立驗收／審查：" + id);
                 TeamCatalog.require(n.candidateRoles() == null || n.candidateRoles().stream().allMatch(role::equals), "總控節點不可改派其他角色：" + id);
             } else {
@@ -181,7 +181,7 @@ final class CentralDispatch {
                 throw new IllegalArgumentException("工作單缺少有效 " + field.key());
         }
         String role = o.path("role").asText();
-        if (!AgentDispatch.roles(node).contains(role)) throw new IllegalArgumentException("工作單角色未獲此階段授權：" + role);
+        if (!AgentDispatch.roles(node).contains(role) || !com.zipe.aiteam.agents.AgentPolicy.missing(f,target,role,List.of()).isEmpty()) throw new IllegalArgumentException("工作單角色未獲此階段授權：" + role);
         JsonNode baseline = source.gate() == Gate.REQUIREMENTS ? report : Traceability.baseline(f);
         var validRefs = new HashSet<String>();
         if (baseline != null) for (JsonNode r : baseline.path("requirements")) for (JsonNode a : r.path("acceptance_items")) validRefs.add(a.path("id").asText());
@@ -245,7 +245,7 @@ final class CentralDispatch {
                                 ? VerificationPlan.operationIds(f.snapshot.definition(), Set.of(e.getKey()))
                                 : OperationContract.forNode(f.snapshot.definition(), e.getKey()).keySet())
                             + AutonomousResolution.preflight(f,e.getKey()) + "／有效結果 " + f.receipts.containsKey(e.getKey()) + "／受阻 " + f.blockedFindings.containsKey(e.getKey())).toList()
-                + "\n角色能力與既有工具（不新增授權）：" + f.snapshot.definition().roles().entrySet().stream()
+                + "\n角色能力與既有工具（不新增授權）：" + com.zipe.aiteam.agents.AgentPolicy.projectRoles(f.snapshot.definition()).entrySet().stream()
                     .map(e -> e.getKey() + "：" + e.getValue().runtime() + "／" + Objects.toString(e.getValue().capabilities(), "未另列描述")
                             + "／" + e.getValue().tools()).toList() + "\n";
     }

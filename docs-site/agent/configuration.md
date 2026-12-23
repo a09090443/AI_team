@@ -7,6 +7,8 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 
 # 設定參考
 
+`project.autonomy.dispatchRecovery` 預設 `false`。僅在 v2 且啟用系統角色分離時可開啟。需保留唯讀監督與修正後重驗額度。詳見[派工異常監督](/docs/configurable-team#派工異常監督)。
+
 選用 `AI_TEAM_PRIVATE_CONFIG=true` 時，ExecutionSandbox 把 XDG_CONFIG_HOME 指向每個 systemd 單元的私有 /tmp/agent-config。預設關閉，未放寬家目錄權限。重啟後生效。會影響依 XDG 尋找設定的 CLI，先驗證登入與建置，再於實例啟用。獨立驗證仍用私有 HOME，子程序清空環境時不保證保留此值。
 
 新 v2 配置載入時，系統將 `contracts/issue-tracking-v1` 共用問題追蹤契約納入快照與版本雜湊，
@@ -57,6 +59,9 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 | `AI_TEAM_EXPLAINER_MODEL`、`AI_TEAM_EXPLAINER_ENABLED` | 系統錯誤白話說明所用模型（預設 haiku）與開關；布林值不能設成空字串 |
 | `AI_TEAM_RESUME_IDLE_MINUTES` | 續跑時舊 session 閒置超過幾分鐘就改開新 session，預設 60、`0`＝停用（一律接回）；**不能設成空字串**。見 [長時間中斷後改開新 session](/docs/quota-continuation#長時間中斷後改開新-session2026-11-07) |
 | `AI_TEAM_CODEX_STALL_MINUTES` | codex 串流停滯門檻：沒有進行中的工具呼叫、事件流與 session 紀錄都超過幾分鐘沒有變化就提早中止並改開新 session 重試，預設 12、`0`＝停用；**不能設成空字串**。見 [模型串流停滯提早中止](/docs/codex-cli-argument-contract#6-模型串流停滯提早中止2026-12-05) |
+| `AI_TEAM_SYSTEM_AGENTS`、`AI_TEAM_SYSTEM_PROFILE` | v2 角色分離開關與總控方案。內附範例預設關閉，見 [派工與選模](/docs/configurable-team#系統與專案角色分離) |
+| `AI_TEAM_MODEL_ROUTING_ENABLED`、`AI_TEAM_MODEL_MAX_ESCALATIONS` | 動態選模開關及最高升級層級，預設 true、2 |
+| `AI_TEAM_SYSTEM_<角色>[_<工作>]_*`、`AI_TEAM_PROJECT_<角色ID>[_<層級>]_*` | 分離模式可設 RUNTIME、MODEL、REASONING_EFFORT（或 EFFORT）。鍵名用大寫，建立快照時解析 |
 | `AI_TEAM_MODEL_<角色>`、`AI_TEAM_RUNTIME_<角色>`、`AI_TEAM_CODE_REVIEW` | **僅 legacy 模式**；配置式模式改在 JSON 的 `roles` 設定 |
 
 `<角色>` 為 `PM`、`ARCHITECTURE`、`BACKEND`、`QA`、`CODE_REVIEW`。
@@ -174,7 +179,7 @@ repo 由主 repo 的 `origin` 判斷，token 需要 **Issues: Read and write**�
 | `systemOperations` | 選填，預設不啟用。`true` 時本實作節點的固定操作由協調器在外層沙箱代跑，模型只送操作 ID（`system-op.py run <ID>`）。限 `IMPLEMENTATION`、`workspace: true`、未開 `localTestNetwork`，`requiredTools` 須含 `python3`。固定操作可另設 `project.operations.<id>.isolatedBuild`（預設 false），僅支援 WORKSPACE 實作節點代跑的非釘選操作，驗證後丟棄副本。見[系統代跑](/docs/local-test-capabilities#實作節點的固定操作由系統代跑systemoperations2026-12-06) |
 
 Antigravity 可在配置式角色指定 `runtime: "antigravity"`，選填 `model`，並設定可執行的絕對路徑 `ANTIGRAVITY_BIN`。
-只允許 `READ_ONLY` 節點與 Read／Grep／Glob 工具；仍須先完成本人登入。 啟用 Task Contract 時各團隊的實作完工核對獨立執行，無須設定觀察額度。動態流程可用 `project.dynamicPlan.observerRole` 指定語意觀察的唯讀角色；省略沿用 planner。見[多 Runtime 設計](/docs/multi-runtime#antigravity-cli唯讀選用)。
+只允許 `READ_ONLY` 節點與 Read／Grep／Glob 工具；仍須先完成本人登入。 啟用 Task Contract 時各團隊的實作完工核對獨立執行，無須設定觀察額度。啟用系統分離時由 `system_supervisor` 觀察動態工作圖。未分離時可用 `project.dynamicPlan.observerRole` 指定語意觀察的唯讀角色，省略沿用 planner。見[多 Runtime 設計](/docs/multi-runtime#antigravity-cli唯讀選用)。
 | `plan` | 驗收節點引用的計畫節點 |
 | `next`、`blocked`、`routes` | 成功、受阻時的下一站，以及 agent 可回傳的 route 鍵；保留目標 `human`、`end`。需求節點可加 `"light": "plan"` 讓小修改略過設計（只能略過未執行的 REPORT 節點），見[團隊名單與精簡路線](/docs/configurable-team#團隊名單與精簡路線2026-10-28) |
 | `requires` | 必須先有有效收據的前置節點；`APPROVAL` 節點至少要涵蓋實作、計畫、驗收、審查 |

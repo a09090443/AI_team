@@ -6,6 +6,10 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 # 系統全貌
 
+`FlowReports` 於派工採納前使用 `agents/DispatchRecovery`。`ConfiguredExecutor` 呼叫監督與唯讀修正，`LiveSupervisor` 計算共用額度，`FlowEngine` 恢復時核對上游收據。參見[派工異常監督](/docs/configurable-team#派工異常監督)。
+
+`agents/AgentPolicy` 在 `TeamCatalog` 載入時分離系統與專案角色。`ModelPolicy` 解析設定，`AgentRouting` 依快照選模，`EvidenceWork` 保留獨立補證紀錄。派工及操作授權仍由 `flow` 下的執行契約檢查。
+
 啟用 [Q0](/docs/project-understanding) 時，`ConfiguredExecutor` 與 `DispatchInput` 在保存派工前加入角色理解契約，`ProjectUnderstanding` 核對回覆並將查證歷程寫入 `FlowRun.understanding`。
 
 配置式任務由 `ConfiguredExecutor` 在模型呼叫前後通知 `RoleProgress`，`FlowWorkspace` 補上實作核對的最終判定。主 App 繼續管理共用卡和核准。Slack 通知由 `SlackAudience` 檢查摘要與版面，派工、諮詢與五問另存於任務紀錄。詳見[進度通知](/docs/slack-progress)。

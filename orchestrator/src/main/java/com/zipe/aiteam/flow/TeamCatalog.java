@@ -60,10 +60,14 @@ public class TeamCatalog {
             var autonomy = project.withObject("/autonomy");
             if (!autonomy.has("autonomousResolution")) autonomy.put("autonomousResolution", true);
         }
+        Map<String,String> assets = new TreeMap<>();
+        com.zipe.aiteam.agents.AgentPolicy.compile(mapper,tree,env,assets);
         TeamDefinition definition = mapper.treeToValue(tree, TeamDefinition.class);
         validate(definition);
-        Map<String,String> assets = new TreeMap<>();
-        for (Role role : definition.roles().values()) readAsset(root, role.prompt(), assets);
+        com.zipe.aiteam.agents.DispatchRecovery.configure(definition,assets,
+                path -> readAsset(root,path,assets));
+        for (Role role : definition.roles().values())
+            if (!assets.containsKey(role.prompt())) readAsset(root, role.prompt(), assets);
         if (definition.sharedInstructions() != null) readAsset(root, definition.sharedInstructions(), assets);
         var agents = new ArrayList<>(definition.nodes().values());
         if (definition.project().dynamicPlan() != null)

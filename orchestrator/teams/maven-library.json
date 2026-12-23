@@ -1,5 +1,35 @@
 {
   "version": 2,
+  "systemAgents": {
+    "enabled": false,
+    "dispatchers": [
+      "triage",
+      "service_triage"
+    ],
+    "skills": {
+      "builder": ["backend.implement"],
+      "tester": [
+        "evidence.collect",
+        "test.plan",
+        "test.verify"
+      ],
+      "architect": ["system.design"],
+      "infrastructure": ["service.manage"],
+      "inspector": ["code.review"]
+    },
+    "requires": {
+      "implementation": ["backend.implement"],
+      "design": ["system.design"],
+      "service": ["service.manage"],
+      "deploy": ["service.manage"],
+      "plan": ["test.plan"],
+      "verification": ["test.verify"],
+      "review": ["code.review"]
+    },
+    "evidenceOwners": {
+      "implementation": "tester"
+    }
+  },
   "id": "maven-library",
   "project": {
     "focusedHandoffs": true,

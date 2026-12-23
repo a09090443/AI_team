@@ -1,0 +1,83 @@
+{
+  "coordinator.standard": {
+    "runtime": "claude-code",
+    "model": "claude-sonnet-5-6"
+  },
+  "coordinator.deep": {
+    "runtime": "claude-code",
+    "model": "claude-opus-5-6"
+  },
+  "coordinator.replanning": {
+    "runtime": "claude-code",
+    "model": "claude-opus-5-6"
+  },
+  "coordinator.classification": {
+    "runtime": "claude-code",
+    "model": "haiku"
+  },
+  "coordinator.dispatch": {
+    "runtime": "claude-code",
+    "model": "claude-sonnet-5-6"
+  },
+  "coordinator.incident": {
+    "runtime": "claude-code",
+    "model": "claude-opus-5-6"
+  },
+  "inspector.requirement": {
+    "runtime": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoningEffort": "medium"
+  },
+  "inspector.completion": {
+    "runtime": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoningEffort": "medium"
+  },
+  "inspector.evidence": {
+    "runtime": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoningEffort": "medium"
+  },
+  "inspector.deep": {
+    "runtime": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoningEffort": "high"
+  },
+  "inspector.critical": {
+    "runtime": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoningEffort": "xhigh"
+  },
+  "supervisor.live": {
+    "runtime": "claude-code",
+    "model": "haiku"
+  },
+  "supervisor.dispatch": {
+    "runtime": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoningEffort": "medium"
+  },
+  "supervisor.incident": {
+    "runtime": "claude-code",
+    "model": "claude-opus-5-6"
+  },
+  "supervisor.dispute": {
+    "runtime": "claude-code",
+    "model": "claude-opus-5-6"
+  },
+  "toolsmith.analysis": {
+    "runtime": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoningEffort": "medium"
+  },
+  "toolsmith.implementation": {
+    "runtime": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoningEffort": "high"
+  },
+  "toolsmith.repair": {
+    "runtime": "codex",
+    "model": "gpt-6.2-sol",
+    "reasoningEffort": "high"
+  }
+}

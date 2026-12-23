@@ -44,7 +44,8 @@ public final class LiveSupervisor {
     public LiveSupervisor forReview(com.zipe.aiteam.flow.FlowRun flow,RuntimeRegistry registry,Priority priority) {
         var route=com.zipe.aiteam.review.ProjectKnowledge.routing(flow);
         boolean complete=com.zipe.aiteam.review.ProjectUnderstanding.complete(flow);
-        if (route.isEmpty() && !complete) return this;
+        var agents=flow==null || flow.snapshot==null?null:flow.snapshot.definition().systemAgents();
+        if (route.isEmpty() && !complete && agents==null) return this;
         var binding=new LiveSupervisor(props,audit,enabled,review);
         binding.completeAnalysis=complete;
         binding.independent=independent;
@@ -60,6 +61,12 @@ public final class LiveSupervisor {
             binding.reviewEffort=target.reasoningEffort();
             binding.reviewSeconds=target.seconds();
         });
+        if(agents!=null) {
+            var selected=agents.models().get(com.zipe.aiteam.agents.AgentRouting.supervisorJob(priority.name()));
+            binding.independent=registry.require(selected.runtime());
+            binding.model=selected.model();
+            binding.reviewEffort=selected.reasoningEffort();
+        }
         return binding;
     }
     private int limit = 3;
