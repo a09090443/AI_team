@@ -366,8 +366,26 @@ sqlite3 -readonly ~/ai-team/ai-team.db \
 # 來源一致性檢查：改角色、schema、團隊配置或設定後必跑
 bash deploy/bootstrap/check-source.sh
 
+# 既有 CLI 可用 prepare 準備固定版本。排空、核對摘要及切換見 INSTALL 的「既有 CLI 的版本管理」
+# python3 -B deploy/bootstrap/cli_update.py prepare codex <版本>
+
 # 發布前在 Linux 的全新隔離來源根目錄執行，保留完整測試與建置紀錄
 bash deploy/bootstrap/build-orchestrator.sh orchestrator
+
+# 不立即部署時可改用 --archive-only "$HOME/.ai-team-artifacts"，還原方式見 INSTALL
+
+# 受信任的同步維運腳本，須依 INSTALL 的工作目錄契約輸出 evidence/SHA256SUMS
+python3 -B deploy/bootstrap/workdir.py verify -- bash ./verify.sh
+# 需要共用依賴時，依 INSTALL 先核對清單，在 verify 前加 --seed "$pool" "$pin"
+
+# 分站去重備份，目標描述、信任條件及移機限制見 INSTALL
+python3 -B deploy/bootstrap/portable.py "$vault" "$instance" backup "$AI_TEAM_HOME"
+python3 -B deploy/bootstrap/portable.py "$vault" "$instance" restore "$pin" "$parent" --target "$target"
+
+# 選用容量排程的安裝與門檻見 INSTALL。預覽不回收，正式排程只回收受管且已驗證的 work
+python3 -B deploy/bootstrap/disk_guard.py
+systemctl --user list-timers ai-team-disk-guard.timer
+journalctl --user -u ai-team-disk-guard.service -n 10
 
 # 文件網站
 cd docs-site && npm ci && npm run start      # http://localhost:3000

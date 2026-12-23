@@ -179,6 +179,16 @@ Codex 有四個實測過的前置條件會讓 QA 整段跑不起來，換 CLI �
   把 QA 角色改成 claude-code 或 opencode 時必須一併關閉此能力，代價是需要本機 socket 的
   情境測試（例如 GreenMail SMTP）會再度受阻。
 
+### 既有 CLI 的版本管理
+
+Linux 服務帳號可用 `deploy/bootstrap/cli_update.py` 管理已安裝的 `claude`、`codex`、`opencode`（npm 全域前綴 `~/.local/node`）及 `agy`（一般檔案 `~/.local/bin/agy`）。先確認服務使用同一路徑。限受信任套件、獨立帳號及支援 `renameat2(RENAME_EXCHANGE)` 的同一檔案系統。切換須維持相同入口，套件內部不得有符號連結。首次安裝仍依各 CLI 安裝程序。
+
+1. 指定已核准的完整穩定版號。例 `python3 -B deploy/bootstrap/cli_update.py prepare codex <版本>`。同版回報 unchanged，已驗證候選回報 cached，兩者均不下載或重裝。新 npm 版本以私有暫存前綴、空白 HOME 和既有 npm 下載快取安裝。只使用受信任的公開套件，安裝腳本仍以目前帳號執行。這不是離線或沙箱保證。
+2. agy 新版用 `prepare agy <版本> --url <HTTPS執行檔網址> --sha512 <已核對的官方摘要>`。只接受原始執行檔，不能傳入壓縮包、帶憑證的網址或未查證的摘要。工具不做登入或登出。
+3. 每個 CLI 分別上鎖並在 `~/.ai-team-cli/<cli>/history.jsonl` 記錄動作。staged 或 cached 的 slot 指向該目錄下的候選，current 代表現行內容摘要，digest 代表候選內容摘要。以隔離環境完成前述契約檢查，核對授權、各站狀態及登入狀態。版本號與摘要只供比對，不能代替契約驗收。
+4. 先排空所有共用該 CLI 的作業並暫停派工，再執行 `python3 -B deploy/bootstrap/cli_update.py switch <cli> <版本> --current <現行摘要> --reviewed <已驗候選摘要> --drained`。`--drained` 是呼叫端確認已排空。工具另查可見的同帳號執行檔，無法涵蓋所有解譯器或不可見程序。工具只交換單一 CLI 的套件目錄或執行檔，保留原入口及登入目錄。交換後版本或摘要驗證失敗會嘗試交換回原版。斷電或程序中斷後須核對實際版本與摘要，不能只憑 switching 紀錄判定成功。
+5. 重新驗證 CLI 契約與服務，再恢復派工。依 CLI 使用 `claude auth status`、`codex login status`、`opencode auth list` 或 `agy login --status`，只記錄狀態，不寫出帳號及憑證。提供者清單無法證明遠端認證有效。要回復時以舊版號重新 prepare，確認 cached 後依同一程序反向切換。slot 內容會隨切換改變，不能按目錄名稱推定版本。已驗證版本不自動淘汰，舊式更新目錄不自動匯入或清除。
+
 ### 3.1 opencode（選用的第三個 runtime，安裝前先讀完本節）
 
 :::tip
@@ -303,7 +313,7 @@ git -C ~/ai-team/<repo 目錄> rev-parse origin/<基準分支>
 `check-source.sh` 會執行來源 `teams/` 內的 Python 測試。新安裝與完整升級複製來源 `teams/` 時，會排除
 `skills/service-build/scripts/` 下的 `test_*.py` 與 `service_fixture.py`，以及 `scripts/test_verify_gradle_jars.py`、`scripts/test_sync_project_skill.py` 和 Python 位元組碼快取。部署保留 `scripts/sync_project_skill.py` 供啟用鏡像的技能維護任務使用。
 實例 overlay 另行合併。既有服務目錄內的舊檔依升級規則保留。
-目前 `install-app.sh` 成功與失敗都會保留 `mktemp` 建立的建置目錄與 `full-build.log`，成功時另複製為安裝目錄的 `build.log`。安裝和升級使用相同的[隔離建置程序](#升級既有-orchestrator)。
+`install-app.sh` 用下述[維運工作目錄](#維運工作目錄)建置。成功後比對安裝的 JAR 與 `build.log`，將 `full-build.log`、`jar.sha256` 和校驗清單留在工作紀錄的 `evidence/`，才回收該次暫存區。失敗時查看輸出的 JOB 路徑與 `work/full-build.log`。安裝和升級使用相同的[隔離建置程序](#升級既有-orchestrator)。
 這些目錄目前沒有自動保留期限，不應把安裝成功解讀為暫存資料已清除。
 repo 不可 shallow；基準分支在 env.sh 指定。演練記錄基準 SHA。
 新 VM 自行下載 Maven 相依並執行 repo verify，記錄冷快取耗時，不複製舊 ~/.m2。
@@ -537,13 +547,69 @@ Reviewer 的 bwrap/.agents 問題已於 2026-09-09 修正（派工前自動建�
 
 ## 9. 備份／還原與憑證
 
-### 維運產物的現行限制
+### 共用依賴與工具庫
+
+在 Linux 維運帳號下，同一授權範圍可共用一份已審查的工具目錄或離線依賴。每個版本以清單 SHA-256 識別，清單包含相對路徑、權限、空目錄及檔案內容摘要。內容區塊沿用 `artifacts.py`。同一套 Chromium、Node.js 或 JAR 在多份清單中只需存一次。每個使用者取得獨立的一般檔案，改寫副本不影響其他工作。
+
+1. 準備已確認來源的靜止目錄，例如釘選的 runner、Maven 或 Gradle 離線依賴、npm 發行包。只收可重新分發的必要檔案，排除專案私有資料、登入、日誌、鎖及程序狀態。工具會拒絕符號連結、硬連結、特殊檔及部分敏感檔名，不能代替逐項審查。不要輸入整個 HOME、執行中的快取或未審查的任務輸出。
+2. 用 `inspect` 列出 pin 及 runner 摘要。從核准版本與獨立來源核對後才使用 pin。若為 support-runners，還須核對 runner 與團隊配置的 runnerSha256。兩種摘要用途不同，原有執行授權及沙箱驗證仍然適用。
+3. 管理者將目錄存入私有庫，為指定工作建立獨立副本。需要支援 Linux renameat2 的檔案系統，目的父目錄須已存在，不能覆蓋既有目錄。
+
+```bash
+pool="$HOME/.ai-team-deps"
+python3 -B deploy/bootstrap/dependency_pool.py inspect "$reviewed"
+# pin 由已核准的清單提供
+python3 -B deploy/bootstrap/dependency_pool.py put "$pool" "$pin" "$reviewed"
+python3 -B deploy/bootstrap/dependency_pool.py seed "$pool" "$pin" "$new_directory"
+```
+
+短期工作可用 `python3 -B deploy/bootstrap/workdir.py --seed "$pool" "$pin" verify -- bash ./verify.sh`，副本位於 `$AI_TEAM_SCRATCH/dependencies`。只有核對完成才啟動命令，成功後依工作目錄契約回收。維運腳本本身須受信任。執行專案程式時只向既有沙箱掛載獲准的副本，工具唯讀，需寫入的快取各自隔離。共用庫不可掛載給 agent，不跨授權範圍共用，不自動讀取或修改各站 verification-cache、cachePaths 或 runner 目錄。
+
+清單與區塊須一起備份，不能按檔齡移除。匯入不會刪除來源，清理歷史副本前須確認沒有引用，並演練還原與離線驗證。
+
+### 維運工作目錄
+
+Linux 上的受信任、同步建置或驗證腳本可執行 `python3 -B deploy/bootstrap/workdir.py verify -- bash ./verify.sh`。
+用途名稱限 1 到 64 個英數、底線或連字號。每次建立私有的 `~/.ai-team-jobs/<用途>-<隨機值>/`。
+腳本仍從原本的目錄執行，須把可丟棄的副本放在 `$AI_TEAM_SCRATCH`（work），把需留存的收據放在 `$AI_TEAM_EVIDENCE`（evidence）。
+先獨立確認要保留的交付物已存到工作區外，再於 evidence 內執行例如 `sha256sum report.txt > SHA256SUMS`。
+清單只接受直接子檔，檔名以英數起頭，另允許點、底線與連字號。驗證摘要只能確認檔案內容相符，業務驗收由呼叫腳本負責。
+
+工具只回收自己建立的 work。工作成功、清單和非空一般檔案相符、目錄身分未變、無巢狀掛載且工作 session 無殘留程序時才開始回收。
+`events.jsonl` 記錄時間、用途、session、退出失敗（RETAINED）、驗證完成（VERIFIED）及回收完成（RECLAIMED）。`free_bytes_delta` 為回收前後檔案系統可用位元組的差值，其他程序寫入也會影響數值。
+缺證、檢查異常或回收中斷時查 INCOMPLETE 或最後事件，先核對現場，不能推定完整刪除或完整保留。
+不得將服務、唯一證據或持久資料放進 work，也不能讓其他工作引用它、啟動脫離 session 的程序或交給不受信任的腳本。單獨使用 workdir 不會定期掃描。
+
+### 選用的磁碟監控與排程回收
+
+Linux 使用者層 systemd 可每小時檢查受管工作所在的檔案系統（延遲最多五分鐘，離線錯過會補觸發）。與 df 相同，以已用量除以已用加一般帳號可用量並向上取整。預設 80% 警告、90% 嚴重，`--warn 1..90` 可調整警告值。容量警示及阻擋事件寫入本機 syslog，不發外部訊息。每次套用將用量、前後可用量、與上次的差及各狀態筆數寫入 `~/.ai-team-jobs/capacity.json`，保留最近 720 筆。其他程式也會影響差值。
+
+從來源根目錄以維運帳號初次安裝（需有可用的 user manager 與使用者命名空間，登出後持續執行需已啟用 linger）：
+
+```bash
+d="$HOME/.local/share/ai-team-maintenance/disk-guard"
+install -d -m 700 "$HOME/.ai-team-jobs" "$d" "$HOME/.config/systemd/user"
+install -m 600 deploy/bootstrap/{workdir,disk_guard,artifacts,dependency_pool}.py "$d/"
+install -m 600 deploy/bootstrap/ai-team-disk-guard.{service,timer} "$HOME/.config/systemd/user/"
+python3 -B "$d/disk_guard.py"  # 預覽
+systemctl --user daemon-reload
+systemctl --user start ai-team-disk-guard.service
+systemctl --user enable --now ai-team-disk-guard.timer
+systemctl --user list-timers ai-team-disk-guard.timer
+journalctl --user -u ai-team-disk-guard.service -n 10
+```
+
+工作預設立即回收。若需延後，在用途前加 `--defer-cleanup`。排程以 `--apply` 執行，每輪最多回收十筆最後狀態為新版 VERIFIED 的 work，平時等 24 小時，達警告值等 1 小時。先核對鎖、目錄身分、收據、時間、擁有者、掛載及 session，拒絕連結與特殊檔。另檢查可見程序及逐檔嘗試核心獨占租約，檔案已開啟或不支援租約即保留。程序可見性受權限限制，租約僅在檢查時取得，工作交還後禁止再次引用。記錄 RECLAIMING 後才動手，完成寫 RECLAIMED。遇到中斷、失敗、舊格式或證據不足均保留待查，不重試部分刪除。
+
+排程不清服務、資料庫、備份、證據、CLI、共用庫或獨立專案快取。其他路徑增長只會反映在整體容量。請沿用前述去重工具和受管工作入口。停用後續排程用 `systemctl --user disable --now ai-team-disk-guard.timer`，讓已開始的服務自然結束。
+
+### 既有升級備份
 
 既有升級腳本由呼叫者提供隔離來源目錄，未統一管理來源包、建置目錄與維護腳本的存放位置及生命週期。
 `deploy-orchestrator.sh` 與 `deploy-jar-safe.sh` 會在實例目錄建立 `orchestrator-backup.*`；2026-11-06 起部署成功後只保留最近
 `AI_TEAM_BACKUP_KEEP`（預設 5，含本次）份，本次備份（回復點）一律保留，部署失敗不輪替，`0` 關閉輪替。
 交接紀錄若引用舊備份路徑，部署前先把需要的備份移出 `orchestrator-backup.*` 命名或調高份數。
-隔離建置目錄不會因部署成功而自動刪除。長期維運需自行管理這些產物，現行工具尚未提供統一的保留政策。
+直接呼叫建置或升級腳本時，既有隔離來源、備份和部署收據仍由呼叫者管理，部署成功不會觸發工作目錄回收。
 
 :::danger
 
@@ -604,6 +670,28 @@ bash deploy/bootstrap/build-orchestrator.sh orchestrator
 
 開發期間可用 `mvn -Dtest=類別名稱 test` 先驗受影響的情境。流程測試從相同的空白 SQLite 結構逐例複製，工作區測試共用初始 Git 提交，各例仍使用自己的資料庫、遠端儲存庫及工作樹。局部測試紀錄不得用於發布。
 
+**只保留隔離建置產物時的去重選項**
+
+一般建置仍輸出完整 JAR。已確定不會立即部署或由其他工作直接讀取的建置，可在來源根目錄改用下列指令。若需離線，將 `--offline` 放在 `--archive-only` 前。
+
+```bash
+store="$HOME/.ai-team-artifacts"
+bash deploy/bootstrap/build-orchestrator.sh orchestrator --archive-only "$store"
+```
+
+只使用受信任的隔離來源與本機私有封存庫，指定建置目錄及暫存區外的絕對路徑。每個存取範圍各自建庫，不跨帳號共用。成功時 `artifacts.py` 保留原始位元組，依 ZIP 內大型項目的位置切分，相同 SHA-256 的區塊只存一份。工具重新讀取區塊並核對整檔摘要，建置腳本再核對原檔與 `orchestrator/artifact.sha256` 後才移除本次主 JAR。其餘建置產物及 `full-build.log` 留在原處。包裝或封存失敗時查實際退出碼，不可只看 Maven 紀錄。使用工作目錄工具時，回收暫存前須另保存收據、建置日誌與對應的來源版本。
+
+還原到原隔離來源時，先確認收據對應的來源、版本與用途。還原目的目錄須存在，目的檔須不存在。
+
+```bash
+key=$(cut -d' ' -f1 orchestrator/artifact.sha256)
+python3 -B deploy/bootstrap/artifacts.py "$store" verify "$key"
+python3 -B deploy/bootstrap/artifacts.py "$store" restore "$key" orchestrator/target/ai-team-orchestrator-0.1.0.jar
+(cd orchestrator && sha256sum -c artifact.sha256)
+```
+
+其他已完成的建置可用 `python3 -B deploy/bootstrap/artifacts.py "$store" put <檔案>`，輸出整檔摘要並保留來源。保管原路徑、版本、屬性和摘要，還原只重建內容。封存不授權清除歷史資料。共用區塊受損可能影響多個版本，須連同清單另行備份，不可按檔齡移除單一區塊。正式服務及各站部署回復點仍使用獨立檔案，不依賴封存庫。
+
 使用`deploy/deploy-orchestrator.sh <隔離來源根目錄>`，以AI_TEAM_HOME指定既有實例。候選JAR、src/main及teams必須來自隔離建置；orchestrator/full-build.log須是該候選來源的完整成功驗證紀錄。不得在執行中target做clean/build，也不打包env.sh或CLI登入檔。部署的teams是來源teams疊上實例team-overlay的合併結果（`deploy/bootstrap/stage-teams.sh`），停服務前以候選JAR逐一驗證。啟用配置含 `scriptSha256` 時，還須能從 `AI_TEAM_REPO` 的 `origin` 取得配置所指定的基準分支，並核對各腳本內容，詳見[共用配置檢查](configurable-team.md#內附範例與實例-overlay)。啟用中的配置不在來源也不在overlay、或線上teams的overlay檔被直接修改時中止，不動線上服務。既有任務仍保留原快照。部署後的工作區比對容許新版啟動清理刪除已結束任務的工作區（`deploy/bootstrap/workspace-check.sh`），其他工作區必須完全不變，否則自動回復。
 
 升級前確認無執行中或排隊任務，備份JAR、teams（含本次合併結果teams.deployed）與SQLite，核對全部任務工作區；切換後檢查Spring、沙箱、角色 Socket Mode 或 HTTP及資料一致性，失敗由腳本回復程式與資產。task/flow_run/task_checkpoint/direct_request/stage_result/quota_retry六表以唯讀交易逐列JSON編碼後雜湊，避免SQLite CLI輸出大型JSON時長時間占用CPU；快照只保存雜湊，不輸出任務或憑證內容。
@@ -634,6 +722,41 @@ bash database.sh restore <備份檔名>
 import 僅匯入有對應任務的 flow-assets 呼叫目錄內固定的提示、輸入、schema、拒絕及交接檔，單檔上限 16 MiB。會跳過不安全路徑及部分金鑰格式，無法保證辨識所有機密，僅處理可信來源。保留原始檔。配置範圍後，ConfiguredExecutor 在呼叫 runtime 前自動封存標準派工目錄。中途拒絕、其他呼叫入口或封存警告須另用 import 補匯，不能假設已全數收錄。
 
 資料庫備份是 `AI_TEAM_HOME/database-backups` 下的可攜式 SQLite 檔與同名 .sha256。移機須一起複製到受保護的新目錄，雜湊只作損壞檢查，不提供加密及來源認證。restore 在該目錄下建立新的 restore-* 目錄及 ai-team.db，不覆蓋使用中的資料庫。正式切換前核對任務、版本、工作區及收據。仍須保留應用備份和實例外的遠端證據，資料庫不含未匯入檔案、CLI session、工具鏈或完整工作區。
+
+### 分站去重備份與隔離移機演練
+
+從來源根目錄使用 `deploy/bootstrap/portable.py`（Linux、Python 3.11+、SQLite）。這個選用工具沿用 database.py 的資料表、附件與完整性驗證，不會啟動應用、套用 DDL、修改任務或切換服務。正式搬遷仍須先排空、凍結寫入及備妥回復點。線上唯讀快照只供演練，外部檔案和資料庫沒有跨檔交易。
+
+```bash
+umask 077
+# 各實例指定不同的固定識別與獨立私有目錄，庫放在實例目錄之外
+python3 -B deploy/bootstrap/portable.py "$vault" "$instance" backup "$AI_TEAM_HOME"
+# 從回應取得 pin。目的機使用同版本工具和 schema.sql，還原父目錄預先建立
+python3 -B deploy/bootstrap/portable.py "$vault" "$instance" restore "$pin" "$parent" --target "$target"
+```
+
+- 以 SQLite backup API 建立一致副本，按 64 KiB 分塊壓縮，以 SHA-256 重用相同區塊。清單包含資料庫及經驗來源指向、位於該任務 verification-runs 下且摘要吻合的命令和比對紀錄。缺件列入 missing。每庫綁實例識別及來源絕對路徑摘要。不可用同庫混存多站。備份由上述指令觸發，不自動刪舊版。
+- 將**整個備份庫**用受保護管道送到相同授權範圍的目的機，另以可信管道確認 pin。內容包含完整任務及可能敏感的紀錄，壓縮與雜湊不提供加密或來源認證。不要傳入登入檔或 env。另備 Git 物件、團隊配置、可信應用與外部證據。禁止將庫掛入 agent 沙箱。
+- 還原會核對清單、區塊及整檔，在新建的私有 restore-* 目錄產生 ai-team.db、按摘要存放的 verification-runs 和 report.json。舊快照內的路徑不改寫。這是隔離演練，禁止直接用此目錄啟動正式服務。缺少目標描述時只驗資料，符合初步條件的經驗標為 NO_TARGET。
+
+目標描述是維運者從目的機獨立核對的私有 JSON，需有下列欄位。範例的 policy 要換成完整的目標團隊 experienceMemory 物件。目的機需 Git 與可編譯該應用的 JDK，僅執行已信任及核對版本的應用程式碼。
+
+```json
+{
+  "repository": "/srv/<project>/repo",
+  "checkout": "/srv/rehearsal/repo",
+  "channel": "<channel>",
+  "policy": {"enabled":true,"retrieval":true,"projectId":"<project>"},
+  "jar": "/srv/rehearsal/application.jar",
+  "jarSha256": "<approved-sha256>"
+}
+```
+
+repository 是目的機預定使用的完整儲存庫路徑，checkout 是驗證用的獨立可信 Git 副本。路徑、專案或頻道改變會改變經驗識別，不自動轉綁。檢查以提交物件為準，未提交內容不在範圍內。
+
+每筆經驗會核對狀態、內容識別、矛盾回饋、任務、政策、獨立審查及收據。重播只在記憶體替換驗證路徑，以 PortableEvidence.java 呼叫應用內的 IndependentVerifier，檢查發布版本是目標 HEAD 的祖先。純文件另比對收據所列變更與指定檔案，其他命令路線要求目標版本樹沒有差異。未重跑原命令或模型。
+
+只有 EVIDENCE_VALID 表示至少一份歷史來源通過本次證據檢查，仍須依新任務情境判斷適用性。其他狀態都不得視為通過，例如 SCOPE_OR_POLICY、CONFLICT、MISSING_LOG、HISTORY_CHANGED、INPUT_CHANGED、REPLAY_FAILED。依報告補齊證據後重新還原。結果不回寫經驗，也不會自動隔離正式系統已存在的紀錄。若需退回，維持原實例與原資料庫，指定先前的 pin 在另一新目錄重驗。
 
 ### PostgreSQL 實驗後端
 

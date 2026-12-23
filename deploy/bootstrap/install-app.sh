@@ -22,7 +22,11 @@ bash "$source_root/deploy/bootstrap/check-source.sh"
 bash "$source_root/deploy/bootstrap/check-linux.sh" runtime
 export JAVA_HOME=${JAVA_HOME:-$HOME/.local/java}
 export PATH="$JAVA_HOME/bin:$HOME/.local/maven/bin:$PATH"
-build=$(mktemp -d)
+python3 -B "$source_root/deploy/bootstrap/workdir.py" install -- bash -eu -o pipefail -s -- "$source_root" "$destination" "$overlay" <<'INSTALL'
+source_root=$1
+destination=$2
+overlay=$3
+build=$AI_TEAM_SCRATCH
 cp -a "$source_root/orchestrator/src" "$source_root/orchestrator/pom.xml" "$source_root/orchestrator/prompts" "$source_root/orchestrator/schemas" "$source_root/orchestrator/teams" "$build/"
 bash "$source_root/deploy/bootstrap/build-orchestrator.sh" "$build" || { echo "建置失敗，見 $build/full-build.log；未安裝"; exit 1; }
 mkdir -p "$destination/orchestrator/target" "$destination/workspaces" "$destination/logs"
@@ -41,4 +45,11 @@ cp "$source_root/deploy/bootstrap/register_slack_agent.py" "$destination/"
 cp -a "$source_root/deploy/agent-manifests" "$destination/"
 cp "$build/full-build.log" "$destination/build.log"
 sha256sum "$destination/orchestrator/target/ai-team-orchestrator-0.1.0.jar" > "$destination/jar.sha256"
-echo "已安裝但未啟動：$destination；請填 env.sh（AI_TEAM_HOME 須指向此目錄）。建置證據：$build"
+cmp "$build/target/ai-team-orchestrator-0.1.0.jar" "$destination/orchestrator/target/ai-team-orchestrator-0.1.0.jar"
+cmp "$build/full-build.log" "$destination/build.log"
+cp "$destination/jar.sha256" "$AI_TEAM_EVIDENCE/"
+cp "$build/full-build.log" "$AI_TEAM_EVIDENCE/"
+cd "$AI_TEAM_EVIDENCE"
+sha256sum full-build.log jar.sha256 > SHA256SUMS
+INSTALL
+echo "已安裝但未啟動：$destination；請填 env.sh（AI_TEAM_HOME 須指向此目錄）。"

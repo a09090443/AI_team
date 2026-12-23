@@ -269,7 +269,12 @@ agent 不能自行指定角色或跳到任意節點。
 | `orchestrator/prompts/`、`orchestrator/schemas/` | legacy 五角色的提示與 schema |
 | `orchestrator/src/main/resources/schema.sql` | SQLite DDL 與 PostgreSQL 建庫基準 |
 | `monitor-ui/` | 唯讀監控頁前端原始碼；建置產物提交在 `orchestrator/src/main/resources/static/monitor/`，見[唯讀監控頁](/docs/monitor-dashboard) |
-| `deploy/bootstrap/` | 從零建置工具。新安裝與既有服務升級共用 `build-orchestrator.sh` 做隔離建置 |
+| `deploy/bootstrap/` | 新安裝與升級共用 `build-orchestrator.sh`。新安裝由 `workdir.py` 管理暫存、證據與回收，升級保留呼叫者的來源目錄 |
+| `deploy/bootstrap/artifacts.py` | 隔離建置可選用區塊去重封存，憑整檔摘要驗證並還原。各站正式執行與回復檔獨立保留 |
+| `deploy/bootstrap/portable.py`、`PortableEvidence.java` | SQLite 分站壓縮去重、隔離還原與歷史證據重驗，不啟動服務或覆寫經驗 |
+| `deploy/bootstrap/disk_guard.py` | 選用的使用者計時器監控容量，僅回收通過收據、身分及占用檢查的受管工作暫存 |
+| `deploy/bootstrap/dependency_pool.py` | 依審查過的清單建立維運工作專用副本，沿用產物去重庫的儲存格式，原驗證快取與執行器權限不變 |
+| `deploy/bootstrap/cli_update.py` | 既有 CLI 固定版本準備和交換。候選與紀錄存於服務帳號的私有目錄，登入資料由原 CLI 管理 |
 | `deploy/deploy-orchestrator.sh`、`deploy-jar-safe.sh` | 既有 VM 的受控部署（新機不用） |
 | `deploy/agent-manifests/` | 角色 Slack App manifest |
 | `.ai/` | 開發者本機的跨工具交接紀錄（不進版控、不是執行設定） |

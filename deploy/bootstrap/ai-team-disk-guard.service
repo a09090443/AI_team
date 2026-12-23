@@ -1,0 +1,17 @@
+[Unit]
+Description=Check volume and reclaim verified maintenance scratch
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B %h/.local/share/ai-team-maintenance/disk-guard/disk_guard.py --apply
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.ai-team-jobs
+PrivateNetwork=yes
+MemoryMax=192M
+CPUQuota=25%
+TimeoutStartSec=10min

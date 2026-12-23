@@ -685,6 +685,8 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 
 ## 專案經驗表
 
+[分站移機演練](INSTALL.md#db-management)保留整庫及經驗關聯，重驗報告獨立存放，不更新 experience.state、事件、採用回饋或舊任務快照。
+
 團隊快照另可含 `snapshot.definition.resources`，缺值時不序列化，欄位見[資源探索](configurable-team.md#資源探索與補裝)。啟用後階段輸出的 `resolution` 可含 `blocker` 與 `resource_checks`。代跑的探測、補裝與重探各自沿用原系統操作收據。輔助經驗查詢不新增使用紀錄。含新配置的快照不能交給不認識該欄位的舊版讀取。
 
 七張表隨 schema.sql 建立，不回填舊快照。快照新增選填 `snapshot.definition.experienceMemory`，null 不序列化，缺欄位停用。含新欄位的任務不可直接換回不認識欄位的舊 JAR，升級前備份並保護新增任務與核准資料。
