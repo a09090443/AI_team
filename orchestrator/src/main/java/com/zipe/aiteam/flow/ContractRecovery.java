@@ -134,7 +134,8 @@ final class ContractRecovery {
 
     /** 已通過 {@link #blockingReason} 後，判斷能否不經真人直接恢復。 */
     static boolean automatic(FlowRun flow, String dependency, Node node, String head) {
-        if (node == null || !flow.systemRetries.containsKey(dependency + GATE_ONLY)) return false;
+        if (node == null || !flow.systemRetries.containsKey(dependency + GATE_ONLY)
+                || Stream.of(dependency,dependency+"#delegated").anyMatch(flow.pendingInterventions::containsKey)) return false;
         return !node.workspace() || (head != null && head.equals(flow.attemptHeads.get(dependency)));
     }
 

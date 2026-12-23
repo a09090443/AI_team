@@ -85,7 +85,7 @@ final class DispatchInput {
 
     static Prepared prepare(Task task, FlowRun flow, Node node, RuntimeRequest request, String system,
                             Path directory, Path handoff, List<Problem> problems) throws Exception {
-        return persist(task, flow, node, node.role(), request, system, directory, problems, sources(flow, node, request, handoff));
+        return persist(task, flow, node, node.role(), request, system, directory, problems, sources(flow, node, request, handoff),flow.snapshot.definition().roles().get(node.role()).runtime());
     }
 
     /** 諮詢／rules 提案／觀察者沿用各自契約，只核對共同的唯讀與輸入完整性。 */
@@ -95,6 +95,9 @@ final class DispatchInput {
     }
 
     static RuntimeRequest readOnly(Task task, FlowRun flow, String roleId, RuntimeRequest request, Path root) throws Exception {
+        return readOnly(task,flow,roleId,request,root,flow.snapshot.definition().roles().get(roleId).runtime());
+    }
+    static RuntimeRequest readOnly(Task task, FlowRun flow, String roleId, RuntimeRequest request, Path root,String runtime) throws Exception {
         request = com.zipe.aiteam.review.ProjectUnderstanding.prepare(flow, roleId, request);
         Path directory = Files.createTempDirectory(root, request.role() + "-call-");
         String system = Files.readString(request.systemPromptFile());
@@ -122,11 +125,12 @@ final class DispatchInput {
                 request.prompt() + index + com.zipe.aiteam.review.AgentInquiry.rules(flow)
                         + com.zipe.aiteam.review.AgentInquiry.context(flow), request.allowedTools(), request.jsonSchema(), request.resumeSessionId(),
                 request.maxTurns(), request.timeout(), request.sandboxPolicy(), request.model(), request.reasoningEffort());
-        return persist(task, flow, node, roleId, indexed, system, directory, problems, List.of(source)).request();
+        return persist(task, flow, node, roleId, indexed, system, directory, problems, List.of(source),runtime).request();
     }
 
     private static Prepared persist(Task task, FlowRun flow, Node node, String roleId, RuntimeRequest request,
-                                    String system, Path directory, List<Problem> problems, List<Source> sources) throws Exception {
+                                    String system, Path directory, List<Problem> problems, List<Source> sources,String runtime) throws Exception {
+        system=com.zipe.aiteam.review.AgentInquiry.brief(flow,roleId,request,runtime)+system;
         Path systemFile = directory.resolve("system.md");
         Files.writeString(systemFile, system, StandardOpenOption.CREATE_NEW);
         Files.writeString(directory.resolve("prompt.md"), request.prompt(), StandardOpenOption.CREATE_NEW);
@@ -143,7 +147,7 @@ final class DispatchInput {
                 .put("configuration", flow.snapshot.revision()).put("head", CentralDispatch.executionHead(flow) != null
                         ? CentralDispatch.executionHead(flow) : preflight == null ? null : preflight.head())
                 .put("baseline", flow.baselineRevision).put("gate", node.gate().name()).put("scope", node.scope().name())
-                .put("runtime", flow.snapshot.definition().roles().get(roleId).runtime())
+                .put("runtime", runtime)
                 .put("system_sha256", hash(system)).put("prompt_sha256", hash(request.prompt()))
                 .put("schema_sha256", hash(Objects.toString(request.jsonSchema(), "")))
                 .put("status", problems.isEmpty() ? "PASS" : enforced(flow) ? "REJECTED" : "OBSERVED");

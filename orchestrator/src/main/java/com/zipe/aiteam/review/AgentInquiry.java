@@ -220,6 +220,30 @@ public final class AgentInquiry {
         return true;
     }
 
+    /** 放在本次凍結輸入的開頭，與其他角色的能力目錄隔開。 */
+    public static String brief(FlowRun f,String role,com.zipe.aiteam.runtime.AgentRuntime.RuntimeRequest req) {
+        if (!f.evidenceRecovery) return "";
+        return brief(f,role,req,f.snapshot.definition().roles().get(role).runtime());
+    }
+    public static String brief(FlowRun f,String role,com.zipe.aiteam.runtime.AgentRuntime.RuntimeRequest req,String runtime) {
+        if (!f.evidenceRecovery) return "";
+        var tools=req.allowedTools();
+        var policy=req.sandboxPolicy();
+        boolean filesOnly="claude-code".equals(runtime) && !tools.isEmpty()
+                && java.util.Set.of("Read","Grep","Glob").containsAll(tools);
+        String capabilities=switch (runtime) {
+            case "codex","opencode" -> "。使用本執行器提供的原生工具。讀檔和搜尋可用沙箱內唯讀命令，"
+                    +"不要求有 Read、Grep、Glob 同名工具。不得超出本次角色或變更授權範圍";
+            case "claude-code" -> "，工具宣告 "+tools;
+            default -> "。讀取及搜尋使用本執行器原生唯讀能力，不假定有其他執行器的工具";
+        };
+        return "【當次派工】角色 "+req.role()+"，執行器 "+runtime+capabilities
+                +"，本機測試網路 "+policy.localTestNetwork()+"。以當次授權與沙箱交集為限，別人的能力不是你的授權。"
+                +(filesOnly ? "禁止 Bash 及任何指令。只用列出的工具，找檔用 Glob、搜尋用 Grep、讀檔用 Read。缺少工具時改用已附資料或諮詢。" : "")
+                +"先用已提供的證據定位檔案再讀取，不猜路徑、不串接探測。系統代跑只用本步列出的操作 ID。"
+                +"工具失敗立即記錄目的、事件、已否定前提與替代證據。未解拒絕須回報受阻，不能推定完成。\n";
+    }
+
     public static String capabilities(FlowRun f,Node node,com.zipe.aiteam.runtime.AgentRuntime runtime) {
         if (!enabled(f)) return "";
         return (incremental(f) ? "\n節點及範本可用操作（靜態，非執行授權）"+VerificationPlan.routes(f.snapshot.definition()) : "")

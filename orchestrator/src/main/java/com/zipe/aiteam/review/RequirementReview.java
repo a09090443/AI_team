@@ -171,8 +171,23 @@ public final class RequirementReview {
         return budget(f)+"依證據檢查是否重複無效方法、需要諮詢或改派。不得因額度降低驗收或要求真人介入。\n";
     }
 
+    static String scopeRules(FlowRun f) {
+        return f.snapshot != null && "1".equals(f.snapshot.assets().get("scope-handoff")) ? """
+
+                逐項對照排除範圍與必要驗收路線，區分使用者明令、專案硬性規定、環境現況與技術建議。
+                排除項目須指出原話或有效契約位置與適用範圍。未要求的額外交付可列界線，不能因此禁止達標必需的內部準備或驗證。
+                簡化偏好、服務未啟動、缺工具或暫無收據不能推導出禁止操作。可逆假設列入假設，環境缺口列準備、負責角色及重驗方法。
+                定稿前自行修正無依據的排除，明確限制與流程衝突先查合法替代方案，仍無解才提出必要決策。
+                內部交付與驗收環境分開核對。沿必要路線查到驗收及核准，僅規劃已授權操作，保留核准。明令禁止或授權不足不得擅自放寬。
+                """ : "";
+    }
+
     public static String instructions(FlowRun f, Node node) {
         if (f.snapshot==null || !intake(f,node)) return "";
+        return scopeRules(f)+questionInstructions(f);
+    }
+
+    private static String questionInstructions(FlowRun f) {
         if (f.advisoryReview) return "\n在 five_questions.Q1 至 Q5 簡述目標、現況、做法、驗收與假設。無法確認時留空或列假設，五問僅供建議，不要求補答或核准。"
                 + (f.executionRecovery ? """
 

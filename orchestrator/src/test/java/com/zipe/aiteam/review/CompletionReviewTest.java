@@ -49,6 +49,89 @@ class CompletionReviewTest {
     String check(CompletionReview.Observer observer) throws Exception {
         return CompletionReview.check(flow,node,start,ws,"42",json.createObjectNode(),observer,(actor,data)->{});
     }
+    AgentRuntime.RuntimeResult failed(JsonNode events) {
+        return new AgentRuntime.RuntimeResult("session","",aligned(),null,false,null,null,events);
+    }
+    ObjectNode command(String id) {
+        var failure=json.createObjectNode().put("failure_kind","COMMAND_FAILURE")
+                .put("tool_name","command_execution").put("tool_use_id",id);
+        failure.putObject("tool_input").put("command","rg --files target --token secret-value");
+        return failure;
+    }
+    ObjectNode verified(String line) {
+        var result=aligned().put("contract_quote","keep API").put("diff_line",line);
+        result.withArray("checks").addObject().put("id","RECHECK-1").put("evidence","改由同版差異核對範圍");
+        return result;
+    }
+    @Test void failedSearchReplansAgainstSameDiffWithoutTrustingPartialOutput() throws Exception {
+        when(ws.implementationDiff("42","base")).thenReturn(diff);
+        var events=json.createArrayNode().add(command("item_9").put("reason","untrusted partial output"));
+        var calls=new AtomicInteger();
+        var audit=new ArrayList<String>();
+        assertThat(CompletionReview.check(flow,node,start,ws,"42",aligned(),(actor,input)->{
+            assertThat(actor).isEqualTo("watch");
+            if (calls.incrementAndGet()==1) return failed(events);
+            assertThat(input).contains("RECHECK-1","rg --files target","keep API","+changed")
+                    .doesNotContain("secret-value","untrusted partial output");
+            return response(verified("+changed"));
+        },(role,msg)->audit.add(msg))).isNull();
+        assertThat(calls.get()).isEqualTo(2);
+        assertThat(String.join("\n",audit)).contains("指令失敗","RECHECK-1","ALIGNED")
+                .doesNotContain("secret-value","rg --files");
+    }
+    @Test void mixedFailuresNeverAcceptSecondContaminatedReceipt() throws Exception {
+        when(ws.implementationDiff("42","base")).thenReturn(diff);
+        var calls=new AtomicInteger();
+        var first=json.createArrayNode().add(command("item_9"));
+        var second=json.createArrayNode().add(command("item_11").put("reason","Command denied by sandbox"))
+                .add(command("item_12")).add(command("item_25"));
+        assertThatThrownBy(()->check((a,d)->failed(calls.incrementAndGet()==1?first:second)))
+                .hasMessageContaining("核對未完成");
+        assertThat(calls.get()).isEqualTo(2);
+    }
+    @Test void independentRecheckStillRequiresAllTenSuggestionsAndPreservesDrift() throws Exception {
+        when(ws.implementationDiff("42","base")).thenReturn(diff);
+        flow.advisoryReview=true;
+        flow.requirementSeal=new RequirementReview.Seal("42","req","cfg","baseline","draft",null,null);
+        var advice=json.createObjectNode();
+        var reply=verified("+changed");
+        for (int i=1;i<=10;i++) {
+            String id="S-%03d".formatted(i);
+            advice.withArray("suggestions").addObject().put("id",id);
+            reply.withArray("checks").addObject().put("id",id).put("evidence","同版差異核對 "+id);
+        }
+        flow.requirementReviews.add(new RequirementReview.Entry("42",0,"req","cfg","draft","risk","m","t",1,
+                "ADVICE","",Map.of(),Map.of(),Map.of(),null,advice));
+        var failures=json.createArrayNode().add(command("item_9"));
+        CompletionReview.Observer observer=(a,d)->d.contains("RECHECK-1")?response(reply):failed(failures);
+        assertThat(check(observer)).isNull();
+        reply.put("verdict","DRIFTING");
+        assertThat(check(observer)).contains("keep API","+changed");
+        reply.put("verdict","ALIGNED");
+        reply.withArray("checks").remove(10);
+        assertThatThrownBy(()->check(observer)).hasMessageContaining("核對未完成");
+    }
+    @Test void webProjectRejectsUnknownOrMissingEvidenceAndNeverReplaysDeniedTool() throws Exception {
+        String web="diff --git a/site.js b/site.js\n+render()";
+        when(ws.implementationDiff("42","base")).thenReturn(web);
+        var events=json.createArrayNode().add(command("item_1"));
+        events.addObject().put("tool_name","Bash").putObject("tool_input").put("command","forbidden operation");
+        var both=verified("+render()");
+        both.withArray("checks").addObject().put("id","RECHECK-2").put("evidence","使用契約及前端差異");
+        for (var bad:List.of(aligned(),verified("+render()"),both.deepCopy().put("diff_line","+fake"),
+                both.deepCopy().put("contract_quote","invented"),both.deepCopy().put("verdict","UNVERIFIED"))) {
+            assertThatThrownBy(()->check((a,d)->d.contains("RECHECK-2")?response(bad):failed(events)))
+                    .hasMessageContaining("核對未完成");
+        }
+        assertThat(check((a,d)->{
+            if (!d.contains("RECHECK-2")) return failed(events);
+            assertThat(d).contains("工具拒絕","site.js").doesNotContain("forbidden operation");
+            return response(both);
+        })).isNull();
+        when(ws.implementationDiff("42","base")).thenReturn(web,"changed");
+        assertThatThrownBy(()->check((a,d)->d.contains("RECHECK-2")?response(both):failed(events)))
+                .hasMessageContaining("核對未完成");
+    }
     @Test void requiresExactContractAndDiffEvidence() throws Exception {
         when(ws.implementationDiff("42","base")).thenReturn(diff);
         var reply=aligned().put("verdict","DRIFTING").put("contract_quote","keep API")
@@ -86,7 +169,7 @@ class CompletionReviewTest {
         var calls=new AtomicInteger();
         for(int i=0;i<4;i++) assertThat(check((actor,input)->{
             assertThat(actor).isEqualTo("watch");
-            assertThat(input).contains("HIGH","+changed","keep API");
+            assertThat(input).contains("HIGH","+changed","keep API","只允許下列五問建議 ID 各一次：[\"S-1\"]","禁止另立 checks");
             calls.incrementAndGet();
             var reply=aligned();
             reply.withArray("checks").addObject().put("id","S-1").put("evidence","此項屬下一步，無違約");
@@ -96,6 +179,19 @@ class CompletionReviewTest {
         assertThat(flow.observerChecksUsed).isEqualTo(9);
         assertThatThrownBy(()->check((a,d)->response(aligned()))).hasMessageContaining("核對未完成");
     }
+    @Test void receiptIdentifiersCannotBecomeExtraChecks() throws Exception {
+        when(ws.implementationDiff("42","base")).thenReturn(diff);
+        var count=new AtomicInteger();
+        assertThat(check((a,input)->{
+            assertThat(input).contains("只允許下列五問建議 ID 各一次：[]","禁止另立 checks");
+            var reply=aligned().put("evidence","收據 sample-build 已核對");
+            if (count.incrementAndGet()==1)
+                reply.withArray("checks").addObject().put("id","sample-build").put("evidence","已核對");
+            return response(reply);
+        })).isNull();
+        assertThat(count.get()).isEqualTo(2);
+    }
+
     @Test void retryOnlyObserverAndNeverAcceptMissingOrChangedEvidence() throws Exception {
         when(ws.implementationDiff("42","base")).thenReturn(diff);
         var count=new AtomicInteger();
@@ -128,6 +224,15 @@ class CompletionReviewTest {
         Files.writeString(repo.resolve("tracked"),"before\n");
         git(repo,"add",".");git(repo,"commit","-m","base");
         String base=manager.headSha("42");
+        String digest=manager.sourceDigest("42");
+        Files.writeString(repo.resolve("new file"),"candidate");
+        String changed=manager.sourceDigest("42");
+        assertThat(changed).isNotEqualTo(digest);
+        git(repo,"add","new file");
+        assertThat(manager.sourceDigest("42")).isEqualTo(changed);
+        git(repo,"restore","--staged","new file");
+        Files.delete(repo.resolve("new file"));
+        assertThat(manager.sourceDigest("42")).isEqualTo(digest);
         assertThat(manager.implementationDiff("42",base)).isBlank();
         Files.writeString(repo.resolve("tracked"),"committed\n");
         git(repo,"commit","-am","update");
@@ -138,4 +243,111 @@ class CompletionReviewTest {
         assertThat(git(repo,"ls-files","--others","--exclude-standard")).contains("new file");
         assertThat(manager.uncommittedPaths("42")).contains("new file","tracked","staged");
     }
+
+    @Test void missingProofRoutesOnceAndNeverAcceptsPartialChecks() throws Exception {
+        when(ws.implementationDiff("42","base")).thenReturn(diff);
+        when(flow.snapshot.revision()).thenReturn("v2");
+        flow.evidenceRecovery=true;
+        var calls=new AtomicInteger();
+        CompletionReview.Observer unavailable=(actor,input)->{
+            if (calls.incrementAndGet()==2) assertThat(input).contains("缺建置收據");
+            return response(aligned().put("verdict","UNVERIFIED").put("evidence","缺建置收據"));
+        };
+        assertThat(check(unavailable)).contains("交分流","缺建置收據","未確認實作偏差");
+        assertThat(calls.get()).isEqualTo(2);
+        assertThat(CompletionReview.start(flow,node,ws,"42","later",start::contract).base()).isEqualTo("base");
+        assertThatThrownBy(()->check(unavailable)).hasMessageContaining("停止重複派工");
+    }
+
+    @Test void eventRecoveryUsesExitFactsWithoutTrustingOutput() throws Exception {
+        flow.evidenceRecovery=true;
+        when(flow.snapshot.revision()).thenReturn("cfg");
+        when(ws.implementationDiff("42","base")).thenReturn(diff);
+        var events=json.createArrayNode().add(command("first").put("exit_code",1)
+                .put("empty_output",true).put("reason","untrusted"));
+        var calls=new AtomicInteger();
+        String block=check((actor,data)->{
+            if (calls.incrementAndGet()==2) assertThat(data).contains("empty_output","exit_code","查無匹配")
+                    .doesNotContain("untrusted","secret-value");
+            return failed(events);
+        });
+        assertThat(block).contains("UNVERIFIED","RECHECK-1").doesNotContain("secret-value");
+    }
+
+    @Test void liveObjectionRequiresIndependentQuotesAndVerifiedCounterEvidence() throws Exception {
+        when(ws.implementationDiff("42","base")).thenReturn(diff);
+        String id="a".repeat(32);
+        assertThat(CompletionReview.reconsider(flow,node,start,"無寫入能力","缺收訖",true)).isFalse();
+        flow.evidenceRecovery=true;
+        assertThat(CompletionReview.reconsider(flow,node,start,"無寫入能力","缺收訖",false)).isFalse();
+        assertThat(CompletionReview.reconsider(flow,node,start,"無寫入能力","缺收訖",true)).isTrue();
+        var audit=new ArrayList<String>();
+        CompletionReview.Observer reviewer=(role,input)->{
+            assertThat(role).isEqualTo("watch");
+            assertThat(input).contains("無寫入能力","缺收訖");
+            var key=java.util.regex.Pattern.compile("LIVE-[0-9a-f]{16}").matcher(input);
+            assertThat(key.find()).isTrue();
+            var reply=aligned().put("contract_quote","keep API").put("diff_line","+changed");
+            reply.withArray("checks").addObject().put("id",key.group()).put("evidence","差異與建置成功 "+id);
+            return response(reply);
+        };
+        assertThat(CompletionReview.check(flow,node,start,ws,"42",json.createObjectNode(),reviewer,
+                ()->"proof",Set::of,(a,e)->audit.add(e))).contains("UNVERIFIED");
+        assertThat(flow.pendingInterventions).containsKey("work");
+        assertThat(CompletionReview.check(flow,node,start,ws,"42",json.createObjectNode(),reviewer,
+                ()->"proof",()->Set.of(id),(a,e)->audit.add(e))).isNull();
+        assertThat(flow.pendingInterventions).isEmpty();
+        assertThat(audit).anyMatch(s->s.contains("獨立重驗解除阻塞"));
+    }
+
+    @Test void versionedEvidenceRejectsForeignStaleAndChangedLogs() throws Exception {
+        flow.evidenceRecovery=true;
+        when(flow.snapshot.revision()).thenReturn("cfg");
+        when(ws.headSha("42")).thenReturn("a".repeat(40));
+        when(ws.sourceDigest("42")).thenReturn("b".repeat(64));
+        var proof=OperationProof.create(flow,"42",ws,start);
+        String id="1".repeat(32);
+        Path dir=Files.createDirectories(tmp.toRealPath().resolve("system-operations/42"));
+        Path file=dir.resolve(id+".json"),log=Files.writeString(dir.resolve(id+".log"),"private payload\nPACKAGE_PASS sample.zip files=2\nTOKEN secret=abc\n");
+        var r=new SystemOperationRunner.Receipt(id,"web-test",List.of("npm","test","--offline","--token=secret-value"),".",0,"a","b",file.toString(),null);
+        var value=json.createObjectNode().put("task","42").put("id",id).put("node","work")
+                .put("operation","web-test").put("directory",".").put("verified",true).put("exit_code",0)
+                .put("started_at","a").put("finished_at","b").put("log",log.toString())
+                .put("log_sha256",HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(log))));
+        value.set("argv",json.valueToTree(r.argv()));
+        proof.begin(id);
+        proof.finish(id,value);
+        Files.writeString(file,value.toString());
+        var root=tmp.toRealPath();
+        assertThat(proof.index(root,"work",List.of(r))).contains("\"status\":\"SOURCE_MATCH\"").contains("PACKAGE_PASS sample.zip files=2","--offline").doesNotContain("private payload","secret-value","secret=abc");
+        proof.remember(flow,start,List.of(r));
+        var history=json.writeValueAsString(flow.operationHistory);
+        assertThat(history).doesNotContain("secret-value","npm",file.toString());
+        flow.operationHistory=json.readValue(history,new com.fasterxml.jackson.core.type.TypeReference<>() {});
+        assertThat(proof.index(root,flow,start,List.of())).contains("previous","\"status\":\"SOURCE_MATCH\"");
+        assertThat(proof.matched()).containsExactly(id);
+        assertThat(proof.handoff(root,flow,start)).contains(id,"previous").doesNotContain("secret-value");
+        Files.writeString(file,value.put("operation","different").toString());
+        assertThat(proof.handoff(root,flow,start)).contains("UNVERIFIED");
+        assertThat(proof.matched()).isEmpty();
+        Files.writeString(file,value.put("operation","web-test").toString());
+        var changed=new CompletionReview.Start("base","new contract","");
+        var other=OperationProof.create(flow,"42",ws,changed);
+        assertThat(other.index(root,flow,changed,List.of())).contains("\"status\":\"RECHECK_CONTRACT\"");
+        assertThat(other.matched()).isEmpty();
+        assertThat(proof.index(root,flow,new CompletionReview.Start("base","x","",true),List.of())).isEmpty();
+        assertThat(proof.index(root,"other",List.of(r))).contains("\"status\":\"UNVERIFIED\"");
+        Files.writeString(file,value.put("task","43").toString());
+        assertThat(proof.index(root,"work",List.of(r))).contains("\"status\":\"UNVERIFIED\"");
+        Files.writeString(file,value.put("task","42").put("version",1).toString());
+        assertThat(proof.index(root,"work",List.of(r))).contains("\"status\":\"UNVERIFIED\"");
+        Files.writeString(file,value.put("version",2).toString());
+        when(ws.sourceDigest("42")).thenReturn("c".repeat(64));
+        assertThat(proof.index(root,"work",List.of(r))).contains("RECHECK_SOURCE");
+        assertThat(proof.index(root,flow,start,List.of())).contains("\"status\":\"RECHECK_SOURCE\"");
+        Files.writeString(log,"changed");
+        assertThat(proof.index(root,flow,start,List.of())).contains("UNVERIFIED");
+        assertThat(proof.index(root,"work",List.of(r))).contains("\"status\":\"UNVERIFIED\"");
+    }
+
 }

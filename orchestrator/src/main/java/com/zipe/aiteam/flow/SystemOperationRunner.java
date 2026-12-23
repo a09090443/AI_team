@@ -63,8 +63,18 @@ public final class SystemOperationRunner implements AutoCloseable {
     private final List<Receipt> completed = Collections.synchronizedList(new ArrayList<>());
     private volatile boolean closed;
     private volatile String runningUnit;
+    private volatile String active = "無";
+
+    public String progress() {
+        var runs = receipts();
+        return "固定操作授權 ID " + operations.keySet() + "，進行中（UTC 起始）" + active
+                + "；最近已結束（按時間，修復後保留先前失敗）"
+                + runs.stream().skip(Math.max(0,runs.size()-12))
+                    .map(r -> r.operation()+" "+r.id()+" exit="+r.exitCode()+" "+r.finishedAt()).toList();
+    }
     private final Thread worker;
     private final Map<String,ResourcePolicy.Preparation> preparations;
+    private final com.zipe.aiteam.review.OperationProof proof;
     private final Set<String> installed = new HashSet<>();
 
     SystemOperationRunner(String taskId, String node, String unitPrefix, Path workspace, Path home,
@@ -79,6 +89,15 @@ public final class SystemOperationRunner implements AutoCloseable {
                           Function<TeamDefinition.Operation, SandboxPolicy> policyFor,
                           Launcher launcher, long timeoutSeconds, boolean background,
                           Map<String,ResourcePolicy.Preparation> preparations) throws IOException {
+        this(taskId,node,unitPrefix,workspace,home,operations,policyFor,launcher,timeoutSeconds,background,preparations,
+                com.zipe.aiteam.review.OperationProof.disabled());
+    }
+
+    private SystemOperationRunner(String taskId,String node,String unitPrefix,Path workspace,Path home,
+            Map<String,TeamDefinition.Operation> operations,Function<TeamDefinition.Operation,SandboxPolicy> policyFor,
+            Launcher launcher,long timeoutSeconds,boolean background,Map<String,ResourcePolicy.Preparation> preparations,
+            com.zipe.aiteam.review.OperationProof proof) throws IOException {
+        this.proof=proof;
         this.preparations=Map.copyOf(preparations);
         if (taskId == null || !taskId.matches("[0-9]+")) throw new IllegalArgumentException("無效任務 ID");
         this.taskId = taskId; this.node = node; this.unitPrefix = unitPrefix;
@@ -107,8 +126,17 @@ public final class SystemOperationRunner implements AutoCloseable {
                                        Map<String, TeamDefinition.Operation> operations,
                                        Function<TeamDefinition.Operation, SandboxPolicy> policyFor,
                                        Launcher launcher, long timeoutSeconds, Map<String,ResourcePolicy.Preparation> preparations) throws IOException {
+        return start(taskId,node,unitPrefix,workspace,home,operations,policyFor,launcher,timeoutSeconds,preparations,
+                com.zipe.aiteam.review.OperationProof.disabled());
+    }
+
+    static SystemOperationRunner start(String taskId, String node, String unitPrefix, Path workspace, Path home,
+            Map<String, TeamDefinition.Operation> operations, Function<TeamDefinition.Operation,SandboxPolicy> policyFor,
+            Launcher launcher, long timeoutSeconds, Map<String,ResourcePolicy.Preparation> preparations,
+            com.zipe.aiteam.review.OperationProof proof) throws IOException {
         installClient(home);
-        return new SystemOperationRunner(taskId, node, unitPrefix, workspace, home, operations, policyFor, launcher, timeoutSeconds, true, preparations);
+        return new SystemOperationRunner(taskId,node,unitPrefix,workspace,home,operations,policyFor,launcher,
+                timeoutSeconds,true,preparations,proof);
     }
 
     /** client 的固定位置；提示與 Claude Code 工具樣式都用這個絕對路徑。 */
@@ -238,7 +266,9 @@ public final class SystemOperationRunner implements AutoCloseable {
                 for (String write : op.writes()) Files.createDirectories(OperationContract.resolve(workspace, write));
             }
             String unit = unitPrefix + taskId + "-op-" + UUID.randomUUID();
+            proof.begin(id);
             runningUnit = unit;
+            active = operation + " " + id + " " + started;
             exit = launcher.run(unit, policy, directory, argv, log, timeoutSeconds);
         } catch (Exception e) {
             exit = 125;
@@ -246,6 +276,7 @@ public final class SystemOperationRunner implements AutoCloseable {
             Files.writeString(log, reason + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } finally {
             runningUnit = null;
+            active = "無";
         }
         if (closed && reason == null) reason = "節點已結束，操作被停止";
         finish(id, operation, op.argv(), op.directory(), exit, log, started, Instant.now().toString(), reason);
@@ -267,6 +298,7 @@ public final class SystemOperationRunner implements AutoCloseable {
             try { receipt.put("log_sha256", IndependentVerifier.hash(log)); }
             catch (Exception e) { throw new IOException("系統操作紀錄無法計算雜湊：" + log, e); }
         }
+        proof.finish(id, receipt);
         Path temporary = Files.createTempFile(receipts, ".receipt-", ".json");
         Files.writeString(temporary, receipt.toString());
         Files.move(temporary, receiptFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

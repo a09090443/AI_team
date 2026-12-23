@@ -158,6 +158,7 @@ class SystemOperationRunnerTest {
             request("6".repeat(32), "backend-compile", "42", 1);
             try {
                 assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(runner.progress()).contains("進行中（UTC 起始）backend-compile","6".repeat(32));
                 var initial = Files.getLastModifiedTime(beat);
                 long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                 while (Files.getLastModifiedTime(beat).equals(initial) && System.nanoTime() < until) Thread.sleep(50);
@@ -166,6 +167,7 @@ class SystemOperationRunnerTest {
             } finally { release.countDown(); }
             long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (runner.receipts().isEmpty() && System.nanoTime() < until) Thread.sleep(50);
+            assertThat(runner.progress()).contains("進行中（UTC 起始）無","exit=0");
             assertThat(runner.receipts()).extracting(SystemOperationRunner.Receipt::exitCode).containsExactly(0);
         }
         assertThat(queue).doesNotExist();

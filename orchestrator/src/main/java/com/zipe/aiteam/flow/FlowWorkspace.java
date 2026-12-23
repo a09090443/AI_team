@@ -53,14 +53,18 @@ final class FlowWorkspace {
     }
     void startReview(Task task,FlowRun flow,Node runner) throws Exception {
         flow.completionStart = com.zipe.aiteam.review.CompletionReview.start(flow,runner,workspaces,task.id(),
-                CentralDispatch.executionHead(flow),()->WorkBrief.notice(flow,runner));
+                CentralDispatch.executionHead(flow),()->WorkBrief.notice(flow,runner),
+                flow.dispatchSegment!=null && flow.dispatchSegment.delegated());
     }
 
     String reviewImplementation(Task task,FlowRun flow,Node runner,JsonNode report) throws Exception {
+        var proof = com.zipe.aiteam.review.OperationProof.create(flow,task.id(),workspaces,flow.completionStart);
         try (var review = new RoleProgress.Review(slack,task,flow,
                 (actor,data)->executor.inspectImplementation(task,flow,actor,data))) {
             return review.decided(com.zipe.aiteam.review.CompletionReview.check(flow,runner,flow.completionStart,
                     workspaces,task.id(),report,review,
+                    () -> proof.index(props.homePath(),flow,flow.completionStart,executor.lastSystemOperations(task.id())),
+                    proof::matched,
                     (actor,event)->audit.record(task.id(),actor,AuditLog.ACTION_STATE,event)));
         }
     }

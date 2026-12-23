@@ -244,7 +244,7 @@ final class CentralDispatch {
                             + "／操作 " + (e.getValue().gate() == Gate.TEST_PLAN
                                 ? VerificationPlan.operationIds(f.snapshot.definition(), Set.of(e.getKey()))
                                 : OperationContract.forNode(f.snapshot.definition(), e.getKey()).keySet())
-                            + "／有效結果 " + f.receipts.containsKey(e.getKey()) + "／受阻 " + f.blockedFindings.containsKey(e.getKey())).toList()
+                            + AutonomousResolution.preflight(f,e.getKey()) + "／有效結果 " + f.receipts.containsKey(e.getKey()) + "／受阻 " + f.blockedFindings.containsKey(e.getKey())).toList()
                 + "\n角色能力與既有工具（不新增授權）：" + f.snapshot.definition().roles().entrySet().stream()
                     .map(e -> e.getKey() + "：" + e.getValue().runtime() + "／" + Objects.toString(e.getValue().capabilities(), "未另列描述")
                             + "／" + e.getValue().tools()).toList() + "\n";

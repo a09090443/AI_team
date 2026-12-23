@@ -598,6 +598,8 @@ public class ConfiguredExecutor {
             }
         }
         boolean requirementChange = !flow.dialogue && AutonomousRecovery.requirementChangeOptions(flow);
+        var operationProof=com.zipe.aiteam.review.OperationProof.create(flow,task.id(),workspaces,flow.completionStart);
+        context.append(operationProof.handoff(props.homePath(),flow,flow.completionStart));
         var experience = memory.prepare(task, flow, schema);
         var inline = memory.inline.prepare(task,flow,node,experience.schema());
         var skills = skillLearning.prepare(task, flow, skillProposals, offeredSkills, inline.schema());
@@ -610,7 +612,7 @@ public class ConfiguredExecutor {
         });
         var inspection = DocumentImages.prepare(flow,node,workspaces,task.id(),call,runtime.id());
         String completePrompt = context + AgentInquiry.context(flow) + AgentInquiry.capabilities(flow,node,runtime)
-                + memory.methods(task,flow) + view.original(InboundFiles.reference(flow.attachments)) + inspection.prompt() + experience.prompt() + inline.prompt() + skills.prompt() + LiveSupervisor.instructions(watch) + FailureReport.INSTRUCTIONS
+                + memory.recoveryHint(task,flow,role) + memory.methods(task,flow) + view.original(InboundFiles.reference(flow.attachments)) + inspection.prompt() + experience.prompt() + inline.prompt() + skills.prompt() + LiveSupervisor.instructions(watch) + FailureReport.INSTRUCTIONS
                         + (requirementChange ? FailureReport.REQUIREMENT_CHANGE_INSTRUCTIONS : "")
                         + (deferUnverifiable ? DeferredAcceptance.INSTRUCTIONS : "")
                         + (reviewCoverage ? ReviewCoverage.INSTRUCTIONS : "")
@@ -638,10 +640,13 @@ public class ConfiguredExecutor {
         commandRuns.remove(task.id());
         supervision.remove(task.id());
         systemOperationReceipts.remove(task.id());
+        var objection=new java.util.concurrent.atomic.AtomicReference<String>();
         SystemOperationRunner runner = systemOperations ? SystemOperationRunner.start(task.id(), flow.node, props.unitPrefix(), cwd,
                 props.homePath(), grantedOperations(role, runtime, OperationContract.forExecution(flow)),
-                op -> systemOperationPolicy(flow, cwd, selectedPolicy, op), launcher(), timeoutSeconds, ResourcePolicy.preparations(flow)) : null;
+                op -> systemOperationPolicy(flow, cwd, selectedPolicy, op), launcher(), timeoutSeconds, ResourcePolicy.preparations(flow),
+                operationProof) : null;
         AgentRuntime.RuntimeResult result;
+        Optional.ofNullable(watch).filter(w -> flow.evidenceRecovery && !runtime.permitsCommand(List.of(),List.of("__ai_team_probe__"))).ifPresent(w -> w.tools(request.allowedTools()));
         try (watch) {
             if (watch != null && node.gate() == Gate.SERVICE && !flow.dialogue) {
                 String target = flow.snapshot.definition().project().serviceTarget().name();
@@ -654,15 +659,26 @@ public class ConfiguredExecutor {
                     facts -> {
                         var binding=supervisor.forReview(flow,runtimes,LiveSupervisor.Priority.ROUTINE);
                         var observer=binding.reviewer(runtime);
-                        return binding.assess(observer, request, view.goal(task.requestText()), shared(task,flow,node)+RequirementReview.supervisionBudget(flow,node)+facts+resources(flow,node.role())+memory.reference(task,flow), review ->
+                        var progress=Optional.ofNullable(runner).map(SystemOperationRunner::progress).orElse("無固定代跑器");
+                        var assessment=binding.assessLive(observer, request, view.goal(task.requestText()),
+                                shared(task,flow,node)+RequirementReview.supervisionBudget(flow,node)+facts+"\n"+progress
+                                +resources(flow,node.role())+memory.reference(task,flow), review ->
                             invoke(task, flow, "LIVE_REVIEW", node.role(), observer,
-                                    DispatchInput.readOnly(task, flow, node.role(), review, root), ignored -> {})); });
+                                    DispatchInput.readOnly(task, flow, node.role(), review, root,observer.id()), ignored -> {}));
+                        assessment.recordDrift(objection,facts+"\n"+progress);
+                        return assessment.verdict(); });
             result = invoke(task, flow, "STAGE", node.role(), runtime, request, callback);
         } finally {
-            if (runner != null) { runner.close(); systemOperationReceipts.put(task.id(), runner.receipts()); }
+            if (runner != null) {
+                runner.close();
+                systemOperationReceipts.put(task.id(),runner.receipts());
+                operationProof.remember(flow,flow.completionStart,runner.receipts());
+            }
         }
         try {
             java.util.Optional.ofNullable(watch).flatMap(LiveSupervisor.Watch::block)
+                    .filter(reason -> !com.zipe.aiteam.review.CompletionReview.reconsider(flow,node,flow.completionStart,
+                            objection.get(),reason,runner != null && !runner.receipts().isEmpty()))
                     .ifPresent(reason -> supervision.put(task.id(), reason));
             commandRuns.put(task.id(), mergeRuns(runtime.commandRuns(request, result, started),
                     systemOperationReceipts.getOrDefault(task.id(), List.of()),

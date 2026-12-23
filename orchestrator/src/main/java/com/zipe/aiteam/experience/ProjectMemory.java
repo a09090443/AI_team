@@ -38,6 +38,33 @@ public class ProjectMemory {
     }
 
     /** Share only configured codes. Never relay text, identity or locators from another task. */
+    // 不讀其他任務的提示、路徑或任意回覆；只比對同配置、同節點、同能力的系統事件。
+    public static String toolKey(TeamDefinition.Role role) {
+        return digest(role.runtime()+"|"+new TreeSet<>(Objects.requireNonNullElse(role.tools(),List.<String>of())));
+    }
+
+    public String recoveryHint(Task task,FlowRun flow,TeamDefinition.Role role) {
+        if (db==null || !flow.evidenceRecovery || !com.zipe.aiteam.review.ResourcePolicy.active(flow)) return "";
+        try {
+            var p=policy(task,flow);
+            if (p==null || !p.learning()) return "";
+            var hits=db.queryForList("""
+                SELECT o.id FROM experience_obstacle o
+                WHERE o.project=? AND o.task_id<>? AND o.node=? AND o.configuration=?
+                AND o.kind=? AND o.proof=? AND o.followup IS NOT NULL AND o.updated>=unixepoch()-2592000
+                AND NOT EXISTS (SELECT 1 FROM experience_usage u WHERE u.project=o.project
+                    AND u.experience_id=o.id AND u.decision='CONTRADICTED')
+                ORDER BY o.updated DESC LIMIT 1
+                """,String.class,project(flow.snapshot,task.slackChannel()),task.id(),flow.node,
+                    flow.snapshot.revision(),Event.TOOL_LIMIT.name(),digest(toolKey(role)));
+            if (!hits.isEmpty()) return "\n同配置同能力曾有工具越界，後續節點已前進（候選線索 "+hits.getFirst()
+                    +"，非驗收證據）。先比對本輪宣告，以已附資料及授權的搜尋、讀取或諮詢能力替代。\n";
+        } catch (Exception ignored) {
+            LOG.warn("任務 {} 無法核實歷史能力事件",task.id());
+        }
+        return "";
+    }
+
     public String methods(Task task, FlowRun flow) {
         if (db==null || verifier==null || task==null || !AgentInquiry.enabled(flow) || flow.dialogue) return "";
         var target=AgentInquiry.policy(flow.snapshot.definition());
@@ -132,7 +159,7 @@ public class ProjectMemory {
     }
 
     /** 只記系統事實或明確標為待驗的回報。不同於可升級、分享的成功經驗。 */
-    public enum Event { PREFLIGHT, REVIEW, OPERATION, BLOCKED, WAITING, ADVANCED, EXECUTED, INDEXED, ADVISORY, DISPUTE, DIAGNOSIS }
+    public enum Event { TOOL_LIMIT, PREFLIGHT, REVIEW, OPERATION, BLOCKED, WAITING, ADVANCED, EXECUTED, INDEXED, ADVISORY, DISPUTE, DIAGNOSIS }
 
     public void review(Task task, FlowRun flow, com.zipe.aiteam.review.RequirementReview.Entry entry) {
         if (entry.verdicts().isEmpty() || "ERROR".equals(entry.result())) return;

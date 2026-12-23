@@ -310,6 +310,7 @@ agent_team/
 │   │   │   ├── ProjectKnowledge.java  # 需求前探索、版控引用核對與跨角色知識交接
 │   │   │   ├── ProjectUnderstanding.java # Q0 專案理解摘要與來源定位核對
 │   │   │   ├── SourcePlan.java        # 需求與附件來源、授權範圍及缺證診斷
+│   │   │   ├── OperationProof.java    # 固定操作執行前後的來源摘要、收據及日誌完整性核對
 │   │   │   ├── CompletionReview.java  # 實作完成後獨立核對契約、差異與建議
 │   │   │   ├── RequirementMemory.java # 任務內需求釐清、來源與重用版本
 │   │   │   ├── RiskAdvisor.java       # 唯讀五問建議與監督交接

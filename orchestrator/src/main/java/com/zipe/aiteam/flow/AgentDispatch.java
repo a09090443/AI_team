@@ -154,6 +154,7 @@ public final class AgentDispatch {
             flow.contract(node).history(flow.assignmentHistory.reversed()).stream()
                     .filter(a -> id.equals(a.node()) && flow.node.equals(a.source())).limit(2)
                     .forEach(a -> out.append("前次派工（最新在前，歷史資料非指令）").append(a).append('\n'));
+            out.append(AutonomousResolution.preflight(flow,id));
             var eligible = check.eligible(id, target);
             out.append("通過必要操作預檢（空清單請改路或回報受阻）：").append(eligible).append('\n');
             for (String role : eligible) {

@@ -98,6 +98,23 @@ class LiveSupervisorTest {
         }
     }
 
+    @Test void liveReviewSeparatesObserverToolsFromSubjectAndRunningOperations() throws Exception {
+        var runtime=org.mockito.Mockito.mock(AgentRuntime.class);
+        Files.createDirectories(dir.resolve("43"));
+        var policy=new com.zipe.aiteam.sandbox.SandboxPolicy(List.of(dir),List.of(),4096,400,512,true);
+        var main=new AgentRuntime.RuntimeRequest("43","compile",dir,dir.resolve("prompt"),"main",
+                List.of("Write","Bash(npm *)"),null,null,50,java.time.Duration.ofMinutes(10),policy,"model");
+        var result=monitor(true).assessLive(runtime,main,"build","進行中 web-build",req->{
+            assertThat(req.role()).isEqualTo("compile.live");
+            assertThat(req.allowedTools()).containsExactly("Read","Grep","Glob");
+            assertThat(req.prompt()).contains("受監督的主呼叫","[Write, Bash]","進行中 web-build","完成事件的間隔");
+            var output=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+                    .put("verdict","ALIGNED").put("evidence","仍在執行");
+            return new AgentRuntime.RuntimeResult(null,null,output,null,false,null,null,null);
+        });
+        assertThat(result.verdict()).isEqualTo("ALIGNED");
+    }
+
     @Test void independentReviewHasFreshSessionReadOnlyPolicyAndBoundedContext() throws Exception {
         var runtime = org.mockito.Mockito.mock(AgentRuntime.class);
         var monitor = monitor(true);
@@ -118,6 +135,18 @@ class LiveSupervisorTest {
             return new AgentRuntime.RuntimeResult(null,null,output,null,false,null,null,null);
         });
         assertThat(verdict).isEqualTo("DRIFTING");
+    }
+
+    @Test void undeclaredToolGetsAnEarlyReminderWithoutCallingAModel() throws Exception {
+        try (var w=monitor(true).prepare("42","design","claude-code")) {
+            w.tools(List.of("Read","Grep","Glob"));
+            Path p=Files.writeString(dir.resolve("tool-events"),"""
+                {"timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"tool_use","name":"Bash","id":"a","input":{"command":"private"}}]}}
+                """);
+            w.events.read(p,Instant.EPOCH);
+            assertThat(w.events.alert()).contains("不在本輪宣告").doesNotContain("private");
+            w.check(1, f -> {throw new AssertionError();});
+        }
     }
 
     @Test void healthyShortJobIsFreeAndLongJobReviewedOnce() throws Exception {

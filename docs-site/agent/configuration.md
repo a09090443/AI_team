@@ -154,7 +154,7 @@ repo 由主 repo 的 `origin` 判斷，token 需要 **Issues: Read and write**�
 | `capabilities` | 自主派工候選角色必填的能力與限制描述，最多 2000 字；提供模型判斷，不會授予權限 |
 | `references` | 選填，最多 4 筆 `{ "label", "url" }`（不含帳密的 http/https）。直接 @ 該角色對話時，系統在模型前從服務主機以 GET 代查（不跟隨 redirect、逾時 10 秒、每筆 32 KB）並附進脈絡；模型不能提供或改網址。見 [直接對角色提出請求](/docs/direct-agent-requests#系統代查的固定參考網址2026-11-03) |
 | `botTokenEnv`、`appTokenEnv` | Slack token 的**環境變數名稱**（值不進 JSON、不進快照） |
-| `tools` | 工具白名單，例如 `Read`、`Bash(mvn *)`。要角色核實產物就必須給對應唯讀工具，否則被拒後報告作廢。Claude Code 以 `--permission-mode dontAsk` 執行，**沒列在這裡的工具一律拒絕**，包含 `WebSearch`、`WebFetch`：角色要查網路（例如查套件最新版）必須明列，可寫成 `WebFetch(domain:repo1.maven.org)` 限定網域。Codex runtime 目前未開啟網頁搜尋 |
+| `tools` | 工具白名單，例如 `Read`、`Bash(mvn *)`。優先核對是否可用已授權的工具或證據。唯讀節點使用完全未配置的工具遭拒又宣稱未受阻，報告將被作廢。Claude Code 的非空清單僅含 Read、Grep、Glob 的子集時，同時以 `--tools` 限制可見工具。Claude Code 以 `--permission-mode dontAsk` 執行，**沒列在這裡的工具一律拒絕**，包含 `WebSearch`、`WebFetch`：角色要查網路（例如查套件最新版）必須明列，可寫成 `WebFetch(domain:repo1.maven.org)` 限定網域。Codex runtime 目前未開啟網頁搜尋 |
 
 ### `nodes.<節點 ID>`
 

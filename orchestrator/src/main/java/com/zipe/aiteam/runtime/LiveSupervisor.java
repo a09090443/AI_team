@@ -94,7 +94,18 @@ public final class LiveSupervisor {
 
     public String assess(AgentRuntime runtime, AgentRuntime.RuntimeRequest main, String goal,
                          String facts, Runner runner) throws Exception {
-        return assess(runtime, new Subject(main.taskId(), main.role(), main.workingDirectory(), main.model(), main.reasoningEffort()), goal, facts, runner, com.zipe.aiteam.flow.WorkObserver.OBSERVER_SCHEMA).verdict();
+        return assess(runtime,new Subject(main.taskId(),main.role(),main.workingDirectory(),main.model(),main.reasoningEffort()),goal,facts,runner,com.zipe.aiteam.flow.WorkObserver.OBSERVER_SCHEMA).verdict();
+    }
+
+    public Assessment assessLive(AgentRuntime runtime, AgentRuntime.RuntimeRequest main, String goal,
+                                 String facts, Runner runner) throws Exception {
+        String context = "\n【受監督的主呼叫】角色 "+main.role()+"，工具宣告（受沙箱及授權限制）"
+                + main.allowedTools().stream().map(t->t.split("\\(",2)[0]).distinct().toList()
+                +"。觀察者自己的工具限制僅適用複核，即使名稱相同也不得套到主呼叫。"
+                +"核對進行中操作、已完成收據、修復及反證。完成事件的間隔不能單獨證明停滯。"
+                +"若判定錯派，須列出必要能力、主呼叫欠缺的證據及反證查核。";
+        return assess(runtime,new Subject(main.taskId(),main.role(),main.workingDirectory(),main.model(),main.reasoningEffort()),
+                goal,facts+context,runner,com.zipe.aiteam.flow.WorkObserver.OBSERVER_SCHEMA);
     }
 
     public enum Concern {
@@ -127,6 +138,9 @@ public final class LiveSupervisor {
             "\"maxLength\":2000", "\"maxLength\":600");
 
     public record Assessment(String verdict, Concern concern, String evidence) {
+        public void recordDrift(java.util.concurrent.atomic.AtomicReference<String> out,String facts) {
+            if ("DRIFTING".equals(verdict)) out.set(Diagnostics.safe(facts+"；原判定（資料）"+evidence));
+        }
         public Assessment(String verdict, Concern concern) { this(verdict, concern, ""); }
     }
 
@@ -333,6 +347,9 @@ public final class LiveSupervisor {
         private final Path feedback;
         private final AtomicReference<String> session = new AtomicReference<>();
         final Events events = new Events();
+        public void tools(List<String> allowed) {
+            events.declared=allowed.stream().map(t -> t.split("\\(",2)[0]).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        }
         private final Instant since = Instant.now();
         private volatile boolean closed, pending;
         private Thread worker;
@@ -579,6 +596,7 @@ public final class LiveSupervisor {
             nonce = id;
             ack = acted = logged = confirmed = false;
         }
+        private Set<String> declared=Set.of();
         private final Map<String,JsonNode> calls = new LinkedHashMap<>();
         private long offset;
         private int total, failures, consecutive;
@@ -636,6 +654,10 @@ public final class LiveSupervisor {
                 }
                 for (JsonNode block : e.path("message").path("content")) {
                     if ("tool_use".equals(block.path("type").asText())) {
+                        String tool=block.path("name").asText();
+                        if (!declared.isEmpty() && !tool.isBlank() && !declared.contains(tool)
+                                && !"StructuredOutput".equals(tool) && alert==null)
+                            alert="工具不在本輪宣告內，核對權限並改用已授權方式。未解拒絕須回報受阻";
                         if (calls.size() >= 64) calls.remove(calls.keySet().iterator().next());
                         calls.put(block.path("id").asText(), block.path("input"));
                     }

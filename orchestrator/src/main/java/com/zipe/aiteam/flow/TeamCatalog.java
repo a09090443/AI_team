@@ -81,6 +81,7 @@ public class TeamCatalog {
             assets.put(WorkBrief.CONTRACT, "v1");
         }
         if (RequirementReview.policy(definition) != null) {
+            assets.put("scope-handoff","1");
             readAsset(root, RequirementReview.PROMPT, assets);
             readAsset(root, RequirementReview.SCHEMA, assets);
             mapper.readTree(assets.get(RequirementReview.SCHEMA));

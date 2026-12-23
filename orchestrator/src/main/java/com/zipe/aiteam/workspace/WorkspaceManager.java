@@ -540,6 +540,40 @@ public class WorkspaceManager {
         return patch.toString();
     }
 
+    /** 與提交時間無關的 Git 可見來源集合，含未追蹤檔，不呼叫 filter 或讀取 symlink 目標。 */
+    public String sourceDigest(String taskId) throws Exception {
+        Path root = pathFor(taskId).toRealPath();
+        var digest = java.security.MessageDigest.getInstance("SHA-256");
+        String paths = gitOutput(root,false,true,"ls-files","--cached","--others","--exclude-standard","-z");
+        long bytes = 0;
+        byte[] buf = new byte[65536];
+        for (String name : new java.util.TreeSet<>(java.util.Arrays.asList(paths.split("\0")))) {
+            if (name.isEmpty() || name.startsWith(".ai-team-ops/")) continue;
+            Path file = root.resolve(name).normalize();
+            if (!file.startsWith(root) || !file.getParent().toRealPath().equals(file.getParent()))
+                throw new java.io.IOException("來源路徑不可核實");
+            digest.update(name.getBytes(StandardCharsets.UTF_8));
+            digest.update((byte)0);
+            if (Files.notExists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                digest.update((byte)0);
+                continue;
+            }
+            if (!Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                throw new java.io.IOException("來源含非一般檔案");
+            digest.update((byte)(Files.isExecutable(file) ? 2 : 1));
+            var content = java.security.MessageDigest.getInstance("SHA-256");
+            try (var in = Files.newInputStream(file,java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                for (int n; (n=in.read(buf))!=-1;) {
+                    if ((bytes+=n)>512L*1024*1024 || Thread.currentThread().isInterrupted())
+                        throw new java.io.IOException("來源核實超出預算");
+                    content.update(buf,0,n);
+                }
+            }
+            digest.update(content.digest());
+        }
+        return java.util.HexFormat.of().formatHex(digest.digest());
+    }
+
     public String headSha(String taskId) throws WorkspaceException {
         return gitOutput(pathFor(taskId), "rev-parse", "HEAD");
     }

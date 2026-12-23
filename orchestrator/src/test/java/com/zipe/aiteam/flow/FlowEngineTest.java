@@ -1,6 +1,8 @@
 package com.zipe.aiteam.flow;
 
 import com.zipe.aiteam.review.RequirementReview;
+import com.zipe.aiteam.review.RequirementMemory;
+import com.zipe.aiteam.review.RiskAdvisor;
 import com.zipe.aiteam.review.QuestionReplay;
 import com.zipe.aiteam.review.EvidencePlan;
 import com.zipe.aiteam.review.SourcePlan;
@@ -3426,6 +3428,90 @@ class FlowEngineTest {
         assertThat(EvidencePlan.open(f)).isNotEmpty();
     }
 
+    private FlowRun transferFixture(String project) throws Exception {
+        var snapshot=TeamCatalog.load(Path.of("teams/"+project+".json"), key -> tmp.resolve("repo").toString());
+        ObjectNode d=mapper.valueToTree(snapshot.definition());
+        d.withObject("/project/autonomy").putObject("requirementReview")
+                .put("reviewer","tester").put("maxRevisions",3).put("maxReviewRetries",1).put("evidencePlanning",true);
+        d.putObject("resources").put("enabled",true);
+        var assets=new HashMap<>(snapshot.assets());
+        assets.put("scope-handoff","1");
+        var f=FlowRun.newTask(new TeamDefinition.Snapshot("revision",mapper.treeToValue(d,TeamDefinition.class),
+                snapshot.repository(),assets));
+        f.baselineRevision="baseline";
+        f.node="plan";
+        f.visits.put(f.node,1);
+        return f;
+    }
+
+    private String consultForHandoff(FlowRun f,String question,String answer) {
+        var pending=new Consultation.Pending(f.node,1,1,"tester","draft",
+                List.of(new Consultation.Question("coordinator",question,"驗收前提")));
+        var output=mapper.createObjectNode().put("answer",answer).put("evidence","project rules §2").put("confidence","MEDIUM")
+                .put("reuse_scope","LOCAL").put("responsibility","PARTIAL");
+        var a=Consultation.record(f,pending,0,output);
+        var result=new AgentRuntime.RuntimeResult(null,"",output,null,false,null,"model",null);
+        RequirementMemory.remember(task,f,a,new RequirementMemory.Reply(result,null));
+        return EvidencePlan.references(f).split("CONSULTATION ")[1].split(" ")[0];
+    }
+
+    @Test void internalSampleHasSeparateScopeAndVerificationAndReviewStillRequired() throws Exception {
+        var f=transferFixture("node-web");
+        var intake=f.snapshot.definition().nodes().get("intake");
+        assertThat(RequirementReview.instructions(f,intake)).contains("服務未啟動","內部交付與驗收環境分開","明令禁止");
+        assertThat(RiskAdvisor.prompt(f)).contains("獨立核對","必要驗收路線");
+        String id=consultForHandoff(f,"內部範例能否免部署？","既有流程需要部署報告，未確認豁免");
+        AutomaticHandoff.begin(f,"plan","範圍衝突","head");
+        EvidencePlan.transfer(task,f,"triage");
+        f.node="triage";
+        f.visits.put(f.node,1);
+        f=mapper.readValue(mapper.writeValueAsBytes(f),FlowRun.class);
+        assertThat(EvidencePlan.references(f)).contains(id,"受阻交接 plan","未確認豁免","僅證明已諮詢","MEDIUM");
+        assertThat(f.requirementMemory.clarifications).noneMatch(RequirementMemory.Entry::reusable);
+        var report=mapper.createObjectNode().put("route","human");
+        var entry=report.putArray("resolution").addObject().put("blocker","OWNER");
+        for (String k:List.of("problem","attempt","alternative","collaboration","owner_reason","recommendation")) entry.put(k,"核對需求與驗收衝突");
+        entry.putArray("resource_checks");
+        var refs=entry.putArray("evidence");
+        refs.addObject().put("type","CONSULTATION").put("ref",id);
+        var node=f.snapshot.definition().nodes().get(f.node);
+        assertThat(AutonomousResolution.assess(f,node,report,null,List.of(),()->false)).isEqualTo(AutonomousResolution.Decision.EVIDENCED);
+        assertThat(AutonomousResolution.assess(f,node,report,null,List.of(),()->true)).isEqualTo(AutonomousResolution.Decision.RECONSIDER);
+        entry.put("blocker","FAILED");
+        assertThat(ResourcePolicy.supported(f,entry)).isFalse();
+        assertThat(f.receipts).isEmpty();
+        var original=f.snapshot;
+        f.snapshot=new TeamDefinition.Snapshot("other",original.definition(),original.repository(),original.assets());
+        assertThat(EvidencePlan.verified(f,refs,null,Set.of())).isFalse();
+        f.snapshot=new TeamDefinition.Snapshot(original.revision(),original.definition(),original.repository(),Map.of());
+        assertThat(EvidencePlan.verified(f,refs,null,Set.of())).isFalse();
+        f.snapshot=original;
+        f.baselineRevision="changed";
+        assertThat(EvidencePlan.verified(f,refs,null,Set.of())).isFalse();
+    }
+
+    @Test void libraryConsultationCannotCrossIncidentsOrRevisions() throws Exception {
+        var f=transferFixture("maven-library");
+        String id=consultForHandoff(f,"離線建置缺依賴，可否上傳？","使用者禁止上傳，需查內部快取");
+        AutomaticHandoff.begin(f,"plan","依賴缺口","head");
+        EvidencePlan.transfer(task,f,"triage");
+        f.node="triage";
+        assertThat(EvidencePlan.references(f)).contains(id);
+        AutomaticHandoff.begin(f,"plan","另一個問題","head");
+        assertThat(EvidencePlan.references(f)).doesNotContain(id);
+        f.node="plan";
+        RequirementMemory.supplement(f,"owner","僅使用既有快取");
+        EvidencePlan.transfer(task,f,"triage");
+        f.node="triage";
+        assertThat(EvidencePlan.references(f)).doesNotContain(id);
+        f.node="plan";
+        f.requirementMemory.consultationVersions.clear();
+        f.requirementMemory.supplements.clear();
+        EvidencePlan.transfer(task,f,"triage");
+        f.node="triage";
+        assertThat(EvidencePlan.references(f)).doesNotContain(id);
+    }
+
     @Test void currentVisitOnlyAndNoAuthorityFromAdvice() throws Exception {
         var f=evidenceFixture();
         f.consultations.add(new Consultation.Answer(f.node,0,1,0,"asker","tester","question","why","answer","high","source"));
@@ -4040,6 +4126,17 @@ class FlowEngineTest {
         engine.run(task);
         assertThat(calls).startsWith("intake:coordinator","plan:tester","implementation:builder","triage:coordinator");
         assertThat(calls).doesNotContain("frontend:frontend","verification:tester");
+        verifyNoInteractions(publisher);
+    }
+
+    @Test void evidenceRecoveryUsesTriageWithoutPublishingOnObserverFailure() throws Exception {
+        var flow=store.flow("42").orElseThrow();
+        flow.evidenceRecovery=true;
+        store.saveFlow("42",flow);
+        when(executor.inspectImplementation(any(),any(),anyString(),anyString())).thenThrow(new IllegalStateException());
+        engine.run(task);
+        assertThat(calls).startsWith("intake:coordinator","plan:tester","implementation:builder","triage:coordinator");
+        assertThat(store.flow("42").orElseThrow().receipts).doesNotContainKey("implementation");
         verifyNoInteractions(publisher);
     }
 

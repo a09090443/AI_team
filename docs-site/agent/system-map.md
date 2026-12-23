@@ -98,6 +98,7 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 反方向：使用者 @訊息的附檔由 `SlackListener` 經 `InboundFiles` 登錄（不連網），`FlowDialogue.stageInbox` 在執行 agent 前以 `SlackNotifier.downloadFile` 下載並放進工作目錄的 `.ai-team-inbox/`（git exclude），PDF／Office 另由 `DocumentMarkdown` 轉出 `.md` 輔助版本。附件索引保存在 `FlowRun.attachments`。`ConfiguredExecutor.invoke` 透過 `InboundFiles.acquire` 為獨立審核、諮詢及一般派工核對版本並補回副本。Linux 可讓 PDF 優先在隔離環境使用本機 `pdf2md`，失敗回退 PDFBox。詳見[接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06)。
 
 `FlowWorkspace` 在實作開始時保存當步契約與起始差異，`CompletionReview` 透過獨立唯讀 session 查核實際變更及同版建議。`FlowReports` 在採納成果前處理已確認的偏差。新任務的實作段不再使用選用的工作圖觀察額度。
+若首次完工核對有工具失敗，`CompletionReview` 沿用一次重試，要求新 session 逐項補證並核對契約引文及 Git 差異。兩輪皆未完成時保留成果，啟用 `evidenceRecovery` 後交回受阻分流，舊快照仍走原錯誤處理。`OperationProof` 重核當輪與同分段歷史收據，分辨契約與來源變動。缺少監督收訖時，有固定操作紀錄的實作段可進入獨立重判。分流前以 `WorkScheduler.inputs` 查待補證的前置結果。
 
 `experience/SharedContext` 供新 v2 的 ConfiguredExecutor 與 DispatchInput 共用。SkillReads 核對讀檔事件，CompletionReview 取得當輪實作證據。任務釐清仍由 RequirementMemory 管理。
 
@@ -344,6 +345,8 @@ ConfiguredExecutor在結案來源已清理時建立dialogue-evidence，保持非
 FlowEngine先執行固定ServiceSupport worker並用StageProgress回報，再呼叫ConfiguredExecutor。worker以Linux flock保護每task診斷，原子保存job/current與原repair ID；模型改寫只讀結果。FlowEngine.recover僅對有效、身分相符的執行中服務對話，或乾淨同HEAD/activeNode的SERVICE階段排回原任務，不更換快照或父任務。ConfiguredExecutor依任務狀態產生對話system與目前能力摘要；未新增角色權限或並行。
 
 ## 受阻處理邊界
+
+需求定稿時由 `RequirementReview` 提供範圍查核指引，`RiskAdvisor` 獨立核對。受阻時 `FlowReports` 經 `EvidencePlan` 把可驗證的本輪諮詢交給直接承接的分流角色。`RequirementMemory` 保存版本索引，`ResourcePolicy` 保留失敗證據與獨立複核條件。詳見[分流與受阻處理](/docs/pm-triage)。
 
 `ConfiguredExecutor` 組裝選用的自主處理契約，`DynamicPlan` 驗證展開後的工作圖。`FlowReports` 在正式諮詢後、登錄問題前呼叫 `AutonomousResolution` 核對升級證據。既有格式補件由 `ReportRecovery` 判定，技術方案由 Agent 在配置路線內選擇。
 

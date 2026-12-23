@@ -17,6 +17,11 @@ public final class RequirementMemory {
     private static final String FIELD="requirement_question";
     public record Supplement(String source,String text) {}
     public record Entry(String version,String epoch,int answer,boolean reusable,Integer reusedFrom) {}
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+    public Map<String,String> consultationVersions=new LinkedHashMap<>();
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    public Transfer transfer;
+    public record Transfer(String incident,String target,String epoch,List<String> references) {}
     public List<Supplement> supplements=new ArrayList<>();
     public List<Entry> clarifications=new ArrayList<>();
 
@@ -96,7 +101,7 @@ public final class RequirementMemory {
     static String version(Task task,FlowRun f) {
         return Traceability.digest(JSON.valueToTree(Arrays.asList(task.id(),task.requestText(),epoch(f))));
     }
-    private static String epoch(FlowRun f) {
+    static String epoch(FlowRun f) {
         return Traceability.digest(JSON.valueToTree(Arrays.asList(f.snapshot.revision(),board(f),
                 f.baselineRevision,Traceability.baseline(f),f.baselineHistory.size(),f.supplements,
                 f.requirementMemory.supplements,approved(f),decisions(f),f.workGraphApproval,f.planApprovals)));
@@ -199,6 +204,7 @@ public final class RequirementMemory {
         return false;
     }
     public static void remember(Task task,FlowRun f,Consultation.Answer a,Reply reply) {
+        EvidencePlan.stamp(task,f,a,reply);
         if (!answering(f,a.role())) return;
         var r=reply.result().structuredOutput();
         String quote=r.path("source_quote").asText("").strip();

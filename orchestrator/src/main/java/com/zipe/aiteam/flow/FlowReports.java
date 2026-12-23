@@ -310,8 +310,12 @@ public final class FlowReports {
         if (block == null && node.scope() == Scope.READ_ONLY) {
             Role acting = flow.snapshot.definition().roles().get(node.role());
             block = ToolTrust.blockingReason(acting, result.permissionDenials());
-            if (block != null) audit.record(task.id(), node.role(), AuditLog.ACTION_DENIED,
-                    "節點 " + flow.node + " 回報未受阻但本輪有工具遭拒，系統改判受阻；不採信其查核結論。");
+            if (block != null) {
+                audit.record(task.id(), node.role(), AuditLog.ACTION_DENIED,
+                        "節點 " + flow.node + " 回報未受阻但本輪有工具遭拒，系統改判受阻；不採信其查核結論。");
+                executor.remember(task,flow,Event.TOOL_LIMIT,com.zipe.aiteam.experience.ProjectMemory.toolKey(acting),
+                        "唯讀工具越界，重新比對當次授權並採用替代方法");
+            }
             String caveat = ToolTrust.caveat(acting, result.permissionDenials());
             if (block == null && caveat != null)
                 audit.record(task.id(), node.role(), AuditLog.ACTION_DENIED, caveat);
@@ -600,6 +604,7 @@ public final class FlowReports {
         if (!"human".equals(next)) {
             String head = flow.workspacePath == null ? "" : workspaces.headSha(task.id());
             AutomaticHandoff.begin(flow, flow.node, report, head);
+            EvidencePlan.transfer(task,flow,next);
         }
         return new BlockedRoute(next, recovery != null);
     }

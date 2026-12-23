@@ -405,6 +405,10 @@ public class CodexRuntime implements AgentRuntime {
                         var failed = toolFailures.addObject();
                         failed.put("tool_name", "command_execution");
                         failed.put("failure_kind", "COMMAND_FAILURE");
+                        failed.set("exit_code",item.path("exit_code"));
+                        failed.put("status",item.path("status").asText());
+                        failed.put("empty_output",item.path("aggregated_output").isTextual()
+                                && item.path("aggregated_output").asText().isBlank());
                         failed.put("tool_use_id", item.path("id").asText("未提供"));
                         failed.putObject("tool_input").put("command", item.path("command").asText("未提供"));
                         failed.put("reason", "exit_code=" + item.path("exit_code") + "；"

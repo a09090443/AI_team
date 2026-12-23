@@ -328,6 +328,9 @@ class DispatchInputTest {
         var frozen = DispatchInput.readOnly(task, flow, node().role(), aux, tmp);
         assertThat(Files.readString(frozen.systemPromptFile())).isEqualTo("唯讀諮詢" + OutputLanguage.RULE);
         assertThat(frozen.allowedTools()).containsExactly("Read", "Grep", "Glob");
+        flow.evidenceRecovery=true;
+        var observer=DispatchInput.readOnly(task,flow,node().role(),aux,tmp,"claude-code");
+        assertThat(Files.readString(observer.systemPromptFile())).contains("角色 intake.consult.1","claude-code","禁止 Bash");
         var unsafe = new RuntimeRequest(aux.taskId(), aux.role(), aux.workingDirectory(), original, aux.prompt(), List.of("Write"),
                 aux.jsonSchema(), "old-session", 10, aux.timeout(), aux.sandboxPolicy(), aux.model());
         assertThatThrownBy(() -> DispatchInput.readOnly(task, flow, node().role(), unsafe, tmp)).isInstanceOf(DispatchInput.Rejected.class);

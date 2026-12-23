@@ -240,7 +240,7 @@ public record ResourcePolicy(boolean enabled, Map<String,String> purposes, Set<S
     public static String formatProblem(FlowRun f, JsonNode entry) {
         if (!active(f) || !entry.isObject()) return "";
         if (EvidencePlan.staleConsultation(f,entry.path("evidence")))
-            return "evidence 諮詢引用不屬於本次到訪。請按查證紀錄填完整摘要碼，查無證據請如實填空陣列";
+            return "evidence 諮詢引用不屬於本次到訪可用的查證紀錄。請按查證紀錄填完整摘要碼，查無證據請如實填空陣列";
         var checks = entry.path("resource_checks");
         if (checks.isEmpty() && Set.of("UNKNOWN","OWNER").contains(entry.path("blocker").asText())) return "";
         if (!checks.isArray() || checks.isEmpty()) return "resource_checks 缺少查核紀錄";
@@ -305,7 +305,7 @@ public record ResourcePolicy(boolean enabled, Map<String,String> purposes, Set<S
                 +"。檢查真人選項前提，OWNER 不得包裝技術排錯。涉及畫面或產物，核對同版沙箱優先、其他角色、匯出與實作交接及獨立驗收。單一節點不可寫不能排除整個團隊；缺查證回 NEEDS_EVIDENCE，有可行替代回 DRIFTING。\n"
                 +bounded(report.path("resolution"),6000)+bounded(report.path("human_decision"),1800)
                 +EvidencePlan.currentDraft(f,report)
-                +bounded(failures,1200)+bounded(EvidencePlan.references(f),3000));
+                +bounded(failures,1200)+EvidencePlan.reviewReferences(f));
     }
 
     static String bounded(Object value, int limit) {

@@ -273,6 +273,10 @@ public class ClaudeCodeRuntime implements AgentRuntime {
         cmd.add("dontAsk");
 
         if (req.allowedTools() != null && !req.allowedTools().isEmpty()) {
+            if (java.util.Set.of("Read","Grep","Glob").containsAll(req.allowedTools())) {
+                cmd.add("--tools");
+                cmd.add(String.join(",",req.allowedTools()));
+            }
             cmd.add("--allowedTools");
             cmd.add(String.join(",", req.allowedTools()));
         }

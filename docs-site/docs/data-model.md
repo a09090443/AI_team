@@ -329,6 +329,8 @@ snapshot.definition.project.operations 的 `isolatedBuild` 為選填布林值，
 | `board` | 看板，依 `B-<n>` 編號存放 `TeamBoard.Entry`（id、kind、text、to、refs、author、node、status、resolution、supersededBy、origin） |
 | `boardSeq` | 下一個看板編號 |
 | `escalationHistory` | 選填，配置版本、節點、到訪次數與需求版本對應最近一次嚴格複核的 id、verdict、concern、evidence。另以 `review/配置/節點/需求代次/草稿摘要碼/監督類型` 保存一般五問監督意見，與嚴格複核分開，不能用來核准。派工以 `dispatch/配置/節點/到訪次數/需求版本/識別碼` 分筆保存，含 `NEEDS_EVIDENCE`，不覆蓋嚴格裁定。空值省略，歷程另見 audit_log。 |
+| `requirementMemory.consultationVersions` | 新快照啟用受阻交接時，以回答摘要碼索引收到當下的任務及需求版本。摘要涵蓋配置、需求代次與完整問答，版本另核對任務、原文、需求基準、補充、決策與核准。空表不寫入。 |
+| `requirementMemory.transfer` | 最近一次直接受阻交接的事件摘要 `incident`、目標節點 `target`、需求狀態摘要 `epoch` 與諮詢摘要碼 `references`。原始問答沿用 consultations。無值不寫入。舊快照無 `scope-handoff=1` 資產，不回填舊問答，不新增資料表。 |
 | `consultations` | 已完成的問答，型別是 `Consultation.Answer`，以 node、visit、round、index 定位。交付核對開啟時，需求及分流諮詢的非空 `operation_proposals` 以未授權草案附在 evidence，草案預設最多保留 4,000 字元（完整分析保留經安全處理的全文），完整回覆見 stage_result |
 | `requirementMemory` | [任務需求記憶](configurable-team.md#任務需求記憶)。新 v2 正式任務的補充來源及文字存於 `supplements`，`clarifications` 記錄版本、問答索引、能否重用及 `reusedFrom`。索引從 0 開始，指向同一快照的 `consultations`。原文沿用任務的 `request_text`，核准及基準沿用既有收據。舊快照缺省時不回填。 |
 | `pendingConsult` | 還沒答完的一輪，型別是 `Consultation.Pending` |
@@ -379,6 +381,10 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 | `revisionDraft` | Saved | 選填，含 binding（節點、角色、請求、設定、基準、需求代次、上游回報及可沿用規劃欄位 schema 的摘要）、digest 與待查 draft。完整分析的大型草稿改存 segments，按序合併並核對 digest 後使用。部分保留的最外層規劃陣列以 `null` 佔位，`draft._masked` 只記錄未保存的列位置及安全識別，參與 digest，不能作為回報沿用。新版選填 `citations` 記錄當次 Git head 及已命中的 ID 對應（來源身分摘要與可安全保存的原文定位），用於下次重新查核。`checks.proofs` 可含 `reused`、`submittedDigest`、`candidateLines`，五問 `adjudication.reviewedExclusions` 記下獨立複核排除的原條款 ID，`adjudication.independentLookup` 標示最後一次同版唯讀補查。只保留最近一份可用草稿，通過節點登錄收據時清除。不可作為已核准或已驗證證據。 |
 | `requirementReviews` | List | 新版用途審查的 `PREFLIGHT` 由 system 記錄，沒有模型與逐題判定，佔歷程總額度。五問歷程，含任務、需求代次、原文摘要碼、配置與草稿版本、審核角色與模型、時間、耗時、結果、原因及逐題回答、裁定和證據。啟用 `requirementReview.evidencePlanning` 後重送時可存 `repairs` 陣列，每筆含 finding（草稿摘要碼加題號或 contract，啟用 decisionReview 時以發現 ID 取代題號）、acceptance_id、method、source（配置版本或諮詢摘要碼）、recheck。同時開啟 `resources.enabled` 或 `knowledgeDiscovery.decisionReview` 時重送項另含 `response`（REVISE 或 DISPUTE），不回填舊項。舊紀錄缺欄位時讀為 null，未提供時不輸出。呼叫前先存未完成的 ERROR，回報後更新該筆。空清單省略 |
 | `taskContract` | boolean | 新 v2 正式任務固定為 true，缺省保留舊交接模式。需求收據的 `task_contract` 保存 why、what、done_when、assumptions，禁區沿用 `out_of_scope`。有假設時驗收收據含 `assumption_checks`。不新增資料表 |
+| `operationHistory` | 節點及分段對應清單 | 各保留最近 32 筆已寫入的固定操作索引，含 id、operation、contract 及收據 JSON 摘要 digest。舊快照預設空，不從角色自述重建。 |
+| `pendingInterventions` | 文字對照表 | 按節點及分段保留尚待獨立核對的介入事件及理由。重判通過後移除，稽核仍保留。舊快照預設空。 |
+| `pendingCompletionBases` | 文字對照表 | 首次缺證分流保留節點的原實作起點，分段委派使用獨立鍵。重驗必須比對原起點至當下的差異，通過後移除。舊資料預設空表。 |
+| `evidenceRecovery` | boolean | 建立任務時沿用 executionRecovery 的啟用條件。舊 JSON 缺欄位為 false。開啟能力指引、固定操作來源索引及完工缺證分流。同版補證使用 systemRetries 記錄，依節點、起點、差異、契約及配置識別。 |
 | `executionRecovery` | boolean | 新 v2 正式任務啟用五問時固定為 true。未寫入時為 false，保留舊快照的技術預檢及重派行為。每步的 `technical_handoff` 由契約、建議及工作單組裝，不是獨立的核准收據。 |
 | `advisoryReview` | boolean | 啟用五問的新正式任務寫入 true，缺省沿用全數通過規則。`ADVICE` 只標記紀錄類型，`adjudication.suggestions` 空陣列表示無建議，無資料表示分析未取得有效結果 |
 | `requirementSeal` | Object | 取得符合任務規則的審核紀錄後綁定任務、原文、配置、基準、草稿及動態工作圖版本。需求重建時清空 |
@@ -762,3 +768,8 @@ WHERE e.task_id=:task GROUP BY e.config_revision,e.call_type,e.node_id,e.role_id
 ## 獨立管理中心資料庫
 
 [管理中心](/docs/management-center)的 `management-center/src/main/resources/schema.sql` 獨立於任務庫。instance_state 依實例 ID 保留當前世代、憑證與最後心跳，blocked_cert 保存已撤銷指紋，management_job 記錄操作者、目標、世代、期限和收據，management_audit 逐筆保存登錄、停止、撤銷與工作事件。時間使用 Unix 秒。實例端的 database-backups/operations.db 以工作 ID 保存待送或已送結果，與任務庫分開保護。移機前先核對尚未結束的作業。
+
+## 固定操作的來源核對
+
+系統在 system-operations 下保存受保護的 JSON 與日誌。本輪有實作監控起點且啟用 evidenceRecovery 時，已進入執行前取證的操作寫入 version 2，增加 configuration、contract、before、after。前後物件含 head、source，取證失敗時以 unavailable 記錄例外類型。舊版與執行前拒絕的收據不會被補造來源。交接索引從當輪與快照內歷史參照的收據及日誌即時產生。歷史項目標記 previous 並重核摘要與原契約，same_contract 表示契約是否相同。details 的 switches、argc、argv_sha256 與 output_events 僅提供有限的查證依據，不另存入原收據。詳見[判讀方式](agent-supervision.md#補證及受阻分流)。
+經驗障礙表 experience_obstacle 的 kind 新增 TOOL_LIMIT，proof 存執行器與工具集合識別的摘要，followup 仍只代表節點前進。沒有新增資料表。

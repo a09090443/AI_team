@@ -22,6 +22,22 @@ class AgentDispatchTest {
         report.putObject("handoff").put("role", role).put("reason", "需要容器環境專業").put("instruction", "設計 SIT 環境並列出可驗收成果");
         return report;
     }
+    @Test void unverifiedPrerequisiteRequiresCorrectionBeforeDispatch() throws Exception {
+        flow.node="triage";
+        var team=flow.snapshot.definition();
+        var source=team.nodes().get("triage");
+        var id=team.nodes().get("deploy").requires().getFirst();
+        flow.blockedFindings.put(id,mapper.createObjectNode());
+        flow.pendingCompletionBases.put(id,"base");
+        assertThat(AutonomousResolution.preflight(flow,"deploy")).isEmpty();
+        flow.evidenceRecovery=true;
+        flow=mapper.readValue(mapper.writeValueAsBytes(flow),FlowRun.class);
+        assertThat(AutonomousResolution.dispatchCorrection(flow,source,"deploy")).contains(id,"缺有效前置結果");
+        assertThat(AutonomousResolution.preflight(flow,id)).isEmpty();
+        flow.pendingCompletionBases.clear();
+        assertThat(AutonomousResolution.preflight(flow,"deploy")).isEmpty();
+    }
+
     @Test void failedMethodsSurviveReloadAndCannotBeRetriedByChangingRoleOrReason() throws Exception {
         flow.executionRecovery=true;
         var source=flow.snapshot.definition().nodes().get("intake");

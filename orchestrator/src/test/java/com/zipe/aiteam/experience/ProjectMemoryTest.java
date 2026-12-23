@@ -1,5 +1,6 @@
 package com.zipe.aiteam.experience;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.zipe.aiteam.config.AiTeamProperties;
 import com.zipe.aiteam.flow.*;
 import com.zipe.aiteam.runtime.*;
@@ -843,6 +844,22 @@ class ProjectMemoryTest {
         assertThat(calls).isZero();
         assertThat(memory.prepare(task,flow,schema).schema()).isEqualTo(schema);
         assertThat(memory.clean("password=example xoxb-12345678901234")).doesNotContain("example","xoxb-");
+    }
+
+    @Test void capabilityHintUsesFollowupAndDoesNotCarryOtherTaskText() throws Exception {
+        var tree=(ObjectNode)JSON.valueToTree(flow.snapshot);
+        ((ObjectNode)tree.path("definition")).putObject("resources").put("enabled",true);
+        flow.snapshot=JSON.treeToValue(tree,TeamDefinition.Snapshot.class);
+        flow.evidenceRecovery=true;
+        save(Task.State.AWAIT_HUMAN);
+        var next=new Task("103","channel","t","u","資料庫");
+        var role=flow.snapshot.definition().roles().values().iterator().next();
+        memory.observe(task,flow,Event.TOOL_LIMIT,ProjectMemory.toolKey(role),"private task text");
+        assertThat(memory.recoveryHint(next,flow,role)).isEmpty();
+        memory.observe(task,flow,Event.ADVANCED,"receipt","");
+        assertThat(memory.recoveryHint(next,flow,role)).contains("候選線索").doesNotContain("private task text");
+        assertThat(memory.recoveryHint(task,flow,role)).isEmpty();
+        assertThat(memory.recoveryHint(new Task("104","other","t","u","x"),flow,role)).isEmpty();
     }
 
     @Test void unverifiedObstaclesAreScopedDeduplicatedAndNeverPromoted() throws Exception {

@@ -26,7 +26,7 @@ description: Slack 上建立與操作任務的指令、按鈕語意，以及維�
 
 查[技術交接](/docs/configurable-team#技術問題交接與防止重派)時，從稽核的「技術缺口交接」對照工作單與收據。重派遇到「已受阻方法」時，核對同摘要的失敗原因、實際版本與新證據。新正式任務先查 `requirementReviews` 的 `ADVICE` 原因與建議內容，再比對同版「實作完成核對」稽核。零項建議與分析失敗都可能繼續派工，兩者都不代表驗收通過。查舊版五問退件時，依需求代次比對 `requirementReviews` 的 `repairs`、逐題 `evidence` 與 `escalationHistory` 的 `review/` 紀錄。監督意見只供查證，`ALIGNED` 不代表審查通過。詳見[五問與實作監督](/docs/configurable-team#五問與實作監督)。
 
-執行中若反覆失敗，可在任務稽核搜尋 `RECOVERY` 的「執行中監督」。先核對階段、探測位置與收據，再看角色有沒有改用其他驗證。若判定偏離，依同一檔名核對「已收訖」與「已行動」。缺證時查受阻原因，另看正式驗收收據。[設定與限制](/docs/configurable-team#執行中監督)
+執行中若反覆失敗，可在任務稽核搜尋 `RECOVERY` 的「執行中監督」。先核對階段、探測位置與收據，再看角色有沒有改用其他驗證。若判定偏離，依同一檔名核對「已收訖」與「已行動」。缺證時查受阻原因、固定操作起訖、原介入與「獨立重判」的收據及引文。若稽核出現「依獨立重驗解除阻塞」，仍須另查正式驗收收據。[設定與限制](/docs/configurable-team#執行中監督)
 
 派工輸入異常會先由系統核對並依原受阻路由處理，不新增確認按鈕。維運查核時可在
 `AI_TEAM_HOME/flow-assets/<task>/<revision>/<node>-call-<unique>/` 查看 `input.json` 與同次的 `system.md`、`prompt.md`、`schema.json`；
@@ -470,6 +470,8 @@ Linux 精確 cgroup 清理與獨立 SSH 背景 health 已實測；所有故障�
 ## 專案長期經驗
 
 若同類錯誤重複發生，先核對 [受阻來源與採用紀錄](/docs/data-model#專案經驗表)、配置版本及操作項目。稽核中的「送審前契約衝突」代表系統先退回修正，沒有消耗監督模型額度。用量門檻的本機提醒不代表已呼叫觀察者。稽核紀錄的「重用需求釐清」標出原始問答索引，可與同任務 `consultations` 及 `requirementMemory.clarifications` 比對。實作交接前另查「實作完成核對」的角色、版本、差異摘要碼、各項建議與判斷依據。
+
+若看到「轉受阻分流」，先查下一筆派工及缺證項目，還不能把實作視為完成或判定程式出錯。若看到「核對未完成」及 `RECHECK-1` 等編號，依序比對該輪失敗事件、下一輪的工具重驗清單與 `checks`。確認替代查證引用同版契約和差異，並查最後一筆核對結論。監控呼叫成功仍可能因證據不足而停止交接，詳見[完工核對](/docs/agent-supervision#實作完成後的獨立核對)。
 
 依[設定參考](/agent/configuration#專案長期經驗設定)啟用後由新任務自動使用，無新增 Slack 指令。授權維運者可查[工作、證據與使用結果](/docs/data-model#專案經驗表)。若僅見候選，先核對發布版本與指令或純文件驗證收據。已啟用[自動補學習](/docs/configurable-team#結案自動補學習)時，先查 `LEARNING_CHECK` 和最新 AUTO 工作的 `reason.gaps`、`checks` 及 `status`。仍在 PENDING 時等候排程，不必手動補單。若為 PARTIAL，先查原始證據或事件數量上限。若為 EXHAUSTED，查各輪的 `events`、`coverage`、`checks` 及 `gaps`。依事件識別回查來源，未列出的事件仍待核對。已完成但未提取或有遺漏的 LOW 任務可依[歷史補學習](/docs/configurable-team#純文件證據與歷史補學習)重驗，確認額外用量授權後再指定單一版本。已存來源欲補缺項時加 `--incremental`，逐筆查 `experience_source` 的審查、遺漏說明和來源比對。使用 LOW 時，另查兩個工作區節點的角色、最後一次 session 及通過的報告。PR 建立後先等待合併，結案工作 calls 為 0 屬預期。停用設定可停止後續檢索與背景領單，不清除歷史資料。
 

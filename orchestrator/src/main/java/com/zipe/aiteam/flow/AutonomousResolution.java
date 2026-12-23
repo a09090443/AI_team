@@ -188,6 +188,27 @@ final class AutonomousResolution {
                         + "。先核對可用替代、準備工作及獨立驗收。退件不得取代有效計畫。\n").orElse("");
     }
 
+    // 共用實際執行的依賴解析。僅攔截已知尚待獨立核對的前置，保留首次補件與既有恢復路線。
+    static List<String> pendingInputs(FlowRun flow,String target) {
+        var nodes=flow.snapshot.definition().nodes();
+        return Optional.ofNullable(nodes.get(target)).filter(n->flow.evidenceRecovery).stream()
+                .flatMap(n->WorkScheduler.inputs(flow,target,n).required().stream())
+                .filter(id->!id.equals(flow.node) && flow.blockedFindings.containsKey(id))
+                .filter(id->Stream.of(id,id+"#delegated").anyMatch(slot->
+                        flow.pendingCompletionBases.containsKey(slot) || flow.pendingInterventions.containsKey(slot)))
+                .filter(id->FlowGates.blockingReason(nodes.get(id),flow.receipts.get(id),flow)!=null).toList();
+    }
+
+    static String preflight(FlowRun flow,String target) {
+        return Optional.of(pendingInputs(flow,target)).filter(ids->!ids.isEmpty())
+                .map(ids->"目標 "+target+" 缺有效前置結果 "+ids+"，先在原節點補證或諮詢，不能以後續部署或驗收替代。"
+                        +"核對原契約、同版來源、授權及缺口，只補缺少的獨立驗證。歷史收據 ID 不能證明通過，禁止重送成功的副作用操作。"
+                        +"待查歷史操作 "+ids.stream().flatMap(id->Stream.of(id,id+"#delegated"))
+                            .flatMap(slot->flow.operationHistory.getOrDefault(slot,List.of()).stream())
+                            .map(com.zipe.aiteam.review.OperationProof.Ref::operation).distinct().toList())
+                .orElse("");
+    }
+
     /** 攔截同一閘門反覆退件的派工及已退件的前置計畫。第一次補前置、可恢復的結果與執行前完整檢查仍走原流程。 */
     static String dispatchCorrection(FlowRun flow, Node source, String destination) {
         return dispatchCorrection(flow, source, destination, null);
@@ -195,13 +216,15 @@ final class AutonomousResolution {
 
     static String dispatchCorrection(FlowRun flow, Node source, String destination, String head) {
         var team = flow.snapshot.definition();
-        return Stream.ofNullable(destination).filter(id -> source.gate() == Gate.REPORT
+        var unresolved=Stream.ofNullable(destination).filter(id->source.gate()==Gate.REPORT)
+                .map(id->preflight(flow,id)).filter(message->!message.isEmpty());
+        return Stream.concat(unresolved,Stream.ofNullable(destination).filter(id -> source.gate() == Gate.REPORT
                         && capabilityPlanning(flow) && team.nodes().containsKey(id))
                 .flatMap(id -> Stream.concat(Stream.ofNullable(ContractRecovery.repeatedFailure(flow, id, head)),
                         Stream.concat(WorkScheduler.inputs(flow, id, team.nodes().get(id)).required().stream(), Stream.of(id))
                                 .filter(key -> flow.blockedFindings.containsKey(key) && team.nodes().get(key).gate() == Gate.TEST_PLAN
                                         && FlowGates.blockingReason(team.nodes().get(key), flow.receipts.get(key), flow) != null)
-                                .map(key -> rejectedPlan(flow, destination, key)).filter(Objects::nonNull)))
+                                .map(key -> rejectedPlan(flow, destination, key)).filter(Objects::nonNull))))
                 .findFirst().orElse(null);
     }
 
@@ -277,6 +300,13 @@ final class AutonomousResolution {
         }
         if (capabilityPlanning(flow)) {
             out.append(preparation(flow)).append(StagedDelivery.notice(flow));
+            Optional.of(node).filter(n -> flow.evidenceRecovery && n.gate()==Gate.TEST_PLAN)
+                    .map(n -> Traceability.baseline(flow)).ifPresent(baseline -> {
+                        out.append("必要驗收入口（資料，非授權）：逐項將驗證操作排入相同 acceptance_ids 情境的 operation_ids，")
+                                .append("核對相依、可用權限、收據與重驗方式。無可用節點先諮詢，不得虛構入口。\n");
+                        needs(baseline).forEach(need -> out.append(need.label()).append(" 可用節點 ")
+                                .append(need.registered(flow)).append(" 負責 ").append(need.owner()).append('\n'));
+                    });
             out.append("只處理本節點責任。派工先比對目的節點、核准指令與所需證據。路線名稱不代表操作權限。"
                     + "指令或證據不符時明列差異，請負責角色提出修正，不能以相近操作代替或要求部署角色越權。\n");
         }

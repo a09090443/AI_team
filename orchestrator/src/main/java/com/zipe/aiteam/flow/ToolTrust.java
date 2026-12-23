@@ -24,7 +24,7 @@ public final class ToolTrust {
         if (missing.isEmpty()) return null;
         return "本輪有工具呼叫遭拒，報告卻回報未受阻；不採信其查核結論。"
                 + "\n角色 " + role.name() + " 的配置完全沒有這些工具：" + missing
-                + "。這是配置與職責不符：要它核實就在配置補上唯讀權限，否則請修改階段指示，明令不得宣稱執行過該工具。"
+                + "。先查當次授權工具、已附資料及可用諮詢，改用可獨立核對的替代方法；不得宣稱已執行遭拒操作或逕行要求擴權。"
                 + "\n被拒明細：" + Diagnostics.toolFailures(denials);
     }
 
