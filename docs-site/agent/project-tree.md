@@ -621,11 +621,21 @@ agent_team/
 │   ├── bootstrap/                    # 從零建置工具（新機只用這裡），安裝後位於 ~/ai-team/
 │   │   ├── provision.sh              # 以已核實 checksum 的官方封存檔安裝工具鏈
 │   │   ├── toolchain.tsv.example     # 工具鏈 URL／checksum 範本
+│   │   ├── cli_update.py             # 固定版本候選快取、內容比對、單一 CLI 交換與回復
+│   │   ├── test_cli_update.py        # 模擬下載與 npm，驗證去重、交換、損壞拒絕及回復
 │   │   ├── register_slack_agent.py   # 註冊角色 App、驗證 OAuth、HTTP 或 Socket Mode、自動邀請
 │   │   ├── test_register_slack_agent.py # 模擬授權、重試、身分與復原測試
 │   │   ├── install-app.sh            # 隔離建置、測試並安裝應用
-│   │   ├── build-orchestrator.sh     # 在全新隔離目錄完整建置，自動選測試暫存並記錄耗時
-│   │   ├── test-deployment.sh        # 建置回退、就緒訊號、舊版相容與逾時測試
+│   │   ├── artifacts.py              # 依內容去重隔離建置產物，驗證區塊與整檔並還原
+│   │   ├── dependency_pool.py        # 管理已審查工具和依賴的目錄清單，建立獨立副本
+│   │   ├── test_dependency_pool.py   # 驗證去重、跨工作隔離、異動拒絕與回收
+│   │   ├── build-orchestrator.sh     # 全新隔離建置、測試暫存與耗時，選用封存主 JAR
+│   │   ├── test-deployment.sh        # 工作目錄回收與保護、建置回退、就緒訊號、舊版相容與逾時測試
+│   │   ├── ai-team-disk-guard.service # 限制回收服務的可寫路徑與資源
+│   │   ├── ai-team-disk-guard.timer   # 每小時觸發容量檢查
+│   │   ├── disk_guard.py             # 紀錄容量，依收據回收已交還的工作暫存
+│   │   ├── test_disk_guard.py        # 測試占用、鎖定、延遲、竄改及重跑
+│   │   ├── workdir.py                # 建立私有維運工作目錄，驗證收據後回收本次暫存
 │   │   ├── model-catalog.json        # 範例模型分數、角色需求與專案辨識檔
 │   │   ├── recommend_models.py       # 預覽三種模型排序，可限次驗證並產生新團隊配置
 │   │   ├── test_recommend_models.py  # 跨團隊排序、CLI 契約、預算與輸出保護測試
@@ -641,6 +651,9 @@ agent_team/
 │   │   ├── postgresql.sql           # PostgreSQL 查詢相容函式
 │   │   ├── db_admin.html            # 管理介面與維運紀錄
 │   │   ├── db_admin.py              # 獨立本機管理服務與排程
+│   │   ├── portable.py              # 分站去重備份、隔離還原與經驗適用性報告
+│   │   ├── PortableEvidence.java    # 以可信應用的驗證器重播經驗來源收據
+│   │   ├── test_portable.py         # 去重、損壞、跨站拒絕、舊版回復與政策測試
 │   │   ├── database.py              # 備份、還原、派工封存與雙向搬移
 │   │   ├── database.sh              # 讀取實例設定的資料庫管理入口
 │   │   ├── backup.sh                 # 停機備份（排除憑證與 session）
