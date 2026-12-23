@@ -1,6 +1,12 @@
 import type { Frame } from './replay';
 import type { Brief, GraphNode, GraphResult, Json } from './types';
 
+// 受控節點每次刷新都會重建。只設 CSS 尺寸會清掉 React Flow 的量測值與連線端點，
+// 而尺寸沒變時不一定會再收到 ResizeObserver 通知。
+export function fixedNodeSize(width: number, height: number) {
+  return { width, height, measured: { width, height } };
+}
+
 function fields(value: Json | undefined): Record<string, Json> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }

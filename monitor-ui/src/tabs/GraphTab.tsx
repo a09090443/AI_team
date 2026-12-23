@@ -6,7 +6,7 @@ import { formatTime, useApi, useRoster } from '../api';
 import { collaborators, matches, supportLabel, eventKey, eventNode, type Call, type Frame } from '../replay';
 import { StageStats, useLiveEvents, WorkflowEvents } from './WorkflowEvents';
 import type { Brief, GraphEdge, GraphResult } from '../types';
-import { runningSteps, taskPlan } from '../taskPlan';
+import { fixedNodeSize, runningSteps, taskPlan } from '../taskPlan';
 import { JsonBlock } from '../ui';
 import { readStages, ReplaySignal, ReplayControls, ReplayDetail, useReplay } from './Replay';
 import { ACTION_LABEL } from './Timeline';
@@ -254,11 +254,11 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
           ),
         },
         className: `status-${status}${current ? ' current' : ''}${focus === n.id && (!view || workshop) ? ' selected' : ''}`,
-        style: { width: WIDTH, height },
+        ...fixedNodeSize(WIDTH, height),
       };
     });
     for (const t of data.terminals)
-      nodes.push({ id: t, position: position(t), data: { label: t === 'end' ? '結束' : t === 'human' ? '等人處理' : t }, className: 'terminal', style: { width: 90, height: 40 } });
+      nodes.push({ id: t, position: position(t), data: { label: t === 'end' ? '結束' : t === 'human' ? '等人處理' : t }, className: 'terminal', ...fixedNodeSize(90, 40) });
     const edges: Edge[] = data.edges
       .filter((e) => planning || showControl || e.type === 'depends' || e.type === 'next')
       .map((e, i) => ({ animated: e.type === 'depends' && running?.has(e.to), id: `${e.from}-${e.to}-${e.type}-${i}`, source: e.from, target: e.to, markerEnd: { type: MarkerType.ArrowClosed }, ...edgeStyle(e) }));

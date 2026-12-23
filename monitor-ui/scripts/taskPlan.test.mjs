@@ -1,6 +1,24 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runningSteps, taskPlan } from '../src/taskPlan.ts';
+import { adoptUserNodes, nodeHasDimensions } from '@xyflow/system';
+import { fixedNodeSize, runningSteps, taskPlan } from '../src/taskPlan.ts';
+
+test('固定尺寸節點在狀態刷新後仍可見並保留首次量測的連線端點', () => {
+  for (const [width, height] of [[190, 200], [190, 74], [90, 40]]) {
+    const lookup = new Map();
+    const refresh = label => adoptUserNodes([{
+      id: 'task', position: { x: 0, y: 0 }, data: { label }, ...fixedNodeSize(width, height),
+    }], lookup, new Map());
+    refresh('待確認');
+    const bounds = { source: [{ x: width, y: height / 2 }], target: [] };
+    lookup.get('task').internals.handleBounds = bounds;
+    refresh('執行中');
+    const node = lookup.get('task');
+    assert.ok(nodeHasDimensions(node));
+    assert.deepEqual(node.measured, { width, height });
+    assert.deepEqual(node.internals.handleBounds, bounds);
+  }
+});
 
 const step = (id, fields = {}) => ({ id, role: id, status: 'READY', ...fields });
 const edge = (from, to, type = 'next') => ({ from, to, type });
