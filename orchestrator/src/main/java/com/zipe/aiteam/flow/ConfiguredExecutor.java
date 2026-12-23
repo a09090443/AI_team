@@ -890,7 +890,7 @@ public class ConfiguredExecutor {
         var result=observeReadOnly(task,flow,config.reviewer(),".requirement-review",
                 com.zipe.aiteam.review.RiskAdvisor.prompt(flow),context,
                 schema,"LIVE_REVIEW",ProjectKnowledge.routing(flow).map(ProjectKnowledge.Policy.ReviewRouting::inspectorSeconds).orElse(300));
-        return RequirementReview.checkedReply(result);
+        return RequirementReview.checkedReply(result,flow.advisoryReview);
     }
 
     private AgentRuntime.RuntimeResult observeReadOnly(Task task, FlowRun flow, String roleId, String suffix,

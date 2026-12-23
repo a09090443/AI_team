@@ -78,11 +78,59 @@ class DispatchInputTest {
     }
 
     @ParameterizedTest @ValueSource(strings={"teams/node-web.json","teams/maven-library.json"})
+    void handoffSurvivesDispatchAndRecoveryWithMixedIntegerWidths(String team) throws Exception {
+        fixture(team);
+        flow=FlowRun.newTask(flow.snapshot);
+        var baseline=(ObjectNode)json.readTree("""
+            {"summary":"restore sessions","execution_status":"COMPLETED","failure_report":null,
+             "route":"implementation","work_intent":"WORK","intent_evidence":"restore sessions",
+             "issue_updates":[],"issue_checks":[],"out_of_scope":[],"open_questions":[],
+             "requirements":[{"id":"R1","kind":"FUNCTIONAL","description":"restore sessions",
+               "source":"user","acceptance":"keep login on reconnect",
+               "acceptance_items":[{"id":"R1-A1","criterion":"still logged in","dimension":"reconnect"}]}]}
+            """);
+        baseline.put("issue_revision",IssueTracker.revision(flow));
+        baseline.putArray("delivery_checks").addObject().put("acceptance_id","R1-A1")
+                .put("owner",flow.snapshot.definition().nodes().get("verification").role())
+                .put("repair","restore cookie").put("recheck","repeat reconnect").put("essential",true)
+                .putArray("operations");
+        baseline.putObject("task_contract").put("why","lost sessions").put("what","restore sessions")
+                .put("done_when","reconnect test passes").putArray("assumptions").add("existing client");
+        var proofs=baseline.putObject("source_plan").putObject("knowledge").putObject("checks").putArray("proofs");
+        proofs.addObject().put("line",1);
+        proofs.addObject().put("line",44L);
+        proofs.addObject().put("line",Integer.MAX_VALUE + 1L);
+        flow.receipts.put("intake",baseline);
+        flow.baselineRevision=Traceability.digest(baseline);
+        String first=flow.snapshot.definition().nodes().containsKey("design") ? "design" : "plan";
+        for (String stage:List.of(first,"triage")) {
+            flow.node=stage;
+            handoff=tmp.resolve(stage+"-handoff-reports.json");
+            assemble();
+            system=com.zipe.aiteam.review.TaskContract.DATA_RULE+system;
+            request=request(request.prompt().replace(task.requestText(),WorkBrief.notice(flow,node())),request.jsonSchema());
+            assertThat(inspect()).as(stage).isEmpty();
+            var saved=json.readTree(handoff.toFile());
+            var line=(ObjectNode)saved.at("/reports/intake/source_plan/knowledge/checks/proofs/1");
+            assertThat(line.path("line").isInt()).isTrue();
+            line.put("line",45);
+            json.writeValue(handoff.toFile(),saved);
+            assertThat(inspect()).extracting(DispatchInput.Problem::code).containsExactly("HANDOFF_FILE");
+            HandoffContext.appendReports(new StringBuilder(),flow,node(),handoff);
+            assertThat(inspect()).isEmpty();
+            if (stage.equals(first))
+                flow.blockedFindings.put(first,json.createObjectNode().put("summary","blocked").put("attempt",1L));
+        }
+    }
+
+    @ParameterizedTest @ValueSource(strings={"teams/node-web.json","teams/maven-library.json"})
     void taskContractBindsOnlyCurrentEvidenceAndDetectsSubstitution(String team) throws Exception {
         fixture(team);
         flow=FlowRun.newTask(flow.snapshot);
         flow.node="triage";
         var baseline=json.createObjectNode().put("summary","UPSTREAM_BODY");
+        baseline.putObject("source_plan").putObject("knowledge").putObject("checks")
+                .putArray("proofs").addObject().put("line",44L);
         baseline.putArray("out_of_scope").add("keep public API");
         var contract=baseline.putObject("task_contract").put("why","lost sessions").put("what","restore sessions")
                 .put("done_when","reconnect test passes");
@@ -98,6 +146,23 @@ class DispatchInputTest {
         request=request(request.prompt().replace(task.requestText(),brief),request.jsonSchema());
         assertThat(request.prompt()).doesNotContain("UPSTREAM_BODY","OTHER_HISTORY","ORIGINAL_REQUEST","ISSUE_DETAIL_SENTINEL","HISTORY_EVIDENCE_SENTINEL");
         assertThat(Files.readString(handoff)).contains("UPSTREAM_BODY","ISSUE_DETAIL_SENTINEL","HISTORY_EVIDENCE_SENTINEL").doesNotContain("OTHER_HISTORY");
+        assertThat(inspect()).isEmpty();
+        var evidence=json.readTree(handoff.toFile());
+        String location="/reports/intake/source_plan/knowledge/checks/proofs/0";
+        var proof=(ObjectNode)evidence.at(location);
+        assertThat(proof.path("line").isInt()).isTrue();
+        for (var changed:List.of("45","44.0","\"sensitive-value\"","null","true","4294967340")) {
+            proof.set("line",json.readTree(changed));
+            json.writeValue(handoff.toFile(),evidence);
+            assertThat(inspect()).singleElement().satisfies(p -> {
+                assertThat(p.code()).isEqualTo("HANDOFF_FILE");
+                assertThat(p.detail()).contains(location+"/line","LongNode").doesNotContain("sensitive-value");
+            });
+        }
+        proof.remove("line");
+        json.writeValue(handoff.toFile(),evidence);
+        assertThat(inspect()).singleElement().satisfies(p -> assertThat(p.detail()).contains("MissingNode"));
+        HandoffContext.appendReports(new StringBuilder(),flow,node(),handoff);
         assertThat(inspect()).isEmpty();
         Files.writeString(handoff,"{}");
         assertThat(inspect()).extracting(DispatchInput.Problem::code).contains("HANDOFF_FILE");
@@ -202,6 +267,29 @@ class DispatchInputTest {
         ((ObjectNode) saved.path("reports")).put("design", "another task");
         Files.writeString(handoff, saved.toString());
         assertThat(inspect()).extracting(DispatchInput.Problem::code).contains("HANDOFF_FILE");
+    }
+
+    @Test void lossySourceIsBlockedWithoutRetryingTheSameWriter() throws Exception {
+        flow.receipts.put("design",json.createObjectNode().put("payload",new byte[]{1,2,3}));
+        assemble();
+        assertThat(inspect()).singleElement().satisfies(p -> {
+            assertThat(p.code()).isEqualTo("HANDOFF_SOURCE");
+            assertThat(p.detail()).contains("/reports/design/payload","BinaryNode","TextNode").doesNotContain("AQID");
+        });
+    }
+
+    @Test void legacyFindingsAllowOnlyEqualIntegersAndRejectExtraReports() throws Exception {
+        flow.blockedFindings.put("implementation",json.createObjectNode().put("visit",1L));
+        assemble();
+        assertThat(inspect()).isEmpty();
+        var saved=(ObjectNode)json.readTree(handoff.toFile());
+        saved.withObject("/blocked_findings/implementation").put("visit",2);
+        json.writeValue(handoff.toFile(),saved);
+        assertThat(inspect()).singleElement().satisfies(p -> assertThat(p.detail()).contains("/blocked_findings/implementation/visit"));
+        saved.withObject("/blocked_findings/implementation").put("visit",1);
+        saved.withObject("/reports").put("untrusted","forged");
+        json.writeValue(handoff.toFile(),saved);
+        assertThat(inspect()).singleElement().satisfies(p -> assertThat(p.code()).isEqualTo("HANDOFF_FILE"));
     }
 
     @Test void changingRoleAndNodeNamesDoesNotChangeTheContract() throws Exception {

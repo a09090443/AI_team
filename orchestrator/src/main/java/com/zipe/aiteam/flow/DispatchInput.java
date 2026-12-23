@@ -306,11 +306,8 @@ final class DispatchInput {
             else {
                 try {
                     var saved = Objects.requireNonNullElse(JSON.readTree(Files.readString(handoff)),JSON.nullNode());
-                    var reports=saved.path("reports");
-                    if (!reports.isObject() || compact && !saved.equals(flow.contract(node).evidence(omitted)) || !saved.path("blocked_findings").equals(JSON.valueToTree(flow.blockedFindings))
-                            || !flow.receipts.entrySet().containsAll(reports.properties())
-                            || !reports.properties().containsAll(omitted.entrySet()))
-                        problems.add(new Problem("HANDOFF_FILE",handoff.getFileName().toString(),"受阻證據或補充報告缺漏、結構或版本不符"));
+                    flow.contract(node).evidenceMismatch(saved,omitted).ifPresent(mismatch ->
+                            problems.add(new Problem(mismatch.code(),handoff.getFileName().toString(),mismatch.detail())));
                 } catch (IOException invalid) { problems.add(new Problem("HANDOFF_FILE", handoff.getFileName().toString(), "查閱檔無法解析")); }
             }
         }

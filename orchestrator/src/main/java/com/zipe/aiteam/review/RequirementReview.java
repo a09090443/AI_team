@@ -24,14 +24,25 @@ public final class RequirementReview {
     private static final Set<String> VERDICTS = Set.of("PASS","REJECT","NEEDS_EVIDENCE");
     /** 指令失敗只能保留補件或退回意見，不能作為通過依據。未知拒絕一律封鎖。 */
     public static JsonNode checkedReply(com.zipe.aiteam.runtime.AgentRuntime.RuntimeResult result) {
+        return checkedReply(result,false);
+    }
+
+    public static JsonNode checkedReply(com.zipe.aiteam.runtime.AgentRuntime.RuntimeResult result, boolean advisory) {
         var failures = result.permissionDenials();
         var reply = result.structuredOutput();
         if (result.isError()) throw new IllegalStateException("審核執行失敗");
-        if (failures == null || failures.isEmpty()) return reply;
+        if (failures == null) return reply;
         if (!failures.isArray()) throw new SecurityException("未知審核拒絕");
+        if (failures.isEmpty()) return reply;
         for (var failure : failures)
             if (!"COMMAND_FAILURE".equals(failure.path("failure_kind").asText()))
                 throw new SecurityException("審核工具權限遭拒");
+        // 建議沒有通過權。僅保留結構合格的待查線索，不能把查證失敗解讀成沒有風險。
+        if (advisory) {
+            if (RiskAdvisor.checked(reply).path("suggestions").isEmpty())
+                throw new IllegalStateException("審核指令失敗且無可用建議");
+            return reply;
+        }
         if (reply != null && QUESTIONS.stream().map(q -> reply.path(q).path("verdict").asText())
                 .anyMatch(Set.of("REJECT", "NEEDS_EVIDENCE")::contains)) return reply;
         throw new IllegalStateException("審核指令失敗，不能採用通過判定");

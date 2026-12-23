@@ -280,7 +280,7 @@ public final class ProjectKnowledge {
                 if (ids.has(id)) duplicates.add(id);
                 if (saved!=null && at>=0 && id.matches("[A-Za-z0-9_-]{1,40}") && Diagnostics.safe(anchor).equals(anchor))
                     ids.putObject(id).put("identity",identity).put("anchor",anchor);
-                if (at>=0) proof.put("matched",true).put("line",1+body.substring(0,at).chars().filter(c->c=='\n').count())
+                if (at>=0) proof.put("matched",true).put("line",Math.toIntExact(1+body.substring(0,at).chars().filter(c->c=='\n').count()))
                         .put("digest",Traceability.digest(TextNode.valueOf(body)));
             } catch (WorkspaceManager.WorkspaceException ignored) { /* Missing, oversized or unsafe. */ }
         }

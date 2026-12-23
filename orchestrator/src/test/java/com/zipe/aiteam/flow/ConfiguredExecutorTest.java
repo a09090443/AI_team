@@ -262,6 +262,24 @@ class ConfiguredExecutorTest {
             return new AgentRuntime.RuntimeResult("sid","",reply,null,false,null,null,null);
         });
         assertThat(executor.reviewRequirements(new Task("42","c","t","u","核對"),flow,"需求")).isEqualTo(reply);
+        var failures=json.createArrayNode();
+        failures.addObject().put("failure_kind","COMMAND_FAILURE");
+        var suggestions=json.readTree("""
+                {"suggestions":[{"id":"S-001","priority":"HIGH","source":"Q4","type":"VERIFICATION",
+                "description":"待查","recommendation":"重驗","check_when":["design"],"affected_roles":["architect"]}]}
+                """);
+        var task=new Task("42","c","t","u","核對");
+        var result=new AgentRuntime.RuntimeResult("sid","",suggestions,null,false,null,null,failures);
+        doReturn(result).when(runtime).execute(any(),any());
+        assertThat(executor.reviewRequirements(task,flow,"建議")).isEqualTo(suggestions);
+        assertThatThrownBy(() -> com.zipe.aiteam.review.RequirementReview.checkedReply(result))
+                .isInstanceOf(IllegalStateException.class);
+        ((com.fasterxml.jackson.databind.node.ObjectNode)suggestions.at("/suggestions/0")).remove("source");
+        assertThatThrownBy(() -> executor.reviewRequirements(task,flow,"格式")).isInstanceOf(IllegalArgumentException.class);
+        ((com.fasterxml.jackson.databind.node.ArrayNode)suggestions.path("suggestions")).removeAll();
+        assertThatThrownBy(() -> executor.reviewRequirements(task,flow,"空建議")).isInstanceOf(IllegalStateException.class);
+        failures.addObject().put("failure_kind","DENIED");
+        assertThatThrownBy(() -> executor.reviewRequirements(task,flow,"拒絕")).isInstanceOf(SecurityException.class);
     }
 
     @Test void reviewReadsPinnedTextAfterIntakeAndOnlyAcceptsNegativeFeedbackOnCommandFailure() throws Exception {

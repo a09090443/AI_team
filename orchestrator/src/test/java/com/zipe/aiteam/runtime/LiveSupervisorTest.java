@@ -70,7 +70,10 @@ class LiveSupervisorTest {
                 calls.incrementAndGet();
                 return "DRIFTING";
             });
-            Files.writeString(dir.resolve("1/start.codex.jsonl"), data);
+            // 檔案系統自動寫入的 mtime 可能落後 Instant.now() 一個時鐘刻度。
+            // 明確標記本輪產生的事件，保留正式監督的舊檔過濾及原等待上限。
+            Path events = Files.writeString(dir.resolve("1/start.codex.jsonl"), data);
+            Files.setLastModifiedTime(events, java.nio.file.attribute.FileTime.from(Instant.now()));
             for (int i=0; i<100 && !audit.toString().contains("判定偏離"); i++) Thread.sleep(100);
             assertThat(audit.toString()).contains("同一操作", "Agent VM 200", "判定偏離").doesNotContain("private-input");
             assertThat(probes.get()).isOne();

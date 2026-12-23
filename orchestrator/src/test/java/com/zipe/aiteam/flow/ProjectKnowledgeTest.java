@@ -424,6 +424,7 @@ class ProjectKnowledgeTest {
         assertThat(ProjectKnowledge.instructions(f,f.snapshot.definition().nodes().get("intake"))).contains("先探索");
         assertThat(check()).isNull();
         assertThat(knowledge.at("/checks/proofs/0/line").asInt()).isEqualTo(2);
+        assertThat(knowledge.at("/checks/proofs/0/line").isInt()).isTrue();
         f.receipts.put("intake",report);
         assertThat(ProjectKnowledge.handoff(f,git,repo)).contains("search published only").doesNotContain("版本改變");
         assertThat(SourcePlan.context(f)).doesNotContain("published articles");

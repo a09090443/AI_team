@@ -85,7 +85,7 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 
 固定唯讀節點可由 `Node.executionRole` 套用快照的 `nodes.<id>.model`。進度標籤及正式呼叫採用該模型，派工檢查依快照獨立核對。角色對話仍沿用角色設定。
 
-`ConfiguredExecutor` 在 runtime 呼叫前以 `DispatchInput` 核對最終輸入並按次保存提示／schema／來源／結果；新 v2 快照以資產契約標記強制，舊快照只觀察。缺失查閱檔可重建一次，其餘走原受阻路由，防循環與權限不變。詳見[最終輸入核對](/docs/configurable-team#派工前的最終輸入核對)。
+`ConfiguredExecutor` 在 runtime 呼叫前以 `DispatchInput` 核對最終輸入並按次保存提示／schema／來源／結果。新 v2 快照以資產契約標記強制，舊快照只觀察。`TaskContract.evidenceMismatch` 按整數值核對交接資料。查閱檔缺失或損壞可重建一次，來源本身無法完整還原則直接走原受阻路由，防循環與權限不變。詳見[最終輸入核對](/docs/configurable-team#派工前的最終輸入核對)。
 
 設定了 `project.browserE2e` 的團隊，`TeamCatalog.load` 以 `BrowserE2e.expand` 展開固定操作；`IndependentVerifier.effectiveSpec`
 只有沒有授權部署目標時，才在 HEAD 已有 Playwright 設定時追加本機 E2E 指令；測試計畫未就緒時可填 `browser_e2e_offer`，`FlowReports.offerBrowserE2e` 貼詢問按鈕，

@@ -65,6 +65,56 @@ public record TaskContract(FlowRun flow, Node node) {
         return result;
     }
 
+    // JSON 沒有 int/long 之分。只接受整數精確相等，不對浮點數、字串或缺欄做轉型。
+    private static final Comparator<JsonNode> EVIDENCE_VALUES = (a,b) -> {
+        if (a.isIntegralNumber() && b.isIntegralNumber()) return a.bigIntegerValue().compareTo(b.bigIntegerValue());
+        return a.equals(b) ? 0 : 1;
+    };
+
+    public record EvidenceMismatch(String code,String detail) {}
+
+    public Optional<EvidenceMismatch> evidenceMismatch(JsonNode saved, Map<String,JsonNode> required) {
+        var reports=saved.path("reports");
+        var expected=evidence(required);
+        if (!compact()) {
+            // 舊快照可附帶其他已留存的報告，仍須逐份核實，不接受未知來源。
+            var expectedReports=(ObjectNode)expected.path("reports");
+            reports.fieldNames().forEachRemaining(id -> {
+                if (flow.receipts.containsKey(id)) expectedReports.set(id,flow.receipts.get(id));
+            });
+            saved=JSON.createObjectNode().setAll(Map.of("reports",reports,"blocked_findings",saved.path("blocked_findings")));
+        }
+        if (expected.equals(EVIDENCE_VALUES,saved)) return Optional.empty();
+        // 僅在核對失敗時重播可信來源；同一來源無法往返時，重寫檔案也無法修復。
+        try {
+            var roundTrip=JSON.readTree(JSON.writeValueAsBytes(expected));
+            if (!expected.equals(EVIDENCE_VALUES,roundTrip))
+                return Optional.of(new EvidenceMismatch("HANDOFF_SOURCE","交接來源無法完整序列化 "+difference(expected,roundTrip,"")));
+        } catch (java.io.IOException invalid) {
+            return Optional.of(new EvidenceMismatch("HANDOFF_SOURCE","交接來源無法完整序列化"));
+        }
+        return Optional.of(new EvidenceMismatch("HANDOFF_FILE","交接證據不符 "+difference(expected,saved,"")));
+    }
+
+    /** 只回報第一處差異與節點型別，未知鍵及欄位內容不寫入稽核。 */
+    private static String difference(JsonNode expected,JsonNode actual,String path) {
+        if (expected.isObject() && actual.isObject()) {
+            for (var field:expected.properties()) {
+                var key=field.getKey();
+                var value=actual.path(key);
+                if (!field.getValue().equals(EVIDENCE_VALUES,value))
+                    return difference(field.getValue(),value,path+"/"+Diagnostics.clip(Diagnostics.safe(key),64).replaceAll("[^a-zA-Z0-9_.-]","_"));
+            }
+            return path+" 多出欄位";
+        }
+        if (expected.isArray() && actual.isArray()) {
+            for (int i=0;i<Math.max(expected.size(),actual.size());i++)
+                if (!expected.path(i).equals(EVIDENCE_VALUES,actual.path(i)))
+                    return difference(expected.path(i),actual.path(i),path+"/"+i);
+        }
+        return path+" 預期 "+expected.getClass().getSimpleName()+"，實際 "+actual.getClass().getSimpleName()+"，內容或型別不符";
+    }
+
     public String guidance() {
         if (intake()) return INTAKE;
         if (assumptions()>0) return "\nassumption_checks 按 assumptions 原順序由 A1 起逐項寫結論及實測證據。與需求衝突或缺證時如實回報，不得宣稱驗收成功。";
