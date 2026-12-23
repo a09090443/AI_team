@@ -18,8 +18,7 @@
 | 主 App `zipe-ai-team` | `deploy/slack-app-manifest.yaml` | 接收需求、排程、按鈕與流程控制、佇列狀態與錯誤訊息 |
 | PM／Architecture／Backend／QA／Code Reviewer | `deploy/agent-manifests/*.yaml` | 以角色身分發言、接收對該角色的直接提問 |
 
-角色 App 不做也能運作——角色會退回「主 App 換名字」的模式，差別是不會出現在成員清單，
-由主 App 代發，也不能直接 @ 角色提問。
+配置式角色沒有獨立 Bot Token 時，階段摘要由主 App 代發，不建立角色進度訊息。已有專屬 Bot Token 的角色可以用自己的身分發言，直接提問另需設定事件入口。詳見[角色進度](slack-progress.md#角色進度)。
 
 上表是現行預設團隊，不是配置式模式的角色上限。要在 `orchestrator/teams/*.json` 新增第六個以上的角色，
 依下方「新增配置式角色」辦理；不要把新角色硬加進 legacy role switch。

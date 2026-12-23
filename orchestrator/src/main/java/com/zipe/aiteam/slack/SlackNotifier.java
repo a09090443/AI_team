@@ -78,9 +78,30 @@ public class SlackNotifier {
             new ArrayBlockingQueue<>(128), Thread.ofVirtual().name("slack-personal").factory(),
             new ThreadPoolExecutor.DiscardPolicy());
     private final DeveloperMode developer;
+    private final RoleProgress progress;
+    RoleProgress progress() { return progress; }
+
+    boolean independent(com.zipe.aiteam.flow.TeamDefinition.Role role) {
+        String token = props.secretReference(role.botTokenEnv());
+        return token != null && !token.isBlank() && !token.equals(props.slackBotToken());
+    }
+
+    boolean updateConfigured(com.zipe.aiteam.flow.TeamDefinition.Role role,String channel,String ts,String text) {
+        if (!independent(role)) return false;
+        try {
+            String safe = SlackLinks.wrap(com.zipe.aiteam.runtime.Diagnostics.safe(SlackAudience.outbound(text)));
+            var response = slack.methods(props.secretReference(role.botTokenEnv())).chatUpdate(r ->
+                    r.channel(channel).ts(ts).text(safe));
+            if (!response.isOk()) log.warn("角色 {} 更新進度失敗：{}",role.name(),response.getError());
+            return response.isOk();
+        } catch (Exception e) {
+            log.warn("角色 {} 更新進度失敗",role.name());
+            return false;
+        }
+    }
 
     @jakarta.annotation.PreDestroy
-    void stopPrivateQueue() { privateQueue.shutdownNow(); }
+    void stopPrivateQueue() { privateQueue.shutdownNow(); progress.close(); }
 
     void developerCommand(String channel, String user, String thread, String option) {
         developer.command(channel, user, thread, option);
@@ -92,6 +113,7 @@ public class SlackNotifier {
 
     public SlackNotifier(AiTeamProperties props) {
         this.props = props;
+        progress = new RoleProgress(this, props.progressIntervalSeconds());
         developer = new DeveloperMode(props, () -> clients.get(Identity.SYSTEM), privateQueue);
     }
 

@@ -38,6 +38,9 @@ public class ConfiguredExecutor {
         metrics.decision(flow,task,report,accepted,resend,consulting,gateBlocked,next);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.zipe.aiteam.slack.SlackNotifier roleSlack;
+
     public record ActiveCall(String taskId, String stage, String role, String runtime, String model, String startedAt) {}
     private final Map<Object, ActiveCall> activeCalls = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -66,10 +69,14 @@ public class ConfiguredExecutor {
             var contextReads = com.zipe.aiteam.experience.SharedContext.observe(flow,kind,runtime,request,props);
             var reads = skillLearning.observe(task, flow, runtime, request, props);
             var check = com.zipe.aiteam.review.ProjectUnderstanding.begin(flow,kind,role,request,workspaces);
-            var result = metrics.run(flow,kind,role,runtime,request,sessionStarted);
-            reads.accept(result);
-            contextReads.accept(result);
-            return check.finish(result);
+            try (var progress = com.zipe.aiteam.slack.RoleProgress.begin(roleSlack,task,flow,role,kind)) {
+                var result = metrics.run(flow,kind,role,runtime,request,sessionStarted);
+                reads.accept(result);
+                contextReads.accept(result);
+                var checked = check.finish(result);
+                progress.returned(checked);
+                return checked;
+            }
         } catch (AgentRuntime.RuntimeExecutionException e) {
             com.zipe.aiteam.review.ProjectUnderstanding.timedOut(flow,role,request,RuntimeTimedOut.find(e));
             throw e;

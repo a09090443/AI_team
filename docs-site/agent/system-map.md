@@ -8,7 +8,7 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 啟用 [Q0](/docs/project-understanding) 時，`ConfiguredExecutor` 與 `DispatchInput` 在保存派工前加入角色理解契約，`ProjectUnderstanding` 核對回覆並將查證歷程寫入 `FlowRun.understanding`。
 
-Slack 通知由 `SlackAudience` 檢查摘要與版面，派工、諮詢與五問另存於任務紀錄。詳見[進度通知](/docs/slack-progress)。
+配置式任務由 `ConfiguredExecutor` 在模型呼叫前後通知 `RoleProgress`，`FlowWorkspace` 補上實作核對的最終判定。主 App 繼續管理共用卡和核准。Slack 通知由 `SlackAudience` 檢查摘要與版面，派工、諮詢與五問另存於任務紀錄。詳見[進度通知](/docs/slack-progress)。
 
 `DraftRevision` 驗證沿用欄位及分段草稿。`DispatchInput` 比對當次授權的完整替代格式。`LiveSupervisor.forReview` 依快照選監督模型，共用原有監督次數。詳見 [Q0](/docs/project-understanding)。
 
@@ -252,7 +252,7 @@ agent 不能自行指定角色或跳到任意節點。
 | `flow/` | 配置式流程引擎與 v2 契約 | `FlowEngine`、`TeamDefinition`、`TeamCatalog`、`FlowLimits`、`AutomaticHandoff`、`Traceability`、`IndependentVerifier`、`VerificationPlan`、`OperationContract`、`OperationJobs`、`PlanApproval`、`ToolTrust`；動態拆解：`WorkGraph`、`WorkItem`、`WorkScheduler`、`DynamicPlan`、`GraphApproval`、`WorkObserver` |
 | `runtime/` | 各 CLI adapter、typed timeout 與診斷 | `AgentRuntime`、`RuntimeRegistry`、`ClaudeCodeRuntime`、`CodexRuntime`、`OpenCodeRuntime`、`RuntimeTimedOut`、`QuotaExceeded`、`ProviderAccessDenied`、`ProviderRefusal` |
 | `sandbox/` | systemd 執行沙箱與政策 | `ExecutionSandbox`、`SandboxPolicy`、`SandboxUnitCleanup`、`TaskUnits` |
-| `slack/` | Slack 進入點、發言身分、按鈕、進度卡 | `SlackListener`、`SlackEvents`（選用的角色 HTTP 簽章驗證與事件分流）、`SlackNotifier`、`SlackAudience`、`DeveloperMode`（個人統計）、`SlackLinks`、`HumanGate`、`HumanInput`、`PlanReview`、`SpinoffButtons`、`StageProgress` |
+| `slack/` | Slack 進入點、發言身分、按鈕、進度卡 | `SlackListener`、`SlackEvents`（選用的角色 HTTP 簽章驗證與事件分流）、`SlackNotifier`、`SlackAudience`、`RoleProgress`（角色狀態與交接）、`DeveloperMode`（個人統計）、`SlackLinks`、`HumanGate`、`HumanInput`、`PlanReview`、`SpinoffButtons`、`StageProgress` |
 | `store/` | 預設 SQLite、實驗性 PostgreSQL 存取與稽核；寫入成功後發監控事件（選配） | `TaskStore`、`AuditLog` |
 | `monitor/` | 選用的唯讀監控頁後端（預設關閉、只綁本機）：查詢、指標、SSE | `MonitorController`、`MonitorQueries`、`MonitorStream`、`RoundTripMetrics`、`WorkGraphView`、`PromptFiles`、`Redaction` |
 | `workspace/` | 每任務獨立 clone；磁碟不足或閒置時回收建置產物 | `WorkspaceManager`、`WorkspaceReclaimer` |

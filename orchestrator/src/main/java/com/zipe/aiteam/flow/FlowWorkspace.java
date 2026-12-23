@@ -57,9 +57,12 @@ final class FlowWorkspace {
     }
 
     String reviewImplementation(Task task,FlowRun flow,Node runner,JsonNode report) throws Exception {
-        return com.zipe.aiteam.review.CompletionReview.check(flow,runner,flow.completionStart,workspaces,task.id(),
-                report,(actor,data)->executor.inspectImplementation(task,flow,actor,data),
-                (actor,event)->audit.record(task.id(),actor,AuditLog.ACTION_STATE,event));
+        try (var review = new RoleProgress.Review(slack,task,flow,
+                (actor,data)->executor.inspectImplementation(task,flow,actor,data))) {
+            return review.decided(com.zipe.aiteam.review.CompletionReview.check(flow,runner,flow.completionStart,
+                    workspaces,task.id(),report,review,
+                    (actor,event)->audit.record(task.id(),actor,AuditLog.ACTION_STATE,event)));
+        }
     }
 
     void commitAssignedImplementation(Task task, FlowRun flow, Node node) throws Exception {

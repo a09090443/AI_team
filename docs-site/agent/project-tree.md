@@ -354,6 +354,7 @@ agent_team/
 │   │   │   ├── SlackLinks.java       # 發言前把裸網址包成 <url>，避免全形標點被連進網址
 │   │   │   ├── SlackBlocks.java      # 訊息版面與按鈕 action_id
 │   │   │   ├── DeveloperMode.java    # 個人開發者模式與僅本人可見的統計通知
+│   │   │   ├── RoleProgress.java     # 角色帳號進度、交接與完工核對結果
 │   │   │   ├── SlackAudience.java    # Slack 使用者摘要、重複通知及外送內容限制
 │   │   │   ├── SlackReport.java      # 階段報告的 Slack 呈現
 │   │   │   ├── HumanGate.java        # 停下等人時的白話說明與選項按鈕
@@ -457,6 +458,7 @@ agent_team/
 │   │   │   ├── SandboxUnitCleanupTest.java # 精確unit清理與失敗狀態
 │   │   │   └── SandboxUnitCleanupLinuxTest.java # Linux cgroup實測、不影響其他unit
 │   │   ├── slack/
+│   │   │   ├── RoleProgressTest.java # 角色身分、改派、通知隔離與受阻測試
 │   │   │   ├── SlackEventsTest.java   # 本機實測簽章、時差、工作區與事件分流
 │   │   │   ├── AttachmentUploadTest.java # 附件上傳帶討論串、不需 files:read、錯誤不拋出
 │   │   │   ├── DocumentMarkdownTest.java # 附檔轉 Markdown：PDF 分頁、掃描檔不產生、Word 標題表格、試算表、投影片

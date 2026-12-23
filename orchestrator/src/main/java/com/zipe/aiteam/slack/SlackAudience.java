@@ -65,9 +65,8 @@ public final class SlackAudience {
                     return size() > 1024;
                 }
             });
-    public static void milestone(SlackNotifier slack, Task task, FlowRun flow, Node node, JsonNode report,
-                                 String block, String next, boolean resend) {
-        String stage = node.gate() == null ? "處理" : switch (node.gate()) {
+    static String stageName(Node node) {
+        return node.gate() == null ? "處理" : switch (node.gate()) {
             case REPORT -> "彙整";
             case REQUIREMENTS -> "需求整理";
             case IMPLEMENTATION -> "功能實作";
@@ -77,6 +76,11 @@ public final class SlackAudience {
             case SERVICE -> "服務建置";
             default -> "處理";
         };
+    }
+
+    public static void milestone(SlackNotifier slack, Task task, FlowRun flow, Node node, JsonNode report,
+                                 String block, String next, boolean resend) {
+        String stage = stageName(node);
         String counts = "";
         if (node.gate() == Gate.VERIFICATION && report.path("scenario_results").isArray()) {
             var scenarios = report.path("scenario_results");
