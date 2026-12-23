@@ -31,12 +31,15 @@ const styles = [
     </> },
 ];
 const tools = new Map([
-  ['pm', 0], ['planner', 0], ['coordinator', 0], ['architect', 0],
+  ['pm', 0], ['planner', 0], ['coordinator', 0], ['architect', 1],
   ['frontend', 1], ['designer', 1], ['ui', 1],
   ['backend', 2], ['builder', 2], ['developer', 2], ['infrastructure', 2], ['toolsmith', 2],
   ['qa', 3], ['tester', 3], ['verifier', 3],
   ['reviewer', 4], ['inspector', 4], ['auditor', 4],
 ]);
+
+const marks = new Map([['architect', 'AR'], ['infrastructure', 'OPS'], ['system_coordinator', 'SC'],
+  ['system_inspector', 'SI'], ['explainer', 'EX']]);
 
 export function Robot({ role, working, blocked = false }: { role: string; working: boolean; blocked?: boolean }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '') + '-';
@@ -44,11 +47,12 @@ export function Robot({ role, working, blocked = false }: { role: string; workin
   const known = role.toLowerCase().split(/[-_.]/).map(part => tools.get(part)).find(v => v !== undefined);
   const i = known ?? hash % styles.length;
   const { color, d, badge, w, angle, hat } = styles[i];
+  const mark = marks.get(role.toLowerCase());
   const single = i === 3;
   const inspector = i === 4;
   return <svg aria-hidden="true" viewBox="-100 -144 200 192"
     className={`robot tool-${i} ${working ? 'working' : blocked ? 'stalled' : ''}`}
-    style={{ color: known === undefined ? `hsl(${hash % 360} 53% 62%)` : color }}>
+    style={{ color: known === undefined || mark ? `hsl(${hash % 360} 53% 62%)` : color }}>
             <defs>
         <pattern id={`${uid}stripe`} width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(28)">
           <rect width="12" height="12" fill="#ffc451"/>
@@ -114,7 +118,7 @@ export function Robot({ role, working, blocked = false }: { role: string; workin
           <use href={`#${uid}bolt`} x="-24" y="-22"/>
           <use href={`#${uid}bolt`} x="24" y="-22"/>
           <rect x="-20" y="-46" width="40" height="21" rx="3" fill="#263f3e"/>
-          <text y="-31" textAnchor="middle" stroke="none" fill="#fff0c8" fontSize="13" fontFamily="monospace" fontWeight="bold">{known === undefined ? Array.from(role).slice(0, 2).join('') : badge}</text>
+          <text y="-31" textAnchor="middle" stroke="none" fill="#fff0c8" fontSize="13" fontFamily="monospace" fontWeight="bold">{mark ?? (known === undefined ? Array.from(role).slice(0, 2).join('') : badge)}</text>
           <path d="M-32 -43L-46 -38 -44 -23" strokeWidth="13" fill="none"/>
           <path d="M-32 -43L-46 -38 -44 -23" stroke="#94a69f" strokeWidth="7" fill="none"/>
           <circle cx="-34" cy="-45" r="8" fill={d}/>

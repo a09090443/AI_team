@@ -45,3 +45,26 @@ test('呼叫依任務、步驟與改派後角色比對，支援平行與舊收�
   assert.deepEqual([...runningSteps('1', nodes, [call('build', 'packer'), call('other', 'audit')])], ['build', 'other']);
   assert.equal(runningSteps('1', nodes, []).size, 0);
 });
+
+test('依結構化提案展開，失敗、重送、改派與倒帶互不污染', () => {
+  const graph = { entry:'collect', current:'collect', revision:'a', history:[],
+    nodes:[step('collect'),step('outline'),step('write'),step('edit'),step('publish'),step('other')],
+    edges:[{...edge('collect','outline','route'), label:'article'}, {...edge('collect','other','route'),label:'skip'},
+      {...edge('outline','write','route'),label:'ok'}, edge('outline','human','route'), edge('write','edit'),
+      edge('edit','publish','route'), edge('edit','other','route')] };
+  const report = { id:1, action:'REPORT', node:'collect', proposed:'author', route:'article' };
+  const failed = { action:'REJECTED', rejectedFrom:'collect', detail:'拒絕' };
+  const brief = { assignments:{ outline:{role:'editor'} } };
+  const play = (...events) => taskPlan(graph, brief, undefined, events, true);
+  assert.deepEqual(ids(play()), ['collect']);
+  assert.deepEqual(ids(play(report)), ['collect','outline','write','edit']);
+  assert.equal(play(report).nodes[1].role,'author');
+  assert.equal(play(report,failed).nodes[1].outlook,'派工失敗');
+  assert.equal(play(report,failed,{action:'STAGE_START',node:'collect'}).nodes[1].outlook,'已規劃');
+  assert.equal(play(report,failed,{action:'DISPATCH',node:'outline',role:'editor'}).nodes[1].outlook,'已派工');
+  assert.equal(taskPlan(graph,brief,undefined,[report,failed]).nodes[1].role,'editor');
+  assert.deepEqual(ids(play({...report,route:'skip'})),['collect','other']);
+  assert.deepEqual(ids(play({...report,revision:'other'})),['collect']);
+  assert.deepEqual(ids(play({...report,route:undefined,detail:'article → outline'})),['collect']);
+  assert.equal(play(report,{action:'STATE_CHANGE',detail:'STAGE_RUNNING → AWAIT_PR_APPROVAL'}).nodes[0].outlook,'等待核准');
+});

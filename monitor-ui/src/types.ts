@@ -60,6 +60,9 @@ export interface AuditRow {
 export type NodeStatus = 'PENDING' | 'READY' | 'RUNNING' | 'DONE' | 'BLOCKED';
 
 export interface GraphNode {
+  outlook?: '已規劃' | '待確認' | '依條件執行' | '已派工' | '派工失敗' | '等待核准' | '等待處理';
+  note?: string;
+  proposalId?: number;
   id: string;
   kind: string;
   role: string | null;

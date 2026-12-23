@@ -25,7 +25,7 @@ async function tail<T extends { id: number }>(prior: T[], path: string, size: nu
   return { values: prior.concat(extra).slice(-limit - 1), more: extra.length === size * 10 };
 }
 
-export function useLiveEvents(taskId: string, enabled: boolean, refresh: number, activity: string) {
+export function useLiveEvents(taskId: string, enabled: boolean, refresh: number, activity: unknown) {
   const cache = useRef({ audit: [] as AuditRow[], calls: [] as Call[], reports: [] as Attempt[] });
   const [error, setError] = useState('');
   const [retry, update] = useState(0);
@@ -44,7 +44,7 @@ export function useLiveEvents(taskId: string, enabled: boolean, refresh: number,
       tail(audit, base + '/timeline?limit=500', 500, ac.signal),
       tail(calls.slice(0, resume), history('execution'), 100, ac.signal),
       tail(reports, history('attempt'), 16, ac.signal, ({ id, at, node, report }) => ({
-        id, at, node, report: { summary: report?.summary, status: report?.status, verdict: report?.verdict },
+        id, at, node, report: { summary: report?.summary, route: report?.route, handoff: { role: report?.handoff?.role }, status: report?.status, verdict: report?.verdict },
       })),
     ]).then(([a, c, r]) => {
       if (ac.signal.aborted) return;
@@ -63,7 +63,7 @@ export function useLiveEvents(taskId: string, enabled: boolean, refresh: number,
   const result = useMemo(() => {
     const stages = snapshot?.calls.filter(c => c.call_type === 'STAGE' && c.node) ?? [];
     stages.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id);
-    const events = frames(snapshot?.audit ?? [], snapshot?.reports ?? [], stages);
+    const events = frames(snapshot?.audit ?? [], snapshot?.reports ?? [], snapshot?.calls);
     return { events: events.slice(-limit), stages, trimmed: events.length > limit ||
       !!snapshot && Object.values(snapshot).some(rows => rows.length > limit) };
   }, [snapshot]);
@@ -91,17 +91,19 @@ export function StageStats({ graph, node, role, stages, events, at }: {
   </dl>;
 }
 
-export function WorkflowEvents({ graph, events, filter, selected, onSelect, onClear, live }: {
-  graph: GraphResult; events: Frame[]; filter?: GraphNode; selected?: Frame;
+export function WorkflowEvents({ graph, events, filter, collaborator, selected, onSelect, onClear, live }: {
+  graph: GraphResult; events: Frame[]; filter?: GraphNode; collaborator?: string; selected?: Frame;
   onSelect: (event: Frame) => void; onClear: () => void; live?: ReturnType<typeof useLiveEvents>;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const [count, expand] = useState(60);
   const visible = useMemo(() => events.filter(e => {
+    if (collaborator) return e.support && e.actor === collaborator;
     if (!filter) return true;
     const node = eventNode(graph, e);
+    if (e.action === 'REPORT' && filter.proposalId === e.id) return true;
     return node && (node.id === filter.id || (filter.role && (e.role || node.role) === filter.role));
-  }).reverse(), [events, graph, filter]);
+  }).reverse(), [events, graph, filter, collaborator]);
   const key = selected && eventKey(selected);
   const index = selected ? visible.findIndex(e => eventKey(e) === key) : -1;
   useEffect(() => {
@@ -113,7 +115,7 @@ export function WorkflowEvents({ graph, events, filter, selected, onSelect, onCl
   }, [key, filter?.id, index]);
   return <section className="workflow-events">
     <div className="toolbar">
-      <strong>事件時間序</strong><span className="small muted">{filter ? filter.roleName || filter.role : '全部'} · {visible.length} 筆</span>
+      <strong>事件時間序</strong><span className="small muted">{collaborator || (filter ? filter.roleName || filter.role : '全部')} · {visible.length} 筆</span>
       <button className="chip" onClick={onClear}>{live ? '跟隨最新' : '全部事件'}</button>
       {live && <button className="chip" onClick={live.reload}>{live.more ? '載入較新事件' : '重新整理'}</button>}
     </div>
@@ -129,7 +131,7 @@ export function WorkflowEvents({ graph, events, filter, selected, onSelect, onCl
           <time>{formatTime(e.at)}</time>
           <span><b>{e.role || node?.roleName || e.actor || '系統'}</b>　{ACTION_LABEL[e.action] ?? e.action}
             {e.issue && <em className="replay-alert">{e.issue}</em>}
-            <small>{node?.id ?? '無法定位節點'} · #{e.id}　{e.result || ''}</small>
+            <small>{e.support?.type ?? node?.id ?? '無法定位節點'} · #{e.id}　{e.result || ''}</small>
             {current && e.detail !== ACTION_LABEL[e.action] && <span className="event-detail">{e.detail}</span>}
           </span>
         </button>;

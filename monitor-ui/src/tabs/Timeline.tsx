@@ -3,6 +3,8 @@ import { formatTime, getJson } from '../api';
 import type { AuditRow } from '../types';
 
 export const ACTION_LABEL: Record<string, string> = {
+  SUPPORT_START: '協作開始',
+  SUPPORT_END: '協作結束',
   STAGE_START: '階段呼叫開始',
   STAGE_END: '階段呼叫結束',
   REPORT: '階段回報',

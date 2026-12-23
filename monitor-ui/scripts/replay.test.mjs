@@ -1,7 +1,7 @@
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
 import { taskPlan } from '../src/taskPlan.ts';
-import { replaySteps, callStats, eventKey, eventNode, frames, participants, project } from '../src/replay.ts';
+import { collaborators, replaySteps, callStats, eventKey, eventNode, frames, participants, project } from '../src/replay.ts';
 
 const graph = { revision: 'v2', history: [], nodes: [{id:'compile'}, {id:'check'}] };
 const at = i => new Date(i * 1000).toISOString();
@@ -112,4 +112,25 @@ test('failed calls and unmapped revisions are separate stops', () => {
     config_revision:'v1', status:'ERROR'}]);
   assert.deepEqual(replaySteps(graph, events).map(s => s.kind), ['notice','alert']);
   assert.equal(project(graph,events,0).running.size,0);
+});
+
+test('協作依同版呼叫起訖並行、倒帶，不能覆寫主角色的工作狀態', () => {
+  const support = { node:'compile', actor:'advisor', call_type:'CONSULT', config_revision:'v2',status:'OK' };
+  const events = frames([], [], [{...support,id:1,at:at(1),finished_at:at(3)},
+    {...support,id:2,at:at(2),finished_at:at(4)}]);
+  assert.equal(collaborators(events).at(0).running,false);
+  assert.equal(collaborators(events.slice(0,3)).at(0).event.id,2);
+  assert.equal(collaborators(events.slice(0,3)).at(0).running,true);
+  assert.equal(project(graph,events,1).last.size,0);
+  assert.deepEqual(replaySteps(graph,events).map(x=>x.count),[1,1,1,1]);
+  assert.equal(collaborators([]).length,0);
+});
+test('派工失敗限系統固定前綴，不從 PM 摘要猜測派工', () => {
+  const events = frames([audit(1,'REJECTED','節點 compile：自主派工未通過：檢核未通過'),
+    audit(2,'REJECTED','摘要 節點 compile：自主派工未通過：舊紀錄')],
+    [{...report,report:{route:'code',handoff:{role:'compiler'}}}]);
+  assert.equal(events[0].rejectedFrom,'compile');
+  assert.equal(events[1].rejectedFrom,undefined);
+  assert.equal(events[2].proposed,'compiler');
+  assert.equal(events[2].route,'code');
 });

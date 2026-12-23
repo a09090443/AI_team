@@ -5,9 +5,11 @@ export type Call = {
   usage?: { input?: number; output?: number }[];
   id: number; at: string; finished_at?: string | null; node: string; visit: number; actor: string; call_type: string; status: string; config_revision: string;
 };
-export type Attempt = { id: number; at: string; node: string; report?: { status?: string; verdict?: string; summary?: string } };
+export type Attempt = { id: number; at: string; node: string; report?: { route?: string; handoff?: { role?: string }; status?: string; verdict?: string; summary?: string } };
 export type Frame = {
   id: number; at: string; action: string; actor?: string; detail: string; node?: string;
+  route?: string; proposed?: string; rejectedFrom?: string;
+  support?: { type: string; stage: string; runtime?: string; model?: string };
   result?: string; issue?: string; revision?: string; role?: string;
 };
 
@@ -20,7 +22,8 @@ function auditFrame(row: AuditRow): Frame {
   const rework = dispatch && /；返工=([\s\S]*?)；目標=/.exec(detail)?.[1].trim();
   const issue = ({ ERROR: '錯誤', REJECTED: '退回', TOOL_DENIED: '工具被拒' } as Record<string,string>)[action]
     ?? (rework && rework !== '首次執行' ? '返工' : undefined);
-  return { id, at, action, actor, detail, issue,
+  const rejectedFrom = action === 'REJECTED' ? /^節點 ([^：]+)：自主派工未通過：/.exec(detail)?.[1] : undefined;
+  return { id, at, action, actor, detail, issue, rejectedFrom,
     node: call ? call[1] : dispatch ? dispatch[1] : undefined,
     role: call ? actor : dispatch ? dispatch[2] : undefined,
     revision: call ? call[2] : undefined };
@@ -30,7 +33,7 @@ function reportFrame({ id, at, node, report }: Attempt): Frame {
   const result = [report?.status, report?.verdict].filter(v => typeof v === 'string').join(' · ');
   const issue = /\bBLOCKED\b/i.test(result) ? '受阻'
     : /\b(FAIL|FAILED|REJECT(?:ED)?|ERROR|CHANGES_REQUESTED|REQUEST_CHANGES)\b/i.test(result) ? '回報未通過' : undefined;
-  return { id, at, node, action: 'REPORT', result, issue, detail: String(report?.summary ?? '') };
+  return { id, at, node, action: 'REPORT', route: report?.route, proposed: report?.handoff?.role, result, issue, detail: String(report?.summary ?? '') };
 }
 
 export function matches(graph: GraphResult, revision?: string) {
@@ -49,12 +52,14 @@ export function frames(rows: AuditRow[], attempts: Attempt[], stages: Call[] = [
   const times = (at: string) => Date.parse(at) || 0;
   const boundaries: Frame[] = [];
   for (const c of stages) {
-    const base = { id: c.id, node: c.node, role: c.actor, actor: c.actor, revision: c.config_revision };
+    const support = c.call_type && c.call_type !== 'STAGE'
+      ? { type: c.call_type, stage: c.node, runtime: c.runtime, model: c.requested_model } : undefined;
+    const base = { id: c.id, node: support ? undefined : c.node, support, role: c.actor, actor: c.actor, revision: c.config_revision };
     const start = Date.parse(c.at);
     const finish = Date.parse(c.finished_at ?? '');
-    if (start > since && start <= until) boundaries.push({ ...base, at: c.at, action: 'STAGE_START', detail: '階段呼叫開始' });
+    if (start > since && start <= until && (!support || finish >= start || c.status === 'RUNNING')) boundaries.push({ ...base, at: c.at, action: support ? 'SUPPORT_START' : 'STAGE_START', detail: support ? support.type + ' 開始' : '階段呼叫開始' });
     if (c.finished_at && finish >= start && finish > since && finish <= until)
-      boundaries.push({ ...base, at: c.finished_at, action: 'STAGE_END', detail: '階段呼叫結束', result: c.status,
+      boundaries.push({ ...base, at: c.finished_at, action: support ? 'SUPPORT_END' : 'STAGE_END', detail: support ? support.type + ' 結束' : '階段呼叫結束', result: c.status,
         issue: ['ERROR', 'FAILED', 'FAIL', 'BLOCKED'].includes(c.status) ? '呼叫異常' : undefined });
   }
   return [...boundaries, ...rows.map(auditFrame), ...attempts.map(reportFrame)].sort((a, b) =>
@@ -97,7 +102,9 @@ export function eventKey(e: Frame) {
 }
 
 export function eventNode(graph: GraphResult, e: Frame) {
-  return e.node && matches(graph, e.revision) ? graph.nodes.find(n => n.id === e.node) : undefined;
+  if (!matches(graph, e.revision)) return undefined;
+  if (e.rejectedFrom) return graph.nodes.find(n => n.note === e.detail);
+  return e.node ? graph.nodes.find(n => n.id === e.node) : undefined;
 }
 
 export function callStats(calls: Call[], graph: GraphResult, node: string, role: string, at: number) {
@@ -124,6 +131,7 @@ export function callStats(calls: Call[], graph: GraphResult, node: string, role:
 
 export function replaySignal(graph: GraphResult, e: Frame) {
   if (e.issue) return { kind: 'alert', label: e.issue };
+  if (e.support) return { kind: 'agent', label: supportLabel(e.support.type) };
   const state = e.action === 'STATE_CHANGE' && /^[A-Z_]+ → ([A-Z_]+)$/.exec(e.detail)?.[1];
   if (state === 'COMPLETED') return { kind: 'done', label: '任務完成' };
   if (state === 'FAILED') return { kind: 'alert', label: '任務失敗' };
@@ -146,4 +154,26 @@ export function replaySteps(graph: GraphResult, events: Frame[]) {
       steps[i].count += steps[i + 1].count;
   }
   return steps;
+}
+
+export function supportLabel(type: string) {
+  const labels: Record<string,string> = { LIVE_REVIEW: '獨立查核', DISPATCH: '總控選角', EXPLAIN: '任務說明',
+    CONSULT: '角色諮詢', SUPERVISION: '執行監督' };
+  return labels[type] ?? type;
+}
+
+// 按呼叫 ID 追蹤，平行呼叫的結束事件不應熄滅另一個尚在執行的工作。
+export function collaborators(events: Frame[]) {
+  const roles = new Map<string, { last: Frame; open: Map<number, Frame> }>();
+  for (const e of events) {
+    if (!e.support || !e.actor) continue;
+    const item = roles.get(e.actor) ?? { last: e, open: new Map<number, Frame>() };
+    if (e.action === 'SUPPORT_START') item.open.set(e.id, e);
+    else item.open.delete(e.id);
+    item.last = e;
+    roles.set(e.actor, item);
+  }
+  return Array.from(roles, ([actor, { last, open }]) => ({
+    actor, event: Array.from(open.values()).at(-1) ?? last, running: open.size > 0,
+  }));
 }

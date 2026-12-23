@@ -420,3 +420,37 @@ ol.sequence li.switch { border-color: var(--running); background: var(--running-
   .replay-board .react-flow__edge.animated path { animation: none; }
 }
 .replay-board > .react-flow { grid-row: 2; }
+
+.workshop-layout { scroll-margin-top: 46px; }
+.support-team {
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  padding: 9px 14px; margin-bottom: 10px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--panel); font-size: 13px;
+}
+.support-team strong { margin-right: 8px; }
+.support-team small { color: var(--muted); font-size: 12px; }
+.support-team button {
+  display: flex; flex: 1 1 230px; max-width: 350px; min-width: 0; gap: 8px; align-items: center;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 9px;
+  color: inherit; text-align: left; padding: 3px 10px 3px 5px; cursor: pointer;
+}
+.support-team .robot { width: 62px; margin: 0; }
+.support-team span { display: grid; gap: 3px; overflow-wrap: anywhere; min-width: 0; }
+.support-team em { margin-left: auto; color: var(--muted); font-size: 12px; font-style: normal; flex: none; }
+.support-team button[aria-pressed=true], .support-team button:hover { border-color: var(--accent); }
+.support-team .busy { box-shadow: inset 3px 0 var(--running); background: var(--running-bg); }
+.support-team .busy em { color: var(--running); font-weight: 700; }
+.dispatch-note { padding: 8px 12px; margin-bottom: 10px; font-size: 13px; overflow-wrap: anywhere;
+  color: var(--bad); background: var(--bad-bg); border-left: 3px solid currentColor; }
+.workshop .status-forecast .robot { opacity: .62; }
+.workshop .status-forecast .gnode { outline: 2px dashed #839798; outline-offset: 3px; border-radius: 9px; }
+.workshop .status-waiting .gnode-status { background: #885607; }
+.workshop .status-forecast .gnode-status { background: #506277; }
+@media (prefers-reduced-motion: no-preference) {
+  .workshop .status-blocked .gnode-status { animation: dispatch-glow 1.3s ease-in-out infinite alternate; }
+}
+@keyframes dispatch-glow { to { box-shadow: 0 0 13px #f45949; } }
+
+.graph.workshop { padding-inline: 12px; }
+.workshop-layout .graph { box-sizing: border-box; }
+.workshop .react-flow__edge-text { font-size: 10px; }
