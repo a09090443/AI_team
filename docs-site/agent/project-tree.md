@@ -318,6 +318,7 @@ agent_team/
 │   │   │   ├── SourcePlan.java        # 需求與附件來源、授權範圍及缺證診斷
 │   │   │   ├── EvidenceCycle.java     # 情境證據計畫、逐項重驗與路線相依紀錄
 │   │   │   ├── OperationProof.java    # 固定操作執行前後的來源摘要、收據及日誌完整性核對
+│   │   │   ├── CaseEvidence.java      # 檢查 JUnit 報告並保存逐案摘要
 │   │   │   ├── CompletionReview.java  # 實作完成後獨立核對契約、差異與建議
 │   │   │   ├── RequirementMemory.java # 任務內需求釐清、來源與重用版本
 │   │   │   ├── RiskAdvisor.java       # 唯讀五問建議與監督交接

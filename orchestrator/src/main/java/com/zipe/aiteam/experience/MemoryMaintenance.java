@@ -228,7 +228,7 @@ final class MemoryMaintenance {
             SELECT id,task_id,decision,detail,outcome,
               (SELECT substr(t.failure_reason,1,300) FROM task t WHERE t.id=experience_usage.task_id) failure
             FROM experience_usage
-            WHERE project=? AND experience_id=? AND decision<>'UNUSED'
+            WHERE project=? AND experience_id=? AND decision NOT IN ('UNUSED','UNREPORTED')
             ORDER BY id=? DESC, id DESC LIMIT 5
             """,i.key,i.id,i.conflict);
         var words=keywords(i);

@@ -230,7 +230,16 @@ final class AutonomousResolution {
     static String dispatchCorrection(FlowRun flow, Node source, String destination, String head) {
         var team = flow.snapshot.definition();
         var unresolved=Stream.ofNullable(destination).filter(id->source.gate()==Gate.REPORT)
-                .map(id->preflight(flow,id)).filter(message->!message.isEmpty());
+                .flatMap(id -> Stream.concat(Stream.of(preflight(flow,id)),
+                        Optional.ofNullable(team.nodes().get(id)).stream()
+                                .filter(n -> flow.snapshot.assets().containsKey(SandboxE2e.QA_HANDOFF))
+                                .flatMap(n -> WorkScheduler.inputs(flow,id,n).required().stream())
+                                .filter(dep -> !FlowGates.bypassed(flow,dep) && flow.blockedFindings.containsKey(dep)
+                                        && FlowGates.blockingReason(team.nodes().get(dep),flow.receipts.get(dep),flow)!=null)
+                                .map(dep -> ContractRecovery.repeatedFailure(flow,dep,head))
+                                .filter(Objects::nonNull)
+                                .map(reason -> id+" 缺少有效前置結果，已停止重跑。"+reason)))
+                .filter(message->!message.isEmpty());
         return Stream.concat(unresolved,Stream.ofNullable(destination).filter(id -> source.gate() == Gate.REPORT
                         && capabilityPlanning(flow) && team.nodes().containsKey(id))
                 .flatMap(id -> Stream.concat(Stream.ofNullable(ContractRecovery.repeatedFailure(flow, id, head)),

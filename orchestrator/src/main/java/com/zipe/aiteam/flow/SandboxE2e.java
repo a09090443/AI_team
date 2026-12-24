@@ -255,10 +255,40 @@ final class SandboxE2e {
         return "測試計畫必須包含使用 sandbox-e2e 的真實沙箱驗收情境";
     }
 
+    private static List<OperationJobs.Job> successfulStarts(OperationJobs.Batch batch,String target,List<String> argv) {
+        String script = argv.stream().skip(3).findFirst().orElse("");
+        return batch.jobs().stream().filter(job -> "SUCCEEDED".equals(job.state()) && target.equals(job.target())
+                && argv.size() >= 3 && argv.get(2).equals(job.action()) && script.equals(job.script())
+                && job.result().path("source_sha256").asText().matches("[0-9a-f]{64}")).toList();
+    }
+
+    static void announce(FlowRun flow, Node node, com.zipe.aiteam.task.Task task,
+                         com.zipe.aiteam.slack.SlackNotifier slack, OperationJobs.Batch prior,
+                         java.nio.file.Path home, String head) {
+        java.util.Optional.ofNullable(slack).filter(s -> node.gate()==Gate.SERVICE && head!=null
+                && isQa(flow.snapshot.definition(),node.next()) && !flow.dialogue).ifPresent(s -> {
+            var project=flow.snapshot.definition().project();
+            var target=project.serviceTarget();
+            var argv=project.operations().get(target.checks().get("start")).argv();
+            var existing=successfulStarts(prior,target.name(),argv).stream().map(OperationJobs.Job::id).collect(java.util.stream.Collectors.toSet());
+            var current = new OperationJobs(home).read(task.id(),flow.node,head);
+            successfulStarts(current,target.name(),argv).stream()
+                    .max(java.util.Comparator.comparingLong(OperationJobs.Job::updated))
+                    .ifPresent(j -> s.post(com.zipe.aiteam.slack.SlackNotifier.Identity.SYSTEM,
+                            task.slackChannel(),task.slackThreadTs(),"任務 #"+task.id()+"｜"
+                            + java.util.Map.of(true,"查核既有部署，沿用啟動收據 ",false,"本輪新增部署啟動收據 ").get(existing.contains(j.id()))
+                            + j.id().substring(0,8)+"，版本 "+head.substring(0,Math.min(12,head.length()))+"。健康與驗收結果另行核對。"));
+        });
+    }
+
+    static final String QA_HANDOFF = "approved-qa-handoff";
     static boolean verifiesAfterDeploy(FlowRun flow, String deploy, JsonNode issue) {
+        return verifiesAfterDeploy(flow, flow.snapshot.definition().nodes().get(deploy), issue);
+    }
+
+    private static boolean verifiesAfterDeploy(FlowRun flow, Node deployment, JsonNode issue) {
         if (!"REPAIR".equals(issue.path("scope").asText())) return false;
         var team = flow.snapshot.definition();
-        Node deployment = team.nodes().get(deploy);
         if (deployment == null || !isQa(team, deployment.next())) return false;
         Node qa = team.nodes().get(deployment.next());
         if (PlanApproval.blockingReason(flow, qa.plan()) != null) return false;
@@ -271,10 +301,13 @@ final class SandboxE2e {
         }
         JsonNode requirements = issue.path("requirement_ids");
         if (!requirements.isArray() || requirements.isEmpty()) return false;
-        boolean needsSandbox = false;
-        for (JsonNode id : requirements) if (!covered.contains(id.asText())) return false;
-        for (JsonNode id : requirements) if (sandboxCovered.contains(id.asText())) needsSandbox = true;
-        return needsSandbox;
+        // Earlier snapshots delegated only mixed or sandbox issues. Never defer uncovered requirements.
+        var refs = java.util.stream.StreamSupport.stream(requirements.spliterator(), false).map(JsonNode::asText).toList();
+        return !sandboxCovered.isEmpty() && covered.containsAll(refs)
+                && (refs.stream().anyMatch(sandboxCovered::contains)
+                    || flow.snapshot.assets().containsKey(QA_HANDOFF) && qa.gate() == Gate.VERIFICATION
+                        && ServiceDelivery.postDevelopment(deployment)
+                        && refs.stream().allMatch(ref -> !ref.isBlank()));
     }
 
     static String notice(FlowRun flow, Node node) {
@@ -284,7 +317,9 @@ final class SandboxE2e {
                     + "target 只填配置的目標名稱 " + team.project().serviceTarget().name() + "，網址與容器說明寫在摘要。"
                     + "checks 的 start 證據須填固定執行器的目前 HEAD 成功 job ID；HEAD 改變時執行新版 start。"
                     + "不要在部署階段要求 sandbox-e2e 操作，也不要重送同版本已成功的啟動作業。"
-                    + "交後續 QA 驗證的 REPAIR 問題可如實留 OPEN；部署本身成功時回 COMPLETED。"
+                    + "交後續 QA 驗證的 REPAIR 僅限下列編號可依核准計畫留 OPEN，部署本身成功時回 COMPLETED。"
+                    + flow.issueInventory.entrySet().stream().filter(e -> verifiesAfterDeploy(flow, node, e.getValue())).map(java.util.Map.Entry::getKey).sorted().toList()
+                    + "。其他問題請逐項核實，不足時說明需要的修復、權限或計畫調整，不得假報通過。"
                     + "後續 QA 尚未執行寫在摘要及 issue_checks，不列為部署本身的 uncertainties；"
                     + "部署或健康檢查確有未核實事項仍須 BLOCKED，不得填 PASS。";
         if (node.gate() == Gate.TEST_PLAN && documentDeployment(flow).isPresent())
@@ -325,16 +360,11 @@ final class SandboxE2e {
                 || !argv.get(1).endsWith("/skills/service-build/scripts/client.py")
                 || !(argv.size() == 3 ? "start" : "exec").equals(argv.get(2)))
             return "沙箱 QA 前的啟動操作須使用可核對收據的固定服務執行器";
-        String script = argv.size() == 4 ? argv.get(3) : "";
         String evidence = startEvidence(report);
         // 沿用的部署（carryDeployment）：啟動收據在服務實際部署時的 HEAD 底下。
         String deployed = report.path(CARRIED).path("head").asText("");
         if (!deployed.isBlank()) head = deployed;
-        var jobs = new OperationJobs(home).read(task, nodeId, head).jobs().stream()
-                .filter(job -> "SUCCEEDED".equals(job.state()) && target.name().equals(job.target())
-                        && argv.get(2).equals(job.action()) && script.equals(job.script())
-                        && job.result().path("source_sha256").asText().matches("[0-9a-f]{64}"))
-                .toList();
+        var jobs = successfulStarts(new OperationJobs(home).read(task, nodeId, head),target.name(),argv);
         if (OperationJobs.reported(jobs, target.name(), evidence, "") == null)
             return "缺少目前提交的可信沙箱啟動收據；請執行目前 HEAD 的 start 並在 checks.evidence 引用成功 job ID";
         return null;

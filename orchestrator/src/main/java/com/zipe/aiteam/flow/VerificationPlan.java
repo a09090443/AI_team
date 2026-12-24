@@ -27,7 +27,12 @@ public final class VerificationPlan {
     public record Decision(int index, List<String> argv, Action action, String reason, List<String> matched,
                            String fingerprint, String log, String sha256, String sourceHead) {}
     /** 同一任務內通過過的指令結果，供相同輸入指紋時重用；FlowRun.verificationHistory 保存最多 20 筆。 */
-    public record HistoryEntry(List<String> argv, String fingerprint, String configuration, String head, String log, String sha256) {}
+    public record HistoryEntry(List<String> argv, String fingerprint, String configuration, String head, String log, String sha256,
+                               @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String caseSummary) {
+        public HistoryEntry(List<String> argv,String fingerprint,String configuration,String head,String log,String sha256) {
+            this(argv,fingerprint,configuration,head,log,sha256,null);
+        }
+    }
     static final int HISTORY_LIMIT = 20;
     static final int MATCHED_LIMIT = 20;
 
@@ -156,6 +161,7 @@ public final class VerificationPlan {
 
     /** 載入配置時的檢查；qaOnlyPaths 與指令範圍的重疊用保守的固定前綴判斷，寧可拒絕也不放寬。 */
     static void validate(Verification v) {
+        com.zipe.aiteam.review.CaseEvidence.validate(v);
         if (v.commandScopes() != null) {
             TeamCatalog.require(v.commandScopes().size() == v.commands().size(), "verification.commandScopes 須與 commands 一一對應");
             for (var scope : v.commandScopes()) {

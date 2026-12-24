@@ -217,8 +217,7 @@ public final class FlowReports {
         var route = block == null ? WorkScheduler.route(flow, node, report) : null;
         String destination = Optional.ofNullable(route).filter(r -> r.deployment() == null)
                 .map(WorkScheduler.Route::destination).orElse(null);
-        String retryHead = flow.workspaceReady && destination != null && flow.blockedFindings.containsKey(destination)
-                && Optional.ofNullable(flow.snapshot.definition().nodes().get(destination)).map(Node::workspace).orElse(false)
+        String retryHead = flow.workspaceReady && destination != null && !flow.blockedFindings.isEmpty() && workspaces.exists(task.id())
                 ? workspaces.headSha(task.id()) : null;
         String handoffCorrection = AutonomousResolution.dispatchCorrection(flow, node, destination, retryHead);
         if (block == null && destination != null) {

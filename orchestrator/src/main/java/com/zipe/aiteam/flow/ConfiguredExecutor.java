@@ -455,6 +455,7 @@ public class ConfiguredExecutor {
         context.append(remoteNotice);
         int timeoutSeconds = AutonomousRecovery.timeoutSeconds(flow, flow.node, node);
         String operationHead = !flow.dialogue && flow.workspaceReady ? workspaces.headSha(task.id()) : null;
+        var priorJobs = new OperationJobs(props.homePath()).read(task.id(), flow.node, operationHead);
         boolean systemOperations = !flow.dialogue && !delegated && node.runsSystemOperations();
         if (flow.dialogue) {
             context.append(parentWorkspaceState(flow));
@@ -475,7 +476,7 @@ public class ConfiguredExecutor {
             context.append(AgentPolicy.assignmentNotice(flow.snapshot.definition(), node));
             context.append(ScriptPinChange.agentNotice(flow.snapshot.definition(), node));
             context.append(OperationJobs.instruction());
-            context.append(new OperationJobs(props.homePath()).read(task.id(), flow.node, operationHead).notice());
+            context.append(priorJobs.notice());
             context.append(commandPatterns(role, runtime, operations,
                     !delegated && node.localTestNetwork(), systemOperations ? props.homePath() : null));
             context.append(protectedPathNotice(flow.snapshot.definition(), flow.node, node.role(), runtimes::require));
@@ -662,6 +663,7 @@ public class ConfiguredExecutor {
         var assembled = new AgentRuntime.RuntimeRequest(task.id(), flow.node, cwd, prompt, completePrompt,
                 flow.dialogue ? List.of("Read", "Grep", "Glob") : tools(role, systemOperations), revision.schema(), resumeSession,
                 node.maxTurns(), Duration.ofSeconds(timeoutSeconds), selectedPolicy, Objects.toString(role.model(), ""), role.reasoningEffort(), inspection.paths());
+        var originalRequest = assembled;
         assembled = com.zipe.aiteam.review.ProjectUnderstanding.prepare(flow, node.role(), assembled);
         // 查閱檔是本輪可信資料的衍生產物，遺失／損壞時只重建一次，不呼叫模型、不改原始證據。
         var inputProblems = DispatchInput.inspect(task, flow, node, assembled, DispatchInput.system(system), handoff, revision);
@@ -708,7 +710,22 @@ public class ConfiguredExecutor {
                         assessment.recordDrift(objection,facts+"\n"+progress);
                         watch.explain(assessment);
                         return assessment.verdict(); });
-            result = invoke(task, flow, "STAGE", node.role(), runtime, request, callback);
+            result = com.zipe.aiteam.review.ProjectUnderstanding.consult(flow.node,request.timeout(),
+                    () -> ProjectKnowledge.head(workspaces,cwd),
+                    () -> store.find(task.id()).map(t -> t.state()!=Task.State.STAGE_RUNNING).orElse(true),
+                    (name,guidance,remaining) -> {
+                        if (guidance.isEmpty()) return invoke(task,flow,"STAGE",node.role(),runtime,request,callback);
+                        var readOnly = SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()),
+                                runtime.escalationPins(props.userHome())));
+                        var retry = new AgentRuntime.RuntimeRequest(task.id(),name,cwd,request.systemPromptFile(),
+                                originalRequest.prompt()+guidance+"本輪唯讀，禁止啟動或重送操作。以最新固定收據重新產出整份報告，缺證回報受阻。"
+                                +new OperationJobs(props.homePath()).read(task.id(),flow.node,operationHead).notice(),
+                                List.of("Read","Grep","Glob"),originalRequest.jsonSchema(),null,request.maxTurns(),remaining,
+                                readOnly,request.model(),request.reasoningEffort());
+                        return invoke(task,flow,"STAGE",node.role(),runtime,
+                                DispatchInput.readOnly(task,flow,node.role(),retry,root),ignored -> {});
+                    });
+            SandboxE2e.announce(flow,node,task,roleSlack,priorJobs,props.homePath(),operationHead);
         } finally {
             if (runner != null) {
                 runner.close();
@@ -1270,6 +1287,8 @@ public class ConfiguredExecutor {
             return "純文件變更：系統依 git diff 判定這次只改了 " + String.join("、", flow.independentEvidence.docOnlyChanges())
                     + "，依專案配置（verification.docOnlyPaths）未執行建置與測試指令。這是配置的設計，不是查無建置證據；"
                     + "請以讀檔（inspect-content）逐項驗收內容；計畫要求的文件站建置、連結與生成結果仍須另行驗證，不能用此收據代替。收據：" + flow.independentEvidence;
+        String artifacts=Optional.ofNullable(flow.internalBuild).filter(b -> b.head().equals(flow.independentEvidence.head()))
+                .map(b -> "\n系統留存內部產物（本版獨立建置，尚非交付包收據）"+Diagnostics.safe(b.hashes().toString())).orElse("");
         var decisions = flow.independentEvidence.decisions();
         if (decisions != null && decisions.stream().anyMatch(d -> d.action() != VerificationPlan.Action.RUN)) {
             StringBuilder view = new StringBuilder("系統依 git diff 與配置（verification.commandScopes／qaOnlyPaths）判定每個驗證指令（")
@@ -1281,9 +1300,9 @@ public class ConfiguredExecutor {
             }).append("：").append(String.join(" ", d.argv()));
             return view.append("\n略過與重用是系統依實際變更做的決定，不是查無建置證據，也不能拿來回報受阻；")
                     .append("QA 專屬路徑與計畫要求的文件站建置、連結、內容核對，仍須依計畫用固定操作或讀檔逐項驗證。收據：")
-                    .append(flow.independentEvidence).toString();
+                    .append(flow.independentEvidence).append(artifacts).toString();
         }
-        return flow.independentEvidence.toString();
+        return flow.independentEvidence.toString()+artifacts;
     }
 
     static String projectVerificationNotice(FlowRun flow, Node node) {

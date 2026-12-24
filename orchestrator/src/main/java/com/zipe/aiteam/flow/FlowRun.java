@@ -209,6 +209,9 @@ public class FlowRun {
     public List<VerificationPlan.HistoryEntry> verificationHistory = new ArrayList<>();
     public List<JsonNode> baselineHistory = new ArrayList<>();
     public Map<String,Integer> visits = new LinkedHashMap<>();
+    /** Only link feedback to the outcome of the current invocation. Missing links never certify a result. */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Map<String,java.util.List<Long>> pendingExperience = new LinkedHashMap<>();
     /**
      * 各節點上次啟動時的輸入指紋，以及「輸入完全相同的連續重跑」次數。
      * 防循環要擋的是原地打轉，不是正常往前推進：輸入變了（新 commit、新的前置結果、

@@ -123,6 +123,12 @@ class ServiceDeliveryTest {
         assertThat(SandboxE2e.verifiesAfterDeploy(flow, "deploy", issue)).isFalse();
         issue.putArray("requirement_ids").add("R2");
         assertThat(SandboxE2e.verifiesAfterDeploy(flow, "deploy", issue)).isFalse(); // 無關沙箱情境不放行
+        var legacy = flow.snapshot;
+        flow.snapshot = new TeamDefinition.Snapshot(legacy.revision(),team,legacy.repository(),
+                java.util.Map.of(SandboxE2e.QA_HANDOFF,"v1", IssueTracker.CONTRACT,"v1"));
+        assertThat(SandboxE2e.verifiesAfterDeploy(flow, "deploy", issue)).isTrue();
+        issue.withArray("requirement_ids").add("not-covered");
+        assertThat(SandboxE2e.verifiesAfterDeploy(flow, "deploy", issue)).isFalse();
         issue.putArray("requirement_ids").add("R1").add("R2");
         issue.put("scope", "DECISION");
         assertThat(SandboxE2e.verifiesAfterDeploy(flow, "deploy", issue)).isFalse();

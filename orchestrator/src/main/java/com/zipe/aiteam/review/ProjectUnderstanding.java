@@ -302,7 +302,7 @@ public final class ProjectUnderstanding {
             if (problem!=null) row.put("problem",problem);
             f.understanding.add(row);
             if (problem!=null) {
-                if ("CONSULT".equals(kind) && result.structuredOutput() instanceof ObjectNode
+                if (("CONSULT".equals(kind) || serviceCorrection(f,kind,req,result)) && result.structuredOutput() instanceof ObjectNode
                         && head!=null && !head.isBlank())
                     throw new ConsultationEvidenceError(problem,head);
                 if (!"STAGE".equals(kind) || f.dialogue || f.pinReview!=null || !req.role().equals(f.node)
@@ -315,6 +315,13 @@ public final class ProjectUnderstanding {
             return new RuntimeResult(result.sessionId(),report.toString(),report,result.costEstimate(),false,
                     result.diagnosticsLog(),result.modelsUsed(),result.permissionDenials(),result.usage());
         };
+    }
+
+    private static boolean serviceCorrection(FlowRun f,String kind,RuntimeRequest req,RuntimeResult result) {
+        return "STAGE".equals(kind) && !f.dialogue && f.pinReview==null && req.role().equals(f.node)
+                && f.snapshot.assets().containsKey("approved-qa-handoff")
+                && f.snapshot.definition().nodes().get(f.node).gate()==TeamDefinition.Gate.SERVICE
+                && (result.permissionDenials()==null || result.permissionDenials().isEmpty());
     }
 
     private static final class ConsultationEvidenceError extends RuntimeExecutionException {
@@ -341,7 +348,7 @@ public final class ProjectUnderstanding {
                 throw rejected;
             long seconds=budget.minusNanos(System.nanoTime()-start).toSeconds();
             if (seconds<1) throw rejected;
-            String guidance="\n上次諮詢未採用，僅可補正一次。"+Diagnostics.safe(rejected.getMessage())
+            String guidance="\n上次回覆未採用，僅可補正一次。"+Diagnostics.safe(rejected.getMessage())
                     +"。在相同提交重新查證，選用足以支持判斷的非敏感原文，不可引用遮蔽後文字。重新提交完整答案與 project_understanding。";
             var result=call.run(stage+"-q0-retry",guidance,Duration.ofSeconds(seconds));
             if (!rejected.head.equals(head.get())) throw new RuntimeExecutionException("Q0 諮詢補正期間版本已改變");

@@ -24,6 +24,17 @@
 | 已有草稿但未確認 | 對照 `experience_inline` 的驗收與審查 session、HEAD、報告 | 同一個 session 不能替自己背書，舊版審查也不能核准新提案。 |
 | 有採用紀錄但仍失敗 | 對照 `experience_usage`、後續派工與獨立收據 | 採用是角色的選擇，效果要從後面的行動和結果查。 |
 
+判讀 `experience_usage` 時要一起看 `decision` 與 `detail`。`ProjectMemory` 組裝提示詞時先寫入
+`UNREPORTED`，收到有效的逐筆 `experienceFeedback` 才更新決定與理由。`UNUSED` 表示明確回報未使用。
+舊紀錄的 `UNUSED` 且 `detail IS NULL` 無法證明角色選擇未使用。是否送達仍須核對提示詞。
+採用或調整後的節點結果可從 `STAGE_ADVANCED`、`STAGE_BLOCKED`、`STAGE_WAITING` 追查。
+這些結果只說明先後關係，只有獨立確認才算 `CONFIRMED`。
+
+啟用資源政策與經驗檢索後，跨任務檢索仍排除本任務。同一任務另外帶入同配置最多五筆尚無後續進展的受阻、
+預檢、診斷或待驗提案，優先顯示本節點，列出版本、次數及證據摘要。角色應先比對條件，再改派或重規劃。
+低用量模式的驗收若回報 `BLOCKED`，符合證據摘要與格式的提案透過學習紀錄保存為 `PROPOSAL`，
+不寫入 `experience_inline`，也不能直接升格為正式經驗。
+
 由此找到原設計的缺口。只在成功交付後整理經驗，會漏掉早期排除的假設；若把每次失敗的猜測都直接當成定論，又會誤導下一輪。
 
 ## 第二步　把可供查證的線索和正式經驗分開

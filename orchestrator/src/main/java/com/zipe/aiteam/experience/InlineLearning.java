@@ -80,8 +80,18 @@ public final class InlineLearning {
         var value=obj.remove(input.field);
         try {
             if (result.isError() || result.sessionId()==null || result.sessionId().isBlank() || value==null
-                    || !value.isObject() || !"COMPLETED".equals(obj.path("execution_status").asText())
+                    || !value.isObject()
                     || !input.proof.equals(value.path("evidence").asText()) || memory.policy(task,flow)==null) return;
+            String status=obj.path("execution_status").asText();
+            if (input.draft==null && "BLOCKED".equals(status)) {
+                var pending=LearningBatch.drafts(memory,value,input.links,160);
+                for (var item:pending.path("items"))
+                    memory.observe(task,flow,ProjectMemory.Event.PROPOSAL,input.proof+"/"+digest(item.toString()),
+                            "待驗提案 "+item.path("title").asText()+"，限制 "+item.path("limitations").asText()
+                            +"，做法 "+item.path("lesson").asText());
+                return;
+            }
+            if (!"COMPLETED".equals(status)) return;
             var safe=JSON.createObjectNode().put("evidence",input.proof);
             String session=digest(result.sessionId());
             if (input.draft==null) {

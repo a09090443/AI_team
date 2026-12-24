@@ -83,6 +83,7 @@ public class TeamCatalog {
             assets.put(IssueTracker.CONTRACT, IssueTracker.INSTRUCTIONS);
             assets.put(DispatchInput.CONTRACT, DispatchInput.VERSION);
             assets.put(WorkBrief.CONTRACT, "v1");
+            assets.put(SandboxE2e.QA_HANDOFF, "v1");
         }
         if (RequirementReview.policy(definition) != null) {
             assets.put("scope-handoff","1");

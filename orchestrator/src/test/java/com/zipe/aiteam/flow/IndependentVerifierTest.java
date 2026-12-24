@@ -548,6 +548,44 @@ class IndependentVerifierTest {
         tree(List.of("100644 a2\tweb/src/a.ts", "100644 b1\tapi/App.java", "100644 c1\tsite/sidebars.ts", "100644 d1\tREADME.md"));
         assertThat(verifier.blockingReason(flow, head)).contains("輸入指紋已失效");
     }
+    @Test void separateBuildDoesNotReinstallUnchangedDependencies() throws Exception {
+        enableScopes();
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        var json=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.valueToTree(flow.snapshot.definition());
+        ((com.fasterxml.jackson.databind.node.ObjectNode)json.at("/project/verification"))
+                .putArray("commandGroups").add("web").add("web").add("api");
+        var def=mapper.treeToValue(json,TeamDefinition.class);
+        TeamCatalog.validate(def);
+        flow.snapshot=new TeamDefinition.Snapshot(flow.snapshot.revision(),def,flow.snapshot.repository(),flow.snapshot.assets());
+        when(workspace.changedPathsSinceBase("42")).thenReturn(List.of("web/src/a.ts","api/App.java"));
+        verifyNow();
+        calls.clear();
+        tree(List.of("100644 a1\tweb/src/a.ts","100644 b2\tapi/App.java"));
+        verifyNow();
+        assertThat(commandCalls()).isEqualTo(1);
+        assertThat(flow.independentEvidence.decisions()).extracting(VerificationPlan.Decision::action)
+                .containsExactly(VerificationPlan.Action.REUSE,VerificationPlan.Action.REUSE,VerificationPlan.Action.RUN);
+        calls.clear();
+        Files.writeString(Path.of(flow.independentEvidence.decisions().get(1).log()), "changed");
+        verifyNow();
+        assertThat(commandCalls()).isEqualTo(2);
+    }
+
+    @Test void retainsCaseDigestsWithoutReportTextAndRejectsInvalidReports() throws Exception {
+        Path dir=Files.createDirectories(tmp.resolve("suite")), log=Files.createFile(tmp.resolve("test.log"));
+        var evidence=com.zipe.aiteam.review.CaseEvidence.prepare(tmp,"suite");
+        Path xml=dir.resolve("TEST-example.xml");
+        Files.writeString(xml,"<testsuite><testcase name='private-data'/><testcase name='other'><skipped/></testcase></testsuite>");
+        assertThat(evidence.capture(log)).contains("通過 1","略過 1");
+        assertThat(Files.readString(log)).contains("pass ","skip ").doesNotContain("private-data","other");
+        assertThatThrownBy(()->com.zipe.aiteam.review.CaseEvidence.prepare(tmp,"suite")).hasMessageContaining("已有");
+        assertThatThrownBy(()->com.zipe.aiteam.review.CaseEvidence.prepare(tmp,"../escape")).hasMessageContaining("無效");
+        Files.writeString(xml,"<!DOCTYPE testsuite SYSTEM 'file:///no'><testsuite/>");
+        assertThatThrownBy(()->evidence.capture(log)).isInstanceOf(org.xml.sax.SAXException.class);
+        Files.writeString(xml,"<testsuite><testcase name='bad'><failure/></testcase></testsuite>");
+        assertThatThrownBy(()->evidence.capture(log)).hasMessageContaining("失敗");
+    }
+
     @Test void fileOutsideEveryScopeRunsEverything() throws Exception {
         enableScopes();
         for (var changed : List.of(List.of("scripts/deploy.sh"), List.of("package.json"), List.<String>of())) {

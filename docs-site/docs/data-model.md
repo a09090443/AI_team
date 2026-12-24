@@ -462,6 +462,8 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 `decisions[]` 與配置指令一一對應，每項含 `index`、`argv`、`action`（`RUN`／`SKIP`／`REUSE`）、`reason`、`matched[]`（最多 20 個命中檔案）、
 `fingerprint`、`log`、`sha256`（RUN／REUSE 才有）、`sourceHead`（REUSE 的來源 commit）；有 `decisions` 時 `commands[]` 只列本輪實際執行的結果。
 `changedFiles` 最多 500 個；`taskId` 供發布前重算。舊收據三者為 null，沿用 `commands[]` 逐一核對。
+新版 v2 快照以 assets 的 `approved-qa-handoff` 標記交接契約。verification 可附 commandGroups 與 junitDirectories。歷史項目可附 caseSummary，逐案摘要存於雜湊涵蓋的驗證日誌。
+
 `FlowRun` 新增 `verificationHistory`：List&lt;`VerificationPlan.HistoryEntry`&gt;，每項 `argv`、`fingerprint`、`configuration`、`head`、`log`、`sha256`，
 最多 20 筆；缺欄位的舊資料初始化為空。**回滾到舊 JAR 會讀不了含這些欄位的任務**，須配合部署前 DB 備份。
 
@@ -720,6 +722,7 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 - 同表的 `EXECUTED` 表示固定操作未被拒絕且結束碼為零，摘要含角色與操作名，proof 來自收據識別。`INDEXED` 表示工具交接的最終索引非空，且檔案全數通過路徑、大小與 SHA-256 檢查。摘要含角色、工具名與檔數，proof 來自索引摘要。兩者皆非交付或獨立驗收，統計失敗次數時須排除。採用紀錄留在 experience_usage，不據此建立 VERIFIED。
 - `ADVISORY` 保存監督判定與意見摘要，`DISPUTE` 保存異議、驗收 ID 和該版對應題目的複核結果（契約項沿用整版結果）。兩者都是待查線索，不計為獨立執行失敗或成功驗收。來源回查 `flow_run` 的 `escalationHistory`、`requirementReviews`。
 - `PREFLIGHT` 表示需求或操作預檢衝突，`REVIEW` 表示獨立審核退件，`OPERATION` 表示系統代跑非零結束碼，`BLOCKED` 與 `WAITING` 保留受阻及等待時的線索。角色回報中的原因仍是假設。保留原快照、稽核及執行紀錄以便追溯，不回填舊案。回饋記入 `experience_usage`，受阻線索與階段事實 revision 為 0。矛盾回饋停薦該 id，不會轉成已驗證經驗。線索清除後原使用紀錄仍保留。
+- FlowRun.pendingExperience 以節點對應待追蹤的採用紀錄 ID 清單，空值省略。新提供的經驗預設 UNREPORTED，明確未使用才記 UNUSED。採用後可追蹤 STAGE_ADVANCED、STAGE_BLOCKED 或 STAGE_WAITING。低用量受阻提案可留 PROPOSAL 線索，不自動升格。
 - `experience_usage` 每次提供經驗一列，含 id、project 摘要、task_id、node、experience_id、revision、decision、detail、outcome、created。查詢以 QUERY、空經驗識別及版本 0 記錄，結果 MATCHES 加筆數。採用確認以 CONFIRMED 加收據摘要記錄。時間皆為 Unix 秒。
 
 - `experience_event` 依 seq 排序，project、experience_id、revision 指定範圍與版本。action、previous、next_state 及 at 記處置與時間，空 next_state 代表嘗試紀錄。related 連到替代識別，usage_id 記最近觸發停薦的使用列，task_id、evidence 與 audit 記驗證任務、收據摘要、決策依據或錯誤類型。DELETE 事件保留內容摘要與識別以防重新寫入。封存期滿的交易刪除 experience 列、清空相關 usage.detail，移除來源及維護決策的理由文字，保留結構化事件與雜湊。維護設定省略時不寫入舊快照。

@@ -345,7 +345,19 @@ public record TeamDefinition(int version, String id, Project project, Map<String
      */
     public record Verification(List<List<String>> commands, int timeoutSeconds, List<String> docOnlyPaths,
                                List<List<String>> commandScopes, List<String> qaOnlyPaths,
-                               @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean allowDocumentPlan) {
+                               @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean allowDocumentPlan,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) List<String> commandGroups,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) List<String> junitDirectories) {
+        public Verification(List<List<String>> commands, int timeoutSeconds, List<String> docOnlyPaths,
+                            List<List<String>> commandScopes, List<String> qaOnlyPaths,boolean allowDocumentPlan) {
+            this(commands,timeoutSeconds,docOnlyPaths,commandScopes,qaOnlyPaths,allowDocumentPlan,null,null);
+        }
+        public String group(int index) {
+            return java.util.Optional.ofNullable(commandGroups).map(groups -> groups.get(index)).orElse("shared");
+        }
+        public String reports(int index) {
+            return java.util.Optional.ofNullable(junitDirectories).map(dirs -> dirs.get(index)).orElse("");
+        }
         public Verification(List<List<String>> commands, int timeoutSeconds, List<String> docOnlyPaths,
                             List<List<String>> commandScopes, List<String> qaOnlyPaths) {
             this(commands, timeoutSeconds, docOnlyPaths, commandScopes, qaOnlyPaths, false);

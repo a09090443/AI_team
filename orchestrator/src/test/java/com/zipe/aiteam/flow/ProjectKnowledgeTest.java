@@ -83,6 +83,29 @@ class ProjectKnowledgeTest {
         return new com.zipe.aiteam.runtime.AgentRuntime.RuntimeResult(null,body.toString(),body,null,false,null,null,null);
     }
 
+    @Test void serviceMayRecheckOnlyTheSameHeadOnce() throws Exception {
+        enableQ0(true);
+        ObjectNode d=json.valueToTree(f.snapshot.definition());
+        var service=d.withObject("/nodes/intake").deepCopy().put("gate","SERVICE").put("scope","LIMITED");
+        d.withObject("/nodes").set("inspect",service);
+        var assets=new java.util.HashMap<>(f.snapshot.assets());
+        assets.put(SandboxE2e.QA_HANDOFF,"v1");
+        f=new FlowRun(new TeamDefinition.Snapshot("new",json.treeToValue(d,TeamDefinition.class),repo.toString(),assets));
+        f.node="inspect";
+        var calls=new java.util.ArrayList<String>();
+        var result=ProjectUnderstanding.consult(f.node,Duration.ofSeconds(60),()->head,()->false,
+                (stage,hint,time)->{
+                    calls.add(stage);
+                    var check=ProjectUnderstanding.begin(f,"STAGE","tester",q0Request(),git);
+                    return check.finish(replyQ0("guide.md","Search the published articles"+(hint.isEmpty()?" incorrect":"")));
+                });
+        assertThat(calls).containsExactly("inspect","inspect-q0-retry");
+        assertThat(result.structuredOutput().path("answer").asText()).isEqualTo("ok");
+        assets.remove(SandboxE2e.QA_HANDOFF);
+        assertThatThrownBy(()->ProjectUnderstanding.begin(f,"STAGE","tester",q0Request(),git)
+                .finish(replyQ0("guide.md","Search the published articles incorrect"))).hasMessageContaining("未命中");
+    }
+
     @Test void consultationRechecksTheWholeAnswerOnceWithoutEchoingSensitiveText() throws Exception {
         enableQ0(true);
         var invalid=replyQ0("app.js","query = publishedOnly");

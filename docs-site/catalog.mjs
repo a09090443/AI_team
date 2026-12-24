@@ -192,7 +192,7 @@ export const docs = [
     status: 'current',
     summary: '基準驗證在基準分支跑獨立驗證指令。QA 配置也可指定限寫、離線的本機試跑操作。',
     readWhen: '接入新專案、部署新配置後確認驗證指令能否通過，或任務被告知已知基準失敗時。',
-    code: ['orchestrator/src/main/java/com/zipe/aiteam/flow/BaselineVerifier.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/IndependentVerifier.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/OperationContract.java', 'orchestrator/src/main/java/com/zipe/aiteam/task/TaskOrchestrator.java', 'orchestrator/src/main/java/com/zipe/aiteam/workspace/WorkspaceManager.java'],
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/flow/BaselineVerifier.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/IndependentVerifier.java', 'orchestrator/src/main/java/com/zipe/aiteam/review/CaseEvidence.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/OperationContract.java', 'orchestrator/src/main/java/com/zipe/aiteam/task/TaskOrchestrator.java', 'orchestrator/src/main/java/com/zipe/aiteam/workspace/WorkspaceManager.java'],
   },
   {
     id: 'engineering-workflow',

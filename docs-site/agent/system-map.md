@@ -16,6 +16,7 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 啟用 [Q0](/docs/project-understanding) 時，`ConfiguredExecutor` 與 `DispatchInput` 在保存派工前加入角色理解契約，`ProjectUnderstanding` 核對回覆並將查證歷程寫入 `FlowRun.understanding`。
 唯讀諮詢由 `ProjectUnderstanding.consult` 限制 Q0 補正次數與剩餘時間。原角色重新查證後，只有完整通過核對的答案才進入 `Consultation.record`。
+新版服務階段也可在同版安全條件下唯讀補正一次 Q0。SandboxE2e 核對核准計畫與開放問題，IndependentVerifier 依群組重驗並可由 CaseEvidence 保存逐案摘要。
 
 啟用完整分析的新快照由 `RequirementReview.dispatchAdvice` 核對封存前草稿。封存後，`EvidenceCycle.supervision` 串接五問、來源定位及證據分工。`OperationProof.beforeDispatch` 在分流前重查歷史收據，`LiveSupervisor` 發出提醒，`CompletionReview` 逐輪核對識別碼、差異及證據。見[五問與監督交接](/docs/agent-supervision#五問與監督交接)。
 

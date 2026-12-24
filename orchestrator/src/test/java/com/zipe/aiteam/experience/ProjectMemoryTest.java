@@ -794,6 +794,25 @@ class ProjectMemoryTest {
         assertThat(calls).isZero();
     }
 
+    @Test void blockedLowProposalStaysAnUnverifiedHint() throws Exception {
+        lowMode();
+        stageMemory();
+        flow.node="verification";
+        var node=mock(TeamDefinition.Node.class);
+        when(node.role()).thenReturn("extract");
+        when(node.gate()).thenReturn(TeamDefinition.Gate.VERIFICATION);
+        when(node.workspace()).thenReturn(true);
+        var input=memory.inline.prepare(task,flow,node,schema);
+        var report=JSON.createObjectNode().put("execution_status","BLOCKED");
+        report.putObject(input.field()).put("evidence",proof).putArray("items").addObject()
+                .put("reuse",false).put("title","核對索引").put("category","TESTING").put("conditions","SQL")
+                .put("limitations","相同版本").put("lesson","確認方言");
+        memory.inline.capture(task,flow,input,new AgentRuntime.RuntimeResult("session","",report,null,false,null,"",null));
+        assertThat(one("select label from experience_obstacle where kind='PROPOSAL'")).contains("待驗提案","核對索引","確認方言");
+        assertThat(one("select count(*) from experience_inline")).isEqualTo("0");
+        assertThat(one("select count(*) from experience")).isEqualTo("0");
+    }
+
     @Test void lowNeverUpgradesSameSessionOrMissingReview() throws Exception {
         lowMode();
         regularTurn(false,"same",true);
@@ -968,6 +987,17 @@ class ProjectMemoryTest {
         assertThat(calls).isZero();
     }
 
+    @Test void sameTaskGetsBlockedEvidenceUntilProgressButNoCertification() throws Exception {
+        stageMemory();
+        memory.observe(task,flow,Event.BLOCKED,"one","需要逐項查證");
+        memory.observe(task,flow,Event.BLOCKED,"two","需要逐項查證");
+        var retry=memory.prepare(task,flow,schema);
+        assertThat(retry.prompt()).contains("本任務待驗線索","需要逐項查證","×2");
+        assertThat(one("select count(*) from experience")).isEqualTo("0");
+        memory.observe(task,flow,Event.ADVANCED,"ok","");
+        assertThat(memory.prepare(task,flow,schema).prompt()).doesNotContain("需要逐項查證");
+    }
+
     @Test void databaseOperationAndFailureStayDistinctAndCannotConfirmThemselves() throws Exception {
         stageMemory();
         var next=new Task("103","channel","t","u","資料庫測試");
@@ -983,6 +1013,9 @@ class ProjectMemoryTest {
                 .put("decision","APPLIED").put("reason","重查目前環境");
         memory.feedback(next,flow,input,new AgentRuntime.RuntimeResult("s","",report,null,false,null,"test",null));
         assertThat(one("select count(*) from experience_usage where decision='APPLIED' and outcome is null")).isEqualTo("1");
+        assertThat(one("select count(*) from experience_usage where decision='UNREPORTED'")).isEqualTo("1");
+        memory.observe(next,flow,Event.BLOCKED,"failure","重驗失敗");
+        assertThat(one("select outcome from experience_usage where decision='APPLIED'")).startsWith("STAGE_BLOCKED:");
         assertThat(one("select count(*) from experience")).isEqualTo("0");
         assertThat(calls).isZero();
     }

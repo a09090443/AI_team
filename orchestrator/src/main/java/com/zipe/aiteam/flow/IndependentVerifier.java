@@ -200,7 +200,7 @@ public class IndependentVerifier {
             List<String> matched = selection.fullRun() ? List.of() : List.copyOf(selection.matched().get(i));
             VerificationPlan.HistoryEntry previous = reusable(flow, argv, prints.get(i), reuseOnly ? head : null);
             if (previous != null && !com.zipe.aiteam.publish.InternalDelivery.needsOutput(flow, i)) decisions.add(new VerificationPlan.Decision(i, argv, VerificationPlan.Action.REUSE,
-                    "相同輸入指紋已於 commit " + previous.head() + " 通過", matched, prints.get(i), previous.log(), previous.sha256(), previous.head()));
+                    "相同輸入指紋已於 commit " + previous.head() + " 通過"+Objects.toString(previous.caseSummary(),""), matched, prints.get(i), previous.log(), previous.sha256(), previous.head()));
             else {
                 decisions.add(new VerificationPlan.Decision(i, argv, VerificationPlan.Action.RUN,
                         requiredCommands.contains(argv) ? "測試計畫引用此指令"
@@ -217,9 +217,11 @@ public class IndependentVerifier {
         }
         if (reuseOnly) return null;
         // 固定指令依序執行。舊收據只有結果，無法在新副本提供後續指令可能用到的套件或產物。
+        var neededGroups = decisions.stream().filter(d -> d.action()==VerificationPlan.Action.RUN)
+                .collect(java.util.stream.Collectors.toMap(d -> spec.group(d.index()), VerificationPlan.Decision::index, Math::max));
         for (int i = 0; i < lastCommandToRun; i++) {
             var previous = decisions.get(i);
-            if (previous.action() == VerificationPlan.Action.REUSE)
+            if (previous.action() == VerificationPlan.Action.REUSE && i < neededGroups.getOrDefault(spec.group(i),-1))
                 decisions.set(i, new VerificationPlan.Decision(i, previous.argv(), VerificationPlan.Action.RUN,
                         "在新副本重新準備後續指令環境", previous.matched(), previous.fingerprint(), null, null, null));
         }
@@ -246,6 +248,8 @@ public class IndependentVerifier {
             VerificationPlan.Decision decision = decisions.get(i);
             if (decision.action() != VerificationPlan.Action.RUN) continue;
             Path log = run.resolve("check-" + i + ".log");
+            long commandStart = System.nanoTime();
+            var cases = com.zipe.aiteam.review.CaseEvidence.prepare(repo,spec.reports(i));
             while (true) {
                 try { execute(task.id(), decision.argv(), repo, home, policy, log, deadline); break; }
                 catch (CommandExit exit) { throw classify(exit); }
@@ -258,12 +262,14 @@ public class IndependentVerifier {
                 }
             }
             passedThisRound++;
+            String summary=cases.capture(log);
+            long elapsed=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-commandStart);
             CommandResult result = new CommandResult(decision.argv(), 0, log.toString(), hash(log));
             results.add(result);
-            decisions.set(i, new VerificationPlan.Decision(i, decision.argv(), decision.action(), decision.reason(), decision.matched(),
+            decisions.set(i, new VerificationPlan.Decision(i, decision.argv(), decision.action(), decision.reason()+"，耗時 "+elapsed+" ms"+summary, decision.matched(),
                     decision.fingerprint(), result.log(), result.sha256(), null));
             // 保存成功證據。同一輸入下，無須在新副本準備後續指令時可重用。
-            remember(flow, new VerificationPlan.HistoryEntry(decision.argv(), decision.fingerprint(), flow.snapshot.revision(), head, result.log(), result.sha256()));
+            remember(flow, new VerificationPlan.HistoryEntry(decision.argv(), decision.fingerprint(), flow.snapshot.revision(), head, result.log(), result.sha256(),summary));
         }
         requireUnchanged(task,head);
         Media media = saveScreenshots(task.id(), flow, head, repo, decisions);
