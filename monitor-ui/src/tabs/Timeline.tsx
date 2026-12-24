@@ -2,23 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { formatTime, getJson } from '../api';
 import type { AuditRow } from '../types';
 
-export const ACTION_LABEL: Record<string, string> = {
-  SUPPORT_START: '協作開始',
-  SUPPORT_END: '協作結束',
-  STAGE_START: '階段呼叫開始',
-  STAGE_END: '階段呼叫結束',
-  REPORT: '階段回報',
-  RECEIVED: '收到需求',
-  STATE_CHANGE: '狀態',
-  RUNTIME_CALL: '呼叫 agent',
-  DISPATCH: '總控派工',
-  BUTTON: '按鈕',
-  ERROR: '錯誤',
-  REJECTED: '退回',
-  RECOVERY: '恢復',
-  TOOL_DENIED: '工具被拒',
-  OWNER_CLOSE: '負責人結案',
-};
+export { ACTION_LABEL } from '../readable';
+import { ACTION_LABEL, actorLabel } from '../readable';
 
 // 僅分類系統稽核的固定前綴。其他事件保留原文，不從角色的自然語言推斷成效。
 const decisions = { ALIGNED: '未提出異議', DRIFTING: '要求修正', NEEDS_EVIDENCE: '要求補查' };
@@ -129,7 +114,7 @@ export function Timeline({ taskId, refresh }: { taskId: string; refresh: number 
             <div className="event-head">
               <span className="time">{formatTime(r.at)}</span>
               <span className="action">{ACTION_LABEL[r.action] ?? r.action}</span>
-              <span className="actor mono">{r.actor}</span>
+              <span className="actor" title={r.actor}>{actorLabel(r.actor)}</span>
               {r.costUsd != null && <span className="muted">US${r.costUsd.toFixed(4)}</span>}
               <span className="muted small">#{r.id}</span>
             </div>

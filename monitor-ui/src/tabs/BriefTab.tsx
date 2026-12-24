@@ -1,6 +1,8 @@
 import { useApi } from '../api';
 import type { Brief, Json } from '../types';
 import { Empty, JsonBlock } from '../ui';
+import { LongText } from '../ReadableView';
+import { actorLabel } from '../readable';
 
 type Obj = { [key: string]: Json };
 const isObj = (v: Json | undefined): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -23,7 +25,7 @@ export function BriefTab({ taskId, refresh }: { taskId: string; refresh: number 
         <h2>原始需求</h2>
         <pre className="text">{data.request}</pre>
         <p className="small muted">
-          提出者 {data.requester}
+          提出者 <span title={data.requester}>{actorLabel(data.requester)}</span>
           {typeof data.supplements === 'number' && data.supplements > 0 && ` · 真人補充 ${data.supplements} 次（內容見記憶分層的交接紀錄）`}
           {data.baselineRevision ? ` · 需求基準 ${str(data.baselineRevision).slice(0, 12)}` : ''}
         </p>
@@ -77,17 +79,18 @@ export function BriefTab({ taskId, refresh }: { taskId: string; refresh: number 
       </section>
 
       <section className="card">
-        <h2>派工紀錄（assignmentHistory）</h2>
+        <h2>派工紀錄</h2>
         {history.length === 0 && <Empty>沒有派工紀錄。</Empty>}
         <ol className="assignments">
           {history.map((a, i) => (
             <li key={i}>
-              <span className="mono">{str(a.source)}</span> → <span className="mono">{str(a.node)}</span>（{str(a.role)}）：{str(a.reason)}
-              {a.instruction ? <div className="small muted">{str(a.instruction)}</div> : null}
+              <div><span className="mono">{str(a.source)}</span> → <span className="mono strong">{str(a.node)}</span> <span className="tag">{str(a.role)}</span></div>
+              <div><span className="muted">派工原因　</span><LongText text={str(a.reason)} limit={160} /></div>
+              {a.instruction ? <div className="small"><span className="muted">工作指示　</span><LongText text={str(a.instruction)} limit={120} /></div> : null}
             </li>
           ))}
         </ol>
-        <JsonBlock value={data.assignments} summary="目前有效派工（原始 JSON）" />
+        <JsonBlock value={data.assignments} summary="目前有效派工" />
       </section>
     </div>
   );

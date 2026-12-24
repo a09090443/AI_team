@@ -607,6 +607,7 @@ agent_team/
 │   ├── scripts/
 │   │   ├── taskPlan.test.mjs         # 本次規劃的角色與分支篩選回歸
 │   │   ├── history.test.mjs          # 歷程分頁、資料缺口與匯出安全回歸
+│   │   ├── readable.test.mjs         # 代碼翻譯、事件分級與系統固定格式改寫回歸
 │   │   ├── replay.test.mjs           # 回歸測試：重播倒退、配置版本與返工辨識
 │   │   └── stamp.mjs                 # 計算原始碼戳記；--check 核對產物是否過期
 │   └── src/                          # 監控總覽、任務列表、任務詳情與十一個分頁
@@ -615,6 +616,8 @@ agent_team/
 │       ├── tabs/WorkflowEvents.tsx   # 工作圖即時事件、角色統計與雙向定位
 │       ├── taskPlan.ts               # 依任務計畫、派工與進度篩選工作圖
 │       ├── history.ts                # 彙整任務事件、標明資料缺口與產生離線報告
+│       ├── readable.ts               # 可讀化規則：代碼／欄位中文名、雜湊縮短、事件分級
+│       ├── ReadableView.tsx          # 結構化顯示元件：中文欄位、卡片、長文字收合與原始 JSON
 │       ├── tabs/KnowledgeTab.tsx     # 專案知識來源、需求對應與五問審核
 │       ├── tabs/HistoryTab.tsx       # 執行歷程、查詢篩選與 HTML / JSON 下載
 │       ├── replay.ts                 # 合併稽核與階段回報，依重播位置還原節點紀錄

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatTime, getJson } from '../api';
-import { htmlReport, loadHistory, note, pretty, sections, type History } from '../history';
+import { htmlReport, loadHistory, note, pretty, sections, type Entry, type History } from '../history';
+import { actorLabel, entryTitle, groupRoutine, level } from '../readable';
+import { LongText, ReadableBlock } from '../ReadableView';
 
 function download(history:History, format:'html'|'json') {
   const file = new Blob([format==='html'?htmlReport(history):JSON.stringify(history,null,2)],
@@ -11,10 +13,28 @@ function download(history:History, format:'html'|'json') {
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 }
-function Details({data}:{data:unknown}){
+function Details({data,summary='查看詳情'}:{data:unknown;summary?:string}){
   const [open,setOpen]=useState(false);
-  return <details onToggle={e=>setOpen(e.currentTarget.open)}><summary>查看原始紀錄</summary>
-    {open && <pre>{pretty(data)}</pre>}</details>;
+  return <details onToggle={e=>setOpen(e.currentTarget.open)}><summary>{summary}</summary>
+    {open && (typeof data==='string'?<pre>{data}</pre>:<ReadableBlock value={data}/>)}</details>;
+}
+const LEVEL_TEXT={alert:'異常',key:'重點',routine:'例行'} as const;
+function Item({e}:{e:Entry}){
+  const lv=level(e);
+  return <li className={lv==='alert'?'attention':lv==='routine'?'routine':''}>
+    <div className="hist-time"><time title={e.at}>{formatTime(e.at)||'時間未知'}</time><span>{e.kind}</span>
+      {lv!=='key' && <em className={'lv lv-'+lv}>{LEVEL_TEXT[lv]}</em>}</div>
+    <div><strong title={e.actor}>{actorLabel(e.actor)||'—'}</strong> <small className="muted mono">{e.key}</small>
+      <p><LongText text={entryTitle(e)} limit={260}/></p>
+      {e.kind==='輸入'?Object.entries(e.data).map(([k,v])=><Details key={k} summary={k} data={v}/>):<Details data={e.data}/>}</div>
+  </li>;
+}
+function RoutineGroup({items}:{items:Entry[]}){
+  const [open,setOpen]=useState(false);
+  if(open) return <>{items.map(e=><Item key={e.key} e={e}/>)}</>;
+  const kinds=[...new Set(items.map(e=>e.kind))].join('、');
+  return <li className="routine-group"><button type="button" className="link" onClick={()=>setOpen(true)}>
+    例行事件 {items.length} 筆（{kinds}）· {formatTime(items[0].at)||'時間未知'} 起，點此展開</button></li>;
 }
 export function HistoryTab({taskId,refresh}:{taskId:string;refresh:number}){
   const [history,setHistory]=useState<History>();
@@ -26,6 +46,7 @@ export function HistoryTab({taskId,refresh}:{taskId:string;refresh:number}){
   const [alerts,setAlerts]=useState(false);
   const [count,setCount]=useState(60);
   const [panel,setPanel]=useState('');
+  const [focus,setFocus]=useState(true);
   const cache=useRef<Parameters<typeof loadHistory>[2]>(new Map());
   useEffect(()=>{
     let cancelled=false;
@@ -46,7 +67,7 @@ export function HistoryTab({taskId,refresh}:{taskId:string;refresh:number}){
   const visible=useMemo(()=>{
     const q=query.trim().toLowerCase();
     return history?.entries.filter(e=>(!kind||kind===e.kind)&&(!alerts||e.alert)&&
-      (!q||[e.key,e.title,e.actor,e.kind,pretty(e.data)].join(' ').toLowerCase().includes(q)))??[];
+      (!q||[e.key,e.title,entryTitle(e),e.actor,actorLabel(e.actor),e.kind,pretty(e.data)].join(' ').toLowerCase().includes(q)))??[];
   },[history,query,kind,alerts]);
   const task=history?.task;
   const issues=history?.entries.filter(e=>e.alert).length;
@@ -78,23 +99,21 @@ export function HistoryTab({taskId,refresh}:{taskId:string;refresh:number}){
         </select></label>
         {task.evidence.prUrl!=null && <span className="mono">{String(task.evidence.prUrl)}</span>}
       </div>
-      {panel && <pre>{pretty(task.evidence[panel])}</pre>}
+      {panel && <div className="card"><ReadableBlock value={task.evidence[panel]}/></div>}
       <div className="toolbar">
         <input type="search" className="search" aria-label="搜尋執行歷程" placeholder="角色、節點、錯誤、收據或編號" value={query}
           onChange={e=>{setCount(60);setQuery(e.target.value);}}/>
         <select aria-label="紀錄來源" value={kind} onChange={e=>{setCount(60);setKind(e.target.value);}}>
           <option value="">全部來源</option>{[...new Set(history.entries.map(e=>e.kind))].map(k=><option key={k}>{k}</option>)}
         </select>
+        <button className={focus?'chip active':'chip'} aria-pressed={focus} title="收合例行的系統事件，只展開重點與異常" onClick={()=>setFocus(!focus)}>收合例行事件</button>
         <button className={alerts?'chip active':'chip'} aria-pressed={alerts} onClick={()=>setAlerts(!alerts)}>只看異常與退件</button>
         <button className="chip" onClick={()=>{setAlerts(false);setKind('');setQuery('');setCount(60);}}>清除篩選</button>
         <span className="muted small">{visible.length} 筆符合</span>
       </div>
       <ol className="hist-list">
-        {visible.slice(0,count).map(e=><li key={e.key} className={e.alert?'attention':''}>
-          <div className="hist-time"><time title={e.at}>{formatTime(e.at)||'時間未知'}</time><span>{e.kind}</span></div>
-          <div><strong>{e.actor}</strong> <small className="muted mono">{e.key}</small>
-            <p>{e.title.length>260?e.title.slice(0,260)+'…':e.title}</p>{e.kind==='輸入'?Object.entries(e.data).map(([k,v])=><details key={k}><summary>{k}</summary><pre>{pretty(v)}</pre></details>):<Details data={e.data}/>}</div>
-        </li>)}
+        {(focus?groupRoutine(visible.slice(0,count),level):visible.slice(0,count).map(item=>({item})))
+          .map(g=>'item' in g?<Item key={g.item.key} e={g.item}/>:<RoutineGroup key={'r'+g.routine[0].key} items={g.routine}/>)}
       </ol>
       {!visible.length && <p>沒有符合條件的紀錄。</p>}
       {visible.length>count && <button className="chip" onClick={()=>setCount(n=>n+60)}>再顯示 60 筆</button>}
