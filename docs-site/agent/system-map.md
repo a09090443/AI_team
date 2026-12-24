@@ -16,6 +16,8 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 啟用 [Q0](/docs/project-understanding) 時，`ConfiguredExecutor` 與 `DispatchInput` 在保存派工前加入角色理解契約，`ProjectUnderstanding` 核對回覆並將查證歷程寫入 `FlowRun.understanding`。
 
+啟用完整分析的新快照由 `RequirementReview.dispatchAdvice` 核對封存前草稿。封存後，`EvidenceCycle.supervision` 串接五問、來源定位及證據分工。`OperationProof.beforeDispatch` 在分流前重查歷史收據，`LiveSupervisor` 發出提醒，`CompletionReview` 逐輪核對識別碼、差異及證據。見[五問與監督交接](/docs/agent-supervision#五問與監督交接)。
+
 配置式任務由 `ConfiguredExecutor` 在模型呼叫前後通知 `RoleProgress`，`FlowWorkspace` 補上實作核對的最終判定。主 App 繼續管理共用卡和核准。Slack 通知由 `SlackAudience` 檢查摘要與版面，派工、諮詢與五問另存於任務紀錄。詳見[進度通知](/docs/slack-progress)。
 
 `DraftRevision` 驗證沿用欄位及分段草稿。`DispatchInput` 比對當次授權的完整替代格式。`LiveSupervisor.forReview` 依快照選監督模型，共用原有監督次數。詳見 [Q0](/docs/project-understanding)。

@@ -24,8 +24,12 @@ public final class ProjectUnderstanding {
 
     static void pin(ProjectKnowledge.Policy p,Map<String,String> assets) throws IOException {
         assets.remove("complete-analysis");
+        assets.remove("supervision-context");
         if (p==null || p.projectUnderstanding()==null || !p.projectUnderstanding().enabled()) return;
-        if (p.projectUnderstanding().completeAnalysis()) assets.put("complete-analysis","1");
+        if (p.projectUnderstanding().completeAnalysis()) {
+            assets.put("complete-analysis","1");
+            assets.put("supervision-context","1");
+        }
         assets.put("revision-recovery","1");
         assets.put("attempt-history","1");
         try (var in=ProjectUnderstanding.class.getResourceAsStream("/"+RULES)) {
@@ -42,6 +46,11 @@ public final class ProjectUnderstanding {
     public static boolean complete(FlowRun f) {
         return f!=null && f.snapshot!=null && "1".equals(f.snapshot.assets().get("complete-analysis")) && enabled(f)
                 && ProjectKnowledge.policy(f).projectUnderstanding().completeAnalysis();
+    }
+
+    public static boolean continuity(FlowRun f) {
+        return complete(f) && "1".equals(f.snapshot.assets().get("supervision-context"))
+                && !f.dialogue && f.pinReview==null;
     }
 
     // Aggregate resource guard. Prompt budgets only control navigation and handoff summaries.
@@ -140,6 +149,9 @@ public final class ProjectUnderstanding {
         schema.withArray("required").add(FIELD);
         if (complete(f)) analysisSchema(schema);
         String rules=Objects.requireNonNull(f.snapshot.assets().get(RULES),"Q0 缺少快照規則");
+        if (continuity(f)) rules+="\n五問階段先確認專案用途、可重用入口、限制及各項驗收責任，未定項目要指出查證條件。"
+                +"需求基準識別碼不代表 Git 提交。工作區角色若本輪要提交，Q0 請引用本輪開始時已提交且不會被本次修改的專案依據。"
+                +"變更檔與成果另以本輪差異和收據核實。\n";
         return new RuntimeRequest(req.taskId(),req.role(),req.workingDirectory(),req.systemPromptFile(),
                 req.prompt()+"\n"+prior(f,role,req.role())+rules+(complete(f) ? QUALITY : "")+recoveryNotice(f,role,req.role()),req.allowedTools(),schema.toString(),req.resumeSessionId(),
                 req.maxTurns(),req.timeout(),req.sandboxPolicy(),req.model(),req.reasoningEffort(),req.inspectionImages());
@@ -352,7 +364,22 @@ public final class ProjectUnderstanding {
                 return "無法核對來源 #"+seen.size()+"，本版 Git 提交未能讀取此檔。逐列改查已提交的一般文字檔，附件、轉稿與工作區暫存檔不可用作 Q0 引文";
             }
         }
-        if (!head.equals(ProjectKnowledge.head(git,req.workingDirectory()))) return "版本已改變";
+        String end=ProjectKnowledge.head(git,req.workingDirectory());
+        if (!head.equals(end)) {
+            // A writer can commit during its own stage. Never transfer a citation to a changed file.
+            if (!continuity(flow) || !"STAGE".equals(receipt.path("kind").asText())
+                    || !req.role().equals(flow.node) || end.isBlank()) return "版本已改變";
+            var node=flow.snapshot.definition().nodes().get(flow.node);
+            if (node==null || node.scope()!=TeamDefinition.Scope.WORKSPACE) return "版本已改變";
+            try {
+                var changed=git.committedChanges(req.workingDirectory(),head,end);
+                if (changed.stream().anyMatch(bodies::containsKey)
+                        || !end.equals(ProjectKnowledge.head(git,req.workingDirectory()))) return "引用來源或版本已改變";
+                receipt.put("verifiedHead",end);
+            } catch (WorkspaceManager.WorkspaceException unrelated) {
+                return "無法確認版本沿革";
+            }
+        }
         return misses.isEmpty() ? null : Diagnostics.clip("引文未命中 "+String.join("、",misses),480);
     }
 }

@@ -299,6 +299,129 @@ class ProjectKnowledgeTest {
         assertThat(ProjectUnderstanding.recoveryNotice(f,"tester","inspect")).doesNotContain("TIMEOUT_MODEL","$.routes");
     }
 
+    @Test void unsealedAdviceOnlyReachesTheMatchingDraft() throws Exception {
+        enableQ0(true);
+        f.node="intake";
+        f.advisoryReview=true;
+        var t=new Task("1","channel","1.0","owner","query articles");
+        var source=f.snapshot.definition().nodes().get(f.node);
+        var draft=json.createObjectNode().put("scope","articles");
+        f.requirementReviews.add(new RequirementReview.Entry("1",0,Traceability.digest(TextNode.valueOf(t.requestText())),
+                "q0",Traceability.digest(draft),"tester","model","time",1,"ADVICE","",
+                java.util.Map.of("Q4","article test"),java.util.Map.of(),java.util.Map.of(),null));
+        assertThat(RequirementReview.dispatchAdvice(t,f,source,draft)).contains("article test");
+        assertThat(RequirementReview.dispatchAdvice(t,f,source,draft.put("scope","changed"))).isEmpty();
+    }
+
+    @Test void triageInspectsActualHistoricalReceiptsWithoutGrantingApproval() throws Exception {
+        enableQ0(true);
+        f.node="implementation";
+        f.evidenceRecovery=true;
+        f.workspaceReady=true;
+        var root=repo.toRealPath();
+        var ws=mock(WorkspaceManager.class);
+        when(ws.headSha("1")).thenReturn(head);
+        when(ws.sourceDigest("1")).thenReturn("a".repeat(64));
+        var start=new CompletionReview.Start(head,"original contract","");
+        var proof=OperationProof.create(f,"1",ws,start);
+        String id="d".repeat(32);
+        var dir=Files.createDirectories(root.resolve("system-operations/1"));
+        var log=Files.writeString(dir.resolve(id+".log"),"ok");
+        var file=dir.resolve(id+".json");
+        var receipt=new SystemOperationRunner.Receipt(id,"build",java.util.List.of("build"),".",0,"a","b",file.toString(),null);
+        var value=json.createObjectNode().put("task","1").put("id",id).put("node","implementation")
+                .put("operation","build").put("directory",".").put("verified",true).put("exit_code",0)
+                .put("started_at","a").put("finished_at","b").put("log",log.toString())
+                .put("log_sha256",java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(log))));
+        value.set("argv",json.valueToTree(receipt.argv()));
+        proof.begin(id,"build");
+        proof.finish(id,value);
+        Files.writeString(file,value.toString());
+        proof.remember(f,start,java.util.List.of(receipt));
+        assertThat(OperationProof.beforeDispatch(root,f,"1",ws)).isEmpty();
+        f.node="triage";
+        assertThat(OperationProof.beforeDispatch(root,f,"1",ws)).contains("\"status\":\"RECHECK_CONTRACT\"").doesNotContain("SOURCE_MATCH");
+        when(ws.sourceDigest("1")).thenReturn("b".repeat(64));
+        assertThat(OperationProof.beforeDispatch(root,f,"1",ws)).contains("\"status\":\"RECHECK_SOURCE\"");
+        Files.writeString(log,"different");
+        assertThat(OperationProof.beforeDispatch(root,f,"1",ws)).contains("\"status\":\"UNVERIFIED\"");
+        assertThat(f.receipts).isEmpty();
+    }
+
+    @Test void supervisionUsesSealedAnswersAndOnlyInScopeLocations() throws Exception {
+        enableQ0(true);
+        f.node="implementation";
+        f.advisoryReview=true;
+        f.baselineRevision="baseline";
+        f.requirementSeal=new RequirementReview.Seal("1","request","q0","baseline","draft",null,null);
+        f.requirementReviews.add(new RequirementReview.Entry("1",0,"request","q0","draft","tester",
+                "model","time",1,"ADVICE","",java.util.Map.of("Q4","查驗文章發布"),java.util.Map.of(),java.util.Map.of(),null));
+        ProjectUnderstanding.begin(f,"LIVE_REVIEW","tester",q0Request(),git).finish(replyQ0("guide.md","Search the published"));
+        f.understanding.add(json.createObjectNode().put("configuration","old").put("generation",0)
+                .put("role","stale").put("status","CITED").put("head","prior-head"));
+        f.operationHistory.put("implementation",java.util.List.of(new OperationProof.Ref("receipt1","build","old-contract","abc")));
+        var context=EvidenceCycle.supervision(f);
+        assertThat(context).contains("查驗文章發布","guide.md",head,"receipt1","old-contract")
+                .doesNotContain("prior-head","Search the published");
+        f.baselineRevision="changed";
+        assertThat(EvidenceCycle.supervision(f)).doesNotContain("查驗文章發布");
+        var old=new java.util.HashMap<>(f.snapshot.assets());
+        old.remove("supervision-context");
+        var previous=new FlowRun(new TeamDefinition.Snapshot("q0",f.snapshot.definition(),repo.toString(),old));
+        assertThat(ProjectUnderstanding.complete(previous)).isTrue();
+        assertThat(EvidenceCycle.supervision(previous)).isEmpty();
+    }
+
+    @Test void workspaceCitationSurvivesOnlyAnUnrelatedChangeInADescendant() throws Exception {
+        enableQ0(true);
+        f.node="implementation";
+        var old=q0Request();
+        var req=new AgentRuntime.RuntimeRequest("1",f.node,repo,old.systemPromptFile(),old.prompt(),
+                old.allowedTools(),old.jsonSchema(),null,10,old.timeout(),old.sandboxPolicy(),"model");
+        var write=ProjectUnderstanding.begin(f,"STAGE","builder",req,git);
+        var read=ProjectUnderstanding.begin(f,"LIVE_REVIEW","tester",q0Request(),git);
+        Files.writeString(repo.resolve("app.js"),"const title = 'article';");
+        run("commit","-qam","change app");
+        write.finish(replyQ0("guide.md","Search the published"));
+        assertThat(f.understanding.getLast().path("verifiedHead").asText()).isEqualTo(git.knowledgeHead(repo));
+        assertThatThrownBy(()->read.finish(replyQ0("guide.md","Search the published"))).hasMessageContaining("版本已改變");
+        var changed=ProjectUnderstanding.begin(f,"STAGE","builder",req,git);
+        Files.writeString(repo.resolve("guide.md"),"Updated article instructions");
+        run("commit","-qam","change source");
+        assertThatThrownBy(()->changed.finish(replyQ0("guide.md","Search the published"))).hasMessageContaining("引用來源");
+    }
+
+    @Test void completeObserverRechecksOwnSearchWithoutRedispatchOrTrustingPartialResult() throws Exception {
+        enableQ0(true);
+        f.node="implementation";
+        f.taskContract=true;
+        f.evidenceRecovery=true;
+        var node=f.snapshot.definition().nodes().get(f.node);
+        var ws=mock(WorkspaceManager.class);
+        when(ws.implementationDiff("1",head)).thenReturn("+published");
+        var start=new CompletionReview.Start(head,"{\"why\":\"published articles\"}","");
+        var result=json.createObjectNode().put("verdict","ALIGNED").put("contract_quote","published articles")
+                .put("diff_line","+published").put("evidence","checked");
+        result.putArray("checks");
+        var events=json.createArrayNode();
+        events.addObject().put("failure_kind","COMMAND_FAILURE").put("tool_name","command_execution")
+                .put("exit_code",1).put("empty_output",true).putObject("tool_input").put("command","search output");
+        var calls=new java.util.concurrent.atomic.AtomicInteger();
+        var audit=new java.util.ArrayList<String>();
+        assertThat(CompletionReview.check(f,node,start,ws,"1",report,(actor,input)->{
+            if(calls.incrementAndGet()==1) return new AgentRuntime.RuntimeResult("one","",result,null,false,null,null,events);
+            assertThat(input).contains("監控者先以不同唯讀來源","唯一清單（每項恰一次）[\"RECHECK-1\"]");
+            var clean=result.deepCopy();
+            clean.withArray("checks").addObject().put("id","RECHECK-1").put("evidence","Independent diff");
+            return new AgentRuntime.RuntimeResult("two","",clean,null,false,null,null,null);
+        },(a,m)->audit.add(m))).isNull();
+        assertThat(calls.get()).isEqualTo(2);
+        assertThat(audit.toString()).contains("未採納原結論");
+        var failed=CompletionReview.check(f,node,start,ws,"1",report,(actor,input)->
+                new AgentRuntime.RuntimeResult("bad","",result,null,false,null,null,events),(a,m)->{});
+        assertThat(failed).contains("UNVERIFIED");
+    }
+
     @Test void fabricatedUnsafeAndStaleQ0SourcesCannotPass() throws Exception {
         enableQ0();
         var check=ProjectUnderstanding.begin(f,"LIVE_REVIEW","tester",q0Request(),git);

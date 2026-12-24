@@ -128,16 +128,20 @@ public final class RiskAdvisor {
         notify.accept(entry);
     }
 
-    static JsonNode suggestions(FlowRun f) {
-        if (!f.advisoryReview || f.requirementSeal==null) return JSON.createArrayNode();
+    static Optional<Entry> sealedAdvice(FlowRun f) {
+        if (!f.advisoryReview || f.requirementSeal==null) return Optional.empty();
         for (var e:f.requirementReviews.reversed()) {
             if (!ADVICE.equals(e.result()) || e.generation()!=f.baselineHistory.size()
                     || !e.draft().equals(f.requirementSeal.draft()) || !e.configuration().equals(f.requirementSeal.configuration())
                     || !e.task().equals(f.requirementSeal.task()) || !e.request().equals(f.requirementSeal.request())) continue;
-            if (e.adjudication()!=null && e.adjudication().path("suggestions").isArray()) return e.adjudication().path("suggestions");
-            break;
+            return Optional.of(e);
         }
-        return JSON.createArrayNode();
+        return Optional.empty();
+    }
+
+    static JsonNode suggestions(FlowRun f) {
+        return sealedAdvice(f).map(Entry::adjudication).map(a->a.path("suggestions"))
+                .filter(JsonNode::isArray).orElseGet(JSON::createArrayNode);
     }
 
     static String notice(FlowRun f) {

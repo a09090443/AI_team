@@ -214,6 +214,8 @@ sqlite3 ~/ai-team/ai-team.db "SELECT at,actor,action,detail FROM audit_log WHERE
 
 可選的 [完整分析](project-understanding.md) 快照固定 `complete-analysis=1`。Q0 紀錄可含 requestedModel、reportedModels、effort、elapsedMs、inputChars、outputChars、q0Chars、detectedContractIssues，草稿合併時可含 reusedFields、mergedChars、reusedChars。字元數不能直接當作 Token 或費用。明確額度中斷記為 QUOTA_WAIT，不產生審核裁定。監督分工保存在 projectUnderstanding.reviewRouting。舊快照無須回填。
 
+新建完整分析快照另含 `supervision-context=1`。`FlowRun.understanding` 的 `head` 仍指呼叫開始時的 Git 提交。正式工作區節點提交後經祖先與引用檔案差異檢查通過時，另記 `verifiedHead` 為該次核對的結束版本。舊快照不回填。監督交接在派工時由五問紀錄、Q0 定位、測試計畫與收據索引產生，不新增資料表或核准。
+
 新 Q0 快照的資產含 `revision-recovery=1`，沿用既有 `revisionDraft`、`consultations`、`systemRetries`。諮詢暫填內容不覆寫前版草稿，驗收子項的沿用索引在合併時展開。未帶此鍵的快照保留舊契約，不需回填。
 
 ### 驗收變更紀錄

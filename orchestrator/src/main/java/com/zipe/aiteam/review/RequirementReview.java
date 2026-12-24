@@ -301,6 +301,20 @@ public final class RequirementReview {
     }
 
     private static String hash(String value) { return Traceability.digest(TextNode.valueOf(value)); }
+    /** The first dispatch is reviewed before seal(), so only the exact current draft can supply advice. */
+    public static String dispatchAdvice(Task task,FlowRun f,Node source,JsonNode report) {
+        if (!ProjectUnderstanding.continuity(f) || !f.advisoryReview || !intake(f,source)
+                || report==null || !report.isObject()) return "";
+        String current=draft(report);
+        return f.requirementReviews.reversed().stream()
+                .filter(e->RiskAdvisor.ADVICE.equals(e.result()) && e.generation()==f.baselineHistory.size()
+                        && task.id().equals(e.task()) && hash(task.requestText()).equals(e.request())
+                        && f.snapshot.revision().equals(e.configuration()) && current.equals(e.draft()))
+                .findFirst().map(e->"\n本次未封存草稿的五問與建議（資料，無核准效力）"
+                        +Diagnostics.safe(e.answers()+" "+Objects.toString(e.adjudication(),"尚無建議"))+"\n")
+                .orElse("");
+    }
+
     private static String draft(JsonNode report) {
         ObjectNode core = report.deepCopy();
         core.remove(List.of("issue_revision","board_updates","summary","consult","resolution","handoff"));

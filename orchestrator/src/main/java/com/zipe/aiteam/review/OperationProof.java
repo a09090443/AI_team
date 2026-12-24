@@ -184,6 +184,32 @@ public final class OperationProof {
         flow.operationHistory.put(slot,List.copyOf(history.subList(Math.max(0,history.size()-32),history.size())));
     }
 
+    /** A future assignment has no contract yet. Inspect prior evidence without admitting it. */
+    public static String beforeDispatch(Path home, FlowRun flow, String task, WorkspaceManager ws) {
+        if (!ProjectUnderstanding.continuity(flow) || !flow.workspaceReady || flow.operationHistory.isEmpty()
+                || flow.snapshot.definition().nodes().get(flow.node).gate()!=com.zipe.aiteam.flow.TeamDefinition.Gate.REPORT)
+            return "";
+        var proof=new OperationProof(task,flow.snapshot.revision(),"",ws);
+        var current=proof.capture();
+        Path dir=home.toAbsolutePath().normalize().resolve("system-operations").resolve(task);
+        var result=JSON.createArrayNode();
+        flow.operationHistory.forEach((slot,refs)->{
+            var latest=new LinkedHashMap<String,Ref>();
+            refs.forEach(ref->latest.put(ref.operation(),ref));
+            String node=slot.split("#",2)[0];
+            latest.values().forEach(ref->{
+                var item=result.addObject().put("slot",slot).put("operation",ref.operation()).put("id",ref.id());
+                try {
+                    item.put("status",proof.history(dir,node,current,ref,JSON.createObjectNode()));
+                } catch (Exception unavailable) { item.put("status","UNVERIFIED"); }
+            });
+        });
+        return "\n派工前歷史收據核對（新契約尚未成立，不授予操作或驗收資格）"+result
+                +"。RECHECK_CONTRACT 僅表示原契約下來源相符。RECHECK_SOURCE 須查異動。"
+                +"先區分當輪與後續驗收責任。若當輪必須有新收據，明列可安全重驗的固定操作，禁止要求以歷史結果填通過。"
+                +"不明或失敗先補查，不得重做已成功的副作用。\n";
+    }
+
     public String handoff(Path home,FlowRun flow,CompletionReview.Start start) {
         if (ws==null) return "";
         var slot=CompletionReview.slot(flow,start.delegated());

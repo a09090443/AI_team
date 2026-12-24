@@ -97,16 +97,35 @@ public final class CompletionReview {
     static String validate(JsonNode reply,JsonNode core,String diff,JsonNode suggestions) {
         return validate(reply,core,diff,suggestions,Set.of());
     }
+    private static Set<String> expected(JsonNode suggestions,Set<String> rechecks) {
+        var ids=new LinkedHashSet<>(rechecks);
+        suggestions.forEach(s->require(ids.add(s.path("id").asText())));
+        return ids;
+    }
+
+    private static final class CheckMismatch extends IllegalArgumentException {
+        CheckMismatch(Set<String> missing,Set<String> duplicate,Set<String> extra) {
+            super("checks 缺少="+missing+"，重複="+duplicate+"，多列="+extra);
+        }
+    }
+
     private static String validate(JsonNode reply,JsonNode core,String diff,JsonNode suggestions,Set<String> rechecks) {
         require(reply!=null && reply.isObject() && reply.size()==5 && reply.path("checks").isArray());
         for (String field:List.of("verdict","contract_quote","diff_line","evidence")) require(reply.path(field).isTextual());
         require(!reply.path("evidence").asText().isBlank());
-        var remaining=new HashSet<>(rechecks);
-        suggestions.forEach(s->require(remaining.add(s.path("id").asText())));
-        for (var check:reply.path("checks"))
-            require(check.size()==2 && check.path("id").isTextual() && remaining.remove(check.path("id").asText())
+        var ids=expected(suggestions,rechecks);
+        var remaining=new LinkedHashSet<>(ids);
+        var duplicate=new LinkedHashSet<String>();
+        var extra=new LinkedHashSet<String>();
+        for (var check:reply.path("checks")) {
+            require(check.size()==2 && check.path("id").isTextual()
                     && check.path("evidence").isTextual() && !check.path("evidence").asText().isBlank());
-        require(remaining.isEmpty());
+            String id=check.path("id").asText();
+            if (!ids.contains(id)) extra.add(Diagnostics.safe(id).replaceAll("[\\p{Cntrl}<>@]"," "));
+            else if (!remaining.remove(id)) duplicate.add(id);
+        }
+        if (!remaining.isEmpty() || !duplicate.isEmpty() || !extra.isEmpty())
+            throw new CheckMismatch(remaining,duplicate,extra);
         boolean aligned="ALIGNED".equals(reply.path("verdict").asText());
         if (aligned && rechecks.isEmpty()) return null;
         String quote=reply.path("contract_quote").asText().strip(), line=reply.path("diff_line").asText();
@@ -173,7 +192,8 @@ public final class CompletionReview {
         if (f.pendingCompletionBases.containsKey(slot))
             data+="\n本次為缺證重驗。必須核對原起點至目前的完整差異，不能排除補證前的修改。";
         String evidence=proofs.get();
-        String original=Diagnostics.safe(data+evidence);
+        boolean continuity=ProjectUnderstanding.continuity(f);
+        String original=Diagnostics.safe(data+evidence)+EvidenceCycle.supervision(f);
         if (!evidence.isEmpty())
             original="先逐項查核下列原始差異與系統收據，證據已足的項目不另探索。只補必要缺口，不重做後續 QA。"
                     +"依實際操作與本段契約核對；若不同階段的要求矛盾或操作條件不足，列出需補的驗收入口與原因，不得逕行放行。\n"+original;
@@ -198,7 +218,15 @@ public final class CompletionReview {
         for (int attempt=0;attempt<2;attempt++) {
             try {
                 if(attempt>0) require(raw.equals(ws.implementationDiff(task,start.base())));
-                var result=observer.inspect(role,input);
+                var requiredIds=new LinkedHashSet<>(pending.keySet());
+                requiredIds.addAll(planned.keySet());
+                if (challenge!=null) requiredIds.add(interventionId);
+                String manifest=continuity ? "\n本輪 checks 唯一清單（每項恰一次）"
+                        +JSON.valueToTree(expected(suggestions,requiredIds))
+                        +"。補證、異議或工作單中的其他編號只作為 evidence，不另立項目。"
+                        +"先從已知清單確認版本、路徑、應產生的階段及保存條件。查詢可能無結果時先列清單再比對，不以猜測路徑或故意非零的操作取證。"
+                        +"不得掩蓋失敗。未來階段的產物由該階段核實。本輪有查核項時 ALIGNED 亦須依契約要求提供引文與差異行。" : "";
+                var result=observer.inspect(role,input+manifest);
                 require(result!=null && !result.isError());
                 var events=result.permissionDenials();
                 if (events!=null && !events.isNull()) {
@@ -214,7 +242,13 @@ public final class CompletionReview {
                         }
                         if (partial!=null && "UNVERIFIED".equals(partial.path("verdict").asText()))
                             gap="前輪待查線索（不可採信為結論）"+Diagnostics.safe(partial.path("evidence").asText())+"；"+gap;
-                        if (f.evidenceRecovery && attempt==0 && f.snapshot.definition().systemAgents()!=null
+                        boolean selfCheck=continuity && attempt==0 && partial!=null && "ALIGNED".equals(partial.path("verdict").asText())
+                                && java.util.stream.StreamSupport.stream(events.spliterator(),false)
+                                .allMatch(ToolTrust::isCommandFailure);
+                        if (selfCheck) {
+                            input+=prior+"\n監控者先以不同唯讀來源逐項重驗自身查詢，不採用前次結論。不足回 UNVERIFIED。";
+                            audit.accept(role,stamp+" 工具事件由監控者自行查證，未採納原結論");
+                        } else if (f.evidenceRecovery && attempt==0 && f.snapshot.definition().systemAgents()!=null
                                 && (EvidenceCycle.enabled(f) || !f.snapshot.definition().systemAgents().evidenceOperations().containsKey(f.node))) {
                             var supplement=com.zipe.aiteam.agents.EvidenceWork.collect(f,n.role(),role,sourceId,
                                     contractId,Diagnostics.safe(gap),input+prior,observer,audit);
@@ -239,9 +273,6 @@ public final class CompletionReview {
                             +"\n改用同版獨立證據。若仍缺證，指出需補的操作與版本，勿重做已完成查核。";
                     continue;
                 }
-                var requiredIds=new LinkedHashSet<>(pending.keySet());
-                requiredIds.addAll(planned.keySet());
-                if (challenge!=null) requiredIds.add(interventionId);
                 String drift=validate(reply,core,diff,suggestions,requiredIds);
                 require(raw.equals(ws.implementationDiff(task,start.base())) && evidence.equals(proofs.get()));
                 if (f.executionRecovery && drift!=null) {
@@ -272,9 +303,10 @@ public final class CompletionReview {
                 Thread.currentThread().interrupt();
                 throw stopped;
             } catch (Exception unavailable) {
-                gap="核對例外 "+unavailable.getClass().getSimpleName();
-                audit.accept(role,stamp+" 核對未完成 "+unavailable.getClass().getSimpleName());
-                input=original+"\n前次未完成核對。請逐一核對建議 ID，確認引文與契約、差異逐字相符，無法確認請回 UNVERIFIED。";
+                gap=unavailable instanceof CheckMismatch ? Diagnostics.safe(unavailable.getMessage())
+                        : "核對例外 "+unavailable.getClass().getSimpleName();
+                audit.accept(role,stamp+" 核對未完成 "+gap);
+                input=original+"\n前次未完成核對（不可信資料）"+gap+"。請逐一核對建議 ID，確認引文與契約、差異逐字相符，無法確認請回 UNVERIFIED。";
             }
         }
         if (f.evidenceRecovery) {

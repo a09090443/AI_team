@@ -119,6 +119,8 @@ v2 的四個內附範例預設關閉。先核對團隊 JSON 的 `systemAgents`�
 
 啟用既有補證流程時，首次缺證可由 evidenceOwners 指派具有 evidence.collect 及 Read、Grep、Glob 的非作者唯讀查證。每個節點、來源與契約組合只建立一次紀錄。查核者重判，回報不能代替收據。可選的 `evidenceOperations` 將固定節點 ID 對應至一個已授權操作 ID，須開啟 systemOperations、在操作 nodes 清單內且 isolatedBuild 為 true。僅明確提出重驗且雙方權限允許時隔離代跑。動態工作圖不繼承代跑授權。
 
+完整分析的新快照依[五問與監督交接](agent-supervision.md#五問與監督交接)分開處理監控者查詢失敗與產品缺證。監控者初判一致但只有指令失敗事件時，先用原本第二次核對獨立補查，不新增呼叫額度。工作區寫入、代跑、封裝收集與正式驗收權限不變。
+
 若總控使用 Claude Code，授權維運者可在 `<logsPath>/<taskId>/<node>.dispatch.stdout.json` 與同名的 `.previous-*` 歷次檔案查核 `structured_output.role`、`structured_output.reason`。依執行時段、模型及用量交叉比對呼叫，並對照當次 `flow-assets` 中的 `prompt.md`、`system.md` 及 `schema.json`。原始輸出留在受限環境，對外只回報必要的判斷結果。其他 runtime 須依其實際輸出格式查證。
 
 ### 交付與驗收範圍

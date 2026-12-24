@@ -284,8 +284,9 @@ public class ConfiguredExecutor {
                 + "，目標 " + id + "／" + target.gate() + "，角色預檢操作（不代表本輪全要執行）" + OperationContract.forNode(d, id).keySet()
                 + "，通過工具預檢者 " + eligible.stream().map(role -> role + " " +
                     Diagnostics.clip(d.roles().get(role).capabilities(), 180)).toList()
-                + "，擬派工 " + Diagnostics.clip(assignment.toString(), 1000)
-                + "，前次 " + Diagnostics.clip(Objects.toString(flow.assignments.get(id)), 400);
+                + "，擬派工 " + com.zipe.aiteam.review.ProjectUnderstanding.retain(flow,assignment.toString(),1000)
+                + "，前次 " + com.zipe.aiteam.review.ProjectUnderstanding.retain(flow,Objects.toString(flow.assignments.get(id)),400)
+                + RequirementReview.dispatchAdvice(task,flow,source,report);
         java.util.function.Consumer<String> record=message->auditAgent(task,AgentPolicy.COORDINATOR,message);
         String confirmation=AgentPolicy.confirmOrRecheck(flow,source.role(),eligible,assignment.role(),facts,decision,
                 (coordinator,prompt,context,schema)->observeReadOnly(task,flow,AgentPolicy.COORDINATOR,".dispatch",prompt,
@@ -318,7 +319,8 @@ public class ConfiguredExecutor {
     private Optional<LiveSupervisor.Concern> review(Task task, FlowRun flow, Node node, LiveSupervisor.Priority priority,
                                                     String facts, boolean strict, boolean dispatch, boolean required) {
         var role = node.executionRole(flow.snapshot.definition());
-        String evidence = facts + resources(flow,node.role()) + memory.reference(task,flow) + AutonomousResolution.supervisionContext(flow) + "，當前角色 " + node.role() + "，歷史阻礙（非本輪結果） " + Diagnostics.clip(flow.lastBlockReason, 500)
+        String evidence = facts + com.zipe.aiteam.review.EvidenceCycle.supervision(flow)
+                + resources(flow,node.role()) + memory.reference(task,flow) + AutonomousResolution.supervisionContext(flow) + "，當前角色 " + node.role() + "，歷史阻礙（非本輪結果） " + Diagnostics.clip(flow.lastBlockReason, 500)
                 + "，系統收據 " + lastSystemOperations(task.id()).stream().limit(10)
                     .map(r -> r.operation() + "=" + r.exitCode()).toList();
         return supervisor.decision(task.id(), flow.node, priority, evidence, RequirementReview.reserveFinal(flow,node), required,
@@ -632,7 +634,10 @@ public class ConfiguredExecutor {
         }
         boolean requirementChange = !flow.dialogue && AutonomousRecovery.requirementChangeOptions(flow);
         var operationProof=com.zipe.aiteam.review.OperationProof.create(flow,task.id(),workspaces,flow.completionStart);
-        context.append(operationProof.handoff(props.homePath(),flow,flow.completionStart));
+        String priorOperations=operationProof.handoff(props.homePath(),flow,flow.completionStart);
+        String supervisionContext=com.zipe.aiteam.review.EvidenceCycle.supervision(flow);
+        context.append(priorOperations).append(supervisionContext)
+                .append(com.zipe.aiteam.review.OperationProof.beforeDispatch(props.homePath(),flow,task.id(),workspaces));
         var experience = memory.prepare(task, flow, schema);
         var inline = memory.inline.prepare(task,flow,node,experience.schema());
         var skills = skillLearning.prepare(task, flow, skillProposals, offeredSkills, inline.schema());
@@ -640,6 +645,7 @@ public class ConfiguredExecutor {
         schema = com.zipe.aiteam.review.RequirementMemory.extend(flow,node,Consultation.roundsUsed(flow),schema,context);
         var watch = supervisor.prepare(task.id(), flow.node, runtime.id());
         Optional.ofNullable(watch).ifPresent(w -> {
+            w.prepareHandoff(supervisionContext,flow.pendingCompletionBases.keySet(),flow.visits.getOrDefault(flow.node,0));
             w.holdLastReview(ResourcePolicy.scoped(flow) || RequirementReview.reserveFinal(flow,node));
             w.preferIncidents(com.zipe.aiteam.review.EvidenceCycle.enabled(flow) || Collaboration.directed(flow) && RequirementReview.reserveFinal(flow,node));
         });
@@ -694,11 +700,13 @@ public class ConfiguredExecutor {
                         var observer=binding.reviewer(runtime);
                         var progress=Optional.ofNullable(runner).map(SystemOperationRunner::progress).orElse("無固定代跑器");
                         var assessment=binding.assessLive(observer, request, view.goal(task.requestText()),
-                                shared(task,flow,node)+RequirementReview.supervisionBudget(flow,node)+facts+"\n"+progress
+                                shared(task,flow,node)+RequirementReview.supervisionBudget(flow,node)
+                                +supervisionContext+com.zipe.aiteam.review.EvidenceCycle.liveReceipts(flow,priorOperations)+facts+"\n"+progress
                                 +resources(flow,node.role())+memory.reference(task,flow), review ->
                             invoke(task, flow, "LIVE_REVIEW", AgentPolicy.supervisor(flow,node.role()), observer,
                                     DispatchInput.readOnly(task, flow, AgentPolicy.supervisor(flow,node.role()), review, root,observer.id()), ignored -> {}));
                         assessment.recordDrift(objection,facts+"\n"+progress);
+                        watch.explain(assessment);
                         return assessment.verdict(); });
             result = invoke(task, flow, "STAGE", node.role(), runtime, request, callback);
         } finally {

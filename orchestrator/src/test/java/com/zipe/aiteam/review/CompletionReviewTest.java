@@ -267,6 +267,25 @@ class CompletionReviewTest {
         assertThat(flow.observerChecksUsed).isEqualTo(9);
         assertThatThrownBy(()->check((a,d)->response(aligned()))).hasMessageContaining("核對未完成");
     }
+    @Test void identifiesForeignDuplicateAndMissingIdsBeforeRetry() throws Exception {
+        when(ws.implementationDiff("42","base")).thenReturn(diff);
+        var bad=aligned();
+        bad.withArray("checks").addObject().put("id","AC/foreign").put("evidence","not in this contract");
+        var calls=new AtomicInteger();
+        assertThat(check((actor,input)->{
+            if(calls.incrementAndGet()==1) return response(bad);
+            assertThat(input).contains("多列=[AC/foreign]");
+            return response(aligned());
+        })).isNull();
+        assertThat(calls.get()).isEqualTo(2);
+        var ids=json.createArrayNode();
+        ids.addObject().put("id","S-001");
+        ids.addObject().put("id","S-002");
+        for(int i=0;i<2;i++) bad.withArray("checks").addObject().put("id","S-001").put("evidence","a");
+        assertThatThrownBy(()->CompletionReview.validate(bad,json.createObjectNode(),diff,ids))
+                .hasMessageContaining("缺少=[S-002]").hasMessageContaining("重複=[S-001]").hasMessageContaining("多列=[AC/foreign]");
+    }
+
     @Test void receiptIdentifiersCannotBecomeExtraChecks() throws Exception {
         when(ws.implementationDiff("42","base")).thenReturn(diff);
         var count=new AtomicInteger();

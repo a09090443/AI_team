@@ -85,6 +85,21 @@ class LiveSupervisorTest {
         }
     }
 
+    @Test void repeatedVisitGetsEarlyGuidanceAndDriftEvidenceWithoutClaimingAcknowledgment() throws Exception {
+        try (var w=monitor(true).prepare("42","work","codex")) {
+            w.prepareHandoff("context",Set.of("work"),2);
+            assertThat(LiveSupervisor.instructions(w)).contains("第 2 次到訪","執行前比對");
+            assertThat(audit.toString()).contains("派工前提醒").doesNotContain("已收訖");
+            w.events.read(Files.writeString(dir.resolve("failure"),event("probe",7)+event("probe",7)),Instant.EPOCH);
+            w.check(3,facts->{
+                w.explain(new LiveSupervisor.Assessment("DRIFTING",LiveSupervisor.Concern.CONTRACT,"收據 A 與當輪契約不同"));
+                return "DRIFTING";
+            });
+            assertThat(audit.toString()).contains("收據 A 與當輪契約不同","停止原重試路線").doesNotContain("已行動");
+            assertThat(w.block()).isPresent();
+        }
+    }
+
     @Test void singleConflictingResultProbesAndCallsModelOnce() throws Exception {
         try (var w = monitor(true).prepare("42","deploy","codex")) {
             w.receipts(() -> List.of(new com.zipe.aiteam.flow.OperationJobs.Job("id","exec","sandbox","SUCCEEDED",

@@ -236,6 +236,8 @@ v2 可在 `collaboration.inquiry` 設 `enabled`（預設 false），選填 `pool
 
 Q0 的 `projectUnderstanding.completeAnalysis` 與 `projectUnderstanding.reviewRouting` 預設關閉，設定與時限見 [完整分析與監督分工](/docs/project-understanding)。
 
+`project.autonomy.knowledgeDiscovery.projectUnderstanding` 同時啟用 `enabled` 和 `completeAnalysis` 後，新快照會固定 `supervision-context=1`。舊任務不自動啟用。來源定位重用仍由 `knowledgeDiscovery.reuseVerifiedEvidence` 控制。詳見[監督交接](/docs/agent-supervision#五問與監督交接)。
+
 可選的 `project.autonomy.knowledgeDiscovery.enabled` 預設關閉，需下述 `sourcePlanning`。同層可設 `decisionReview: true` 啟用條款與異議重驗，預設關閉。同層的 `projectUnderstanding.enabled` 預設關閉，請核對[Q0 相依配置與版本限制](/docs/project-understanding)。可設定入口、引用數、摘要長度與重用方式，詳見[專案知識探索](/docs/configurable-team#專案知識探索)。
 
 同層 `sourcePlanning` 預設 false。開啟[任務與附件來源](/docs/configurable-team#任務與附件來源)需 `evidencePlanning` 及 `project.autonomy.autonomousResolution`。只影響新快照。
