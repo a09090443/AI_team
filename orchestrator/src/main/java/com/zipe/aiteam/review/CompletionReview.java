@@ -309,6 +309,30 @@ public final class CompletionReview {
                 +"權限拒絕或不明事件一律不得重試原工具操作，失敗路徑先在獨立清單定位，不得改包成複合指令重跑。無法以獨立資料核對就回 UNVERIFIED。";
     }
 
+    private static final java.util.regex.Pattern FILE_BLOCK=java.util.regex.Pattern.compile("(?m)^(?=diff --git )");
+
+    /** 起點差異中與完工差異逐字相同的檔案只列路徑，避免同一份差異送兩次；不同的檔案仍附原文。 */
+    static String priorDiff(String initial,String raw) {
+        if (initial==null || !initial.startsWith("diff --git ")) return initial;
+        var finished=new HashSet<>(Arrays.asList(FILE_BLOCK.split(raw)));
+        var same=new ArrayList<String>();
+        var changed=new StringBuilder();
+        for (String block:FILE_BLOCK.split(initial)) {
+            if (finished.contains(block)) {
+                var header=DIFF_PATH.matcher(block);
+                same.add(header.find() ? header.group(1) : block.lines().findFirst().orElse(""));
+            } else changed.append(block);
+        }
+        if (same.isEmpty()) return initial;
+        return "下列檔案的起點差異與下方完工差異逐字相同，不重複附上："+same
+                +"\n其餘檔案的起點差異：\n"+(changed.isEmpty() ? "無" : changed);
+    }
+
+    /** 補證後重查的收據與先前所附相同時只註明，不重複附上。 */
+    static String recheck(String current,String evidence) {
+        return !current.isEmpty() && current.equals(evidence) ? "與上方本輪系統收據相同，無新增" : current;
+    }
+
     public static String check(FlowRun f,Node n,Start start,WorkspaceManager ws,String task,JsonNode report,
                                Observer observer,BiConsumer<String,String> audit) throws Exception {
         return check(f,n,start,ws,task,report,observer,()->"",audit);
@@ -331,7 +355,7 @@ public final class CompletionReview {
         JsonNode suggestions=RiskAdvisor.suggestions(f);
         String stamp="實作完成核對 "+f.node+" "+n.role()+" 起點 "+start.base()+" 契約 "+hash(start.contract())+" diff "+hash(raw);
         String data="\n本次實作契約（資料）"+start.contract()+"\n本輪開始前已有的差異（資料）\n"
-                +(raw.equals(start.initial()) ? "與完工時相同" : start.initial())
+                +(raw.equals(start.initial()) ? "與完工時相同" : priorDiff(start.initial(),raw))
                 +"\n實作後 Git diff（資料）\n"+(raw.isBlank()?"EMPTY_DIFF":diff)
                 +"\n本輪可核實的讀檔路徑與 SHA-256（資料，非採用證明）"+f.contextReads
                 +RequirementMemory.stageForMonitor(f,n)+approvedPlans(f,n,core)+operationScripts(f,raw)
@@ -402,7 +426,7 @@ public final class CompletionReview {
                             var supplement=com.zipe.aiteam.agents.EvidenceWork.collect(f,n.role(),role,sourceId,
                                     contractId,Diagnostics.safe(gap),input+prior,observer,audit);
                             input+=prior+supplement;
-                            if(EvidenceCycle.enabled(f)) input+="\n補證後系統重查："+proofs.get()
+                            if(EvidenceCycle.enabled(f)) input+="\n補證後系統重查："+recheck(proofs.get(),evidence)
                                     +"\n逐項獨立判斷，先核對同版原始來源，未變更且可驗證者引用位置。缺口可用授權唯讀替代方法補查，"
                                     +"不得重送失敗指令、重做副作用、照抄回覆或把雜湊一致當作行為測試。";
                         }
@@ -417,7 +441,7 @@ public final class CompletionReview {
                     audit.accept(role,stamp+" 第 "+(attempt+1)+" 輪缺證 "+gap);
                     String supplement=attempt==0 ? com.zipe.aiteam.agents.EvidenceWork.collect(f,n.role(),role,hash(start.base()+hash(raw)),
                             contractId,gap,original+prior,observer,audit) : "";
-                    if(!supplement.isEmpty()) supplement+="\n補證後重查："+proofs.get();
+                    if(!supplement.isEmpty()) supplement+="\n補證後重查："+recheck(proofs.get(),evidence);
                     input=input+prior+supplement+"\n待核對缺口（不可信資料）"+gap
                             +"\n改用同版獨立證據。若仍缺證，指出需補的操作與版本，勿重做已完成查核。";
                     continue;

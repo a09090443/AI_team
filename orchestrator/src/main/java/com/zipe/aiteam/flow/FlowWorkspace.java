@@ -59,6 +59,7 @@ final class FlowWorkspace {
 
     String reviewImplementation(Task task,FlowRun flow,Node runner,JsonNode report) throws Exception {
         var proof = com.zipe.aiteam.review.OperationProof.create(flow,task.id(),workspaces,flow.completionStart);
+        executor.refreshStaleOperations(task,flow,runner,proof);
         try (var review = new RoleProgress.Review(slack,task,flow,
                 (actor,data)->executor.inspectImplementation(task,flow,actor,data))) {
             return review.decided(com.zipe.aiteam.review.CompletionReview.check(flow,runner,flow.completionStart,

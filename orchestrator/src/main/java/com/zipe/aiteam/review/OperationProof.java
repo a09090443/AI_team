@@ -229,6 +229,32 @@ public final class OperationProof {
         return render(home,flow.node,runs,prior);
     }
 
+    /**
+     * 本輪各操作最後一筆收據中，指令成功、執行期間來源未變，但之後來源已改的操作。
+     * 這類收據只缺同版證據，可依最終版本重跑；失敗、遭拒、無法核實或執行中改動來源的不列入。
+     */
+    public Set<String> stale(Path home,FlowRun flow,CompletionReview.Start start,List<Receipt> runs) {
+        var result=new LinkedHashSet<String>();
+        if (ws==null || runs.isEmpty()) return result;
+        flow.operationHistory.getOrDefault(CompletionReview.slot(flow,start.delegated()),List.of())
+                .forEach(ref->sealed.put(ref.id(),ref.digest()));
+        var latest=new LinkedHashMap<String,Receipt>();
+        runs.forEach(run->{ latest.remove(run.operation()); latest.put(run.operation(),run); });
+        var current=capture();
+        Path dir=home.toAbsolutePath().normalize().resolve("system-operations").resolve(task);
+        for (var run:latest.values()) {
+            var item=JSON.createObjectNode();
+            try {
+                if ("RECHECK_SOURCE".equals(verify(dir,flow.node,current,run,item))
+                        && current.path("source").asText("").matches("[a-f0-9]{64}")
+                        && item.path("before").equals(item.path("after"))
+                        && item.path("before").path("source").asText("").matches("[a-f0-9]{64}"))
+                    result.add(run.operation());
+            } catch (Exception unavailable) { /* 無法核實就不補跑，交原流程判斷 */ }
+        }
+        return result;
+    }
+
     public String index(Path home, String node, List<Receipt> runs) {
         return render(home,node,runs,List.of());
     }

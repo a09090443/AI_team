@@ -67,6 +67,49 @@ class SystemOperationRunnerTest {
         assertThat(json.readTree(Path.of(receipt.receiptPath()).toFile()).path("log_sha256").asText()).hasSize(64);
     }
 
+    @Test void staleReceiptsAreRefreshedOnlyWhenSucceededWithoutChangingSource() throws Exception {
+        var snapshot=org.mockito.Mockito.mock(TeamDefinition.Snapshot.class);
+        var team=org.mockito.Mockito.mock(TeamDefinition.class);
+        var agents=org.mockito.Mockito.mock(com.zipe.aiteam.agents.AgentPolicy.class);
+        org.mockito.Mockito.when(snapshot.definition()).thenReturn(team);
+        org.mockito.Mockito.when(snapshot.revision()).thenReturn("cfg");
+        org.mockito.Mockito.when(team.systemAgents()).thenReturn(agents);
+        org.mockito.Mockito.when(agents.evidenceOutputs()).thenReturn(Map.of());
+        var flow=new FlowRun(snapshot);
+        flow.node="implementation"; flow.evidenceRecovery=true;
+        var ws=org.mockito.Mockito.mock(com.zipe.aiteam.workspace.WorkspaceManager.class);
+        var source=new java.util.concurrent.atomic.AtomicReference<>("1".repeat(64));
+        org.mockito.Mockito.when(ws.headSha("42")).thenReturn("a".repeat(40));
+        org.mockito.Mockito.when(ws.sourceDigest("42")).thenAnswer(i->source.get());
+        var start=new com.zipe.aiteam.review.CompletionReview.Start("base","{}","");
+        Files.createDirectories(workspace.resolve("web"));
+        var web=Map.of(
+                "web-build",new TeamDefinition.Operation(List.of("implementation"),"web",List.of("npm","run","build"),List.of("web/dist")),
+                "web-lint",new TeamDefinition.Operation(List.of("implementation"),"web",List.of("npm","run","lint"),List.of()),
+                "web-format",new TeamDefinition.Operation(List.of("implementation"),"web",List.of("npm","run","format"),List.of()));
+        SystemOperationRunner.Launcher launcher=(unit,p,directory,argv,log,timeout)->{
+            launched.add(argv);
+            Files.writeString(log,"ok");
+            if (argv.contains("format")) source.set("3".repeat(64));
+            return argv.contains("lint") ? 1 : 0;
+        };
+        Path realHome=home.toRealPath();
+        var proof=com.zipe.aiteam.review.OperationProof.create(flow,"42",ws,start);
+        var first=SystemOperationRunner.refresh("42","implementation","t-",workspace,realHome,web,
+                List.of("web-build","web-lint","web-format"),op->policy,launcher,60,Map.of(),proof);
+        source.set("2".repeat(64));
+        var reader=com.zipe.aiteam.review.OperationProof.create(flow,"42",ws,start);
+        assertThat(reader.stale(realHome,flow,start,first)).containsExactly("web-build");
+        var again=SystemOperationRunner.refresh("42","implementation","t-",workspace,realHome,web,
+                List.of("web-build"),op->policy,launcher,60,Map.of(),reader);
+        var all=new ArrayList<>(first); all.addAll(again);
+        assertThat(com.zipe.aiteam.review.OperationProof.create(flow,"42",ws,start).stale(realHome,flow,start,all)).isEmpty();
+        assertThat(com.zipe.aiteam.review.OperationProof.disabled().stale(realHome,flow,start,all)).isEmpty();
+        assertThatThrownBy(()->SystemOperationRunner.refresh("42","implementation","t-",workspace,realHome,web,
+                List.of("deploy"),op->policy,launcher,60,Map.of(),reader)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(launched).hasSize(4);
+    }
+
     @Test void runsTheConfiguredArgvAndWritesATrustedReceiptOutsideTheWorkspace() throws Exception {
         var runner = runner("42");
         String id = "a".repeat(32);

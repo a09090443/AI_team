@@ -1004,6 +1004,46 @@ public class ConfiguredExecutor {
         auditAgent(task,com.zipe.aiteam.store.AuditLog.ACTOR_SYSTEM,"獨立補驗 "+receipt.auditLine(flow.node));
     }
 
+    /**
+     * 完工核對前，依最終版本補跑本輪已成功、但之後來源又被修改的固定操作。只補一次同一版本，
+     * 授權、沙箱與資源準備都和角色本輪代跑相同；失敗或未執行的操作仍交原角色處理。
+     */
+    void refreshStaleOperations(Task task,FlowRun flow,Node node,com.zipe.aiteam.review.OperationProof proof) throws Exception {
+        var start=flow.completionStart;
+        if (start==null || !flow.evidenceRecovery || flow.dialogue || isDelegatedSegment(flow)
+                || !node.runsSystemOperations() || !com.zipe.aiteam.review.CompletionReview.required(flow,node)) return;
+        var stale=proof.stale(props.homePath(),flow,start,lastSystemOperations(task.id()));
+        if (stale.isEmpty()) return;
+        Role role=AgentRouting.stage(flow,node,node.executionRole(flow.snapshot.definition()));
+        AgentRuntime runtime=runtimes.require(role.runtime());
+        var granted=grantedOperations(role,runtime,OperationContract.forExecution(flow));
+        var targets=stale.stream().filter(granted::containsKey).toList();
+        if (targets.isEmpty()) return;
+        String key="stale-refresh:"+flow.node+":"+workspaces.sourceDigest(task.id())+":"+String.join(",",targets);
+        if (flow.systemRetries.containsKey(key)) return;
+        flow.systemRetries.put(key,1);
+        store.saveFlow(task.id(),flow);
+        Path cwd=checkedDirectory(task,flow,node,true);
+        SandboxPolicy selected=policy(flow,node,runtime,cwd);
+        auditAgent(task,com.zipe.aiteam.store.AuditLog.ACTOR_SYSTEM,"系統依最終版本補跑過期收據："+String.join("、",targets));
+        List<SystemOperationRunner.Receipt> receipts;
+        try {
+            receipts=SystemOperationRunner.refresh(task.id(),flow.node,props.unitPrefix(),cwd,props.homePath(),granted,targets,
+                    op->systemOperationPolicy(flow,cwd,selected,op),launcher(),AutonomousRecovery.timeoutSeconds(flow,flow.node,node),
+                    ResourcePolicy.preparations(flow),proof);
+        } catch (java.io.IOException | RuntimeException failure) {
+            // 補跑只是省去返工的捷徑；失敗時保留原收據，由完工核對照常判斷。
+            auditAgent(task,com.zipe.aiteam.store.AuditLog.ACTOR_SYSTEM,"補跑過期收據失敗 "+failure.getClass().getSimpleName());
+            return;
+        }
+        var merged=new ArrayList<>(lastSystemOperations(task.id()));
+        merged.addAll(receipts);
+        systemOperationReceipts.put(task.id(),List.copyOf(merged));
+        proof.remember(flow,start,receipts);
+        store.saveFlow(task.id(),flow);
+        receipts.forEach(r->auditAgent(task,com.zipe.aiteam.store.AuditLog.ACTOR_SYSTEM,"補跑 "+r.auditLine(flow.node)));
+    }
+
     JsonNode reviewRequirements(Task task, FlowRun flow, String context) throws Exception {
         return reviewRequirements(task,flow,context,com.zipe.aiteam.review.RiskAdvisor.schema(flow));
     }

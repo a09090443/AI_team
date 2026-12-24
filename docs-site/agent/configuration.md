@@ -179,7 +179,7 @@ repo 由主 repo 的 `origin` 判斷，token 需要 **Issues: Read and write**�
 | `workspace` | 是否建立任務工作區；已有工作區的 READ_ONLY 節點仍唯讀查看該副本 |
 | `writablePaths` | `LIMITED` 可寫路徑，支援 `/`、`*`、`**` |
 | `localTestNetwork` | 只允許隔離 namespace 內本機 TCP；限 Codex、`LIMITED`、`VERIFICATION` 節點 |
-| `systemOperations` | 選填，預設不啟用。`true` 時本實作節點的固定操作由協調器在外層沙箱代跑，模型只送操作 ID（`system-op.py run <ID>`）。限 `IMPLEMENTATION`、`workspace: true`、未開 `localTestNetwork`，`requiredTools` 須含 `python3`。固定操作可另設 `project.operations.<id>.isolatedBuild`（預設 false），僅支援 WORKSPACE 實作節點代跑的非釘選操作，驗證後丟棄副本。見[系統代跑](/docs/local-test-capabilities#實作節點的固定操作由系統代跑systemoperations2026-12-06) |
+| `systemOperations` | 選填，預設不啟用。`true` 時本實作節點的固定操作由協調器在外層沙箱代跑，模型只送操作 ID（`system-op.py run <ID>`）。限 `IMPLEMENTATION`、`workspace: true`、未開 `localTestNetwork`，`requiredTools` 須含 `python3`。固定操作可另設 `project.operations.<id>.isolatedBuild`（預設 false），僅支援 WORKSPACE 實作節點代跑的非釘選操作，驗證後丟棄副本。開啟 `evidenceRecovery` 時，本輪已成功、但之後來源又被修改的操作，會在完工核對前由系統依最終版本補跑一次，不需另設（見[過期收據由系統補跑](/docs/agent-supervision#補證及受阻分流)）。見[系統代跑](/docs/local-test-capabilities#實作節點的固定操作由系統代跑systemoperations2026-12-06) |
 
 Antigravity 可在配置式角色指定 `runtime: "antigravity"`，選填 `model`，並設定可執行的絕對路徑 `ANTIGRAVITY_BIN`。
 只允許 `READ_ONLY` 節點與 Read／Grep／Glob 工具；仍須先完成本人登入。 啟用 Task Contract 時各團隊的實作完工核對獨立執行，無須設定觀察額度。啟用系統分離時由 `system_supervisor` 觀察動態工作圖。未分離時可用 `project.dynamicPlan.observerRole` 指定語意觀察的唯讀角色，省略沿用 planner。見[多 Runtime 設計](/docs/multi-runtime#antigravity-cli唯讀選用)。

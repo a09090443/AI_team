@@ -1388,6 +1388,46 @@ class ConfiguredExecutorTest {
         assertThat(tmp.resolve("app/system-operations/42/" + "a".repeat(32) + ".json")).exists();
     }
 
+    /** 只缺同版收據時由系統依最終版本補跑：同一版本只補一次，來源再變才再補，未授權的操作不補。 */
+    @Test void staleReceiptsAreRefreshedOncePerSourceVersionWithinGrantedOperations() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var tree = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.valueToTree(flow.snapshot.definition());
+        ((com.fasterxml.jackson.databind.node.ObjectNode) tree.path("nodes").path("implementation")).put("systemOperations", true);
+        flow = new FlowRun(new TeamDefinition.Snapshot(flow.snapshot.revision(), mapper.treeToValue(tree, TeamDefinition.class),
+                flow.snapshot.repository(), flow.snapshot.assets()));
+        flow.node = "implementation"; flow.workspaceReady = true;
+        flow.evidenceRecovery = true; flow.taskContract = true;
+        flow.completionStart = new com.zipe.aiteam.review.CompletionReview.Start("base", "{}", "");
+        var node = flow.snapshot.definition().nodes().get("implementation");
+        assertThat(com.zipe.aiteam.review.CompletionReview.required(flow, node)).isTrue();
+        var ops = OperationContract.forNode(flow.snapshot.definition(), "implementation");
+        String op = ops.keySet().iterator().next();
+        for (var o : ops.values()) Files.createDirectories(OperationContract.resolve(repo, o.directory()));
+        List<List<String>> launched = new java.util.concurrent.CopyOnWriteArrayList<>();
+        when(runtime.permitsCommand(any(), any())).thenReturn(true);
+        var spied = spy(executor);
+        doReturn((SystemOperationRunner.Launcher) (unit, policy, dir, argv, log, timeout) -> {
+            launched.add(argv); Files.writeString(log, "ok\n"); return 0;
+        }).when(spied).launcher();
+        var proof = mock(com.zipe.aiteam.review.OperationProof.class);
+        when(proof.stale(any(), any(), any(), any())).thenReturn(Set.of(op));
+        var task = new Task("42", "c", "t", "u", "做功能");
+        when(workspace.sourceDigest("42")).thenReturn("1".repeat(64));
+        spied.refreshStaleOperations(task, flow, node, proof);
+        spied.refreshStaleOperations(task, flow, node, proof);
+        assertThat(launched).containsExactly(ops.get(op).argv());
+        assertThat(spied.lastSystemOperations("42")).singleElement().satisfies(r -> assertThat(r.exitCode()).isZero());
+        verify(proof).remember(eq(flow), eq(flow.completionStart), any());
+        when(workspace.sourceDigest("42")).thenReturn("2".repeat(64));
+        spied.refreshStaleOperations(task, flow, node, proof);
+        assertThat(launched).hasSize(2);
+        when(workspace.sourceDigest("42")).thenReturn("3".repeat(64));
+        when(runtime.permitsCommand(any(), any())).thenReturn(false);
+        spied.refreshStaleOperations(task, flow, node, proof);
+        assertThat(launched).hasSize(2);
+        assertThat(repo.resolve(SystemOperationRunner.QUEUE)).doesNotExist();
+    }
+
     @Test void systemOperationsOnlyAcceptOperationsTheRoleWasGranted() {
         AgentRuntime claude = mock(AgentRuntime.class);
         var compile = new TeamDefinition.Operation(List.of("implementation"), ".", List.of("gradle", "compileJava"), List.of());

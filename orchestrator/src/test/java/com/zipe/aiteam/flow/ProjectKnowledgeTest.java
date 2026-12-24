@@ -325,6 +325,7 @@ class ProjectKnowledgeTest {
             assertThat(binding.reviewer(null)).isSameAs(live||dispatch ? fast : deep);
             assertThat(binding.assess(binding.reviewer(null),q0Request(),"a".repeat(900)+"end","facts",req->{
                 assertThat(req.timeout()).isEqualTo(Duration.ofSeconds(live?60:dispatch?90:600));
+                assertThat(req.maxTurns()).isEqualTo(live?2:dispatch?6:12);
                 assertThat(req.model()).isEqualTo(live?"fast":dispatch?"dispatch":"check");
                 assertThat(req.reasoningEffort()).isEqualTo(live||dispatch?null:"medium");
                 assertThat(req.prompt()).endsWith("end");
@@ -336,6 +337,28 @@ class ProjectKnowledgeTest {
             })).isEqualTo("ALIGNED");
         }
         assertThat(supervisor.reviewer(null)).isNull();
+    }
+
+    @Test void completeAnalysisScalesSupervisionBudgetByPriorityOnly() throws Exception {
+        var registry=mock(RuntimeRegistry.class);
+        var props=mock(AiTeamProperties.class);
+        when(props.logsPath()).thenReturn(repo);
+        Files.createDirectories(repo.resolve("1"));
+        var supervisor=new LiveSupervisor(props,null,true,true);
+        for(boolean complete:new boolean[]{true,false}) {
+            enableQ0(complete);
+            for(var p:LiveSupervisor.Priority.values()) {
+                var binding=supervisor.forReview(f,registry,p);
+                boolean live=p==LiveSupervisor.Priority.ROUTINE, dispatch=p==LiveSupervisor.Priority.DISPATCH;
+                assertThat(binding.assess(mock(AgentRuntime.class),q0Request(),"goal","facts",req->{
+                    assertThat(req.timeout()).isEqualTo(Duration.ofSeconds(!complete||live?60:dispatch?120:300));
+                    assertThat(req.maxTurns()).isEqualTo(!complete||live?2:dispatch?6:12);
+                    var reply=mock(AgentRuntime.RuntimeResult.class);
+                    when(reply.structuredOutput()).thenReturn(json.createObjectNode().put("verdict","ALIGNED").put("evidence","verified"));
+                    return reply;
+                })).isEqualTo("ALIGNED");
+            }
+        }
     }
 
     @Test void routingRejectsIncompatibleDeadlines() throws Exception {

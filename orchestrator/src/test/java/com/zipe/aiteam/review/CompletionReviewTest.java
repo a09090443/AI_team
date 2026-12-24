@@ -125,6 +125,20 @@ class CompletionReviewTest {
         assertThat(reader.matched()).isEmpty();
     }
 
+    @Test void unchangedStartDiffAndRepeatedReceiptsAreNotSentTwice() {
+        String same="diff --git a/app.js b/app.js\n-a\n+b\n";
+        String early="diff --git a/web/index.html b/web/index.html\n-x\n+y\n";
+        String later="diff --git a/web/index.html b/web/index.html\n-x\n+z\n";
+        String text=CompletionReview.priorDiff(same+early,same+later);
+        assertThat(text).contains("[app.js]").contains("+y").doesNotContain("+b");
+        assertThat(CompletionReview.priorDiff(early,later)).isEqualTo(early);
+        assertThat(CompletionReview.priorDiff(same,same+later)).contains("[app.js]").endsWith("無");
+        assertThat(CompletionReview.priorDiff("",later)).isEmpty();
+        assertThat(CompletionReview.recheck("receipts","receipts")).isEqualTo("與上方本輪系統收據相同，無新增");
+        assertThat(CompletionReview.recheck("new","receipts")).isEqualTo("new");
+        assertThat(CompletionReview.recheck("","")).isEmpty();
+    }
+
     ObjectNode aligned() {
         var result=json.createObjectNode().put("verdict","ALIGNED").put("contract_quote","").put("diff_line","")
                 .put("evidence","實際檔案符合本步契約");

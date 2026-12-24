@@ -38,6 +38,7 @@ public final class LiveSupervisor {
     private String model;
     private String reviewEffort;
     private int reviewSeconds=60;
+    private int reviewTurns=2;
     private boolean completeAnalysis;
     private boolean requireSources;
 
@@ -72,8 +73,17 @@ public final class LiveSupervisor {
             binding.model=selected.model();
             binding.reviewEffort=selected.reasoningEffort();
         }
+        if (binding.completeAnalysis) {
+            // 完整分析要求讀檔並附引文；60 秒、2 回合常在產出判定前用盡（逾時或 max_turns），等同沒有複核。
+            // 依優先度給足預算，明確設定的 reviewRouting 秒數優先，例行觀察維持原上限。
+            int seconds=switch(priority) { case ROUTINE -> 60; case DISPATCH -> 120; case INCIDENT, FINAL_DRAFT, ESCALATION -> 300; };
+            binding.reviewTurns=switch(priority) { case ROUTINE -> 2; case DISPATCH -> 6; case INCIDENT, FINAL_DRAFT, ESCALATION -> 12; };
+            if (route.isEmpty()) binding.reviewSeconds=seconds;
+        }
         return binding;
     }
+    int reviewSeconds() { return reviewSeconds; }
+    int reviewTurns() { return reviewTurns; }
     private int limit = 3;
     private long tokenThreshold = 32000;
 
@@ -243,7 +253,7 @@ public final class LiveSupervisor {
                 request.substring(0, Math.min(800, request.length())));
         var req = new AgentRuntime.RuntimeRequest(main.taskId(), main.role() + ".live", main.workingDirectory(),
                 system, context, List.of("Read", "Grep", "Glob"), schema,
-                null, 2, java.time.Duration.ofSeconds(reviewSeconds), com.zipe.aiteam.sandbox.SandboxPolicy.readOnly(state),
+                null, reviewTurns, java.time.Duration.ofSeconds(reviewSeconds), com.zipe.aiteam.sandbox.SandboxPolicy.readOnly(state),
                 independent == null ? main.model() : model, independent == null ? main.reasoningEffort() : reviewEffort);
         Instant started=Instant.now();
         var result = runner.run(req);

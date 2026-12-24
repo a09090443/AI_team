@@ -227,6 +227,28 @@ public final class SystemOperationRunner implements AutoCloseable {
         }
     }
 
+    /**
+     * 完工核對前依最終來源補跑過期收據：只接受呼叫端已授權的操作，依序經資源準備後執行，不開背景佇列。
+     * 與 recheck 不同，不要求隔離建置；寫入範圍仍受 policyFor 的 writes 限制。
+     */
+    static List<Receipt> refresh(String task,String node,String prefix,Path cwd,Path home,
+                                 Map<String,TeamDefinition.Operation> operations,List<String> targets,
+                                 Function<TeamDefinition.Operation,SandboxPolicy> policyFor,Launcher launcher,long timeout,
+                                 Map<String,ResourcePolicy.Preparation> preparations,
+                                 com.zipe.aiteam.review.OperationProof proof) throws IOException {
+        if (!operations.keySet().containsAll(targets)) throw new IllegalArgumentException("補跑操作超出授權");
+        try (var runner=new SystemOperationRunner(task,node,prefix,cwd,home,operations,policyFor,launcher,timeout,
+                false,preparations,proof)) {
+            for (String key:targets) {
+                String id=UUID.randomUUID().toString().replace("-","");
+                String reason=runner.prepare(null,key);
+                if (reason!=null) runner.finish(id,key,List.of(),".",REJECTED_EXIT,null,null,null,reason);
+                else runner.run(id,key,operations.get(key));
+            }
+            return runner.receipts();
+        }
+    }
+
     private void handle(Path file, String id) throws IOException {
         String reason = null; JsonNode request = null;
         if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > 2048)
