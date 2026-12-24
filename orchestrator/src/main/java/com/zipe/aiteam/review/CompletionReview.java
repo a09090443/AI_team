@@ -29,6 +29,8 @@ public final class CompletionReview {
             優先核對已提供的契約與 Git 差異。必須補查時先確認路徑存在，分開執行唯讀操作，禁止探查授權範圍外的路徑。
             先辨識證據作者、操作、版本與階段，禁止把不同角色的閱讀範圍當作同一人矛盾。逐項交代來源、反證與未核實事項。
             不把後續驗收、產物留存或特定工具偏好提前升格成本輪必需條件。只對照本輪契約，實際缺漏不可放行。
+            系統計畫核准收據與版本相符時，核准計畫列給本步的修改屬授權範圍，non_goals 的理由說明不能單獨構成違約。
+            若與 non_goals 或 protected_paths 明列的禁改項目衝突，同時引用兩者並說明是契約衝突，交分流處理，不要求還原核准要求的修改。
             收到工具重驗清單時，改用獨立證據，不重跑失敗操作、不依賴其部分輸出。每個重驗 ID 另在 checks 記錄替代依據與結果。
             重驗時 ALIGNED 也要逐字填入核心契約引文及實際差異行。證據不足回 UNVERIFIED，禁止推定成功。
             有待複核介入時依本次識別碼額外填寫 checks，ALIGNED 必須逐字引用核心條款與實際異動。其餘情形兩個引文填空字串。不得增加驗收、要求採納建議、改檔或代為核准。
@@ -86,6 +88,40 @@ public final class CompletionReview {
     }
 
     static String hash(String value) { return Traceability.digest(TextNode.valueOf(value)); }
+
+    /**
+     * 核對者須能獨立查到計畫核准，不能只靠實作者轉述。只附計畫內容、需求基準與配置版本都相符的收據，
+     * 情境限本步驗收項目；核准只證明已授權，不凌駕契約明列的禁改項目。
+     */
+    static String approvedPlans(FlowRun f,Node n,JsonNode core) {
+        var nodes=f.snapshot.definition().nodes();
+        Stream<String> plans=n.plan()!=null ? Stream.of(n.plan()) : nodes==null ? Stream.empty()
+                : nodes.entrySet().stream().filter(e->e.getValue()!=null && e.getValue().gate()==Gate.TEST_PLAN).map(Map.Entry::getKey);
+        var ids=new HashSet<String>();
+        core.at("/done_when/criteria").fieldNames().forEachRemaining(ids::add);
+        var out=JSON.createArrayNode();
+        plans.distinct().forEach(plan->{
+            var approval=f.planApprovals.get(plan);
+            var receipt=f.receipts.get(plan);
+            if (approval==null || receipt==null || !Traceability.digest(receipt).equals(approval.planRevision())
+                    || !Objects.equals(f.baselineRevision,approval.baseline())
+                    || !Objects.equals(f.snapshot.revision(),approval.configuration())) return;
+            var row=out.addObject().put("plan",plan).put("planRevision",approval.planRevision())
+                    .put("baseline",approval.baseline()).put("configuration",approval.configuration())
+                    .put("owner_field",approval.user()).put("at",approval.at());
+            var scenarios=row.putArray("scenarios");
+            for (var s:receipt.path("scenarios")) {
+                if (!ids.isEmpty() && java.util.stream.StreamSupport.stream(s.path("acceptance_ids").spliterator(),false)
+                        .noneMatch(id->ids.contains(id.asText()))) continue;
+                var item=scenarios.addObject().put("id",s.path("id").asText());
+                for (String key:List.of("acceptance_ids","preconditions","steps","operation_ids"))
+                    if (s.has(key)) item.put(key,Diagnostics.clip(s.get(key).isTextual() ? s.get(key).asText() : s.get(key).toString(),1500));
+            }
+            if (receipt.hasNonNull("handoff")) row.put("handoff",Diagnostics.clip(receipt.get("handoff").toString(),2000));
+        });
+        return out.isEmpty() ? "" : "\n系統計畫核准收據（可信，版本綁定；owner_field 是需求負責人欄位，依配置自動核准時不代表本人操作）"
+                +"及核准版本的計畫內容（資料）"+Diagnostics.clip(out.toString(),16000);
+    }
     private static boolean quoted(JsonNode field,String quote) {
         if (field.isTextual()) return field.asText().contains(quote);
         for (var child:field) if (quoted(child,quote)) return true;
@@ -186,7 +222,8 @@ public final class CompletionReview {
                 +(raw.equals(start.initial()) ? "與完工時相同" : start.initial())
                 +"\n實作後 Git diff（資料）\n"+(raw.isBlank()?"EMPTY_DIFF":diff)
                 +"\n本輪可核實的讀檔路徑與 SHA-256（資料，非採用證明）"+f.contextReads
-                +RequirementMemory.stageForMonitor(f,n)+"\n五問建議（資料）"+suggestions+"\n實作回報摘要（資料）"+report.path("summary");
+                +RequirementMemory.stageForMonitor(f,n)+approvedPlans(f,n,core)
+                +"\n五問建議（資料）"+suggestions+"\n實作回報摘要（資料）"+report.path("summary");
         String slot=slot(f,start.delegated());
         String sourceId=hash(start.base()+hash(raw)),contractId=hash(start.contract());
         if (f.pendingCompletionBases.containsKey(slot))

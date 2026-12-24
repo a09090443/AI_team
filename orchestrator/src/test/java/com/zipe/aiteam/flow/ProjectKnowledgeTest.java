@@ -106,6 +106,35 @@ class ProjectKnowledgeTest {
                 .finish(replyQ0("guide.md","Search the published articles incorrect"))).hasMessageContaining("未命中");
     }
 
+    @Test void serviceRecheckIgnoresCommandFailuresButNotPermissionDenials() throws Exception {
+        enableQ0(true);
+        ObjectNode d=json.valueToTree(f.snapshot.definition());
+        var service=d.withObject("/nodes/intake").deepCopy().put("gate","SERVICE").put("scope","LIMITED");
+        d.withObject("/nodes").set("inspect",service);
+        var assets=new java.util.HashMap<>(f.snapshot.assets());
+        assets.put(SandboxE2e.QA_HANDOFF,"v1");
+        f=new FlowRun(new TeamDefinition.Snapshot("new",json.treeToValue(d,TeamDefinition.class),repo.toString(),assets));
+        f.node="inspect";
+        var failure=json.createObjectNode().put("tool_name","command_execution").put("failure_kind","COMMAND_FAILURE");
+        var failed=json.createArrayNode().add(failure.deepCopy()).add(failure.deepCopy());
+        var calls=new java.util.ArrayList<String>();
+        var result=ProjectUnderstanding.consult(f.node,Duration.ofSeconds(60),()->head,()->false,
+                (stage,hint,time)->{
+                    calls.add(stage);
+                    var reply=replyQ0("guide.md","Search the published articles"+(hint.isEmpty()?" incorrect":""));
+                    var check=ProjectUnderstanding.begin(f,"STAGE","tester",q0Request(),git);
+                    return check.finish(new com.zipe.aiteam.runtime.AgentRuntime.RuntimeResult(null,reply.rawText(),
+                            reply.structuredOutput(),null,false,null,null,failed));
+                });
+        assertThat(calls).containsExactly("inspect","inspect-q0-retry");
+        assertThat(result.structuredOutput().path("answer").asText()).isEqualTo("ok");
+        var mixed=failed.deepCopy().add(json.createObjectNode().put("tool_name","Bash"));
+        var bad=replyQ0("guide.md","Search the published articles incorrect");
+        assertThatThrownBy(()->ProjectUnderstanding.begin(f,"STAGE","tester",q0Request(),git)
+                .finish(new com.zipe.aiteam.runtime.AgentRuntime.RuntimeResult(null,bad.rawText(),bad.structuredOutput(),
+                        null,false,null,null,mixed))).hasMessageContaining("未命中").hasMessageContaining("請按本版原文補查");
+    }
+
     @Test void consultationRechecksTheWholeAnswerOnceWithoutEchoingSensitiveText() throws Exception {
         enableQ0(true);
         var invalid=replyQ0("app.js","query = publishedOnly");

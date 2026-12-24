@@ -321,7 +321,8 @@ public final class ProjectUnderstanding {
         return "STAGE".equals(kind) && !f.dialogue && f.pinReview==null && req.role().equals(f.node)
                 && f.snapshot.assets().containsKey("approved-qa-handoff")
                 && f.snapshot.definition().nodes().get(f.node).gate()==TeamDefinition.Gate.SERVICE
-                && (result.permissionDenials()==null || result.permissionDenials().isEmpty());
+                && (result.permissionDenials()==null || java.util.stream.StreamSupport.stream(
+                        result.permissionDenials().spliterator(),false).allMatch(com.zipe.aiteam.flow.ToolTrust::isCommandFailure));
     }
 
     private static final class ConsultationEvidenceError extends RuntimeExecutionException {

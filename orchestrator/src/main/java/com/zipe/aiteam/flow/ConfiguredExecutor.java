@@ -551,7 +551,7 @@ public class ConfiguredExecutor {
         if (!flow.dialogue && !delegated && implementationCommits(node, role))
             context.append("\n本節點交給驗收前，須在本任務工作區核對並 commit 本次授權範圍內的程式、測試與文件。")
                     .append("在 summary 列出實際 commit，確認工作區乾淨後再回報成功。");
-        context.append("\n系統保存的真人測試計畫核准收據（以版本綁定；不同於測試結果）：").append(flow.planApprovals)
+        context.append("\n系統保存的測試計畫核准收據（負責人核准或依配置自動核准，以版本綁定；user 是需求負責人欄位，不同於測試結果）：").append(flow.planApprovals)
                 .append("\n人工核准不等於測試 PASS。請依目前 HEAD 重新執行本階段驗收，不得把補核准直接當作全部通過。");
         context.append("\n系統獨立驗證收據是建置／測試證據，不是真人核准紀錄；不得以它為 null 推論無人核准。")
                 .append("\n請只在上述工作目錄核實產物；主 repository 與任務工作區是獨立副本，尚未發布時不同步是正常的。");

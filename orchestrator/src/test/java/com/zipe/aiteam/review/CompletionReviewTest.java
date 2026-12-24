@@ -199,6 +199,54 @@ class CompletionReviewTest {
         reply.withArray("checks").remove(10);
         assertThatThrownBy(()->check(observer)).hasMessageContaining("核對未完成");
     }
+    ObjectNode planReceipt(String step) {
+        var plan=json.createObjectNode().put("status","READY");
+        plan.putArray("scenarios").addObject().put("id","S-11").put("preconditions","在 deploy/start.sh 補唯讀快照")
+                .put("steps",step).putArray("acceptance_ids").add("A5");
+        ((ObjectNode)plan.withArray("scenarios").addObject().put("id","S-99").put("steps","other-step"))
+                .putArray("acceptance_ids").add("A9");
+        return plan;
+    }
+    @Test void approvedPlanReachesReviewerOnlyWhenBoundToCurrentVersion() throws Exception {
+        var scoped=new CompletionReview.Start("base",
+                "{\"scope\":{\"non_goals\":[\"keep API\"]},\"done_when\":{\"criteria\":{\"A5\":\"既有服務不變\"}}}","");
+        when(node.plan()).thenReturn("plan");
+        when(ws.implementationDiff("42","base")).thenReturn("diff --git a/deploy/start.sh b/deploy/start.sh\n+snapshot");
+        flow.baselineRevision="baseline-1";
+        var receipt=planReceipt("差異使 start 非零結束");
+        flow.receipts.put("plan",receipt);
+        flow.planApprovals.put("plan",new PlanApproval("plan",Traceability.digest(receipt),"baseline-1",null,"U-owner","t1"));
+        var seen=new ArrayList<String>();
+        CompletionReview.Observer observer=(a,d)->{ seen.add(d); return response(aligned()); };
+        assertThat(CompletionReview.check(flow,node,scoped,ws,"42",json.createObjectNode(),observer,(a,m)->{})).isNull();
+        assertThat(seen.get(0)).contains("系統計畫核准收據","owner_field","U-owner","在 deploy/start.sh 補唯讀快照",
+                "差異使 start 非零結束",Traceability.digest(receipt)).doesNotContain("other-step");
+        flow.receipts.put("plan",planReceipt("改過的步驟"));
+        CompletionReview.check(flow,node,scoped,ws,"42",json.createObjectNode(),observer,(a,m)->{});
+        assertThat(seen.get(1)).doesNotContain("系統計畫核准收據","改過的步驟");
+        flow.receipts.put("plan",receipt);
+        flow.baselineRevision="baseline-2";
+        CompletionReview.check(flow,node,scoped,ws,"42",json.createObjectNode(),observer,(a,m)->{});
+        assertThat(seen.get(2)).doesNotContain("系統計畫核准收據");
+    }
+    @Test void webPlanApprovalCannotOverrideExplicitNonGoal() throws Exception {
+        var team=flow.snapshot.definition();
+        var planNode=mock(TeamDefinition.Node.class);
+        when(planNode.gate()).thenReturn(TeamDefinition.Gate.TEST_PLAN);
+        when(team.nodes()).thenReturn(Map.of("work",node,"qa-plan",planNode));
+        var web=new CompletionReview.Start("base","{\"scope\":{\"non_goals\":[\"不修改 site.js\"]}}","");
+        when(ws.implementationDiff("42","base")).thenReturn("diff --git a/site.js b/site.js\n+render()");
+        var receipt=planReceipt("改 site.js 的渲染");
+        flow.receipts.put("qa-plan",receipt);
+        flow.planApprovals.put("qa-plan",new PlanApproval("qa-plan",Traceability.digest(receipt),null,null,"U-owner","t1"));
+        var drift=aligned().put("verdict","DRIFTING").put("contract_quote","不修改 site.js").put("diff_line","+render()")
+                .put("evidence","核准計畫與明列禁改項目衝突，屬契約衝突");
+        String result=CompletionReview.check(flow,node,web,ws,"42",json.createObjectNode(),(a,d)->{
+            assertThat(d).contains("系統計畫核准收據","改 site.js 的渲染","S-99");
+            return response(drift);
+        },(a,m)->{});
+        assertThat(result).contains("不修改 site.js","+render()");
+    }
     @Test void webProjectRejectsUnknownOrMissingEvidenceAndNeverReplaysDeniedTool() throws Exception {
         String web="diff --git a/site.js b/site.js\n+render()";
         when(ws.implementationDiff("42","base")).thenReturn(web);

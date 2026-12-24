@@ -39,6 +39,8 @@
 
 完工核對的 `checks` 以本輪系統列出的 ID 為準。五問建議、工具重驗（`RECHECK-`）、逐項計畫（`AC/`、`PLAN/`）及待重判介入（`LIVE-`）各列一次。沒有項目時填空陣列。收據編號、操作名稱與檔名放在 `evidence`。漏列、重複或多列都不採信。
 
+**計畫核准收據**（2026-12-24 起）：完工核對輸入會附上系統保存的測試計畫核准收據（`CompletionReview.approvedPlans`）。來源是本節點的 `plan`；未設定時取快照中全部 `TEST_PLAN` 節點。只附計畫內容雜湊、需求基準與配置版本都和目前任務相符的收據，並附上該核准版本中與本輪 `done_when.criteria` 相關情境的 `preconditions`、`steps`、`operation_ids`，及計畫的 `handoff`。`owner_field` 是需求負責人欄位；`autoApprovePlanWhenValid` 自動核准時，不代表本人操作。核准計畫列給本步的修改屬授權範圍，non_goals 的理由說明不能單獨構成違約。與 non_goals 或 protected_paths 明列的禁改項目衝突時，核對者要同時引用兩者，並說明是契約衝突，交由分流處理；核准不會凌駕禁改項目，也不改變沙箱與寫入路徑。之前核對者看不到這份收據，只能把實作者轉述的核准當成不可信資料，因此可能反覆回 `UNVERIFIED`。
+
 `EvidenceCycle.checks` 從本輪契約的 `done_when.criteria` 產生 `AC/`，從測試計畫收據中符合條件且有 `proof` 的情境產生 `PLAN/`。若本輪沒有列出 `AC/`，即使補證文字引用了工作單編號，也不能自行加上 `AC/` 填入回覆。稽核只顯示 `IllegalArgumentException` 時，先比對當輪提示的 ID 清單與原始回覆，再核對契約引文、差異行及收據是否一致。例外名稱本身無法指出哪一項檢查失敗。
 
 啟用[技術問題交接](configurable-team.md#技術問題交接與防止重派)後，`technical_handoff` 內容只能當查證線索。偏差引文必須來自核心契約。相同節點、配置、需求版本、起始 commit、實際 diff、條款引文及差異行已記錄過偏差時，不因監控者改寫說明再要求相同返工。交既有受阻路線查明前置條件或替代方法，未完成核對不可當成通過。
