@@ -898,11 +898,19 @@ public class ConfiguredExecutor {
         context.append(com.zipe.aiteam.support.ToolLibrary.outputs(flow,root));
         context.append(com.zipe.aiteam.review.RequirementMemory.context(task,flow,question.role()));
         context.append(Consultation.answerContext(flow, pending, index)).append(planningFacts(flow,cwd)).append(resources(flow,question.role())).append(memory.reference(task,flow));
-        var request = new AgentRuntime.RuntimeRequest(task.id(), stage, cwd, prompt, context.toString(),
-                List.of("Read", "Grep", "Glob"), com.zipe.aiteam.review.RequirementMemory.answerSchema(flow,question.role(),Consultation.answerSchema(flow, pending)), null, 15, Duration.ofSeconds(ProjectKnowledge.routing(flow).map(ProjectKnowledge.Policy.ReviewRouting::consultSeconds).orElse(600)),
-                SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
-                Objects.toString(role.model(), ""), role.reasoningEffort());
-        return invoke(task, flow, "CONSULT", question.role(), runtime, DispatchInput.readOnly(task, flow, question.role(), request, root), session -> {});
+        var timeout=Duration.ofSeconds(ProjectKnowledge.routing(flow).map(ProjectKnowledge.Policy.ReviewRouting::consultSeconds).orElse(600));
+        var schema=com.zipe.aiteam.review.RequirementMemory.answerSchema(flow,question.role(),Consultation.answerSchema(flow, pending));
+        return com.zipe.aiteam.review.ProjectUnderstanding.consult(stage,timeout,
+                () -> ProjectKnowledge.head(workspaces,cwd),
+                () -> store.find(task.id()).map(t -> t.state()!=Task.State.STAGE_RUNNING).orElse(true),
+                (name,guidance,remaining) -> {
+                    var request = new AgentRuntime.RuntimeRequest(task.id(), name, cwd, prompt, context+guidance,
+                            List.of("Read", "Grep", "Glob"), schema, null, 15, remaining,
+                            SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()), runtime.escalationPins(props.userHome()))),
+                            Objects.toString(role.model(), ""), role.reasoningEffort());
+                    return invoke(task, flow, "CONSULT", question.role(), runtime,
+                            DispatchInput.readOnly(task, flow, question.role(), request, root), session -> {});
+                });
         });
     }
 

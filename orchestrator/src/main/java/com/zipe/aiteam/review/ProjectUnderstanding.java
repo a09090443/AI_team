@@ -9,6 +9,7 @@ import com.zipe.aiteam.workspace.WorkspaceManager;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.Duration;
 import java.util.*;
 
 /** Q0 validates locators, never the truth of the model's interpretation. */
@@ -301,6 +302,9 @@ public final class ProjectUnderstanding {
             if (problem!=null) row.put("problem",problem);
             f.understanding.add(row);
             if (problem!=null) {
+                if ("CONSULT".equals(kind) && result.structuredOutput() instanceof ObjectNode
+                        && head!=null && !head.isBlank())
+                    throw new ConsultationEvidenceError(problem,head);
                 if (!"STAGE".equals(kind) || f.dialogue || f.pinReview!=null || !req.role().equals(f.node)
                         || f.snapshot.definition().nodes().get(f.node).scope()!=TeamDefinition.Scope.READ_ONLY
                         || !(result.structuredOutput() instanceof ObjectNode))
@@ -311,6 +315,38 @@ public final class ProjectUnderstanding {
             return new RuntimeResult(result.sessionId(),report.toString(),report,result.costEstimate(),false,
                     result.diagnosticsLog(),result.modelsUsed(),result.permissionDenials(),result.usage());
         };
+    }
+
+    private static final class ConsultationEvidenceError extends RuntimeExecutionException {
+        final String head;
+        ConsultationEvidenceError(String problem,String head) {
+            super("Q0 "+problem+"，請按本版原文補查");
+            this.head=head;
+        }
+    }
+
+    @FunctionalInterface
+    public interface ConsultationCall {
+        RuntimeResult run(String stage,String guidance,Duration timeout) throws Exception;
+    }
+
+    /** Only the Q0 verifier may request a second read-only call. Never reuse a rejected answer. */
+    public static RuntimeResult consult(String stage,Duration budget,java.util.function.Supplier<String> head,
+                                        java.util.function.BooleanSupplier stopped,ConsultationCall call) throws Exception {
+        long start=System.nanoTime();
+        try {
+            return call.run(stage,"",budget);
+        } catch (ConsultationEvidenceError rejected) {
+            if (Thread.currentThread().isInterrupted() || stopped.getAsBoolean() || !rejected.head.equals(head.get()))
+                throw rejected;
+            long seconds=budget.minusNanos(System.nanoTime()-start).toSeconds();
+            if (seconds<1) throw rejected;
+            String guidance="\n上次諮詢未採用，僅可補正一次。"+Diagnostics.safe(rejected.getMessage())
+                    +"。在相同提交重新查證，選用足以支持判斷的非敏感原文，不可引用遮蔽後文字。重新提交完整答案與 project_understanding。";
+            var result=call.run(stage+"-q0-retry",guidance,Duration.ofSeconds(seconds));
+            if (!rejected.head.equals(head.get())) throw new RuntimeExecutionException("Q0 諮詢補正期間版本已改變");
+            return result;
+        }
     }
 
     private static boolean text(JsonNode row,String name,boolean expanded) {
@@ -337,10 +373,18 @@ public final class ProjectUnderstanding {
         var misses=new ArrayList<String>();
         for (var source:q.path("sources")) {
             String path=source.path("path").asText(), anchor=source.path("anchor").asText();
-            if (!text(source,"path",false) || !text(source,"anchor",false) || !text(source,"finding",expanded)
-                    || !FileComparison.safePath(path) || anchor.strip().length()<8 || anchor.length()>120
-                    || anchor.chars().anyMatch(Character::isISOControl) || !seen.add(path+"\n"+anchor))
-                return "來源欄位無效或重複 #"+seen.size();
+            String label="來源 #"+(seen.size()+1)+" ";
+            for (String field:List.of("path","anchor","finding")) {
+                if (!text(source,field,expanded && field.equals("finding"))) {
+                    String value=source.path(field).asText("");
+                    return label+field+(Diagnostics.safe(value).equals(value)
+                            ? " 須為非空文字且符合欄位長度限制" : " 觸發敏感資訊遮蔽，請改選非敏感內容");
+                }
+            }
+            if (!FileComparison.safePath(path)) return label+"path 無效，須為安全的專案相對路徑";
+            if (anchor.strip().length()<8 || anchor.length()>120 || anchor.chars().anyMatch(Character::isISOControl))
+                return label+"anchor 須為單行 8–120 字原文，不含控制字元";
+            if (!seen.add(path+"\n"+anchor)) return label+"path 與 anchor 組合重複";
             try {
                 String body=bodies.get(path);
                 if (body==null) {

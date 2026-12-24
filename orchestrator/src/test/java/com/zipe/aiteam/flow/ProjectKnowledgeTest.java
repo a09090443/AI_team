@@ -83,6 +83,64 @@ class ProjectKnowledgeTest {
         return new com.zipe.aiteam.runtime.AgentRuntime.RuntimeResult(null,body.toString(),body,null,false,null,null,null);
     }
 
+    @Test void consultationRechecksTheWholeAnswerOnceWithoutEchoingSensitiveText() throws Exception {
+        enableQ0(true);
+        var invalid=replyQ0("app.js","query = publishedOnly");
+        var sources=(ArrayNode)invalid.structuredOutput().at("/project_understanding/sources");
+        for (String anchor:java.util.List.of("const query","publishedOnly","DB_PASSWORD=\"$PASSWORD\" run.sh"))
+            sources.addObject().put("path","app.js").put("anchor",anchor).put("finding","check");
+        ((ObjectNode)invalid.structuredOutput()).put("answer","rejected");
+        var calls=new java.util.ArrayList<String>();
+        var result=ProjectUnderstanding.consult("plan-consult",Duration.ofSeconds(60),()->head,()->false,
+                (stage,hint,time)->{
+                    calls.add(stage);
+                    var check=ProjectUnderstanding.begin(f,"CONSULT","tester",q0Request(),git);
+                    if (calls.size()==1) return check.finish(invalid);
+                    assertThat(hint).contains("來源 #4 anchor","遮蔽").doesNotContain("PASSWORD","rejected");
+                    assertThat(time).isLessThan(Duration.ofSeconds(60));
+                    return check.finish(replyQ0("guide.md","Search the published articles"));
+                });
+        assertThat(calls).containsExactly("plan-consult","plan-consult-q0-retry");
+        assertThat(result.structuredOutput().path("answer").asText()).isEqualTo("ok");
+        assertThat(f.understanding).extracting(r->r.path("status").asText()).containsExactly("NEEDS_EVIDENCE","CITED");
+        assertThat(f.understanding.toString()).doesNotContain("PASSWORD");
+    }
+
+    @Test void consultationStopsOnRepeatedMissChangedHeadCancellationOrExhaustedTime() throws Exception {
+        enableQ0();
+        var calls=new java.util.ArrayList<String>();
+        ProjectUnderstanding.ConsultationCall miss=(stage,hint,time)->{
+            calls.add(stage);
+            return ProjectUnderstanding.begin(f,"CONSULT","tester",q0Request(),git)
+                    .finish(replyQ0("app.js","no such content"));
+        };
+        var budget=Duration.ofSeconds(60);
+        assertThatThrownBy(()->ProjectUnderstanding.consult("q",budget,()->head,()->false,miss)).hasMessageContaining("未命中");
+        assertThatThrownBy(()->ProjectUnderstanding.consult("changed",budget,()->"new",()->false,miss)).hasMessageContaining("未命中");
+        assertThatThrownBy(()->ProjectUnderstanding.consult("stop",budget,()->head,()->true,miss)).hasMessageContaining("未命中");
+        assertThatThrownBy(()->ProjectUnderstanding.consult("late",Duration.ofSeconds(1),()->head,()->false,miss)).hasMessageContaining("未命中");
+        assertThat(calls).containsExactly("q","q-q0-retry","changed","stop","late");
+    }
+
+    @Test void consultationRejectsDuplicatePairAndDoesNotRetryOtherFailures() throws Exception {
+        enableQ0();
+        var duplicate=replyQ0("app.js","query = publishedOnly");
+        var sources=(ArrayNode)duplicate.structuredOutput().at("/project_understanding/sources");
+        sources.add(sources.get(0).deepCopy());
+        assertThatThrownBy(()->ProjectUnderstanding.begin(f,"CONSULT","tester",q0Request(),git).finish(duplicate))
+                .hasMessageContaining("來源 #2").hasMessageContaining("重複");
+        var calls=new java.util.ArrayList<String>();
+        assertThatThrownBy(()->ProjectUnderstanding.consult("q",Duration.ofSeconds(60),()->head,()->false,
+                (stage,hint,time)->{ calls.add(stage); throw new AgentRuntime.RuntimeExecutionException("runtime"); }))
+                .hasMessage("runtime");
+        ProjectUnderstanding.consult("ok",Duration.ofSeconds(60),()->head,()->false,(stage,hint,time)->{
+            calls.add(stage);
+            return ProjectUnderstanding.begin(f,"CONSULT","tester",q0Request(),git)
+                    .finish(replyQ0("app.js","query = publishedOnly"));
+        });
+        assertThat(calls).containsExactly("q","ok");
+    }
+
     @Test void longAnalysisKeepsEvidenceAndRejectsInvalidAnchors() throws Exception {
         enableQ0(true);
         var req=ProjectUnderstanding.prepare(f,"tester",q0Request());
