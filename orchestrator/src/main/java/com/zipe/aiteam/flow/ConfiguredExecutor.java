@@ -292,7 +292,8 @@ public class ConfiguredExecutor {
                         flow.contract(source).goal(task.requestText())+context,schema,"DISPATCH",180,coordinator,()->""),
                 record,AgentDispatch.HandoffFormat::new);
         review(task, flow, source, incident || !incidentId.isEmpty() ? LiveSupervisor.Priority.INCIDENT : LiveSupervisor.Priority.DISPATCH,
-                facts+confirmation+DispatchRecovery.recheckFacts(flow,incidentId),false,ResourcePolicy.active(flow) || !incidentId.isEmpty(),!incidentId.isEmpty())
+                facts+confirmation+DispatchRecovery.recheckFacts(flow,incidentId)+ResourcePolicy.reviewScope(flow,source,target,report),
+                false,ResourcePolicy.active(flow) || !incidentId.isEmpty(),!incidentId.isEmpty())
                 .ifPresent(reason -> { throw DispatchRecovery.refusal(flow,reason,AgentDispatch.HandoffFormat::new); });
     }
 
@@ -322,7 +323,7 @@ public class ConfiguredExecutor {
                     .map(r -> r.operation() + "=" + r.exitCode()).toList();
         return supervisor.decision(task.id(), flow.node, priority, evidence, RequirementReview.reserveFinal(flow,node), required,
                 com.zipe.aiteam.review.EvidenceCycle.reserve(flow,priority,required), input -> {
-            var binding=supervisor.forReview(flow,runtimes,priority);
+            var binding=supervisor.forReview(flow,runtimes,priority,required && dispatch && ResourcePolicy.scoped(flow));
             var runtime = binding.reviewer(runtimes.require(role.runtime()));
             Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
             var subject = new LiveSupervisor.Subject(task.id(), flow.node, workingDirectory(task, flow, node),
@@ -639,7 +640,7 @@ public class ConfiguredExecutor {
         schema = com.zipe.aiteam.review.RequirementMemory.extend(flow,node,Consultation.roundsUsed(flow),schema,context);
         var watch = supervisor.prepare(task.id(), flow.node, runtime.id());
         Optional.ofNullable(watch).ifPresent(w -> {
-            w.holdLastReview(RequirementReview.reserveFinal(flow,node));
+            w.holdLastReview(ResourcePolicy.scoped(flow) || RequirementReview.reserveFinal(flow,node));
             w.preferIncidents(com.zipe.aiteam.review.EvidenceCycle.enabled(flow) || Collaboration.directed(flow) && RequirementReview.reserveFinal(flow,node));
         });
         var inspection = DocumentImages.prepare(flow,node,workspaces,task.id(),call,runtime.id());

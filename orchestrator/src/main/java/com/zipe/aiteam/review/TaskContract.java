@@ -166,7 +166,7 @@ public record TaskContract(FlowRun flow, Node node) {
             if (ids.isEmpty() && !node.role().equals(check.path("owner").asText())
                     && !Set.of(Gate.REPORT,Gate.TEST_PLAN,Gate.VERIFICATION).contains(node.gate())) continue;
             var row=checks.addObject();
-            for (String key:List.of("acceptance_id","owner","repair","recheck"))
+            for (String key:ResourcePolicy.deliveryFields(flow))
                 row.put(key,Diagnostics.safe(check.path(key).asText()));
             for (var op:check.path("operations")) row.withArray("operations").addObject()
                     .put("node",op.path("node").asText()).put("operation",op.path("operation").asText());

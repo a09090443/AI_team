@@ -79,7 +79,7 @@ public final class FlowReports {
         String detail = "節點 " + flow.node + " 真人升級檢查 " + decision + " " + ResourcePolicy.diagnostic(flow,report) + feedback;
         audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, detail);
         if (decision == AutonomousResolution.Decision.RECONSIDER) {
-            String advice = SourcePlan.diagnosis(flow,!feedback.isEmpty(),() -> executor.reviewEscalation(task,flow,node,report,failures,
+            String advice = SourcePlan.diagnosis(flow,!feedback.isEmpty() || ResourcePolicy.pendingRoutes(flow,report),() -> executor.reviewEscalation(task,flow,node,report,failures,
                     EvidencePlan.escalation(flow)+"缺少轉交佐證，獨立核對限制來源、可拆分工作及可諮詢角色。不得視為授權。")
                     .map(reason -> reason.guidance).orElse(""));
             flow.context = FlowContext.append(flow.context, advice + feedback + check + EvidencePlan.evidenceHelp(flow,

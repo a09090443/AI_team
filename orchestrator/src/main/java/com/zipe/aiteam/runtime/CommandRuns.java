@@ -134,6 +134,37 @@ public final class CommandRuns {
         return m.find() ? Integer.parseInt(m.group(1)) : -1;
     }
 
+    /** Only correlated, successful Read events from this invocation. Never return file contents. */
+    static java.util.Set<String> readSources(Path transcript, Path directory, Instant since, String session) throws IOException {
+        var calls=new HashMap<String,String>();
+        var sources=new java.util.HashSet<String>();
+        var root=directory.toAbsolutePath().normalize();
+        try(var lines=Files.lines(transcript)) {
+            for(String line:(Iterable<String>)lines::iterator) {
+                var e=parse(line);
+                if(e==null || !session.equals(e.path("sessionId").asText())) continue;
+                try { if(Instant.parse(e.path("timestamp").asText()).isBefore(since)) continue; }
+                catch(java.time.format.DateTimeParseException invalid) { continue; }
+                for(var block:e.at("/message/content")) {
+                    var id=block.path("id").asText();
+                    if("assistant".equals(e.path("type").asText()) && "tool_use".equals(block.path("type").asText())
+                            && "Read".equals(block.path("name").asText()) && !id.isBlank()) {
+                        var name=block.at("/input/file_path").asText();
+                        var path=root.resolve(name).normalize();
+                        if(path.startsWith(root) && !path.equals(root)) calls.put(id,root.relativize(path).toString().replace('\\','/'));
+                    }
+                    if("user".equals(e.path("type").asText()) && "tool_result".equals(block.path("type").asText())) {
+                        var path=calls.remove(block.path("tool_use_id").asText());
+                        var data=block.path("content");
+                        if(path!=null && !block.path("is_error").asBoolean() &&
+                                (data.isTextual() && !data.asText().isBlank() || data.isArray() && !data.isEmpty())) sources.add(path);
+                    }
+                }
+            }
+        }
+        return sources;
+    }
+
     private static boolean before(JsonNode entry, Instant since) {
         if (since == null) return false;
         String at = entry.path("timestamp").asText("");

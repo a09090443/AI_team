@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.zipe.aiteam.flow.*;
 import com.zipe.aiteam.flow.AgentDispatch.Assignment;
 import com.zipe.aiteam.runtime.*;
+import com.zipe.aiteam.review.ResourcePolicy;
+import com.zipe.aiteam.review.DecisionHistory;
 import java.util.*;
 import java.util.function.*;
 import static com.zipe.aiteam.agents.AgentPolicy.*;
@@ -43,6 +45,12 @@ public final class DispatchRecovery {
     @FunctionalInterface public interface Asset { void load(String name) throws Exception; }
 
     public static void configure(TeamDefinition team,Map<String,String> assets,Asset asset) throws Exception {
+        if (ResourcePolicy.scoped(team) && (!enabled(team) || !team.project().autonomy().capabilityPlanning()
+                || !team.project().autonomy().autonomousResolution() || team.resources()==null || !team.resources().enabled()
+                || team.systemAgents()==null || team.systemAgents().evidenceOutputs()==null
+                || com.zipe.aiteam.review.RequirementReview.policy(team)==null
+                || !com.zipe.aiteam.review.RequirementReview.policy(team).evidencePlanning()))
+            throw new IllegalArgumentException("scopeRecovery 需啟用派工修正、資源查核、自主處理、能力與證據規劃");
         if (!enabled(team)) return;
         if (team.systemAgents()==null || !team.roles().containsKey(SUPERVISOR))
             throw new IllegalArgumentException("dispatchRecovery 需要啟用系統監督角色");
@@ -121,7 +129,8 @@ public final class DispatchRecovery {
     public static String recheckFacts(FlowRun f,String id) {
         if(id.isEmpty()) return "";
         Event event=Objects.requireNonNull(f.dispatchIncidents.get(id));
-        return " 重驗事件 "+id+" 原失敗 "+event.actual+" 依據 "+event.order.evidence+" 必須核對 "+event.order.verify;
+        return " 重驗事件 "+id+" 原失敗 "+event.actual+" 依據 "+event.order.evidence+" 必須核對 "+event.order.verify
+                +(ResourcePolicy.scoped(f)?" 同版修正（資料）"+event.reply+" 版本 "+event.version:"");
     }
     public static String summary(Event e) {
         return "派工異常 "+e.id.substring(0,12)+" "+e.kind+" "+e.state+" 來源 "+e.source+" → "+e.target+
@@ -180,6 +189,7 @@ public final class DispatchRecovery {
             if(f.pendingDispatchReview!=null && !id.equals(f.pendingDispatchReview.event))
                 throw new IllegalArgumentException("派工事件版本不符，禁止套用舊修正");
             if(event==null) {
+                var prior=DecisionHistory.lastDispatch(f);
                 try { return new Outcome(original,verify.check(original,null,"")); }
                 catch(IllegalArgumentException rejected) {
                     Kind kind=rejected instanceof Fault known?known.kind:Kind.PROPOSAL;
@@ -189,6 +199,15 @@ public final class DispatchRecovery {
                     event=new Event(id,f.node,c.target,decision?COORDINATOR:c.source,kind,
                             decision?"dispatch":c.selector,safe(rejected.getMessage()),eligible,version,State.DETECTED,null,null,"");
                     save(State.DETECTED,null,null,"派工未採納");
+                    var fresh=DecisionHistory.lastDispatch(f);
+                    if(ResourcePolicy.scoped(f) && kind==Kind.SUPERVISION && fresh!=prior && fresh!=null
+                            && "NEEDS_EVIDENCE".equals(fresh.verdict()) && !fresh.evidence().isBlank()
+                            && options().containsKey("REVISE") && !f.systemRetries.containsKey(c.retryKey)) {
+                        var order=new Order(id,"REVISE",event.producer,fresh.id()+" "+fresh.evidence(),
+                                "限原責任者補交接依據，超出選角與理由的問題交回重規劃。",
+                                "逐項對照初審異議、原始檔案和修正。核對同版範圍未放寬，不足回 NEEDS_EVIDENCE。");
+                        save(State.DIAGNOSED,order,null,"沿用本次派工補證要求 "+fresh.id()+"，不另呼叫診斷");
+                    }
                 }
             }
             try {

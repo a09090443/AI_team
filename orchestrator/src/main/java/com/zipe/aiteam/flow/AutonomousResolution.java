@@ -56,8 +56,9 @@ final class AutonomousResolution {
                 com.zipe.aiteam.review.AcceptanceControl.extend(flow,props,root);
             }
             EvidencePlan.extend(flow,props,root);
-            ObjectNode check = fields(List.of("acceptance_id", "owner", "repair", "recheck"));
+            ObjectNode check = fields(com.zipe.aiteam.review.ResourcePolicy.deliveryFields(flow));
             var properties = check.withObject("/properties");
+            com.zipe.aiteam.review.ResourcePolicy.requireScope(flow,properties);
             properties.putObject("essential").put("type", "boolean");
             properties.putObject("operations").put("type", "array").put("maxItems", 30)
                     .set("items", operationSchema());
@@ -305,6 +306,9 @@ final class AutonomousResolution {
     static String instructions(FlowRun flow, Node node) {
         if (!applies(flow, node)) return "";
         StringBuilder out = new StringBuilder("\n先在授權內查證、嘗試替代方案，必要時依配置諮詢、改派或重規劃。不得擴權、降低驗收或代替真人核准。\n");
+        out.append(com.zipe.aiteam.review.ResourcePolicy.scopeNotice(flow,node,
+                () -> flow.snapshot.definition().nodes().values().stream().filter(n -> n.gate()==Gate.TEST_PLAN)
+                        .map(n -> SandboxE2e.notice(flow,n)).distinct().collect(Collectors.joining())));
         if (planner(flow)) {
             out.append("preflight 逐一列出 acceptance_id、驗收或審查工作項 item、操作 ID operation、含來源及環境前提的 method、失敗時的 fallback。")
                     .append("有驗收工作項須優先引用它，限寫驗收須填實際操作，無需命令的檢視才填空字串。缺入口先查既有授權替代方案，仍無解說明缺口，不得虛構。\n");

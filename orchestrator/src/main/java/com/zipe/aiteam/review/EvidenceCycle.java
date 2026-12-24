@@ -73,6 +73,8 @@ public final class EvidenceCycle {
 
     // Reserve diagnosis plus independent recheck for remaining work; never downgrade a required check.
     public static int reserve(FlowRun f,com.zipe.aiteam.runtime.LiveSupervisor.Priority priority,boolean required) {
+        if(ResourcePolicy.scoped(f) && !required && priority==com.zipe.aiteam.runtime.LiveSupervisor.Priority.INCIDENT)
+            return 1;
         if(!enabled(f) || required || priority!=com.zipe.aiteam.runtime.LiveSupervisor.Priority.DISPATCH
                 || !f.blockedFindings.isEmpty() || !f.pendingInterventions.isEmpty()) return 0;
         return f.snapshot.definition().nodes().entrySet().stream().anyMatch(e->

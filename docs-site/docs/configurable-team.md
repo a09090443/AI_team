@@ -121,6 +121,14 @@ v2 的四個內附範例預設關閉。先核對團隊 JSON 的 `systemAgents`�
 
 若總控使用 Claude Code，授權維運者可在 `<logsPath>/<taskId>/<node>.dispatch.stdout.json` 與同名的 `.previous-*` 歷次檔案查核 `structured_output.role`、`structured_output.reason`。依執行時段、模型及用量交叉比對呼叫，並對照當次 `flow-assets` 中的 `prompt.md`、`system.md` 及 `schema.json`。原始輸出留在受限環境，對外只回報必要的判斷結果。其他 runtime 須依其實際輸出格式查證。
 
+### 交付與驗收範圍
+
+`project.autonomy.scopeRecovery` 預設關閉，僅新快照生效。需啟用 `dispatchRecovery`、`autonomousResolution`、`capabilityPlanning`、`requirementReview.evidencePlanning`、`resources.enabled` 和 `systemAgents.evidenceOutputs`。派工修正重驗須使用能提供可核對 Read 事件的監督 runtime。現有解析器支援 Claude Code 的 session JSONL。無對應收據的 runtime 無法放行這類重驗。
+
+需求角色在封存前取得測試計畫適用的沙箱說明。每個 `delivery_checks` 項目以 `product_scope` 區別原話與推論，`verification_scope` 列工程驗證與反例，`authority` 列授權依據、未知項及核對時機。使用者未提及的工作不能推定為已禁止或已核准。例如果使用者只要範例，應分別查證交付範例、平台回歸、啟用新服務及資料移轉，各自都須符合授權。
+
+`scope_status` 只記錄相容性。缺欄位、空白或 `CONFLICT` 會走原有送審前補正機制。角色應查證、諮詢或更正推論，只有能並存才填 `COMPATIBLE`。這不代表已取得權限或通過驗收。系統檢查結構，技術合理性與原文仍由角色核實。下游以相同欄位取得查證線索。封存後沿用基準修正方法，確需更動基準時仍由原負責人核准。參見[分流](pm-triage.md)及[監督](agent-supervision.md)。
+
 ### 驗收證據與重驗
 
 v2 啟用系統角色分工後，在 `systemAgents` 加入 `"evidenceOutputs": {}`，新快照才啟用逐情境證據規劃與完工重驗紀錄。未設定時沿用原計畫格式。只在支援 `scenarios` 的測試計畫啟用。動態規劃沿用專案設定。切換不修改已建立的任務。

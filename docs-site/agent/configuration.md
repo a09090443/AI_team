@@ -7,6 +7,8 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 
 # 設定參考
 
+`project.autonomy.scopeRecovery` 預設 `false`。啟用前核對系統分工、派工修正、證據規劃、資源探索及讀檔收據能力，詳見[交付與驗收範圍](/docs/configurable-team#交付與驗收範圍)。
+
 `project.autonomy.dispatchRecovery` 預設 `false`。僅在 v2 且啟用系統角色分離時可開啟。需保留唯讀監督與修正後重驗額度。詳見[派工異常監督](/docs/configurable-team#派工異常監督)。
 
 選用 `AI_TEAM_PRIVATE_CONFIG=true` 時，ExecutionSandbox 把 XDG_CONFIG_HOME 指向每個 systemd 單元的私有 /tmp/agent-config。預設關閉，未放寬家目錄權限。重啟後生效。會影響依 XDG 尋找設定的 CLI，先驗證登入與建置，再於實例啟用。獨立驗證仍用私有 HOME，子程序清空環境時不保證保留此值。

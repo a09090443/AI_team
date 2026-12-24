@@ -99,6 +99,72 @@ class DispatchRecoveryTest {
         assertThat(supervisor.budget("42")).containsEntry("remaining",2);
     }
 
+    boolean requireProof;
+    boolean supplyRead;
+    boolean objectOnce;
+
+    void scoped() throws Exception {
+        cycle();
+        ObjectNode tree=json.valueToTree(flow.snapshot.definition());
+        tree.withObject("/project/autonomy").put("scopeRecovery",true).put("autonomousResolution",true).put("capabilityPlanning",true);
+        tree.withObject("/resources").put("enabled",true);
+        flow.snapshot=new TeamDefinition.Snapshot("scoped",json.treeToValue(tree,TeamDefinition.class),
+                repo.toString(),flow.snapshot.assets());
+        requireProof=true;
+        wire();
+    }
+    @Test void scopedRoutesCannotTreatAnInferenceAsAnOwnerDecision() throws Exception {
+        scoped();
+        flow.node="triage";
+        var team=flow.snapshot.definition();
+        var triage=team.nodes().get(flow.node);
+        String prompt=AutonomousResolution.instructions(flow,triage);
+        assertThat(prompt).contains("退回","未要求","intake");
+        var intake=team.nodes().get("intake");
+        assertThat(AutonomousResolution.instructions(flow,intake)).contains("明示禁止","verification_scope");
+        var schema=json.readTree(AutonomousResolution.schema(flow.snapshot.assets().get(intake.schema()),flow,intake));
+        assertThat(schema.at("/properties/delivery_checks/items/required").toString()).contains("product_scope","verification_scope","authority");
+        var entry=report.putArray("resolution").addObject().put("blocker","OWNER");
+        var checks=entry.putArray("resource_checks");
+        assertThat(com.zipe.aiteam.review.ResourcePolicy.confirm(flow,entry,()->fail("不得消耗監督額度"))).isFalse();
+        assertThat(com.zipe.aiteam.review.ResourcePolicy.retry(flow,report)).contains("intake");
+        for(String id:new TreeSet<>(triage.routes().values())) {
+            var target=team.nodes().get(id);
+            if(target!=null && target.kind()==TeamDefinition.Kind.AGENT)
+                checks.addObject().put("node",id).put("operation","").put("basis","需求第 4 條明文禁止外部部署").put("remaining","無獲准環境");
+        }
+        assertThat(com.zipe.aiteam.review.ResourcePolicy.confirm(flow,entry,()->true)).isFalse();
+        assertThat(com.zipe.aiteam.review.ResourcePolicy.confirm(flow,entry,()->false)).isTrue();
+        assertThat(com.zipe.aiteam.review.EvidenceCycle.reserve(flow,LiveSupervisor.Priority.INCIDENT,false)).isOne();
+    }
+    @Test void explicitProhibitionCannotSealAConflictingDraft() throws Exception {
+        scoped();
+        var row=json.createObjectNode();
+        com.zipe.aiteam.review.ResourcePolicy.deliveryFields(flow).forEach(k->row.put(k,"依版本 1 核對"));
+        row.put("authority","禁止傳送至外部").put("verification_scope","外部平台驗收").put("scope_status","CONFLICT");
+        assertThatThrownBy(()->com.zipe.aiteam.review.ResourcePolicy.validateScope(flow,row,"B1"))
+                .hasMessageContaining("B1").hasMessageContaining("不得自行解除禁令");
+        row.put("verification_scope","已登錄的隔離測試").put("scope_status","COMPATIBLE");
+        com.zipe.aiteam.review.ResourcePolicy.validateScope(flow,row,"B1");
+        row.remove("authority");
+        assertThatThrownBy(()->com.zipe.aiteam.review.ResourcePolicy.validateScope(flow,row,"B1")).hasMessageContaining("authority");
+    }
+    @Test void summaryCannotCloseScopedRecovery() throws Exception {
+        scoped();
+        assertThatThrownBy(this::check).isInstanceOf(IllegalArgumentException.class);
+        assertThat(states).contains(State.VERIFYING,State.BLOCKED).doesNotContain(State.VERIFIED);
+    }
+    @Test void freshObjectionReusesDiagnosisAndRequiresIndependentRead() throws Exception {
+        scoped();
+        supplyRead=true;
+        objectOnce=true;
+        report.withObject("/handoff").put("role","tester").put("reason","原始理由");
+        var outcome=check();
+        assertThat(outcome.assignment().role()).isEqualTo("tester");
+        assertThat(states).containsExactly(State.DETECTED,State.DIAGNOSED,State.ASSIGNED,State.RETURNED,State.VERIFYING,State.VERIFIED);
+        assertThat(calls).hasSize(3);
+        assertThat(supervisor.budget("42")).containsEntry("remaining",1);
+    }
     void wire() throws Exception {
         var props=mock(AiTeamProperties.class);
         when(props.homePath()).thenReturn(tmp);
@@ -109,6 +175,7 @@ class DispatchRecoveryTest {
         for(String id:List.of("claude-code","codex")) {
             var runtime=mock(AgentRuntime.class);
             when(runtime.id()).thenReturn(id);
+            when(runtime.sessionTranscript(any(),eq("fresh"))).thenReturn(Optional.of(tmp.resolve("session.jsonl")));
             when(runtime.statePaths(any())).thenReturn(List.of(tmp.resolve("state")));
             when(runtime.escalationPins(any())).thenReturn(List.of());
             when(runtime.permitsCommand(any(),any())).thenReturn(true);
@@ -139,6 +206,23 @@ class DispatchRecoveryTest {
     }
     JsonNode answer(AgentRuntime.RuntimeRequest r) throws Exception {
         var keys=json.readTree(r.jsonSchema()).path("properties");
+        if(keys.has("sources")) {
+            assertThat(Files.readString(r.systemPromptFile())).contains("開啟依據原檔").doesNotContain("只看提供的摘要");
+            var item=json.createObjectNode().put("verdict","ALIGNED").put("concern","ROLE").put("evidence","依據交接規格");
+            var files=item.putArray("sources");
+            if(supplyRead) {
+                files.add("contract.md");
+                Files.writeString(tmp.resolve("session.jsonl"),"""
+                        {"sessionId":"fresh","timestamp":"%s","type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Read","input":{"file_path":"contract.md"}}]}}
+                        {"sessionId":"fresh","timestamp":"%s","type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"test plan"}]}}
+                        """.formatted(java.time.Instant.now(),java.time.Instant.now()));
+            }
+            return item;
+        }
+        if(requireProof && objectOnce && keys.has("verdict")) {
+            objectOnce=false;
+            return json.createObjectNode().put("verdict","NEEDS_EVIDENCE").put("concern","ROLE").put("evidence","請補查交接原文");
+        }
         if(keys.has("incident")) {
             var event=flow.dispatchIncidents.values().iterator().next();
             return json.valueToTree(new Order(event.id(),"REVISE",event.producer(),"候選無此角色","更正選角","確認測試專業"));

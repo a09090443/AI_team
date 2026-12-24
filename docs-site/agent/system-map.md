@@ -6,6 +6,8 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 # 系統全貌
 
+`scopeRecovery` 由 `ResourcePolicy` 提供交付範圍欄位及分流查核，`Traceability` 在封存前驗證，`TaskContract` 傳遞同版線索。`DispatchRecovery` 可沿用本次補證要求，`LiveSupervisor` 透過 `CommandRuns` 核對重驗的讀檔紀錄。
+
 `review/EvidenceCycle` 提供情境證據欄位與核對紀錄。`OperationProof` 在固定操作邊界量測配置指定的輸出。`AutonomousResolution` 共用前置缺口判斷，角色選擇查證方法，獨立核對後才可採納。
 
 `FlowReports` 於派工採納前使用 `agents/DispatchRecovery`。`ConfiguredExecutor` 呼叫監督與唯讀修正，`LiveSupervisor` 計算共用額度，`FlowEngine` 恢復時核對上游收據。參見[派工異常監督](/docs/configurable-team#派工異常監督)。
