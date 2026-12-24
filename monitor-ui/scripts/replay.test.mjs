@@ -1,7 +1,7 @@
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
 import { taskPlan } from '../src/taskPlan.ts';
-import { collaborators, replaySteps, callStats, eventKey, eventNode, frames, participants, project } from '../src/replay.ts';
+import { assistedSteps, supportLabel, collaborators, replaySteps, callStats, eventKey, eventNode, frames, participants, project } from '../src/replay.ts';
 
 const graph = { revision: 'v2', history: [], nodes: [{id:'compile'}, {id:'check'}] };
 const at = i => new Date(i * 1000).toISOString();
@@ -124,6 +124,15 @@ test('協作依同版呼叫起訖並行、倒帶，不能覆寫主角色的工�
   assert.equal(project(graph,events,1).last.size,0);
   assert.deepEqual(replaySteps(graph,events).map(x=>x.count),[1,1,1,1]);
   assert.equal(collaborators([]).length,0);
+});
+test('補證等協作呼叫只在進行中掛回所協助的步驟，標籤與 Slack 用語一致', () => {
+  const evidence = { node:'implementation', actor:'tester', call_type:'EVIDENCE', config_revision:'v2', status:'OK' };
+  const events = frames([], [], [{...evidence,id:1,at:at(1),finished_at:at(3)},
+    {...evidence,id:2,actor:'rules',call_type:'UNKNOWN_KIND',node:'plan',at:at(2),finished_at:at(4)}]);
+  const running = assistedSteps(collaborators(events.slice(0,2)));
+  assert.deepEqual([...running], [['implementation',['獨立補證 · tester']],['plan',['UNKNOWN_KIND · rules']]]);
+  assert.equal(assistedSteps(collaborators(events)).size,0);
+  assert.deepEqual(['EVIDENCE','OBSERVER','RULES'].map(supportLabel),['獨立補證','獨立核對','實作前準備']);
 });
 test('派工失敗限系統固定前綴，不從 PM 摘要猜測派工', () => {
   const events = frames([audit(1,'REJECTED','節點 compile：自主派工未通過：檢核未通過'),

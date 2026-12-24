@@ -322,7 +322,12 @@ ol.sequence li.switch { border-color: var(--running); background: var(--running-
   min-width: 0;
 }
 .workshop .react-flow__node-default { padding: 0; border: none; background: transparent; }
-.workshop .gnode { color: #203735; }
+.workshop .gnode { color: #203735; position: relative; }
+.workshop .gnode-support {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 1; padding: 0 6px; line-height: 21px;
+  border: 1px dashed #6441b0; border-radius: 8px; background: #efe8ff; color: #4a2f8f;
+  font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .workshop .gnode-id, .workshop .gnode-role, .workshop .gnode-status {
   background: #fffdf4; padding: 0 6px; line-height: 23px; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; font-size: 14px; color: #203735;

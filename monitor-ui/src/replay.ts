@@ -57,9 +57,9 @@ export function frames(rows: AuditRow[], attempts: Attempt[], stages: Call[] = [
     const base = { id: c.id, node: support ? undefined : c.node, support, role: c.actor, actor: c.actor, revision: c.config_revision };
     const start = Date.parse(c.at);
     const finish = Date.parse(c.finished_at ?? '');
-    if (start > since && start <= until && (!support || finish >= start || c.status === 'RUNNING')) boundaries.push({ ...base, at: c.at, action: support ? 'SUPPORT_START' : 'STAGE_START', detail: support ? support.type + ' 開始' : '階段呼叫開始' });
+    if (start > since && start <= until && (!support || finish >= start || c.status === 'RUNNING')) boundaries.push({ ...base, at: c.at, action: support ? 'SUPPORT_START' : 'STAGE_START', detail: support ? supportLabel(support.type) + ' 開始' : '階段呼叫開始' });
     if (c.finished_at && finish >= start && finish > since && finish <= until)
-      boundaries.push({ ...base, at: c.finished_at, action: support ? 'SUPPORT_END' : 'STAGE_END', detail: support ? support.type + ' 結束' : '階段呼叫結束', result: c.status,
+      boundaries.push({ ...base, at: c.finished_at, action: support ? 'SUPPORT_END' : 'STAGE_END', detail: support ? supportLabel(support.type) + ' 結束' : '階段呼叫結束', result: c.status,
         issue: ['ERROR', 'FAILED', 'FAIL', 'BLOCKED'].includes(c.status) ? '呼叫異常' : undefined });
   }
   return [...boundaries, ...rows.map(auditFrame), ...attempts.map(reportFrame)].sort((a, b) =>
@@ -157,9 +157,21 @@ export function replaySteps(graph: GraphResult, events: Frame[]) {
 }
 
 export function supportLabel(type: string) {
+  // 與 Slack 進度（RoleProgress）用語一致；未列出的類型保留原代碼，方便回查 agent_execution.call_type。
   const labels: Record<string,string> = { LIVE_REVIEW: '獨立查核', DISPATCH: '總控選角', EXPLAIN: '任務說明',
-    CONSULT: '角色諮詢', SUPERVISION: '執行監督' };
+    CONSULT: '角色諮詢', SUPERVISION: '執行監督', EVIDENCE: '獨立補證', OBSERVER: '獨立核對', RULES: '實作前準備',
+    SUPPORT: '協作查證', DISPATCH_RECOVERY: '派工修正', DIALOGUE: '角色對話' };
   return labels[type] ?? type;
+}
+
+/** 把仍在進行的協作呼叫掛回它協助的步驟；只依呼叫紀錄的 node，不從自由文字猜。 */
+export function assistedSteps(team: ReturnType<typeof collaborators>) {
+  const map = new Map<string, string[]>();
+  for (const { actor, event, running } of team) {
+    const stage = event.support?.stage;
+    if (running && stage) map.set(stage, [...(map.get(stage) ?? []), `${supportLabel(event.support!.type)} · ${actor}`]);
+  }
+  return map;
 }
 
 // 按呼叫 ID 追蹤，平行呼叫的結束事件不應熄滅另一個尚在執行的工作。

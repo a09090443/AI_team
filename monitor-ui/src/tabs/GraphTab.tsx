@@ -3,7 +3,7 @@ import { Background, Controls, MarkerType, Position, ReactFlow, type Edge, type 
 import dagre from '@dagrejs/dagre';
 import { Robot } from '../Robot';
 import { formatTime, useApi, useRoster } from '../api';
-import { collaborators, matches, supportLabel, eventKey, eventNode, type Call, type Frame } from '../replay';
+import { assistedSteps, collaborators, matches, supportLabel, eventKey, eventNode, type Call, type Frame } from '../replay';
 import { StageStats, useLiveEvents, WorkflowEvents } from './WorkflowEvents';
 import type { Brief, GraphEdge, GraphResult } from '../types';
 import { fixedNodeSize, runningSteps, taskPlan } from '../taskPlan';
@@ -161,7 +161,10 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
     : filtered && data ? [...events].reverse().find(e => eventNode(data, e)?.id === filtered.id) : currentFrame;
   const assisting = event?.support && data && matches(data, event.revision) ? event : undefined;
   const linked = event && data ? eventNode(data, event) : undefined;
-  const focus = !workshop ? selected : assisting ? undefined : view ? filtered?.id ?? linked?.id ?? view.focus : pinned ? linked?.id :
+  // 只列仍在進行的協作呼叫；即時模式資料不完整時不顯示，避免把已結束的呼叫畫成正在協助。
+  const helping = useMemo(() => workshop && (view || (!feed.error && !feed.more)) ? assistedSteps(team) : new Map<string, string[]>(),
+    [workshop, team, view, feed.error, feed.more]);
+  const focus = !workshop ? selected : assisting ? data?.nodes.find(n => n.id === assisting.support?.stage)?.id : view ? filtered?.id ?? linked?.id ?? view.focus : pinned ? linked?.id :
     filtered?.id ?? (linked && running?.has(linked.id) ? linked.id : running?.values().next().value) ?? data?.activeNode ?? linked?.id ?? data?.current;
   const node = data?.nodes.find(n => n.id === focus);
   const replayNode = filtered ?? linked ?? data?.nodes.find(n => n.id === view?.focus);
@@ -235,6 +238,7 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
       }
       if (working) label = workshop ? '呼叫執行中' : '執行中';
       const current = view ? view.focus === n.id : n.current;
+      const helpers = helping.get(n.id);
       return {
         id: n.id,
         position: position(n.id),
@@ -242,7 +246,9 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
         targetPosition: planning || view ? Position.Left : Position.Top,
         data: {
           label: (
-            <div className="gnode" title={n.note || `${n.id} · ${role || n.roleName || n.role || n.kind}`}>
+            <div className="gnode" title={n.note || `${n.id} · ${role || n.roleName || n.role || n.kind}`
+              + (helpers ? `\n協作中：${helpers.join('、')}` : '')}>
+              {helpers && <div className="gnode-support">協作中 · {helpers.join('、')}</div>}
               {workshop && <Robot role={role || n.role || n.kind} working={working} blocked={status === 'blocked'} />}
               <div className="gnode-id">{n.id}</div>
               <div className="gnode-role">{role && role !== n.role ? role : n.roleName ?? n.role ?? n.kind}</div>
@@ -268,7 +274,7 @@ export function GraphTab({ taskId, refresh }: { taskId: string; refresh: number 
         markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--running)' } });
     }
     return { nodes, edges };
-  }, [data, position, focus, showControl, view, planning, workshop, running, height]);
+  }, [data, position, focus, showControl, view, planning, workshop, running, height, helping]);
 
   const graphKey = planning || view ? JSON.stringify(data?.nodes.map(n => n.id)) : mode;
 
