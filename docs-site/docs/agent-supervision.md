@@ -39,7 +39,17 @@
 
 完工核對的 `checks` 以本輪系統列出的 ID 為準。五問建議、工具重驗（`RECHECK-`）、逐項計畫（`AC/`、`PLAN/`）及待重判介入（`LIVE-`）各列一次。沒有項目時填空陣列。收據編號、操作名稱與檔名放在 `evidence`。漏列、重複或多列都不採信。
 
-**計畫核准收據**（2026-12-24 起）：完工核對輸入會附上系統保存的測試計畫核准收據（`CompletionReview.approvedPlans`）。來源是本節點的 `plan`；未設定時取快照中全部 `TEST_PLAN` 節點。只附 `PlanApproval.isCurrent` 判定有效的收據，也就是計畫內容雜湊、需求基準、配置版本與驗收負責人都和目前任務相符；核准閘門、決策監督的「本版有效計畫核准鍵」與實作者提示都用同一個判斷。附上該核准版本中與本輪 `done_when.criteria` 相關情境的 `preconditions`、`steps`、`operation_ids`，及計畫的 `handoff`。`owner_field` 是需求負責人欄位；`autoApprovePlanWhenValid` 自動核准時，不代表本人操作。核准計畫列給本步的修改屬授權範圍，non_goals 的理由說明不能單獨構成違約。與 non_goals 或 protected_paths 明列的禁改項目衝突時，核對者要同時引用兩者，並說明是契約衝突，交由分流處理；核准不會凌駕禁改項目，也不改變沙箱與寫入路徑。計畫內容以整個情境為單位放入，總長約 16,000 字元，單一欄位 1,500 字元、`handoff` 2,000 字元，不在 JSON 中間截斷。超出預算的情境列在 `omitted_scenarios`，過長欄位只附開頭並標示「已截斷，原長 N 字元」，列在 `truncated_fields`，該筆收據並標記 `truncated: true`。提示會要求核對者：未附或截斷的部分不能當成授權依據，只依該部分才能成立的檢查回 `UNVERIFIED`，避免後段被截掉的限制條件讓授權看起來更寬。之前核對者看不到這份收據，只能把實作者轉述的核准當成不可信資料，因此可能反覆回 `UNVERIFIED`。
+**計畫核准收據**（2026-12-24 起）：完工核對輸入會附上系統保存的測試計畫核准收據（`CompletionReview.approvedPlans`）。來源是本節點的 `plan`；未設定時取快照中全部 `TEST_PLAN` 節點。只附 `PlanApproval.isCurrent` 判定有效的收據，也就是計畫內容雜湊、需求基準、配置版本與驗收負責人都和目前任務相符；核准閘門、決策監督的「本版有效計畫核准鍵」與實作者提示都用同一個判斷。附上該核准版本中與本輪 `done_when.criteria` 相關情境的 `preconditions`、`steps`、`operation_ids`，及計畫的 `handoff`。`owner_field` 是需求負責人欄位；`autoApprovePlanWhenValid` 自動核准時，不代表本人操作。核准計畫列給本步的修改屬授權範圍，non_goals 的理由說明不能單獨構成違約。與 non_goals 或 protected_paths 明列的禁改項目衝突時，核對者要同時引用兩者，並說明是契約衝突，交由分流處理；核准不會凌駕禁改項目，也不改變沙箱與寫入路徑。核對者以前只能看到實作者轉述的核准，可能反覆回 `UNVERIFIED`。
+
+**收據長度與缺漏判讀**：`approvedPlans` 回傳的整段文字上限為 16,000 個 Java UTF-16 單位，包含前言、JSON 跳脫與分隔符號、缺漏摘要和警語。此上限只適用於核准收據區塊。系統先保留摘要空間。多份計畫依快照中節點的迭代順序共用剩餘空間，先放入的計畫可能用完後續計畫的預算。各計畫內依序放入整筆情境，保持 JSON 可解析。
+
+單一欄位最多取原文前 1,500 個單位，`handoff` 最多取 2,000 個，截斷時附原長。若切點落在 UTF-16 代理對中間，會少取一個單位，避免留下半個字元。若剩餘空間放不下序列化後的 `handoff`，會省略該欄位並計入不完整欄位。
+
+- `omitted_scenarios` 列出未附情境，`omitted_count` 是該計畫未附的情境總數。
+- `truncated_fields` 列出不完整欄位，`truncated_fields_count` 包含未附情境中超過欄位上限的欄位，與未附情境數不可相加。
+- 放不下計畫標頭與必要摘要時，陣列末尾的摘要以 `omitted_plans`、`omitted_plans_count` 記錄未附計畫與總數。
+
+每份清單依剩餘空間最多列 40 筆完整識別碼，總數包含未列項目。有缺漏的收據或摘要會標示 `truncated: true`。未附或截斷的內容不能當成授權依據。若只能依該內容判定，核對者應回 `UNVERIFIED`。啟用 `evidenceRecovery` 時沿用既有缺證補查流程，未保證能取得省略的計畫原文。
 
 `EvidenceCycle.checks` 從本輪契約的 `done_when.criteria` 產生 `AC/`，從測試計畫收據中符合條件且有 `proof` 的情境產生 `PLAN/`。若本輪沒有列出 `AC/`，即使補證文字引用了工作單編號，也不能自行加上 `AC/` 填入回覆。稽核只顯示 `IllegalArgumentException` 時，先比對當輪提示的 ID 清單與原始回覆，再核對契約引文、差異行及收據是否一致。例外名稱本身無法指出哪一項檢查失敗。
 

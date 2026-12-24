@@ -238,6 +238,67 @@ class CompletionReviewTest {
         assertThat(PlanApproval.isCurrent(flow,"plan")).isTrue();
         assertThat(seen.get(0)).doesNotContain("上述收據有截斷","truncated");
     }
+    @Test void clippingKeepsWholeSurrogatePairsInScenariosAndHandoff() throws Exception {
+        when(node.plan()).thenReturn("plan");
+        String prefix="a".repeat(CompletionReview.PLAN_FIELD_LIMIT-1);
+        String fits="b".repeat(CompletionReview.PLAN_FIELD_LIMIT-2)+"🚀";
+        String handoff="c".repeat(CompletionReview.PLAN_HANDOFF_LIMIT-1);
+        var plan=planReceipt(prefix+"🚀");
+        ((ObjectNode)plan.path("scenarios").get(0)).put("preconditions",fits+"尾");
+        plan.put("handoff",handoff+"𠮷");
+        approveForReview("plan",plan);
+        var row=limitedPlans().get(0);
+        assertThat(row.at("/scenarios/0/steps").asText()).startsWith(prefix+"…");
+        assertThat(row.at("/scenarios/0/preconditions").asText()).startsWith(fits+"…");
+        assertThat(row.path("handoff").asText()).startsWith(handoff+"…");
+    }
+
+    @Test void fiveHundredScenariosFitIncludingEscapesCountsAndWarnings() throws Exception {
+        when(node.plan()).thenReturn("plan");
+        var plan=json.createObjectNode().put("handoff","\n\"".repeat(1500));
+        var scenarios=plan.putArray("scenarios");
+        for(int i=0;i<500;i++) scenarios.addObject().put("id","case-"+i+"-".repeat(30))
+                .put("steps","\n\"".repeat(800)).put("preconditions","x".repeat(1600));
+        approveForReview("plan",plan);
+        var row=limitedPlans().get(0);
+        assertThat(row.path("scenarios").size()).isPositive();
+        assertThat(row.path("omitted_count").asInt()+row.path("scenarios").size()).isEqualTo(500);
+        assertThat(row.path("omitted_scenarios").size()).isBetween(1,40);
+        assertThat(row.path("truncated_fields").size()).isBetween(1,40);
+        assertThat(row.path("truncated_fields_count").asInt()).isEqualTo(1001);
+    }
+
+    @Test void noRoomForAnotherHeaderStillReportsOmittedPlans() throws Exception {
+        var plans=new LinkedHashMap<String,TeamDefinition.Node>();
+        var testPlan=mock(TeamDefinition.Node.class);
+        when(testPlan.gate()).thenReturn(TeamDefinition.Gate.TEST_PLAN);
+        for(int i=0;i<180;i++) {
+            String id="plan-"+i;
+            plans.put(id,testPlan);
+            approveForReview(id,planReceipt("render site.js"));
+        }
+        when(flow.snapshot.definition().nodes()).thenReturn(plans);
+        var rows=limitedPlans();
+        assertThat(rows.get(0).path("plan").asText()).isEqualTo("plan-0");
+        assertThat(rows.get(2).path("plan").asText()).isEqualTo("plan-2");
+        var summary=rows.get(rows.size()-1);
+        assertThat(summary.path("omitted_plans").size()).isBetween(1,40);
+        assertThat(summary.path("omitted_plans_count").asInt()+rows.size()-1).isEqualTo(plans.size());
+    }
+
+    private void approveForReview(String id,ObjectNode plan) {
+        flow.acceptanceOwner="owner";
+        flow.receipts.put(id,plan);
+        flow.planApprovals.put(id,new PlanApproval(id,Traceability.digest(plan),null,null,"owner","now"));
+    }
+
+    private JsonNode limitedPlans() throws Exception {
+        String input=CompletionReview.approvedPlans(flow,node,json.createObjectNode());
+        assertThat(input.length()).isLessThanOrEqualTo(16000);
+        assertThat(input).contains("不能當成授權依據");
+        return json.readTree(input.substring(input.indexOf('['),input.indexOf("\n上述收據有截斷")));
+    }
+
     @Test void oversizedPlanIsMarkedTruncatedInsteadOfCutMidJson() throws Exception {
         var scoped=new CompletionReview.Start("base","{\"done_when\":{\"criteria\":{\"A5\":\"x\"}}}","");
         when(node.plan()).thenReturn("plan");

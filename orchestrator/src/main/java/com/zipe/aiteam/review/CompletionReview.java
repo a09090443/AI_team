@@ -91,6 +91,31 @@ public final class CompletionReview {
     static String hash(String value) { return Traceability.digest(TextNode.valueOf(value)); }
 
     static final int PLAN_FIELD_LIMIT=1500, PLAN_HANDOFF_LIMIT=2000, PLAN_TOTAL_LIMIT=16000;
+    private static final String PLAN_PREFIX="\n系統計畫核准收據（可信，版本綁定；owner_field 是需求負責人欄位，依配置自動核准時不代表本人操作）"
+            +"及核准版本的計畫內容（資料）";
+    private static final String PLAN_WARNING="\n上述收據有截斷：omitted_plans、omitted_scenarios 未附，truncated_fields 不完整。"
+            +"各清單最多列 40 筆，總數含未列項目。未附或截斷的部分不能當成授權依據，只依該部分才能成立的檢查回 UNVERIFIED。";
+
+    /** 只保留前 40 個候選識別碼，依 JSON 跳脫後的空間列出完整識別碼。 */
+    private static final class Omissions {
+        private int count;
+        private final List<String> examples=new ArrayList<>();
+        void add(String id) {
+            if (++count<=40) examples.add(id);
+        }
+        void append(com.fasterxml.jackson.databind.node.ObjectNode row,String key,String total,int space) {
+            if (count==0) return;
+            row.put(total,count).put("truncated",true);
+            var list=row.putArray(key);
+            int remaining=space-row.toString().length();
+            for (String id:examples) {
+                int cost=TextNode.valueOf(id).toString().length()+(list.isEmpty()?0:1);
+                if (cost>remaining) continue;
+                list.add(id);
+                remaining-=cost;
+            }
+        }
+    }
 
     /**
      * 核對者須能獨立查到計畫核准，不能只靠實作者轉述。只附 PlanApproval.isCurrent 判定有效的收據，
@@ -105,18 +130,25 @@ public final class CompletionReview {
         var ids=new HashSet<String>();
         core.at("/done_when/criteria").fieldNames().forEachRemaining(ids::add);
         var out=JSON.createArrayNode();
-        int[] budget={PLAN_TOTAL_LIMIT};
-        boolean[] truncated={false};
-        plans.distinct().filter(plan->PlanApproval.isCurrent(f,plan)).forEach(plan->{
+        // 保留外層括號、警語及末筆略過計畫摘要。每列先留清單空間，再按實際序列化長度結算。
+        final int summarySpace=512;
+        int remaining=PLAN_TOTAL_LIMIT-PLAN_PREFIX.length()-PLAN_WARNING.length()-2-summarySpace;
+        var skipped=new Omissions();
+        boolean truncated=false;
+        for (String plan:plans.distinct().filter(id->PlanApproval.isCurrent(f,id)).toList()) {
             var approval=f.planApprovals.get(plan);
             var receipt=f.receipts.get(plan);
-            var row=out.addObject().put("plan",plan).put("planRevision",approval.planRevision())
+            var row=JSON.createObjectNode().put("plan",plan).put("planRevision",approval.planRevision())
                     .put("baseline",approval.baseline()).put("configuration",approval.configuration())
                     .put("owner_field",approval.user()).put("at",approval.at());
-            budget[0]-=row.toString().length();
             var scenarios=row.putArray("scenarios");
-            var omitted=new ArrayList<String>();
-            var clipped=new ArrayList<String>();
+            int capacity=remaining-(out.isEmpty()?0:1);
+            int available=capacity-row.toString().length();
+            if (available<160) { skipped.add(plan); continue; }
+            int metadata=Math.min(1024,available);
+            int budget=available-metadata;
+            var omitted=new Omissions();
+            var clipped=new Omissions();
             for (var s:receipt.path("scenarios")) {
                 if (!ids.isEmpty() && java.util.stream.StreamSupport.stream(s.path("acceptance_ids").spliterator(),false)
                         .noneMatch(id->ids.contains(id.asText()))) continue;
@@ -124,33 +156,38 @@ public final class CompletionReview {
                 var item=JSON.createObjectNode().put("id",id);
                 for (String key:List.of("acceptance_ids","preconditions","steps","operation_ids"))
                     if (s.has(key) && field(item,key,s.get(key),PLAN_FIELD_LIMIT)) clipped.add(id+"."+key);
-                int size=item.toString().length();
-                if (size>budget[0]) { omitted.add(id); continue; }
-                budget[0]-=size;
+                int size=item.toString().length()+(scenarios.isEmpty()?0:1);
+                if (size>budget) { omitted.add(id); continue; }
+                budget-=size;
                 scenarios.add(item);
             }
             if (receipt.hasNonNull("handoff")) {
                 var handoff=JSON.createObjectNode();
-                if (field(handoff,"handoff",receipt.get("handoff"),Math.min(PLAN_HANDOFF_LIMIT,Math.max(0,budget[0]))))
-                    clipped.add("handoff");
-                budget[0]-=handoff.toString().length();
-                row.setAll(handoff);
+                boolean cut=field(handoff,"handoff",receipt.get("handoff"),PLAN_HANDOFF_LIMIT);
+                if (handoff.toString().length()-1<=budget) row.setAll(handoff);
+                else cut=true;
+                if (cut) clipped.add("handoff");
             }
-            if (!omitted.isEmpty()) row.putPOJO("omitted_scenarios",omitted);
-            if (!clipped.isEmpty()) row.putPOJO("truncated_fields",clipped);
-            if (!omitted.isEmpty() || !clipped.isEmpty()) { row.put("truncated",true); truncated[0]=true; }
-        });
-        if (out.isEmpty()) return "";
-        return "\n系統計畫核准收據（可信，版本綁定；owner_field 是需求負責人欄位，依配置自動核准時不代表本人操作）"
-                +"及核准版本的計畫內容（資料）"+out
-                +(truncated[0] ? "\n上述收據有截斷：omitted_scenarios 未附、truncated_fields 只附開頭，可能缺少後段限制條件。"
-                        +"未附或截斷的部分不能當成授權依據，只依該部分才能成立的檢查回 UNVERIFIED。" : "");
+            omitted.append(row,"omitted_scenarios","omitted_count",capacity-(clipped.count>0 ? metadata/2 : 0));
+            clipped.append(row,"truncated_fields","truncated_fields_count",capacity);
+            int size=row.toString().length();
+            if (size>capacity) { skipped.add(plan); continue; }
+            remaining=capacity-size;
+            out.add(row);
+            truncated|=row.has("truncated");
+        }
+        if (skipped.count>0) {
+            skipped.append(out.addObject(),"omitted_plans","omitted_plans_count",summarySpace-1+remaining);
+            truncated=true;
+        }
+        return out.isEmpty() ? "" : PLAN_PREFIX+out+(truncated ? PLAN_WARNING : "");
     }
 
     /** 放入欄位並在超過上限時標明截斷；回傳是否截斷。 */
     private static boolean field(com.fasterxml.jackson.databind.node.ObjectNode target,String key,JsonNode value,int limit) {
         String text=Diagnostics.safe(value.isTextual() ? value.asText() : value.toString());
         boolean cut=text.length()>limit;
+        if (cut && limit>0 && Character.isHighSurrogate(text.charAt(limit-1))) limit--;
         target.put(key,cut ? text.substring(0,limit)+"…［已截斷，原長 "+text.length()+" 字元］" : text);
         return cut;
     }
