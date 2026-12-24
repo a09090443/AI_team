@@ -26,6 +26,12 @@ const repairStates: Record<string,string> = {
   VERIFYING:'重驗中', VERIFIED:'派工重驗通過', BLOCKED:'仍受阻',
 };
 type RecoveryData = Shared & {
+  supervisionBudget?: {limit?:number;used?:number;remaining?:number};
+  routeChecks?: Record<string,Record<string,{pending:string[];roles:string[];required:string[];reason:string}>>;
+  proofPlans?: Record<string,{criterion:string;proof:{source:string;alternative:string;producer:string;verifier:string;required_at:string}}>;
+  evidenceWork?: Record<string,{node:string;owner:string;inspector:string;gap:string;state:string;findings:string}>;
+  evidenceReviews?: Record<string,{node:string;round:number;state:string;verdict:string;evidence:string;source:string;checks:Json}>;
+  operationHistory?: Record<string,Json>;
   dispatchIncidents?: Record<string,DispatchIncident>;
   requirementReviews?: Review[];
   requirementSeal?: {baseline: string; draft: string};
@@ -53,6 +59,11 @@ export function Recovery({ taskId, refresh }: Props) {
   const [recoveryOnly, setRecoveryOnly] = useState(false);
   if (error) return <p className="error">排錯紀錄讀取失敗：{error}</p>;
   if (!data) return <Empty>載入排錯紀錄中…</Empty>;
+  const budget=data.supervisionBudget;
+  const plans=Object.entries(data.proofPlans??{});
+  const reviews=Object.entries(data.evidenceReviews??{}).reverse();
+  const routes=Object.entries(data.routeChecks??{}).reverse();
+  const work=Object.entries(data.evidenceWork??{}).reverse();
   const incidents = Object.entries(data.dispatchIncidents ?? {}).reverse();
   const events = recoveryOnly ? data.events.filter(e => ['RECOVERY','REJECTED','DISPATCH'].includes(e.action)) : data.events;
   const blocks = Object.entries(data.blockedFindings ?? {});
@@ -68,6 +79,31 @@ export function Recovery({ taskId, refresh }: Props) {
       {data.executionRecovery && <Stat label="已用諮詢題數" value={data.consultUsed ?? '—'} hint="含共用額度的需求回問" />}
       <Stat label="派工紀錄" value={data.assignmentHistory?.length ?? 0} />
     </div> : <Empty>沒有流程快照，僅列出可用的歷史紀錄。</Empty>}
+    {(plans.length+reviews.length+routes.length+work.length>0 || budget?.limit!=null) && <section className="card questions evidence-cycle">
+      <h2>驗收證據與派工</h2>
+      {budget?.limit!=null && <p>監督額度　已用 <strong>{budget.used} / {budget.limit}</strong>　剩餘 {budget.remaining} 次
+        <span className="muted">　全任務共用，保留與拒絕原因見下方恢復事件。</span></p>}
+      {reviews.map(([key,r],i)=><details key={key} open={i===0}>
+        <summary>{r.node} · 第 {r.round} 輪　模型 {r.verdict}　核對 {r.state}</summary>
+        <p>{r.evidence}</p><small>來源識別　{r.source}</small><JsonBlock summary="逐項依據與反證" value={r.checks}/>
+      </details>)}
+      {work.map(([key,w])=><details key={key}>
+        <summary>補證 · {w.node}　{w.owner} → {w.inspector}　{w.state}</summary>
+        <p>{w.gap}</p><p>回覆僅供查證，尚須獨立核對。</p><JsonBlock value={w.findings} summary="補證回覆"/>
+      </details>)}
+      {routes.map(([key,options],i)=><details key={key} open={i===0}>
+        <summary>派工前檢查 · {key}</summary>
+        {Object.entries(options).map(([id,r])=><div className="question" key={id}>
+          <strong>{id} · {r.roles.join('、')}</strong><div>相依　{r.required.join('、')||'無'}<small>{r.reason || '未發現待補驗前置，執行前仍須檢查授權。'}</small></div>
+        </div>)}
+      </details>)}
+      {plans.map(([key,p])=><details key={key}>
+        <summary>計畫 · {key}　{p.criterion}</summary>
+        <p>{p.proof.producer} → {p.proof.verifier}　最遲於 {p.proof.required_at} 查核</p>
+        <p>依據　{p.proof.source}</p><p>替代方式　{p.proof.alternative}</p>
+      </details>)}
+      {Object.entries(data.operationHistory??{}).map(([id,refs])=><JsonBlock key={id} value={refs} summary={id+' · 操作收據索引（須重驗版本）'}/>)}
+    </section>}
     {incidents.length > 0 && <section className="card questions">
       <h2>派工異常 · {incidents.length} 筆</h2>
       <p className="muted">最新事件在上方。重驗只核對派工決策，實際接手與執行請查對應的派工紀錄。</p>

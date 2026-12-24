@@ -95,7 +95,7 @@ public final class Traceability {
         String invalid = firstProblem(
                 () -> QaGate.planReason(plan), () -> requirementsReason(baseline(flow), flow),
                 () -> FileComparison.planReason(plan), () -> JsonAdditionsComparison.planReason(plan, flow.snapshot.definition()),
-                () -> ProtectedPathFallback.planReason(plan));
+                () -> ProtectedPathFallback.planReason(plan), () -> com.zipe.aiteam.review.EvidenceCycle.validatePlan(flow,plan));
         if (invalid != null) return invalid;
         if (flow.baselineRevision == null || !flow.baselineRevision.equals(plan.path("baseline_revision").asText()))
             return "測試計畫引用的需求基準版本不符";

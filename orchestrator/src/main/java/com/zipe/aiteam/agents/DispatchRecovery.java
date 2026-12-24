@@ -192,6 +192,9 @@ public final class DispatchRecovery {
                 }
             }
             try {
+                if(event.state==State.DETECTED && event.kind==Kind.PREFLIGHT
+                        && com.zipe.aiteam.review.EvidenceCycle.enabled(f))
+                    throw new Fault(Kind.PREFLIGHT,"前置未齊，交回原決策者限次重規劃。"+event.actual);
                 if(event.state==State.DETECTED) diagnose();
                 if(event.state==State.DIAGNOSED) deliver();
                 if(event.state==State.RETURNED || event.state==State.VERIFYING || event.state==State.VERIFIED)
@@ -235,7 +238,7 @@ public final class DispatchRecovery {
             return options;
         }
         void diagnose() throws Exception {
-            if(f.systemRetries.putIfAbsent(c.retryKey,1)!=null) throw new IllegalArgumentException("同一交接修正機會已用完");
+            if(f.systemRetries.containsKey(c.retryKey)) throw new IllegalArgumentException("同一交接修正機會已用完");
             var options=options();
             var assets=f.snapshot.assets();
             var result=c.channel.call(new Request(id,SUPERVISOR,assets.get(PROMPT),facts()+"，合法修正配對 "+options,assets.get(SCHEMA),true));
@@ -256,6 +259,7 @@ public final class DispatchRecovery {
             String duty=patch?"只修正本輪選角與理由，保留原始需求、目標、權限及驗收。role 必須逐字選用合格候選，reason 說明查證依據。":
                     "僅提供可追溯的查證結果或合法替代方案，寫明來源，不得執行操作或代為核准。";
             if(!"dispatch".equals(event.field) && patch) duty+=" 只輸出原交接要替換的兩個欄位，理由限 1000 個 UTF-16 單位。";
+            if(f.systemRetries.putIfAbsent(c.retryKey,1)!=null) throw new IllegalArgumentException("同一交接修正機會已用完");
             save(State.ASSIGNED,order,null,"已保留唯一修正機會，尚待執行收據");
             JsonNode reply=c.channel.call(new Request(id,order.owner,duty,facts()+"，監督查核資料 "+order,patch?PATCH:FINDING,false));
             requireText(reply,patch?Set.of("role","reason"):Set.of("finding","source"),false);

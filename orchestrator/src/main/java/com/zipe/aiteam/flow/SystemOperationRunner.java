@@ -277,7 +277,7 @@ public final class SystemOperationRunner implements AutoCloseable {
                 for (String write : op.writes()) Files.createDirectories(OperationContract.resolve(workspace, write));
             }
             String unit = unitPrefix + taskId + "-op-" + UUID.randomUUID();
-            proof.begin(id);
+            proof.begin(id,operation);
             runningUnit = unit;
             active = operation + " " + id + " " + started;
             exit = launcher.run(unit, policy, directory, argv, log, timeoutSeconds);

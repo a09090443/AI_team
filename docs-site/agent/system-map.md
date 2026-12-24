@@ -6,6 +6,8 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 # 系統全貌
 
+`review/EvidenceCycle` 提供情境證據欄位與核對紀錄。`OperationProof` 在固定操作邊界量測配置指定的輸出。`AutonomousResolution` 共用前置缺口判斷，角色選擇查證方法，獨立核對後才可採納。
+
 `FlowReports` 於派工採納前使用 `agents/DispatchRecovery`。`ConfiguredExecutor` 呼叫監督與唯讀修正，`LiveSupervisor` 計算共用額度，`FlowEngine` 恢復時核對上游收據。參見[派工異常監督](/docs/configurable-team#派工異常監督)。
 
 `agents/AgentPolicy` 在 `TeamCatalog` 載入時分離系統與專案角色。`ModelPolicy` 解析設定，`AgentRouting` 依快照選模，`EvidenceWork` 保留獨立補證紀錄。派工及操作授權仍由 `flow` 下的執行契約檢查。

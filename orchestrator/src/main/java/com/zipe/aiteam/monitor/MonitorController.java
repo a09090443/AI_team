@@ -37,6 +37,8 @@ public class MonitorController {
     private TeamCatalog catalog;
     @Autowired(required = false)
     private ConfiguredExecutor executor;
+    @Autowired(required=false)
+    private com.zipe.aiteam.runtime.LiveSupervisor supervisor;
 
     public record Agent(String id, String name, String runtime, String model) {}
     public record Agents(String project, List<Agent> roles, List<ConfiguredExecutor.ActiveCall> active) {}
@@ -218,6 +220,13 @@ public class MonitorController {
                     "automaticHandoffs", "assignmentHistory", "workOrders", "visits", "heads", "consultations",
                     "requirementReviews", "requirementSeal", "executionRecovery", "consultUsed", "automaticHandoffHops"))
                 result.set(key, tree.get(key));
+            if(supervisor!=null) result.set("supervisionBudget",JSON.valueToTree(supervisor.budget(id)));
+            for(String field:List.of("evidenceReviews","routeChecks","operationHistory","evidenceWork"))
+                if(tree.has(field)) result.set(field,tree.get(field));
+            var plans=result.putObject("proofPlans");
+            tree.path("receipts").fields().forEachRemaining(entry->entry.getValue().path("scenarios").forEach(s->{
+                if(s.has("proof")) plans.set(entry.getKey()+"/"+s.path("id").asText(),s);
+            }));
             var incidents = result.putObject("dispatchIncidents");
             tree.path("dispatchIncidents").fields().forEachRemaining(entry -> {
                 var incident=entry.getValue();

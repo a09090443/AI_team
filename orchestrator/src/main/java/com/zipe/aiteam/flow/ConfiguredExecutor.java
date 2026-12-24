@@ -278,7 +278,7 @@ public class ConfiguredExecutor {
         boolean incident = flow.blockedFindings.containsKey(id) || flow.lastBlockReason != null;
         if (!incident && target.scope() == Scope.READ_ONLY && d.systemAgents()==null) return;
         var eligible = eligibility(flow,DispatchRecovery.baseline(flow,source,report)).eligible(id,target);
-        String facts = "本輪已通過節點檢查，尚未採納。報告摘要碼 " + Traceability.digest(report)
+        String facts = "區分不同角色各自查證的範圍，先核對原始來源與可能反證。不能把選角抽查與需求通讀直接判為矛盾。上游角色 "+source.role()+"，選角複核者 "+AgentPolicy.COORDINATOR+"。本輪已通過節點檢查，尚未採納。報告摘要碼 " + Traceability.digest(report)
                 + "，本輪情境操作 " + Diagnostics.clip(report.path("scenarios").findValues("operation_ids").toString(), 1400)
                 + "，本輪摘要 " + Diagnostics.clip(report.path("summary").asText(), 600)
                 + "，目標 " + id + "／" + target.gate() + "，角色預檢操作（不代表本輪全要執行）" + OperationContract.forNode(d, id).keySet()
@@ -320,7 +320,8 @@ public class ConfiguredExecutor {
         String evidence = facts + resources(flow,node.role()) + memory.reference(task,flow) + AutonomousResolution.supervisionContext(flow) + "，當前角色 " + node.role() + "，歷史阻礙（非本輪結果） " + Diagnostics.clip(flow.lastBlockReason, 500)
                 + "，系統收據 " + lastSystemOperations(task.id()).stream().limit(10)
                     .map(r -> r.operation() + "=" + r.exitCode()).toList();
-        return supervisor.decision(task.id(), flow.node, priority, evidence, RequirementReview.reserveFinal(flow,node), required, input -> {
+        return supervisor.decision(task.id(), flow.node, priority, evidence, RequirementReview.reserveFinal(flow,node), required,
+                com.zipe.aiteam.review.EvidenceCycle.reserve(flow,priority,required), input -> {
             var binding=supervisor.forReview(flow,runtimes,priority);
             var runtime = binding.reviewer(runtimes.require(role.runtime()));
             Path root = props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
@@ -437,13 +438,15 @@ public class ConfiguredExecutor {
                 : BrowserE2e.directoryReader(cwd));
         boolean browserE2eOffer = browserE2eStage && node.gate() == Gate.TEST_PLAN && BrowserE2e.offerEnabled(flow, browserE2eReady);
         if (browserE2eOffer) schema = BrowserE2e.extendSchema(schema);
-        schema=view.schema(schema);
+        schema=com.zipe.aiteam.review.EvidenceCycle.planSchema(flow,node,view.schema(schema));
         boolean focused = HandoffContext.enabled(flow);
         StringBuilder context = new StringBuilder("配置版本：" + flow.snapshot.revision() + "\n專案：" + flow.snapshot.definition().project().name()
                 + "\n指定角色：" + role.name() + "\n工作目錄：" + cwd + "\n本階段契約：" + node.gate() + "；權限：" + node.scope() + view.original("\n使用者需求：\n" + task.requestText())
                 + "\n建置規範：" + (ServiceDelivery.serviceStage(flow, node) ? "依需求基準與核准操作達成指定服務狀態。" : flow.snapshot.definition().project().buildInstructions())
                 + "\n測試規範：" + (ServiceDelivery.serviceStage(flow, node) ? "啟動用 serviceTarget.checks，停止用 stop、stopped，失敗自修並重驗；不套用開發 QA 計畫。" : flow.snapshot.definition().project().testInstructions()));
         context.append(AgentDispatch.notice(flow, node, suggestions(flow,node)));
+        context.append(com.zipe.aiteam.review.EvidenceCycle.brief(flow,node));
+        context.append("\n決策監督共用額度（資料，不得降低必要驗收）：").append(supervisor.budget(task.id()));
         context.append(view.guidance()).append(view.original("\n補充與已知阻礙：\n"+(focused ? FlowContext.withoutRepeatedFindings(flow.context) : flow.context)));
         context.append(executionFacts(task, flow, node));
         context.append(remoteNotice);
@@ -637,7 +640,7 @@ public class ConfiguredExecutor {
         var watch = supervisor.prepare(task.id(), flow.node, runtime.id());
         Optional.ofNullable(watch).ifPresent(w -> {
             w.holdLastReview(RequirementReview.reserveFinal(flow,node));
-            w.preferIncidents(Collaboration.directed(flow) && RequirementReview.reserveFinal(flow,node));
+            w.preferIncidents(com.zipe.aiteam.review.EvidenceCycle.enabled(flow) || Collaboration.directed(flow) && RequirementReview.reserveFinal(flow,node));
         });
         var inspection = DocumentImages.prepare(flow,node,workspaces,task.id(),call,runtime.id());
         String completePrompt = context + AgentInquiry.context(flow) + AgentInquiry.capabilities(flow,node,runtime)

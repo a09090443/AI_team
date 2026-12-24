@@ -11,7 +11,9 @@ import java.util.function.Function;
 /** 只在載入新團隊時編譯。舊任務還原 JSON 時不得讀環境或重建角色。 */
 public record AgentPolicy(boolean enabled,List<String> dispatchers, Map<String,List<String>> skills,
                           Map<String,List<String>> requires, Map<String,String> evidenceOwners, Map<String,String> evidenceOperations,
-                          Map<String,ModelPolicy> models,String profile,boolean routing,int maxEscalations) {
+                          Map<String,ModelPolicy> models,String profile,boolean routing,int maxEscalations,
+                          @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                          Map<String,List<String>> evidenceOutputs) {
     public static final String COORDINATOR="system_coordinator", INSPECTOR="system_inspector",
             SUPERVISOR="system_supervisor", TOOLSMITH="system_toolsmith";
     private static final Map<String,String> TITLES=Map.of(COORDINATOR,"任務協調",INSPECTOR,"獨立查核",
@@ -93,7 +95,7 @@ public record AgentPolicy(boolean enabled,List<String> dispatchers, Map<String,L
         if (p==null || node.gate()!=Gate.REQUIREMENTS && !COORDINATOR.equals(node.role())) return "";
         return "\n專案 PM 負責需求與初始提案，系統總控負責分流，系統角色不可列為專案候選。"
                 +"節點或範本必備專業 "+p.requires+"，專案角色專業 "+p.skills+"。"
-                +"唯讀補證由系統依 "+p.evidenceOwners+" 安排，不得為補證改派產品實作。\n";
+                +"唯讀補證由系統依 "+p.evidenceOwners+" 安排。缺證時先諮詢或回原節點限補驗，保留原成果與起點，未確認缺陷不得重做產品實作或重送成功副作用。\n";
     }
 
     public static boolean validDispatcher(TeamDefinition team,String id) {
@@ -197,6 +199,7 @@ public record AgentPolicy(boolean enabled,List<String> dispatchers, Map<String,L
         var all=nodes.deepCopy();
         if(tree.at("/project/dynamicPlan/templates") instanceof ObjectNode templates) all.setAll(templates);
         policy.validate(all,roles);
+        com.zipe.aiteam.review.EvidenceCycle.validateOutputs(policy.evidenceOutputs,tree.at("/project/operations"));
         policy.evidenceOperations.forEach((id,op)->{
             var operation=tree.at("/project/operations").path(op);
             check(policy.evidenceOwners.containsKey(id) && nodes.path(id).path("systemOperations").asBoolean()
@@ -248,7 +251,7 @@ public record AgentPolicy(boolean enabled,List<String> dispatchers, Map<String,L
             if(p.requires.containsKey(t)) work.put(id,p.requires.get(t));
             if(p.evidenceOwners.containsKey(t)) owners.put(id,p.evidenceOwners.get(t));
         });
-        return new AgentPolicy(true,p.dispatchers,p.skills,work,owners,Map.of(),p.models,p.profile,p.routing,p.maxEscalations);
+        return new AgentPolicy(true,p.dispatchers,p.skills,work,owners,Map.of(),p.models,p.profile,p.routing,p.maxEscalations,p.evidenceOutputs);
     }
 
     public static boolean projectCandidate(TeamDefinition team,String template,String id) {

@@ -251,11 +251,24 @@ public final class LiveSupervisor {
         @Override protected boolean removeEldestEntry(Map.Entry<String,Concern> eldest) { return size() > 128; }
     });
 
+    /** Persistent slots are the authority, including after a provider reset or restart. */
+    public synchronized Map<String,Integer> budget(String task) {
+        if(props==null || !enabled || !review || !task.matches("[0-9]+")) return Map.of();
+        int used=0;
+        for(int slot=1;slot<=limit;slot++)
+            if(Files.exists(slotPath(task,slot),LinkOption.NOFOLLOW_LINKS)) used++;
+        return Map.of("limit",limit,"used",used,"remaining",limit-used);
+    }
+
+    private Path slotPath(String task,int slot) {
+        return props.logsPath().resolve(task).resolve(".live-review-used"+(slot==1?"":"-"+slot));
+    }
+
     private enum Reservation { USED, DUPLICATE, RESERVED, EXHAUSTED, INVALID }
 
     private synchronized Reservation reserve(String task, String stage, String key, int ceiling) throws Exception {
         for (int slot = 1; slot <= Math.min(limit, ceiling); slot++) {
-            Path file = props.logsPath().resolve(task).resolve(".live-review-used" + (slot == 1 ? "" : "-" + slot));
+            Path file = slotPath(task,slot);
             try {
                 Files.writeString(file, key, StandardOpenOption.CREATE_NEW);
                 audit.record(task, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, "執行中監督 " + stage + " 本任務已使用一次唯讀觀察額度 " + slot + "/" + limit);
@@ -265,7 +278,7 @@ public final class LiveSupervisor {
                 if (key.equals(Files.readString(file))) return Reservation.DUPLICATE;
             }
         }
-        return ceiling < limit && !Files.exists(props.logsPath().resolve(task).resolve(".live-review-used" + (limit == 1 ? "" : "-" + limit)))
+        return ceiling < limit && !Files.exists(slotPath(task,limit),LinkOption.NOFOLLOW_LINKS)
                 ? Reservation.RESERVED : Reservation.EXHAUSTED;
     }
 
@@ -291,6 +304,11 @@ public final class LiveSupervisor {
 
     public Optional<Concern> decision(String task, String stage, Priority priority, String facts,
                                       boolean holdLast, boolean strict, DecisionReview reviewer) {
+        return decision(task,stage,priority,facts,holdLast,strict,0,reviewer);
+    }
+
+    public Optional<Concern> decision(String task,String stage,Priority priority,String facts,
+                    boolean holdLast,boolean strict,int protectedSlots,DecisionReview reviewer) {
         String prefix = "決策監督 " + stage + " " + priority + " ";
         if (!enabled || !review || limit == 0) {
             if (strict) audit.record(task, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, prefix + "UNAVAILABLE 未啟用或額度為零");
@@ -299,6 +317,7 @@ public final class LiveSupervisor {
         try {
             Files.createDirectories(props.logsPath().resolve(task));
             int available = holdLast && priority != Priority.FINAL_DRAFT && priority != Priority.ESCALATION ? limit-1 : limit;
+            available=Math.min(available,limit-protectedSlots);
             String key = Events.hash(stage + "|" + priority + "|" + facts);
             String reference = task + ":" + key;
             var reservation = reserve(task, stage, key, Math.min(available,ceiling(priority)));
@@ -310,7 +329,7 @@ public final class LiveSupervisor {
                 }
             }
             if (reservation != Reservation.USED) {
-                audit.record(task, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, prefix + "重複、額度保留或已用完，未複核");
+                audit.record(task, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, prefix + "未複核 "+reservation+" "+budget(task)+" 保留 "+Math.max(0,limit-Math.min(available,ceiling(priority))));
                 return strict ? Optional.of(Concern.EXHAUSTED) : Optional.empty();
             }
             Assessment result = reviewer.check(facts);

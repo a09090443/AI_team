@@ -454,3 +454,6 @@ ol.sequence li.switch { border-color: var(--running); background: var(--running-
 .graph.workshop { padding-inline: 12px; }
 .workshop-layout .graph { box-sizing: border-box; }
 .workshop .react-flow__edge-text { font-size: 10px; }
+
+.evidence-cycle { overflow-wrap: anywhere; }
+.evidence-cycle p { white-space: pre-wrap; }

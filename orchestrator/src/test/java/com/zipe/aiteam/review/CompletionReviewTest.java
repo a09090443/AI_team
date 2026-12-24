@@ -37,6 +37,94 @@ class CompletionReviewTest {
         flow.observeDriftBudget=0;
         flow.observerChecksUsed=9;
     }
+    @Test void sameVersionCarriesOnlyLeadsAndRequiresIndependentAnswers() throws Exception {
+        var policy=mock(com.zipe.aiteam.agents.AgentPolicy.class);
+        var team=flow.snapshot.definition();
+        when(team.systemAgents()).thenReturn(policy);
+        when(policy.evidenceOutputs()).thenReturn(Map.of());
+        when(policy.evidenceOwners()).thenReturn(Map.of("work","reader"));
+        when(team.nodes()).thenReturn(Map.of("work",node));
+        when(ws.implementationDiff("42","base")).thenReturn(diff);
+        flow.evidenceRecovery=true;
+        var events=json.createArrayNode().add(command("a")).add(command("b")).add(command("c"));
+        var calls=new AtomicInteger();
+        assertThat(CompletionReview.check(flow,node,start,ws,"42",aligned(),(actor,input)->{
+            switch(calls.incrementAndGet()) {
+                case 1: return failed(events);
+                case 2:
+                    assertThat(actor).isEqualTo("reader");
+                    assertThat(input).contains("RECHECK-3","實際檔案符合本步契約").doesNotContain("secret-value");
+                    return response(json.createObjectNode().put("findings","獨立輸出位置").put("missing",""));
+                default:
+                    assertThat(input).contains("獨立輸出位置","可用授權唯讀替代方法","實際檔案符合本步契約");
+                    var result=verified("+changed");
+                    for(String id:List.of("RECHECK-2","RECHECK-3"))
+                        result.withArray("checks").addObject().put("id",id).put("evidence","依同版替代入口查證");
+                    return response(result);
+            }
+        },()->"本輪收據",(actor,msg)->{})).isNull();
+        assertThat(calls.get()).isEqualTo(3);
+        assertThat(flow.evidenceReviews.values()).extracting(r->r.path("state").asText())
+                .containsExactly("NEEDS_EVIDENCE","VERIFIED");
+    }
+
+    @Test void outputAllowlistRejectsEscapeAndCannotTrustLinkedOrStaleFiles() throws Exception {
+        var ops=json.createObjectNode();
+        ops.putObject("verify").putArray("writes").add("out");
+        for(String name:List.of("../other","out/../other","out2/a","/out/x","out//abc","out/../../secret"))
+            assertThatThrownBy(()->EvidenceCycle.validateOutputs(Map.of("verify",List.of(name)),ops))
+                    .isInstanceOf(IllegalArgumentException.class);
+        EvidenceCycle.validateOutputs(Map.of("verify",List.of("out/report")),ops);
+        if(!Files.getFileStore(tmp).supportsFileAttributeView("unix")) return;
+        var file=Files.createDirectories(tmp.resolve("out")).resolve("report");
+        assertThat(OperationProof.measure(tmp,"out/report").has("sha256")).isFalse();
+        Files.writeString(file,"first");
+        var first=OperationProof.measure(tmp,"out/report");
+        assertThat(first.path("sha256").asText()).hasSize(64);
+        Files.writeString(file,"second");
+        assertThat(OperationProof.measure(tmp,"out/report").path("sha256")).isNotEqualTo(first.path("sha256"));
+        assertThat(OperationProof.listing(tmp,tmp.resolve("out")).path("files")).hasSize(1);
+        Files.createSymbolicLink(tmp.resolve("pointer"),file);
+        assertThat(OperationProof.measure(tmp,"pointer").has("sha256")).isFalse();
+        Files.createSymbolicLink(tmp.resolve("out/link"),file);
+        assertThat(OperationProof.listing(tmp,tmp.resolve("out")).has("files")).isFalse();
+        Files.createLink(tmp.resolve("alias"),file);
+        assertThat(OperationProof.measure(tmp,"alias").has("sha256")).isFalse();
+    }
+
+    @Test void freshInspectorValidatesPersistedOutputBindingAndRejectsChangedReceipt() throws Exception {
+        var policy=mock(com.zipe.aiteam.agents.AgentPolicy.class);
+        when(flow.snapshot.definition().systemAgents()).thenReturn(policy);
+        when(policy.evidenceOutputs()).thenReturn(Map.of("run",List.of("out/*")));
+        when(flow.snapshot.revision()).thenReturn("cfg");
+        flow.evidenceRecovery=true;
+        Path root=tmp.toRealPath();
+        when(ws.pathFor("42")).thenReturn(root);
+        when(ws.headSha("42")).thenReturn("a".repeat(40));
+        when(ws.sourceDigest("42")).thenReturn("b".repeat(64));
+        var proof=OperationProof.create(flow,"42",ws,start);
+        String id="2".repeat(32);
+        var dir=Files.createDirectories(root.resolve("system-operations/42"));
+        Path file=dir.resolve(id+".json"),log=Files.writeString(dir.resolve(id+".log"),"ok");
+        var run=new SystemOperationRunner.Receipt(id,"run",List.of("runner"),".",0,"a","b",file.toString(),null);
+        var value=json.createObjectNode().put("task","42").put("id",id).put("node","work")
+                .put("operation","run").put("directory",".").put("verified",true).put("exit_code",0)
+                .put("started_at","a").put("finished_at","b").put("log",log.toString())
+                .put("log_sha256",HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(log))));
+        value.set("argv",json.valueToTree(run.argv()));
+        proof.begin(id,"run");
+        Files.writeString(Files.createDirectory(root.resolve("out")).resolve("result"),"private body");
+        proof.finish(id,value);
+        Files.writeString(file,value.toString());
+        proof.remember(flow,start,List.of(run));
+        var reader=OperationProof.create(flow,"42",ws,start);
+        assertThat(reader.index(root,flow,start,List.of(run))).contains("SOURCE_MATCH","outputs_current").doesNotContain("private body");
+        value.putObject("outputs_after").put("tampered",true);
+        Files.writeString(file,value.toString());
+        assertThat(reader.index(root,flow,start,List.of(run))).contains("UNVERIFIED").doesNotContain("SOURCE_MATCH\"");
+        assertThat(reader.matched()).isEmpty();
+    }
+
     ObjectNode aligned() {
         var result=json.createObjectNode().put("verdict","ALIGNED").put("contract_quote","").put("diff_line","")
                 .put("evidence","實際檔案符合本步契約");

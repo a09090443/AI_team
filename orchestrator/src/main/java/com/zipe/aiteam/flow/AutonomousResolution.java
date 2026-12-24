@@ -199,6 +199,18 @@ final class AutonomousResolution {
                 .filter(id->FlowGates.blockingReason(nodes.get(id),flow.receipts.get(id),flow)!=null).toList();
     }
 
+    static String options(FlowRun flow, Node source, Set<String> targets) {
+        var definition=flow.snapshot.definition();
+        var routes=new java.util.LinkedHashMap<String,Object>();
+        targets.stream().filter(definition.nodes()::containsKey).filter(id->definition.nodes().get(id).kind()==Kind.AGENT).forEach(id -> {
+            Node dest=definition.nodes().get(id);
+            routes.put(id,Map.of("roles",AgentDispatch.roles(dest),"required",
+                    WorkScheduler.inputs(flow,id,dest).required(),"pending",pendingInputs(flow,id),
+                    "blocked",flow.blockedFindings.containsKey(id),"reason",preflight(flow,id)));
+        });
+        return com.zipe.aiteam.review.EvidenceCycle.routes(flow,routes);
+    }
+
     static String preflight(FlowRun flow,String target) {
         return Optional.of(pendingInputs(flow,target)).filter(ids->!ids.isEmpty())
                 .map(ids->"目標 "+target+" 缺有效前置結果 "+ids+"，先在原節點補證或諮詢，不能以後續部署或驗收替代。"

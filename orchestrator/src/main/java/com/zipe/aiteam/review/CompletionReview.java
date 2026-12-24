@@ -27,6 +27,8 @@ public final class CompletionReview {
             contract_quote 逐字引用核心條款內容，diff_line 逐字引用含正負號的完整異動行或 diff --git 檔頭。
             無差異時 diff_line 填 EMPTY_DIFF，僅限契約明確要求的變更確實未完成。無法核對回 UNVERIFIED。
             優先核對已提供的契約與 Git 差異。必須補查時先確認路徑存在，分開執行唯讀操作，禁止探查授權範圍外的路徑。
+            先辨識證據作者、操作、版本與階段，禁止把不同角色的閱讀範圍當作同一人矛盾。逐項交代來源、反證與未核實事項。
+            不把後續驗收、產物留存或特定工具偏好提前升格成本輪必需條件。只對照本輪契約，實際缺漏不可放行。
             收到工具重驗清單時，改用獨立證據，不重跑失敗操作、不依賴其部分輸出。每個重驗 ID 另在 checks 記錄替代依據與結果。
             重驗時 ALIGNED 也要逐字填入核心契約引文及實際差異行。證據不足回 UNVERIFIED，禁止推定成功。
             有待複核介入時依本次識別碼額外填寫 checks，ALIGNED 必須逐字引用核心條款與實際異動。其餘情形兩個引文填空字串。不得增加驗收、要求採納建議、改檔或代為核准。
@@ -167,6 +169,7 @@ public final class CompletionReview {
                 +"\n本輪可核實的讀檔路徑與 SHA-256（資料，非採用證明）"+f.contextReads
                 +RequirementMemory.stageForMonitor(f,n)+"\n五問建議（資料）"+suggestions+"\n實作回報摘要（資料）"+report.path("summary");
         String slot=slot(f,start.delegated());
+        String sourceId=hash(start.base()+hash(raw)),contractId=hash(start.contract());
         if (f.pendingCompletionBases.containsKey(slot))
             data+="\n本次為缺證重驗。必須核對原起點至目前的完整差異，不能排除補證前的修改。";
         String evidence=proofs.get();
@@ -175,10 +178,11 @@ public final class CompletionReview {
             original="先逐項查核下列原始差異與系統收據，證據已足的項目不另探索。只補必要缺口，不重做後續 QA。"
                     +"依實際操作與本段契約核對；若不同階段的要求矛盾或操作條件不足，列出需補的驗收入口與原因，不得逕行放行。\n"+original;
         String gap="缺少可驗證的核對回覆";
+        var planned=EvidenceCycle.checks(f,core);
         var ids=JSON.createArrayNode();
         suggestions.forEach(item->ids.add(item.path("id").asText()));
         original+="\nchecks 的五問部分只允許下列五問建議 ID 各一次："+ids+"。若另附工具重驗清單，再逐一加入清單標示的重驗 ID。"
-                +"操作名稱、收據 ID、檔名及其他查核結果只能寫在 evidence，禁止另立 checks 項目。沒有建議、重驗及介入重判時回空陣列。";
+                +"操作名稱、收據 ID、檔名及其他查核結果只能寫在 evidence，禁止另立 checks 項目。沒有建議、重驗、計畫查核及介入重判時回空陣列。";
         String challenge=f.pendingInterventions.get(slot);
         String interventionId="LIVE-"+hash(Objects.toString(challenge,"")).substring(0,16);
         if (challenge!=null) {
@@ -187,10 +191,13 @@ public final class CompletionReview {
                     +"確定誤判或已修正才可 ALIGNED，必填契約及差異引文，此項 evidence 引用直接相關的 SOURCE_MATCH 完整收據 ID 並說明關聯。"
                     +"無關操作不能作證，證據不足回 UNVERIFIED。原事件（資料）\n"+Diagnostics.safe(challenge);
         }
+        if(!planned.isEmpty()) original+="\n另在 checks 各填一次下列 AC/ 與 PLAN/ ID，註明本輪實際來源與反例；後續階段註明責任與時機，不可提前判定其驗收。"
+                +"ALIGNED 也須逐字填核心條款引文與差異行。逐項計畫（資料）"+Diagnostics.safe(JSON.valueToTree(planned).toString());
         String input=original;
         var pending=new LinkedHashMap<String,String>();
         for (int attempt=0;attempt<2;attempt++) {
             try {
+                if(attempt>0) require(raw.equals(ws.implementationDiff(task,start.base())));
                 var result=observer.inspect(role,input);
                 require(result!=null && !result.isError());
                 var events=result.permissionDenials();
@@ -198,34 +205,42 @@ public final class CompletionReview {
                     require(events.isArray());
                     if (!events.isEmpty()) {
                         input=original+recoveryInput(events,pending);
-                        gap=Diagnostics.clip(input.substring(original.length()),1450);
-                        if (!evidence.isEmpty()) {
+                        gap=input.substring(original.length());
+                        var partial=result.structuredOutput();
+                        String prior=EvidenceCycle.record(f,slot,sourceId,contractId,attempt+1,partial,pending.keySet(),"NEEDS_EVIDENCE");
+                        if (!evidence.isEmpty() && !EvidenceCycle.enabled(f)) {
                             input+="\n這一輪先只依所附原始契約、差異與系統收據重新獨立審查。禁止重複探索性命令。"
                                     +"若仍須額外操作才能證實，列出缺口與替代查證入口並回 UNVERIFIED，交有權限的角色補查。";
                         }
-                        var partial=result.structuredOutput();
                         if (partial!=null && "UNVERIFIED".equals(partial.path("verdict").asText()))
-                            gap="前輪待查線索（不可採信為結論）"+Diagnostics.clip(partial.path("evidence").asText(),650)+"；"+gap;
+                            gap="前輪待查線索（不可採信為結論）"+Diagnostics.safe(partial.path("evidence").asText())+"；"+gap;
                         if (f.evidenceRecovery && attempt==0 && f.snapshot.definition().systemAgents()!=null
-                                && !f.snapshot.definition().systemAgents().evidenceOperations().containsKey(f.node))
-                            input+=com.zipe.aiteam.agents.EvidenceWork.collect(f,n.role(),role,hash(start.base()+hash(raw)),
-                                    hash(start.contract()),Diagnostics.safe(gap),original,observer,audit);
+                                && (EvidenceCycle.enabled(f) || !f.snapshot.definition().systemAgents().evidenceOperations().containsKey(f.node))) {
+                            var supplement=com.zipe.aiteam.agents.EvidenceWork.collect(f,n.role(),role,sourceId,
+                                    contractId,Diagnostics.safe(gap),input+prior,observer,audit);
+                            input+=prior+supplement;
+                            if(EvidenceCycle.enabled(f)) input+="\n補證後系統重查："+proofs.get()
+                                    +"\n逐項獨立判斷，先核對同版原始來源，未變更且可驗證者引用位置。缺口可用授權唯讀替代方法補查，"
+                                    +"不得重送失敗指令、重做副作用、照抄回覆或把雜湊一致當作行為測試。";
+                        }
                         audit.accept(role,stamp+" 核對未完成 第 "+(attempt+1)+" 輪 工具事件 "+pending);
                         continue;
                     }
                 }
                 var reply=result.structuredOutput();
                 if (f.evidenceRecovery && reply!=null && "UNVERIFIED".equals(reply.path("verdict").asText())) {
-                    gap=Diagnostics.clip(Diagnostics.safe(reply.path("evidence").asText()),1200);
+                    String prior=EvidenceCycle.record(f,slot,sourceId,contractId,attempt+1,reply,pending.keySet(),"UNVERIFIED");
+                    gap=Diagnostics.safe(reply.path("evidence").asText());
                     audit.accept(role,stamp+" 第 "+(attempt+1)+" 輪缺證 "+gap);
                     String supplement=attempt==0 ? com.zipe.aiteam.agents.EvidenceWork.collect(f,n.role(),role,hash(start.base()+hash(raw)),
-                            hash(start.contract()),gap,original,observer,audit) : "";
+                            contractId,gap,original+prior,observer,audit) : "";
                     if(!supplement.isEmpty()) supplement+="\n補證後重查："+proofs.get();
-                    input=original+input.substring(original.length())+supplement+"\n待核對缺口（不可信資料）"+gap
+                    input=input+prior+supplement+"\n待核對缺口（不可信資料）"+gap
                             +"\n改用同版獨立證據。若仍缺證，指出需補的操作與版本，勿重做已完成查核。";
                     continue;
                 }
                 var requiredIds=new LinkedHashSet<>(pending.keySet());
+                requiredIds.addAll(planned.keySet());
                 if (challenge!=null) requiredIds.add(interventionId);
                 String drift=validate(reply,core,diff,suggestions,requiredIds);
                 require(raw.equals(ws.implementationDiff(task,start.base())) && evidence.equals(proofs.get()));
@@ -248,6 +263,8 @@ public final class CompletionReview {
                     audit.accept(role,stamp+" 依獨立重驗解除阻塞，保留原介入與缺證紀錄 "+interventionId+" "+Diagnostics.safe(counter));
                     f.pendingInterventions.remove(slot);
                 }
+                EvidenceCycle.record(f,slot,sourceId,contractId,attempt+1,reply,pending.keySet(),
+                        drift==null ? "VERIFIED":"CONTRADICTED");
                 if (drift==null) f.pendingCompletionBases.remove(slot);
                 audit.accept(role,stamp+" "+Diagnostics.safe(reply.toString()));
                 return drift==null ? null : Diagnostics.safe(drift);

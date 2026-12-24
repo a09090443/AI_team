@@ -16,6 +16,10 @@ public class FlowRun {
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     public Map<String,com.zipe.aiteam.agents.AgentRouting.Selection> modelSelections = new LinkedHashMap<>();
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Map<String,JsonNode> evidenceReviews = new LinkedHashMap<>();
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Map<String,JsonNode> routeChecks = new LinkedHashMap<>();
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
     public Map<String,com.zipe.aiteam.agents.EvidenceWork> evidenceWork = new LinkedHashMap<>();
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public com.zipe.aiteam.slack.InboundFiles.Index attachments;

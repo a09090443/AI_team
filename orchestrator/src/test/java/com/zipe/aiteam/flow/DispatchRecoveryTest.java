@@ -56,6 +56,49 @@ class DispatchRecoveryTest {
         DispatchRecovery.configure(team,assets,key->assets.put(key,Files.readString(Path.of("teams",key))));
         flow.snapshot=new TeamDefinition.Snapshot(TeamCatalog.revision(team,repo.toString(),assets),team,repo.toString(),assets);
     }
+    void cycle() throws Exception {
+        ObjectNode tree=json.valueToTree(flow.snapshot.definition());
+        tree.withObject("/systemAgents/evidenceOutputs");
+        flow.snapshot=new TeamDefinition.Snapshot("cycle",json.treeToValue(tree,TeamDefinition.class),
+                repo.toString(),flow.snapshot.assets());
+    }
+    @Test void fixedRoutePreflightReturnsToPlanningWithoutSpendingTheRepair() throws Exception {
+        cycle();
+        flow.node="triage";
+        var source=flow.snapshot.definition().nodes().get(flow.node);
+        String key=flow.node+AgentDispatch.FORMAT_RETRY;
+        String reason="missing prerequisite";
+        assertThatThrownBy(()->reports.checkDispatch(task,flow,source,"deploy",report,null,null,reason,null,source.role()))
+                .hasMessageContaining(reason);
+        assertThat(calls).isEmpty();
+        assertThat(flow.systemRetries).doesNotContainKey(key);
+        assertThat(ReportRecovery.claim("42",flow,source,report,reason,null,null,null,reason)).isNotNull();
+        assertThat(ReportRecovery.claim("42",flow,source,report,reason,null,null,null,reason)).isNull();
+        assertThat(AutonomousResolution.options(flow,source,Set.of("deploy"))).contains("deploy","required");
+        assertThat(flow.routeChecks).hasSize(1);
+    }
+    @Test void nodeWebUsesProjectProofsAndKeepsTwoSlotsForRecovery() throws Exception {
+        assertThat(com.zipe.aiteam.review.EvidenceCycle.enabled(flow)).isFalse();
+        cycle();
+        var team=flow.snapshot.definition();
+        var plan=team.nodes().get("plan");
+        var schema=com.zipe.aiteam.review.EvidenceCycle.planSchema(flow,plan,flow.snapshot.assets().get(plan.schema()));
+        assertThat(json.readTree(schema).at("/properties/scenarios/items/properties/proof/required")).hasSize(5);
+        var scenario=report.putArray("scenarios").addObject().put("id","cart");
+        assertThat(com.zipe.aiteam.review.EvidenceCycle.validatePlan(flow,report)).isNotNull();
+        var proof=scenario.putObject("proof").put("source","重整後讀取同一筆購物車")
+                .put("alternative","同版瀏覽器重驗").put("producer",team.nodes().get("implementation").role())
+                .put("verifier","tester").put("required_at","verification");
+        assertThat(com.zipe.aiteam.review.EvidenceCycle.validatePlan(flow,report)).isNull();
+        proof.put("producer","tester");
+        assertThat(com.zipe.aiteam.review.EvidenceCycle.validatePlan(flow,report)).isNotNull();
+        int hold=com.zipe.aiteam.review.EvidenceCycle.reserve(flow,LiveSupervisor.Priority.DISPATCH,false);
+        assertThat(hold).isEqualTo(2);
+        for(int i=0;i<2;i++) supervisor.decision("42","stage",LiveSupervisor.Priority.DISPATCH,"case"+i,false,false,hold,
+                facts->new LiveSupervisor.Assessment("ALIGNED",LiveSupervisor.Concern.ROLE,"checked"));
+        assertThat(supervisor.budget("42")).containsEntry("remaining",2);
+    }
+
     void wire() throws Exception {
         var props=mock(AiTeamProperties.class);
         when(props.homePath()).thenReturn(tmp);
@@ -235,6 +278,7 @@ class DispatchRecoveryTest {
     @Test void missingBudgetDoesNotMeanAligned() {
         ReflectionTestUtils.setField(supervisor,"limit",0);
         assertThatThrownBy(this::check).hasMessageContaining("UNAVAILABLE").isInstanceOf(IllegalArgumentException.class);
+        assertThat(flow.systemRetries).doesNotContainKey(flow.node+AgentDispatch.FORMAT_RETRY);
         assertThat(calls).isEmpty();
         assertThat(states).endsWith(State.BLOCKED);
     }
