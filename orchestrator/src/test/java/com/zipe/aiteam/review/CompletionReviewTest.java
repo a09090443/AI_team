@@ -324,6 +324,25 @@ class CompletionReviewTest {
         assertThat(row.path("scenarios").size()+row.path("omitted_scenarios").size()).isEqualTo(13);
         assertThat(input).contains("不能當成授權依據");
     }
+    @Test void reviewerSeesWhichChangedFilesArePinnedOperationScripts() throws Exception {
+        var project=mock(TeamDefinition.Project.class);
+        when(flow.snapshot.definition().project()).thenReturn(project);
+        var ops=new LinkedHashMap<String,TeamDefinition.Operation>();
+        ops.put("service-start",new TeamDefinition.Operation(List.of("deploy"),".",
+                List.of("python3","/opt/client.py","exec","ai-team-sandbox/start.sh"),List.of()));
+        ops.put("sandbox-e2e",new TeamDefinition.Operation(List.of("qa"),".",
+                List.of("python3","/opt/client.py","exec","qa/sandbox-e2e.sh"),List.of(),"a".repeat(64)));
+        ops.put("site-check",new TeamDefinition.Operation(List.of("qa"),"web",List.of("bash","check.sh"),List.of(),"b".repeat(64)));
+        when(project.operations()).thenReturn(ops);
+        when(ws.implementationDiff("42","base")).thenReturn("diff --git a/ai-team-sandbox/start.sh b/ai-team-sandbox/start.sh\n+snap\n"
+                +"diff --git a/web/check.sh b/web/check.sh\n+x\ndiff --git a/README.md b/README.md\n+doc");
+        var seen=new ArrayList<String>();
+        assertThat(check((a,d)->{ seen.add(d); return response(aligned()); })).isNull();
+        assertThat(seen.get(0)).contains("本輪變更檔與固定操作腳本的對應",
+                "{\"path\":\"ai-team-sandbox/start.sh\",\"operations\":[{\"operation\":\"service-start\",\"pinned\":false}]}",
+                "{\"path\":\"web/check.sh\",\"operations\":[{\"operation\":\"site-check\",\"pinned\":true}]}",
+                "設有釘選雜湊的操作 [\"sandbox-e2e\",\"site-check\"]").doesNotContain("\"path\":\"README.md\"");
+    }
     @Test void webPlanApprovalCannotOverrideExplicitNonGoal() throws Exception {
         var team=flow.snapshot.definition();
         var planNode=mock(TeamDefinition.Node.class);

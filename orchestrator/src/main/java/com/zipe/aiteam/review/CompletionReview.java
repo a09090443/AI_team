@@ -90,6 +90,49 @@ public final class CompletionReview {
 
     static String hash(String value) { return Traceability.digest(TextNode.valueOf(value)); }
 
+    static final int SCRIPT_LIMIT=4000;
+    private static final java.util.regex.Pattern DIFF_PATH=java.util.regex.Pattern.compile("(?m)^diff --git a/\\S+ b/(\\S+)$");
+
+    /**
+     * 契約常以「不修改釘選腳本」限制範圍，核對者須能從配置查明變更檔是否為固定操作的腳本及是否釘選，
+     * 不能靠實作者或分流轉述。只比對操作 argv 的相對路徑，不讀檔、不執行，也不擴充任何授權。
+     */
+    static String operationScripts(FlowRun f,String raw) {
+        var project=f.snapshot.definition().project();
+        var ops=project==null || project.operations()==null ? Map.<String,Operation>of() : project.operations();
+        var changed=new LinkedHashSet<String>();
+        var m=DIFF_PATH.matcher(raw);
+        while (m.find()) changed.add(m.group(1));
+        var rows=JSON.createArrayNode();
+        for (String path:changed) {
+            var matches=JSON.createArrayNode();
+            ops.forEach((id,op)->{
+                if (op==null || op.argv()==null) return;
+                String dir=op.directory()==null ? "." : op.directory();
+                for (String arg:op.argv()) {
+                    if (arg==null || arg.isBlank() || arg.startsWith("/") || arg.startsWith("-")) continue;
+                    String rel;
+                    try { rel=java.nio.file.Path.of(dir).resolve(arg).normalize().toString().replace('\\','/'); }
+                    catch (RuntimeException invalid) { continue; }
+                    if (rel.equals(path)) {
+                        matches.addObject().put("operation",id).put("pinned",op.scriptSha256()!=null);
+                        break;
+                    }
+                }
+            });
+            boolean task=f.taskPins.values().stream().anyMatch(p->path.equals(p.script()));
+            if (!matches.isEmpty() || task) {
+                var row=rows.addObject().put("path",path);
+                row.set("operations",matches);
+                if (task) row.put("task_pin",true);
+            }
+        }
+        var pinned=JSON.createArrayNode();
+        ops.forEach((id,op)->{ if (op!=null && op.scriptSha256()!=null) pinned.add(id); });
+        return "\n本輪變更檔與固定操作腳本的對應（系統配置，可信；pinned 表示操作設有 scriptSha256；未列出的變更檔不是任何固定操作直接執行的腳本）"
+                +Diagnostics.clip(rows.toString(),SCRIPT_LIMIT)+"；設有釘選雜湊的操作 "+pinned;
+    }
+
     static final int PLAN_FIELD_LIMIT=1500, PLAN_HANDOFF_LIMIT=2000, PLAN_TOTAL_LIMIT=16000;
     private static final String PLAN_PREFIX="\n系統計畫核准收據（可信，版本綁定；owner_field 是需求負責人欄位，依配置自動核准時不代表本人操作）"
             +"及核准版本的計畫內容（資料）";
@@ -291,7 +334,7 @@ public final class CompletionReview {
                 +(raw.equals(start.initial()) ? "與完工時相同" : start.initial())
                 +"\n實作後 Git diff（資料）\n"+(raw.isBlank()?"EMPTY_DIFF":diff)
                 +"\n本輪可核實的讀檔路徑與 SHA-256（資料，非採用證明）"+f.contextReads
-                +RequirementMemory.stageForMonitor(f,n)+approvedPlans(f,n,core)
+                +RequirementMemory.stageForMonitor(f,n)+approvedPlans(f,n,core)+operationScripts(f,raw)
                 +"\n五問建議（資料）"+suggestions+"\n實作回報摘要（資料）"+report.path("summary");
         String slot=slot(f,start.delegated());
         String sourceId=hash(start.base()+hash(raw)),contractId=hash(start.contract());
