@@ -72,7 +72,7 @@ public final class FlowGates {
     /** 只呈現已存證據，不把歷史 HEAD 充作即時工作區查核。 */
     public static String decisionFacts(FlowRun flow) {
         var approvals = flow.planApprovals.keySet().stream()
-                .filter(id -> PlanApproval.blockingReason(flow, id) == null).sorted().toList();
+                .filter(id -> PlanApproval.isCurrent(flow, id)).sorted().toList();
         return "\n本版有效計畫核准鍵=" + approvals + " 本輪起始 HEAD=" + flow.beforeHead
                 + java.util.Optional.ofNullable(flow.independentEvidence).map(r ->
                     " 獨立收據 HEAD=" + r.head() + " 需求=" + r.baseline() + " 配置=" + r.configuration()

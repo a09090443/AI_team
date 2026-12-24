@@ -34,4 +34,23 @@ class PlanApprovalTest {
         flow.receipts.put("plan", new ObjectMapper().createObjectNode().put("revised", true));
         assertThat(PlanApproval.blockingReason(flow, "plan")).isNotNull();
     }
+    @Test void staleApprovalIsNotCurrentEvenWhenApprovalGateIsDisabled() throws Exception {
+        var mapper = new ObjectMapper();
+        var def = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.valueToTree(flow.snapshot.definition());
+        ((com.fasterxml.jackson.databind.node.ObjectNode) def.path("project")).put("requirePlanApproval", false);
+        var off = new FlowRun(new TeamDefinition.Snapshot(flow.snapshot.revision(), mapper.treeToValue(def, TeamDefinition.class),
+                flow.snapshot.repository(), flow.snapshot.assets()));
+        off.acceptanceOwner = "owner"; off.baselineRevision = "baseline";
+        off.receipts.put("plan", flow.receipts.get("plan"));
+        off.planApprovals.put("plan", new PlanApproval("plan", Traceability.digest(off.receipts.get("plan")), "baseline",
+                off.snapshot.revision(), "owner", "t"));
+        assertThat(PlanApproval.isCurrent(off, "plan")).isTrue();
+        assertThat(FlowGates.decisionFacts(off)).contains("本版有效計畫核准鍵=[plan]");
+        off.baselineRevision = "changed";
+        assertThat(PlanApproval.blockingReason(off, "plan")).as("閘門關閉時不阻擋").isNull();
+        assertThat(PlanApproval.isCurrent(off, "plan")).isFalse();
+        assertThat(FlowGates.decisionFacts(off)).as("舊收據不能列為本版有效").contains("本版有效計畫核准鍵=[]");
+        off.baselineRevision = "baseline"; off.acceptanceOwner = "someone-else";
+        assertThat(PlanApproval.isCurrent(off, "plan")).isFalse();
+    }
 }

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.TextNode;
 import com.zipe.aiteam.flow.FlowRun;
+import com.zipe.aiteam.flow.PlanApproval;
 import com.zipe.aiteam.flow.Traceability;
 import com.zipe.aiteam.flow.ToolTrust;
 import com.zipe.aiteam.runtime.AgentRuntime;
@@ -89,9 +90,13 @@ public final class CompletionReview {
 
     static String hash(String value) { return Traceability.digest(TextNode.valueOf(value)); }
 
+    static final int PLAN_FIELD_LIMIT=1500, PLAN_HANDOFF_LIMIT=2000, PLAN_TOTAL_LIMIT=16000;
+
     /**
-     * 核對者須能獨立查到計畫核准，不能只靠實作者轉述。只附計畫內容、需求基準與配置版本都相符的收據，
+     * 核對者須能獨立查到計畫核准，不能只靠實作者轉述。只附 PlanApproval.isCurrent 判定有效的收據，
      * 情境限本步驗收項目；核准只證明已授權，不凌駕契約明列的禁改項目。
+     * 以整個情境為單位放入預算，不在 JSON 中間截斷；超出預算的情境列出 ID，過長欄位標成已截斷，
+     * 避免核對者把不完整的計畫（可能少了後段限制條件）當成完整授權。
      */
     static String approvedPlans(FlowRun f,Node n,JsonNode core) {
         var nodes=f.snapshot.definition().nodes();
@@ -100,27 +105,54 @@ public final class CompletionReview {
         var ids=new HashSet<String>();
         core.at("/done_when/criteria").fieldNames().forEachRemaining(ids::add);
         var out=JSON.createArrayNode();
-        plans.distinct().forEach(plan->{
+        int[] budget={PLAN_TOTAL_LIMIT};
+        boolean[] truncated={false};
+        plans.distinct().filter(plan->PlanApproval.isCurrent(f,plan)).forEach(plan->{
             var approval=f.planApprovals.get(plan);
             var receipt=f.receipts.get(plan);
-            if (approval==null || receipt==null || !Traceability.digest(receipt).equals(approval.planRevision())
-                    || !Objects.equals(f.baselineRevision,approval.baseline())
-                    || !Objects.equals(f.snapshot.revision(),approval.configuration())) return;
             var row=out.addObject().put("plan",plan).put("planRevision",approval.planRevision())
                     .put("baseline",approval.baseline()).put("configuration",approval.configuration())
                     .put("owner_field",approval.user()).put("at",approval.at());
+            budget[0]-=row.toString().length();
             var scenarios=row.putArray("scenarios");
+            var omitted=new ArrayList<String>();
+            var clipped=new ArrayList<String>();
             for (var s:receipt.path("scenarios")) {
                 if (!ids.isEmpty() && java.util.stream.StreamSupport.stream(s.path("acceptance_ids").spliterator(),false)
                         .noneMatch(id->ids.contains(id.asText()))) continue;
-                var item=scenarios.addObject().put("id",s.path("id").asText());
+                String id=s.path("id").asText();
+                var item=JSON.createObjectNode().put("id",id);
                 for (String key:List.of("acceptance_ids","preconditions","steps","operation_ids"))
-                    if (s.has(key)) item.put(key,Diagnostics.clip(s.get(key).isTextual() ? s.get(key).asText() : s.get(key).toString(),1500));
+                    if (s.has(key) && field(item,key,s.get(key),PLAN_FIELD_LIMIT)) clipped.add(id+"."+key);
+                int size=item.toString().length();
+                if (size>budget[0]) { omitted.add(id); continue; }
+                budget[0]-=size;
+                scenarios.add(item);
             }
-            if (receipt.hasNonNull("handoff")) row.put("handoff",Diagnostics.clip(receipt.get("handoff").toString(),2000));
+            if (receipt.hasNonNull("handoff")) {
+                var handoff=JSON.createObjectNode();
+                if (field(handoff,"handoff",receipt.get("handoff"),Math.min(PLAN_HANDOFF_LIMIT,Math.max(0,budget[0]))))
+                    clipped.add("handoff");
+                budget[0]-=handoff.toString().length();
+                row.setAll(handoff);
+            }
+            if (!omitted.isEmpty()) row.putPOJO("omitted_scenarios",omitted);
+            if (!clipped.isEmpty()) row.putPOJO("truncated_fields",clipped);
+            if (!omitted.isEmpty() || !clipped.isEmpty()) { row.put("truncated",true); truncated[0]=true; }
         });
-        return out.isEmpty() ? "" : "\n系統計畫核准收據（可信，版本綁定；owner_field 是需求負責人欄位，依配置自動核准時不代表本人操作）"
-                +"及核准版本的計畫內容（資料）"+Diagnostics.clip(out.toString(),16000);
+        if (out.isEmpty()) return "";
+        return "\n系統計畫核准收據（可信，版本綁定；owner_field 是需求負責人欄位，依配置自動核准時不代表本人操作）"
+                +"及核准版本的計畫內容（資料）"+out
+                +(truncated[0] ? "\n上述收據有截斷：omitted_scenarios 未附、truncated_fields 只附開頭，可能缺少後段限制條件。"
+                        +"未附或截斷的部分不能當成授權依據，只依該部分才能成立的檢查回 UNVERIFIED。" : "");
+    }
+
+    /** 放入欄位並在超過上限時標明截斷；回傳是否截斷。 */
+    private static boolean field(com.fasterxml.jackson.databind.node.ObjectNode target,String key,JsonNode value,int limit) {
+        String text=Diagnostics.safe(value.isTextual() ? value.asText() : value.toString());
+        boolean cut=text.length()>limit;
+        target.put(key,cut ? text.substring(0,limit)+"…［已截斷，原長 "+text.length()+" 字元］" : text);
+        return cut;
     }
     private static boolean quoted(JsonNode field,String quote) {
         if (field.isTextual()) return field.asText().contains(quote);

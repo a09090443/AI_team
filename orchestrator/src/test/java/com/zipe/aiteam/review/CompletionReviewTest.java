@@ -213,6 +213,7 @@ class CompletionReviewTest {
         when(node.plan()).thenReturn("plan");
         when(ws.implementationDiff("42","base")).thenReturn("diff --git a/deploy/start.sh b/deploy/start.sh\n+snapshot");
         flow.baselineRevision="baseline-1";
+        flow.acceptanceOwner="U-owner";
         var receipt=planReceipt("差異使 start 非零結束");
         flow.receipts.put("plan",receipt);
         flow.planApprovals.put("plan",new PlanApproval("plan",Traceability.digest(receipt),"baseline-1",null,"U-owner","t1"));
@@ -228,12 +229,46 @@ class CompletionReviewTest {
         flow.baselineRevision="baseline-2";
         CompletionReview.check(flow,node,scoped,ws,"42",json.createObjectNode(),observer,(a,m)->{});
         assertThat(seen.get(2)).doesNotContain("系統計畫核准收據");
+        flow.baselineRevision="baseline-1";
+        flow.acceptanceOwner="U-other";
+        CompletionReview.check(flow,node,scoped,ws,"42",json.createObjectNode(),observer,(a,m)->{});
+        assertThat(seen.get(3)).as("負責人與收據不符時，與核准閘門同樣視為無效").doesNotContain("系統計畫核准收據");
+        assertThat(PlanApproval.isCurrent(flow,"plan")).isFalse();
+        flow.acceptanceOwner="U-owner";
+        assertThat(PlanApproval.isCurrent(flow,"plan")).isTrue();
+        assertThat(seen.get(0)).doesNotContain("上述收據有截斷","truncated");
+    }
+    @Test void oversizedPlanIsMarkedTruncatedInsteadOfCutMidJson() throws Exception {
+        var scoped=new CompletionReview.Start("base","{\"done_when\":{\"criteria\":{\"A5\":\"x\"}}}","");
+        when(node.plan()).thenReturn("plan");
+        when(ws.implementationDiff("42","base")).thenReturn("diff --git a/a b/a\n+x");
+        flow.acceptanceOwner="U-owner";
+        var plan=json.createObjectNode().put("status","READY");
+        var list=plan.putArray("scenarios");
+        list.addObject().put("id","S-LONG").put("steps","a".repeat(CompletionReview.PLAN_FIELD_LIMIT)+"但不得修改 site.js")
+                .putArray("acceptance_ids").add("A5");
+        for (int i=0;i<12;i++) list.addObject().put("id","S-"+i).put("steps","b".repeat(1400)).putArray("acceptance_ids").add("A5");
+        flow.receipts.put("plan",plan);
+        flow.planApprovals.put("plan",new PlanApproval("plan",Traceability.digest(plan),null,null,"U-owner","t1"));
+        var seen=new ArrayList<String>();
+        CompletionReview.check(flow,node,scoped,ws,"42",json.createObjectNode(),(a,d)->{ seen.add(d); return response(aligned()); },(a,m)->{});
+        String input=seen.get(0);
+        int from=input.indexOf("（資料）[")+"（資料）".length();
+        var receipts=json.readTree(input.substring(from,input.indexOf("\n上述收據有截斷")));
+        var row=receipts.get(0);
+        assertThat(row.path("truncated").asBoolean()).isTrue();
+        assertThat(row.path("truncated_fields").toString()).contains("S-LONG.steps");
+        assertThat(row.path("scenarios").get(0).path("steps").asText()).contains("［已截斷，原長").doesNotContain("不得修改");
+        assertThat(row.path("omitted_scenarios").size()).isPositive();
+        assertThat(row.path("scenarios").size()+row.path("omitted_scenarios").size()).isEqualTo(13);
+        assertThat(input).contains("不能當成授權依據");
     }
     @Test void webPlanApprovalCannotOverrideExplicitNonGoal() throws Exception {
         var team=flow.snapshot.definition();
         var planNode=mock(TeamDefinition.Node.class);
         when(planNode.gate()).thenReturn(TeamDefinition.Gate.TEST_PLAN);
         when(team.nodes()).thenReturn(Map.of("work",node,"qa-plan",planNode));
+        flow.acceptanceOwner="U-owner";
         var web=new CompletionReview.Start("base","{\"scope\":{\"non_goals\":[\"不修改 site.js\"]}}","");
         when(ws.implementationDiff("42","base")).thenReturn("diff --git a/site.js b/site.js\n+render()");
         var receipt=planReceipt("改 site.js 的渲染");
