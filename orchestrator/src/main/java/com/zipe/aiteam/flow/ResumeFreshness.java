@@ -23,6 +23,20 @@ import java.util.Optional;
 public final class ResumeFreshness {
     private ResumeFreshness() {}
 
+    /** 只傳遞同任務的持久化索引，不重送上一輪 prompt 或把歷史操作當作本版成功。 */
+    static String progress(FlowRun flow,boolean delegated) {
+        String slot=com.zipe.aiteam.review.CompletionReview.slot(flow,delegated);
+        return "\n【中斷續接索引，僅供定位】節點 " + flow.node + "，原起點 "
+                + java.util.Objects.toString(flow.attemptHeads.get(flow.node), "未記錄")
+                + "，已留報告 " + flow.receipts.keySet() + "，受阻 " + flow.blockedFindings.keySet()
+                + "，待獨立重驗 " + flow.pendingCompletionBases.keySet()
+                + "，本段歷史操作收據 ID（最近五筆）"
+                + flow.operationHistory.getOrDefault(slot,List.of()).reversed().stream()
+                    .limit(5).map(com.zipe.aiteam.review.OperationProof.Ref::id).toList()
+                + "。先核實工作區、有效收據與未完成項。對結果未知的操作先查原作業，不能因對話中斷而重送。"
+                + "交接只補充已完成、未驗證、已試方法與下一步，不重做有效成果，不重設核准或額度。\n";
+    }
+
     public static final String DIR = ".ai-team-context";
     static final String EXCLUDE_BEGIN = "# ai-team previous sessions begin";
     static final String EXCLUDE_END = "# ai-team previous sessions end";

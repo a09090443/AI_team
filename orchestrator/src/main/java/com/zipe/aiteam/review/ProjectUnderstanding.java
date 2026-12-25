@@ -350,7 +350,8 @@ public final class ProjectUnderstanding {
             long seconds=budget.minusNanos(System.nanoTime()-start).toSeconds();
             if (seconds<1) throw rejected;
             String guidance="\n上次回覆未採用，僅可補正一次。"+Diagnostics.safe(rejected.getMessage())
-                    +"。在相同提交重新查證，選用足以支持判斷的非敏感原文，不可引用遮蔽後文字。重新提交完整答案與 project_understanding。";
+                    +"。在相同提交重新查證。逐筆對照 anchor，取單行 8–120 字非敏感逐字原文，去除首尾空白後至少 8 字。"
+                    +"短標題請改選同檔能支持判斷的完整片段，不加引號或反引號，不可引用遮蔽後文字。重新提交完整答案與 project_understanding。";
             var result=call.run(stage+"-q0-retry",guidance,Duration.ofSeconds(seconds));
             if (!rejected.head.equals(head.get())) throw new RuntimeExecutionException("Q0 諮詢補正期間版本已改變");
             return result;

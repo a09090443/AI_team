@@ -346,7 +346,7 @@ public final class LiveSupervisor {
                     boolean holdLast,boolean strict,int protectedSlots,DecisionReview reviewer) {
         String prefix = "決策監督 " + stage + " " + priority + " ";
         if (!enabled || !review || limit == 0) {
-            if (strict) audit.record(task, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, prefix + "UNAVAILABLE 未啟用或額度為零");
+            audit.record(task, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY, prefix + "UNAVAILABLE 未啟用或額度為零，未複核");
             return strict ? Optional.of(Concern.UNAVAILABLE) : Optional.empty();
         }
         try {

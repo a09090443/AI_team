@@ -165,6 +165,36 @@ class CompletionReviewTest {
         result.withArray("checks").addObject().put("id","RECHECK-1").put("evidence","改由同版差異核對範圍");
         return result;
     }
+    @Test void failedObserverQueryCannotTurnSuspectedDriftIntoProductRework() throws Exception {
+        var policy=mock(com.zipe.aiteam.agents.AgentPolicy.class);
+        when(flow.snapshot.definition().systemAgents()).thenReturn(policy);
+        when(policy.evidenceOwners()).thenReturn(Map.of("work","reader"));
+        when(flow.snapshot.definition().nodes()).thenReturn(Map.of("work",node));
+        when(ws.implementationDiff("42","base")).thenReturn(diff);
+        flow.evidenceRecovery=true;
+        var calls=new AtomicInteger();
+        Files.createDirectories(tmp.resolve(".git"));
+        var original=TeamCatalog.load(Path.of("teams/node-web.json"),key->tmp.toString());
+        ObjectNode d=json.valueToTree(original.definition());
+        d.withObject("/project/autonomy/knowledgeDiscovery").put("enabled",true)
+                .putObject("projectUnderstanding").put("enabled",true).put("completeAnalysis",true);
+        d.withObject("/collaboration/inquiry").put("enabled",true);
+        var team=json.treeToValue(d,TeamDefinition.class);
+        when(flow.snapshot.definition().project()).thenReturn(team.project());
+        when(flow.snapshot.definition().collaboration()).thenReturn(team.collaboration());
+        when(flow.snapshot.assets()).thenReturn(Map.of("complete-analysis","1","supervision-context","1"));
+        assertThat(ProjectUnderstanding.continuity(flow)).isTrue();
+        assertThat(check((actor,input)->{
+            assertThat(actor).isEqualTo("system_inspector");
+            if(calls.incrementAndGet()==1)
+                return new AgentRuntime.RuntimeResult("session","",aligned().put("verdict","DRIFTING"),
+                        null,false,null,null,json.createArrayNode().add(command("bad-path")));
+            assertThat(input).contains("不同唯讀來源","RECHECK-1").doesNotContain("secret-value");
+            return response(verified("+changed"));
+        })).isNull();
+        assertThat(calls.get()).isEqualTo(2);
+    }
+
     @Test void failedSearchReplansAgainstSameDiffWithoutTrustingPartialOutput() throws Exception {
         when(ws.implementationDiff("42","base")).thenReturn(diff);
         var events=json.createArrayNode().add(command("item_9").put("reason","untrusted partial output"));

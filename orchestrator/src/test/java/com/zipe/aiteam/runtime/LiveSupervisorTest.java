@@ -348,6 +348,12 @@ class LiveSupervisorTest {
         assertThat(events.alert()).contains("五次");
     }
 
+    @Test void optionalUnavailableIsAuditedWithoutCallingReviewer() {
+        assertThat(monitor(false).decision("91","stage",LiveSupervisor.Priority.INCIDENT,"facts",false,false,
+                f->{throw new AssertionError("不能借用其他額度");})).isEmpty();
+        assertThat(audit).singleElement().asString().contains("UNAVAILABLE","未複核");
+    }
+
     @Test void strictReviewDoesNotTreatUnavailableAsApproval() {
         var m=monitor(true);
         var incident=LiveSupervisor.Priority.INCIDENT;

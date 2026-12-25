@@ -10,11 +10,30 @@ import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ResumeFreshnessTest {
+    @Test void resumeIndexSurvivesRestartWithoutCarryingRawReports() throws Exception {
+        var f = new FlowRun();
+        f.node = "publish";
+        f.attemptHeads.put(f.node,"original-head");
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        f.receipts.put("compile",json.createObjectNode().put("private","do-not-copy"));
+        f.blockedFindings.put("verify",json.createObjectNode());
+        f.pendingCompletionBases.put("edit","base");
+        f.operationHistory.put(f.node,java.util.stream.IntStream.range(0,6)
+                .mapToObj(i->new com.zipe.aiteam.review.OperationProof.Ref("job-"+i,"build","contract","digest")).toList());
+        var restored=json.readValue(json.writeValueAsBytes(f),FlowRun.class);
+        assertThat(ResumeFreshness.progress(restored,false)).contains("original-head","compile","verify","edit","job-5","job-1","先查原作業")
+                .doesNotContain("job-0","do-not-copy");
+        restored.operationHistory.put("publish#delegated",List.of(
+                new com.zipe.aiteam.review.OperationProof.Ref("part-only","build","contract","digest")));
+        assertThat(ResumeFreshness.progress(restored,true)).contains("part-only").doesNotContain("job-5");
+        assertThat(ResumeFreshness.progress(new FlowRun(),false)).contains("未記錄");
+    }
     @TempDir Path tmp;
 
     @Test void idleIsMeasuredFromTranscriptModificationTime() throws Exception {

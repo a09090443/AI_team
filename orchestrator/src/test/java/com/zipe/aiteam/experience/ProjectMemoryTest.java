@@ -247,6 +247,70 @@ class ProjectMemoryTest {
         assertThat(one("select attempts from experience_job")).isEqualTo("2");
     }
 
+    @Test void longBlockersCannotCrowdOutRequestOrViceVersa() {
+        String log=java.util.stream.IntStream.range(0,400).mapToObj(i->"failure"+i)
+                .collect(java.util.stream.Collectors.joining(" "));
+        flow.blockedFindings.put("check",JSON.createObjectNode().put("log",log));
+        assertThat(memory.lookupTerms(task,flow)).hasSize(256).contains("資料","failure0","failure200");
+        var longTask=new Task("101","channel","thread","owner",log.replace("failure","request"));
+        assertThat(memory.lookupTerms(longTask,flow)).hasSize(256).contains("failure100","request100");
+        flow.blockedFindings.clear();
+        assertThat(memory.lookupTerms(longTask,flow)).hasSize(256).contains("request200");
+    }
+
+    @Test void skipOnlySameInputAndSameRevisionAfterExplicitRejection() {
+        db.update("insert into experience(id,project,state,content) values(?,?,'VERIFIED',?)",
+                "known",project(flow.snapshot,"channel"),"資料庫");
+        flow.nodeFingerprints.put(flow.node,"first");
+        var input=memory.prepare(task,flow,schema);
+        var report=JSON.createObjectNode();
+        report.putArray("experienceFeedback").addObject().put("id","known")
+                .put("decision","NOT_APPLICABLE").put("reason","非本輪入口");
+        memory.feedback(task,flow,input,new AgentRuntime.RuntimeResult("s","",report,null,false,null,"",null));
+        var skipped=memory.prepare(task,flow,schema);
+        assertThat(skipped.offered()).isEmpty();
+        assertThat(skipped.prompt()).contains("known v1","免回饋").doesNotContain("資料庫");
+        assertThat(one("select count(*) from experience_usage")).isEqualTo("1");
+        db.update("update experience set revision=2");
+        assertThat(memory.prepare(task,flow,schema).offered()).containsKey("known");
+        db.update("update experience set revision=1");
+        assertThat(memory.prepare(task,flow,schema).offered()).isEmpty();
+        assertThat(memory.prepare(task,flow,schema,"delegate").offered()).containsKey("known");
+        assertThat(calls).isZero();
+    }
+
+    @Test void explicitQueryAndUnusedNeverSuppressCurrentEvidence() {
+        db.update("insert into experience(id,project,state,content) values(?,?,'VERIFIED',?)",
+                "known",project(flow.snapshot,"channel"),"資料庫");
+        flow.nodeFingerprints.put(flow.node,"same");
+        var input=memory.prepare(task,flow,schema);
+        for (String decision:List.of("NOT_APPLICABLE","UNUSED")) {
+            var report=JSON.createObjectNode();
+            if ("NOT_APPLICABLE".equals(decision)) report.put("experienceQuery","資料庫");
+            report.putArray("experienceFeedback").addObject().put("id","known")
+                    .put("decision",decision).put("reason","改從原件重查");
+            memory.feedback(task,flow,input,new AgentRuntime.RuntimeResult("s","",report,null,false,null,"",null));
+            input=memory.prepare(task,flow,schema);
+            assertThat(input.offered()).containsKey("known");
+        }
+        assertThat(calls).isZero();
+    }
+
+    @Test void reentryCannotAttributeLaterProgressToAnInterruptedInvocation() throws Exception {
+        stageMemory();
+        db.update("insert into experience(id,project,state,content) values(?,?,'VERIFIED',?)",
+                "known",project(flow.snapshot,"channel"),"資料庫");
+        var input=memory.prepare(task,flow,schema);
+        var report=JSON.createObjectNode();
+        report.putArray("experienceFeedback").addObject().put("id","known")
+                .put("decision","ADAPTED").put("reason","先查前置");
+        memory.feedback(task,flow,input,new AgentRuntime.RuntimeResult("s","",report,null,false,null,"",null));
+        memory.prepare(task,flow,schema);
+        memory.observe(task,flow,Event.ADVANCED,"later","不同一輪");
+        assertThat(one("select outcome from experience_usage where decision='ADAPTED'")).isEqualTo("REENTERED_WITHOUT_RESULT");
+        assertThat(flow.pendingExperience).isEmpty();
+    }
+
     @Test void confirmedUsageRequiresIndependentEvidenceAndAnOfferedId() {
         db.update("insert into experience(id,project,state,content) values(?,?,'VERIFIED',?)",
                 "known",project(flow.snapshot,"channel"),"資料庫");

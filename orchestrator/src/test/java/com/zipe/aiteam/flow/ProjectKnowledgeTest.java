@@ -148,7 +148,7 @@ class ProjectKnowledgeTest {
                     calls.add(stage);
                     var check=ProjectUnderstanding.begin(f,"CONSULT","tester",q0Request(),git);
                     if (calls.size()==1) return check.finish(invalid);
-                    assertThat(hint).contains("來源 #4 anchor","遮蔽").doesNotContain("PASSWORD","rejected");
+                    assertThat(hint).contains("來源 #4 anchor","遮蔽","8–120","短標題").doesNotContain("PASSWORD","rejected");
                     assertThat(time).isLessThan(Duration.ofSeconds(60));
                     return check.finish(replyQ0("guide.md","Search the published articles"));
                 });

@@ -620,6 +620,7 @@ public class ConfiguredExecutor {
         if (continuation != null && (!continuation.runtime().equals(role.runtime())
                 || !Objects.equals(continuation.model(), Objects.toString(role.model(), "")))) throw new IllegalStateException("checkpoint runtime/model 與原配置不符，拒絕跨引擎續跑");
         String resumeSession = continuation == null ? null : continuation.sessionId();
+        Optional.ofNullable(continuation).ifPresent(cp -> context.append(ResumeFreshness.progress(flow,delegated)));
         if (resumeSession != null && !resumeSession.isBlank()) {
             // 提示快取逾期後續用舊 session 會把整段舊對話重新計費；改開新 session，舊對話全文複製給它查閱。
             var transcript = runtime.sessionTranscript(props.userHome(), resumeSession);
@@ -645,7 +646,7 @@ public class ConfiguredExecutor {
         String supervisionContext=com.zipe.aiteam.review.EvidenceCycle.supervision(flow);
         context.append(priorOperations).append(supervisionContext)
                 .append(com.zipe.aiteam.review.OperationProof.beforeDispatch(props.homePath(),flow,task.id(),workspaces));
-        var experience = memory.prepare(task, flow, schema);
+        var experience = memory.prepare(task, flow, schema, node.role());
         var inline = memory.inline.prepare(task,flow,node,experience.schema());
         var skills = skillLearning.prepare(task, flow, skillProposals, offeredSkills, inline.schema());
         schema = AgentInquiry.schema(flow,skills.schema());
