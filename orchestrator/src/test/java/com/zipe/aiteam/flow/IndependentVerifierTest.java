@@ -24,6 +24,7 @@ class IndependentVerifierTest {
     String timeoutOnceAt;
     List<Path> commandDirs = new ArrayList<>();
     String exitLog;
+    String testXml;
     String head = "a".repeat(40);
     @BeforeEach void setup() throws Exception {
         Files.createDirectories(tmp.resolve("source/.git"));
@@ -46,6 +47,8 @@ class IndependentVerifierTest {
                 if (argv.contains("clone")) Files.createDirectories(Path.of(argv.getLast()).resolve(".git"));
                 if (argv.contains("checkout")) Files.writeString(cwd.resolve("package.json"), "{}");
                 Files.writeString(log, "observed execution");
+                if (testXml!=null && argv.equals(List.of("npm","test")))
+                    Files.writeString(Files.createDirectories(cwd.resolve("reports")).resolve("TEST-n.xml"),testXml);
                 if (!argv.getFirst().equals("git")) commandDirs.add(cwd);
                 if (timeoutOnceAt != null && String.join(" ", argv).equals(timeoutOnceAt)) {
                     timeoutOnceAt = null; throw new VerificationTimeout(argv, log);
@@ -97,6 +100,50 @@ class IndependentVerifierTest {
         return verifier.rehearseQa(task, flow, "verification", team.nodes().get("verification"), OperationContract.rehearsal(team, "verification"));
     }
     void verifyNow() throws Exception { flow.independentEvidence = verifier.verify(new Task("42", "c", "t", "u", "mail"), flow); }
+    @Test void independentCasesSurviveCleanupAndOnlyBoundOperationsUseThem() throws Exception {
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        com.fasterxml.jackson.databind.node.ObjectNode tree=mapper.valueToTree(flow.snapshot.definition());
+        var project=tree.withObject("/project");
+        project.putObject("serviceTarget").put("name","sandbox");
+        project.putObject("browserE2e").put("directory",".");
+        var policy=project.withObject("/verification");
+        policy.putArray("commandGroups").add("web").add("unit").add("web");
+        policy.putArray("junitDirectories").add("").add("reports").add("");
+        var team=mapper.treeToValue(tree,TeamDefinition.class);
+        flow.snapshot=new TeamDefinition.Snapshot("rev",team,flow.snapshot.repository(),flow.snapshot.assets());
+        flow.node="verification";
+        var qa=team.nodes().get(flow.node);
+        var plan=mapper.createObjectNode();
+        var ids=plan.putArray("scenarios").addObject().putArray("operation_ids").add("project-verification:2");
+        flow.receipts.put(qa.plan(),plan);
+        testXml="<testsuite><testcase classname='C' name='private-data'/><testcase name='omit'><skipped/></testcase></testsuite>";
+        verifyNow();
+        assertThat(verifier.blockingReason(flow,head)).isNull();
+        var test=flow.independentEvidence.decisions().get(1);
+        assertThat(Path.of(test.log()).getParent().resolve("work")).doesNotExist();
+        var call=Files.createDirectory(tmp.resolve("call"));
+        assertThat(com.zipe.aiteam.review.CaseEvidence.handoff(flow,qa,props.homePath(),"42",head,call)).contains("verification-evidence.json");
+        var index=Files.readString(call.resolve("verification-evidence.json"));
+        var cases=mapper.readTree(index).at("/checks/1/index/reports/0/cases");
+        assertThat(cases.get(0).get(1).asText()).isEqualTo(VerificationPlan.sha256("C#private-data"));
+        assertThat(cases.get(0).get(2).booleanValue()).isFalse();
+        assertThat(cases.get(1).get(2).booleanValue()).isTrue();
+        assertThat(index).contains("project-verification:2")
+                .doesNotContain("private-data","observed execution");
+        assertThatThrownBy(()->com.zipe.aiteam.review.CaseEvidence.handoff(flow,qa,props.homePath(),"43",head,tmp))
+                .hasMessageContaining("任務");
+        assertThat(OperationContract.forExecution(flow)).doesNotContainKey("test");
+        ids.add("test");
+        assertThat(OperationContract.forExecution(flow)).containsKey("test");
+        Files.writeString(Path.of(flow.independentEvidence.decisions().get(2).log()),"invalid");
+        verifyNow();
+        assertThat(flow.independentEvidence.decisions().get(1).action()).isEqualTo(VerificationPlan.Action.REUSE);
+        Files.writeString(Path.of(test.log()),"no cases");
+        assertThat(verifier.blockingReason(flow,head)).isNotNull();
+        testXml=null;
+        assertThatThrownBy(this::verifyNow).isInstanceOfSatisfying(IndependentVerifier.CheckFailed.class,
+                e -> assertThat(e.summary()).contains("逐案證據"));
+    }
     void comparisonPlan() throws Exception {
         String planId = flow.snapshot.definition().nodes().entrySet().stream()
                 .filter(e -> e.getValue().gate() == TeamDefinition.Gate.TEST_PLAN).findFirst().orElseThrow().getKey();
@@ -390,6 +437,44 @@ class IndependentVerifierTest {
         assertThat(scenes()).hasSize(2).allSatisfy(run -> assertThat(run.resolve("work")).doesNotExist());
         assertThat(verifier.blockingReason(flow, head)).isNull(); // 收據只依 log 雜湊
     }
+    @Test void verifiedIndexRejectsWrongTaskOldFormatAndRehashedMalformedData() throws Exception {
+        Path root=Files.createDirectories(tmp.resolve("runs/42"));
+        Path log=Files.createFile(Files.createDirectory(root.resolve("run")).resolve("check.log"));
+        var capture=com.zipe.aiteam.review.CaseEvidence.prepare(tmp,"reports");
+        Files.writeString(Files.createDirectories(tmp.resolve("reports")).resolve("test.xml"),
+                "<testsuite><testcase name='a'/><testcase name='a'/></testsuite>");
+        String summary=capture.capture(log);
+        String sha=IndependentVerifier.hash(log);
+        assertThat(com.zipe.aiteam.review.CaseEvidence.verify(root,log.toString(),sha,"reports",summary)
+                .orElseThrow().reports().getFirst().cases()).hasSize(2);
+        assertThatThrownBy(() -> com.zipe.aiteam.review.CaseEvidence.verify(root.resolveSibling("43"),log.toString(),sha,"",summary))
+                .hasMessageContaining("本任務");
+        assertThatThrownBy(() -> com.zipe.aiteam.review.CaseEvidence.verify(root,log.toString(),sha,"reports","wrong"))
+                .hasMessageContaining("不符");
+        String valid=Files.readString(log);
+        for (String bad:List.of(valid.replace("index-v3","index-v2"),valid+"{}",valid.replace("false","null"),valid.substring(0,valid.length()-1))) {
+            Files.writeString(log,bad);
+            assertThatThrownBy(() -> com.zipe.aiteam.review.CaseEvidence.verify(root,log.toString(),
+                    IndependentVerifier.hash(log),"reports",summary)).isInstanceOf(Exception.class);
+        }
+    }
+    @Test void maxCaseCountAndCommandOutputFitOriginalEvidenceBudget() throws Exception {
+        var root=Files.createDirectories(tmp.resolve("runs/42"));
+        var log=Files.write(Files.createDirectory(root.resolve("run")).resolve("check.log"),new byte[8_000_000]);
+        var capture=com.zipe.aiteam.review.CaseEvidence.prepare(tmp,"reports");
+        var dir=Files.createDirectories(tmp.resolve("reports"));
+        String one="<testcase classname='test' name='case'/>";
+        for (int i=0;i<511;i++) Files.writeString(dir.resolve(i+".xml"),"<testsuite>"+one+"</testsuite>");
+        var last=dir.resolve("last.xml");
+        Files.writeString(last,"<testsuite>"+one.repeat(9489)+"</testsuite>");
+        var summary=capture.capture(log);
+        assertThat(Files.size(log)).isLessThanOrEqualTo(9_500_000L);
+        assertThat(com.zipe.aiteam.review.CaseEvidence.verify(root,log.toString(),IndependentVerifier.hash(log),"reports",summary)
+                .orElseThrow().reports()).hasSize(512);
+        Files.writeString(last,"<testsuite>"+one.repeat(9490)+"</testsuite>");
+        assertThatThrownBy(() -> capture.capture(log)).hasMessageContaining("案例過多");
+    }
+
     @Test void changedLogIsRejectedEvenIfAgentClaimsPass() throws Exception {
         verifyNow(); Files.writeString(Path.of(flow.independentEvidence.commands().getFirst().log()), "forged");
         assertThat(verifier.blockingReason(flow, head)).contains("雜湊不符");
@@ -577,7 +662,7 @@ class IndependentVerifierTest {
         Path xml=dir.resolve("TEST-example.xml");
         Files.writeString(xml,"<testsuite><testcase name='private-data'/><testcase name='other'><skipped/></testcase></testsuite>");
         assertThat(evidence.capture(log)).contains("通過 1","略過 1");
-        assertThat(Files.readString(log)).contains("pass ","skip ").doesNotContain("private-data","other");
+        assertThat(Files.readString(log)).contains("[case-index-v3]","false","true").doesNotContain("private-data","other");
         assertThatThrownBy(()->com.zipe.aiteam.review.CaseEvidence.prepare(tmp,"suite")).hasMessageContaining("已有");
         assertThatThrownBy(()->com.zipe.aiteam.review.CaseEvidence.prepare(tmp,"../escape")).hasMessageContaining("無效");
         Files.writeString(xml,"<!DOCTYPE testsuite SYSTEM 'file:///no'><testsuite/>");

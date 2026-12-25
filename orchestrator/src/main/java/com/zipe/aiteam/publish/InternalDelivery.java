@@ -25,7 +25,26 @@ public final class InternalDelivery {
                          DeliveryPolicy deliveryPolicy) {
         public Policy(boolean requireForAttachments,List<Output> artifacts) { this(requireForAttachments,artifacts,null); }
     }
-    public record Output(int commandIndex, String directory, String glob) {}
+    public static final String INSPECTION_POLICY = "artifact-inspection-v1";
+    public enum Inspection {
+        DIGEST, ZIP_DIRECTORY;
+
+        @com.fasterxml.jackson.annotation.JsonCreator
+        public static Inspection parse(com.fasterxml.jackson.databind.JsonNode value) {
+            return valueOf(value.asText());
+        }
+    }
+
+    public record Output(int commandIndex, String directory, String glob,
+                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                         Inspection inspection) {
+        boolean matches(Path file) {
+            return file.startsWith(Path.of(directory)) && file.getFileSystem().getPathMatcher("glob:"+glob).matches(file.getFileName());
+        }
+    }
+    public static void register(TeamDefinition team,Map<String,String> assets) {
+        if (policy(team)!=null) assets.put(INSPECTION_POLICY,"1");
+    }
     public record Capture(String head, String run, Map<String,String> hashes) {}
     public record Receipt(String head, String baseline, String revision, String file, String sha256) {}
 
@@ -106,7 +125,13 @@ public final class InternalDelivery {
 
     public static boolean needsOutput(FlowRun f, int index) {
         return (f.internalOnly || DeliveryPolicy.active(f)) && Objects.requireNonNull(policy(f.snapshot.definition()),"缺少內部交付配置")
-                .artifacts().stream().anyMatch(o -> o.commandIndex() == index);
+                .artifacts().stream().anyMatch(o -> executionIndex(f,o) == index);
+    }
+
+    private static int executionIndex(FlowRun flow, Output output) {
+        int i = BrowserE2e.originalPositions(flow.snapshot.definition()).indexOf(output.commandIndex());
+        if (i < 0) throw new IllegalArgumentException("交付產物指令被驗證路線排除");
+        return i;
     }
 
     private static boolean safe(String value) {
@@ -163,7 +188,7 @@ public final class InternalDelivery {
         var hashes = new TreeMap<String,String>();
         long size = 0;
         for (Output o : policy(f.snapshot.definition()).artifacts()) {
-            var decision = decisions.get(o.commandIndex());
+            var decision = decisions.get(executionIndex(f,o));
             if (decision.action() == VerificationPlan.Action.SKIP) continue;
             if (decision.action() != VerificationPlan.Action.RUN || decision.sha256() == null
                     || !decision.argv().equals(f.snapshot.definition().project().verification().commands().get(o.commandIndex())))
@@ -189,6 +214,89 @@ public final class InternalDelivery {
             if (before == hashes.size()) throw new IOException("缺少本輪指定的獨立建置產物");
         }
         f.internalBuild = new Capture(head, run.getFileName().toString(), hashes);
+    }
+
+    @FunctionalInterface private interface VerifiedFile {
+        void accept(String name,String sha,Path path,byte[] bytes,List<Output> rules) throws Exception;
+    }
+
+    /** Always re-read the private bytes at each boundary. Both consumers use the same checks. */
+    private static void visit(FlowRun flow,Path home,String task,String head,VerifiedFile visitor) throws Exception {
+        Path dir=verifiedStorage(flow,home,task,head);
+        if (dir==null) return;
+        long total=0;
+        for (var item:flow.internalBuild.hashes().entrySet()) {
+            String sha=item.getValue();
+            var rules=policy(flow.snapshot.definition()).artifacts().stream()
+                    .filter(o -> o.matches(Path.of(item.getKey()))).toList();
+            if (!safe(item.getKey()) || rules.isEmpty() || !sha.matches("[0-9a-f]{64}")) throw new IOException("產物索引無效");
+            Path path=dir.resolve(sha);
+            byte[] bytes=read(path);
+            if ((total+=bytes.length)>TOTAL_LIMIT || !hash(bytes).equals(sha))
+                throw new IOException("交付產物已變更或摘要不符");
+            visitor.accept(item.getKey(),sha,path,bytes,rules);
+        }
+    }
+
+    /** Derived metadata only. No shell, extraction, agent-supplied paths or access to the vault. */
+    public static List<ObjectNode> inspect(FlowRun flow,Path home,String task,String head) throws Exception {
+        var result=new ArrayList<ObjectNode>();
+        var receipt=flow.independentEvidence;
+        if (receipt==null || receipt.decisions()==null || receipt.docOnly()) return result;
+        var inspector=new Inspector(flow);
+        visit(flow,home,task,head,(name,sha,path,bytes,rules) -> {
+            var entry=JSON.createObjectNode().put("name",name).put("sha256",sha).put("size",bytes.length);
+            inspector.describe(entry,rules,path,bytes);
+            result.add(entry);
+        });
+        return result;
+    }
+
+    private static final class Inspector {
+        private final FlowRun flow;
+        private int remaining=10000;
+        Inspector(FlowRun flow) { this.flow=flow; }
+
+        // Pre-contract snapshots alone retain the former limited ZIP preview.
+        private boolean legacyPreview(byte[] bytes) {
+            return !flow.snapshot.assets().containsKey(INSPECTION_POLICY)
+                    && bytes.length>=4 && bytes[0]=='P' && bytes[1]=='K';
+        }
+
+        void describe(ObjectNode entry,List<Output> rules,Path path,byte[] bytes) throws IOException {
+            boolean preview=rules.stream()
+                    .allMatch(o -> o.inspection()==Inspection.ZIP_DIRECTORY
+                            || o.inspection()==null && legacyPreview(bytes));
+            if (!preview) return;
+            try (var zip=new ZipFile(path.toFile())) {
+                var names=entry.putArray("zipEntries");
+                var entries=zip.entries();
+                while (entries.hasMoreElements()) {
+                    String member=entries.nextElement().getName();
+                    if (--remaining<0 || member.length()>512 || !safe(member.replaceFirst("/$","")))
+                        throw new IOException("封裝索引超限或路徑無效");
+                    names.add(member);
+                }
+            } catch (ZipException | IllegalArgumentException invalid) {
+                entry.remove("zipEntries");
+                entry.put("archiveStatus","unreadable");
+            }
+        }
+    }
+
+    private static Path verifiedStorage(FlowRun f,Path home,String id,String head) throws IOException {
+        Path dir=null;
+        for (var d:Optional.ofNullable(f.independentEvidence.decisions()).orElse(List.of())) {
+            if (d.action()==VerificationPlan.Action.SKIP || !needsOutput(f,d.index())) continue;
+            var capture=Objects.requireNonNull(f.internalBuild,"缺少建置收據");
+            Path run=Path.of(d.log()).getParent();
+            if (!id.matches("[0-9]+") || d.action()!=VerificationPlan.Action.RUN || !head.equals(capture.head())
+                    || !run.getFileName().toString().equals(capture.run()) || !safe(capture.run())
+                    || !run.getParent().equals(home.toAbsolutePath().normalize().resolve("verification-runs").resolve(id))
+                    || capture.hashes().isEmpty()) throw new IOException("建置收據非本輪");
+            dir=staging(run);
+        }
+        return dir;
     }
 
     private static final class Bundle implements AutoCloseable {
@@ -229,26 +337,7 @@ public final class InternalDelivery {
                     modes.put(path,source.mode());
                     if (source.bytes() != null) out.put("source/"+path,source.bytes());
                 }
-                Path dir = null;
-                for (var d : Optional.ofNullable(f.independentEvidence.decisions()).orElse(List.of())) {
-                    if (d.action() == VerificationPlan.Action.SKIP || !needsOutput(f,d.index())) continue;
-                    var capture = Objects.requireNonNull(f.internalBuild,"缺少建置收據");
-                    Path run = Path.of(d.log()).getParent();
-                    if (d.action() != VerificationPlan.Action.RUN || !head.equals(capture.head())
-                            || !run.getFileName().toString().equals(capture.run()) || !safe(capture.run())
-                            || !run.getParent().equals(home.toAbsolutePath().normalize().resolve("verification-runs").resolve(id))
-                            || capture.hashes().isEmpty()) throw new IOException("建置收據非本輪");
-                    dir = staging(run);
-                }
-                if (dir != null) {
-                    var build = f.internalBuild;
-                    for (var item : build.hashes().entrySet()) {
-                        if (!item.getValue().matches("[0-9a-f]{64}")) throw new IOException("無效產物摘要");
-                        byte[] bytes = read(dir.resolve(item.getValue()));
-                        if (!hash(bytes).equals(item.getValue())) throw new IOException("交付產物已變更");
-                        out.put("artifacts/"+item.getKey(),bytes);
-                    }
-                }
+                visit(f,home,id,head,(name,sha,path,bytes,rules) -> out.put("artifacts/"+name,bytes));
                 out.json("manifest.json",Map.of("task",id,"head",head,"base",base,"baseline",f.baselineRevision,
                         "configuration",f.snapshot.revision(),"files",modes,"route",INTERNAL));
                 out.json("test-reports/independent.json",f.independentEvidence);

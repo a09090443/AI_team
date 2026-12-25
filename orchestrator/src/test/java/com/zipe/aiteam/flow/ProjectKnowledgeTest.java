@@ -505,6 +505,65 @@ class ProjectKnowledgeTest {
         assertThat(EvidenceCycle.supervision(previous)).isEmpty();
     }
 
+    @Test void writerRechecksAgainstDescendantAndNeverAdoptsRejectedFields() throws Exception {
+        enableQ0(true);
+        f.node="implementation";
+        var old=q0Request();
+        var req=new AgentRuntime.RuntimeRequest("1",f.node,repo,old.systemPromptFile(),old.prompt(),
+                old.allowedTools(),old.jsonSchema(),null,10,old.timeout(),old.sandboxPolicy(),"model");
+        var calls=new java.util.ArrayList<String>();
+        for (boolean valid:java.util.List.of(true,false)) {
+            var result=ProjectUnderstanding.consult(f.node,old.timeout(),()->ProjectKnowledge.head(git,repo),()->false,
+                    (stage,hint,time)->{
+                        calls.add(stage);
+                        var check=ProjectUnderstanding.begin(f,hint.isEmpty()?"STAGE":ProjectUnderstanding.retryKind(f,req),"builder",req,git);
+                        if (hint.isEmpty()) {
+                            Files.writeString(repo.resolve("guide.md"),"\nextra",StandardOpenOption.APPEND);
+                            run("commit","-qam","add example");
+                            return check.finish(replyQ0("guide.md","Search the published"));
+                        }
+                        assertThat(hint).contains(git.knowledgeHead(repo));
+                        var answer=replyQ0("guide.md",valid?"Search the published":"No matching citation");
+                        ((ObjectNode)answer.structuredOutput()).put("answer","rechecked");
+                        return check.finish(answer);
+                    });
+            assertThat(result.structuredOutput().has("project_understanding")).isFalse();
+            if (valid) {
+                assertThat(result.structuredOutput().path("answer").asText()).isEqualTo("rechecked");
+                assertThat(f.understanding.getLast().path("head").asText()).isEqualTo(git.knowledgeHead(repo));
+                assertThat(f.segmentDrift).isNull();
+            } else {
+                assertThat(result.structuredOutput().has("answer")).isFalse();
+                assertThat(result.structuredOutput().path("execution_status").asText()).isEqualTo("BLOCKED");
+                assertThat(f.segmentDrift).contains("缺證");
+            }
+        }
+        assertThat(calls).containsExactly("implementation","implementation-q0-retry","implementation","implementation-q0-retry");
+        var legacy=new java.util.HashMap<>(f.snapshot.assets());
+        legacy.remove("writer-q0-recheck");
+        f.snapshot=new TeamDefinition.Snapshot("legacy",f.snapshot.definition(),repo.toString(),legacy);
+        assertThatThrownBy(()->ProjectUnderstanding.begin(f,"STAGE","builder",req,git)
+                .finish(replyQ0("guide.md","Invalid citation"))).hasMessageContaining("未命中");
+    }
+
+    @Test void permissionDenialNeverBecomesAnEvidenceRetry() throws Exception {
+        enableQ0(true);
+        f.node="implementation";
+        var old=q0Request();
+        var req=new AgentRuntime.RuntimeRequest("1",f.node,repo,old.systemPromptFile(),old.prompt(),
+                old.allowedTools(),old.jsonSchema(),null,10,old.timeout(),old.sandboxPolicy(),"model");
+        var calls=new java.util.ArrayList<String>();
+        var invalid=replyQ0("guide.md","No matching citation");
+        var denied=json.createArrayNode().add(json.createObjectNode().put("tool_name","Write"));
+        assertThatThrownBy(()->ProjectUnderstanding.consult(f.node,old.timeout(),()->head,()->false,
+                (stage,hint,time)->{
+                    calls.add(stage);
+                    return ProjectUnderstanding.begin(f,"STAGE","builder",req,git).finish(
+                            new AgentRuntime.RuntimeResult(null,"",invalid.structuredOutput(),null,false,null,null,denied));
+                })).hasMessageContaining("未命中");
+        assertThat(calls).containsExactly("implementation");
+    }
+
     @Test void workspaceCitationSurvivesOnlyAnUnrelatedChangeInADescendant() throws Exception {
         enableQ0(true);
         f.node="implementation";

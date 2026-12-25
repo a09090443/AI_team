@@ -6,6 +6,8 @@ description: Slack 上建立與操作任務的指令、按鈕語意，以及維�
 
 # 操作與指令
 
+實作回報 Q0 缺證時，先查同次任務的 `WRITER_Q0_RECHECK` 與受阻分流紀錄。系統會在授權與預算內自動唯讀補查，不必先手動續跑。查證通過後仍要核對實際交付和獨立驗收。詳見 [Q0 專案理解](/docs/project-understanding)。
+
 完工缺證時，先核對該版的計畫依據、原始收據及獨立查核紀錄。`RETURNED` 僅表示補證已交回。遇到 `PREFLIGHT` 先核對待補的前置節點與重規劃結果，禁止重送已完成的副作用。見[補證及受阻分流](/docs/agent-supervision#補證及受阻分流)。
 
 派工失敗時依 `RECOVERY` 的事件 ID 查原提案、監督指定的修正者與重新查核紀錄。狀態 `VERIFIED` 後仍需核對正式派工與下游執行。詳見[派工異常監督](/docs/configurable-team#派工異常監督)。
@@ -21,6 +23,8 @@ description: Slack 上建立與操作任務的指令、按鈕語意，以及維�
 [獨立五問測試](/docs/configurable-team#獨立五問測試)使用原始需求及已登錄附件，不帶入後續補充。在目標實例目錄執行 `bash service.sh test-five <任務編號>`。使用 `$five-question-test <任務編號>` 預設沿用原單模型，從 Q0 逐題測到 Q5。加 `Q3`、`Q2,Q4` 或 `Q3-Q5` 可只測指定題，加「只預覽」可先核對模型、順序與額度。直接使用 CLI 預設採現行配置。只讀原單，結果另存終端列出的 `report.json`，不回寫正式裁定。
 
 啟用[驗收變更監督](/docs/configurable-team#驗收變更監督)後，在任務稽核搜尋「驗收暫定基準」與「驗收變更監督」，比對代次、角色、差異鍵與版本。遭拒時原基準仍有效，逐項理由及證據見授權範圍內的流程快照 `acceptanceChanges`。核准變更不代表五問或正式計畫已通過。
+
+查詢分流時先核對快照的 `nodes.triage.role`。預設由專案 PM 分流，若快照含 `system_coordinator`，則由該角色負責指定分流節點。預設由 `system_inspector` 核對需求與實作。若快照 `systemAgents.inspectorEnabled` 為 false，請查實際操作收據與獨立驗證結果，流程不會產生這兩類額外查核。查閱交接、受阻原因和收據即可。以下決策監督稽核僅適用於保留模型監督的流程。
 
 派工或真人升級時可在任務稽核搜尋「決策監督」，核對 DISPATCH、INCIDENT 或舊審核流程最後送審前的 FINAL_DRAFT 的判定、失敗或略過原因。若出現 `DRIFTING`，依後方類別核對本輪報告、候選資格與歷史退件；舊稽核可能只有判定。派工前先依目標必要操作篩選角色，模型無法放寬資格。
 

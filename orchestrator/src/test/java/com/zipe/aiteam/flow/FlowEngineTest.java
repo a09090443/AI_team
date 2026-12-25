@@ -99,6 +99,17 @@ class FlowEngineTest {
         for (String node : List.of("wp", "wi", "wv", "wr"))
             verify(audit).record(eq(task.id()), any(), eq(AuditLog.ACTION_DISPATCH), startsWith("節點=" + node + "；角色="));
     }
+    @Test void failedReadOnlyRecheckReturnsToTriageAndRequiresNewAcceptance() throws Exception {
+        mode="writerRecheck";
+        engine.run(task);
+        assertThat(calls.stream().map(s->s.split(":")[0]).toList())
+                .containsSubsequence("implementation","triage","implementation","verification","review");
+        assertThat(task.state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(store.flow(task.id()).orElseThrow().blockedFindings).doesNotContainKey("implementation");
+        verify(audit,atLeastOnce()).record(eq(task.id()),eq(AuditLog.ACTOR_SYSTEM),eq(AuditLog.ACTION_REJECTED),contains("Q0 唯讀補查仍缺證"));
+        verifyNoInteractions(publisher);
+    }
+
     @Test void dispatchInputFailureUsesTheConfiguredTriageWithoutInventingAModelReport() throws Exception {
         mode = "inputRejectedOnce";
         engine.run(task);
@@ -1986,6 +1997,13 @@ class FlowEngineTest {
             workspaceClean = true; workspaceHead = "head-qa-tests"; return workspaceHead; });
         when(executor.execute(any(), any(), any())).thenAnswer(c -> {
             FlowRun flow = c.getArgument(1); TeamDefinition.Node node = c.getArgument(2); calls.add(flow.node + ":" + node.role());
+            if (mode.equals("writerRecheck") && flow.node.equals("implementation")
+                    && calls.stream().filter(s->s.startsWith("implementation:")).count()==1) {
+                flow.rejectRecheck("Q0 唯讀補查仍缺證");
+                var blocked=mapper.createObjectNode().put("status","BLOCKED").put("execution_status","BLOCKED")
+                        .put("summary","Q0 唯讀補查仍缺證");
+                return new AgentRuntime.RuntimeResult("writer","",blocked,null,false,null,null,null);
+            }
             if (flow.node.equals("implementation") && (mode.equals("inputRejectedAlways")
                     || mode.equals("inputRejectedOnce") && calls.stream().filter(s -> s.startsWith("implementation:")).count() == 1))
                 throw new DispatchInput.Rejected(List.of(new DispatchInput.Problem("SYSTEM_PART", "stage", "階段提示缺失")),
@@ -2165,7 +2183,7 @@ class FlowEngineTest {
                     && calls.stream().filter(s -> s.startsWith("review:")).count() == 1)
                 ((ObjectNode) report).withArray("findings").addObject().put("severity", "HIGH").put("detail", "使用者要求的部署還沒執行");
             if (flow.node.equals("triage")) ((ObjectNode)report).put("route", mode.equals("deployAfterReview") ? "service"
-                    : mode.startsWith("inputRejected") ? "implementation"
+                    : mode.startsWith("inputRejected") || mode.equals("writerRecheck") ? "implementation"
                     : mode.equals("retryCheck") || mode.equals("repair") ? "verification"
                     : mode.equals("dirtyVerification") ? "verification"
                     : mode.equals("automaticRepair") ? "implementation" : mode.equals("change") ? "requirements"

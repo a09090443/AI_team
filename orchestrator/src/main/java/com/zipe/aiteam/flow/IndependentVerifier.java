@@ -1,5 +1,6 @@
 package com.zipe.aiteam.flow;
 
+import com.zipe.aiteam.review.CaseEvidence;
 import com.zipe.aiteam.review.DocumentImages;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -80,11 +81,7 @@ public class IndependentVerifier {
         public boolean docOnly() { return docOnlyChanges != null; }
     }
 
-    /**
-     * 管理者配置的檢查指令執行完畢但結束碼不為 0：產品程式或測試沒有通過，屬於實作的責任，
-     * 不是驗證機制故障。clone、checkout、逾時、輸出過大與環境缺件（相依套件抓不到、磁碟滿等）
-     * 仍以一般例外回報，交由真人判斷。
-     */
+    /** 固定指令失敗或缺少必要逐案證據。保留指令實際結束碼，交由既有失敗路線辨識責任。 */
     public static final class CheckFailed extends IllegalStateException {
         private final List<String> argv; private final int exitCode; private final String log; private final String summary;
         CheckFailed(List<String> argv, int exitCode, String log, String summary) {
@@ -198,8 +195,10 @@ public class IndependentVerifier {
                 continue;
             }
             List<String> matched = selection.fullRun() ? List.of() : List.copyOf(selection.matched().get(i));
-            VerificationPlan.HistoryEntry previous = reusable(flow, argv, prints.get(i), reuseOnly ? head : null);
-            if (previous != null && !com.zipe.aiteam.publish.InternalDelivery.needsOutput(flow, i)) decisions.add(new VerificationPlan.Decision(i, argv, VerificationPlan.Action.REUSE,
+            VerificationPlan.HistoryEntry previous = reusable(flow, argv, prints.get(i), reuseOnly ? head : null,
+                    task.id(), spec.reports(i));
+            if (previous != null && !com.zipe.aiteam.publish.InternalDelivery.needsOutput(flow, i))
+                decisions.add(new VerificationPlan.Decision(i, argv, VerificationPlan.Action.REUSE,
                     "相同輸入指紋已於 commit " + previous.head() + " 通過"+Objects.toString(previous.caseSummary(),""), matched, prints.get(i), previous.log(), previous.sha256(), previous.head()));
             else {
                 decisions.add(new VerificationPlan.Decision(i, argv, VerificationPlan.Action.RUN,
@@ -219,9 +218,11 @@ public class IndependentVerifier {
         // 固定指令依序執行。舊收據只有結果，無法在新副本提供後續指令可能用到的套件或產物。
         var neededGroups = decisions.stream().filter(d -> d.action()==VerificationPlan.Action.RUN)
                 .collect(java.util.stream.Collectors.toMap(d -> spec.group(d.index()), VerificationPlan.Decision::index, Math::max));
+        // Generated E2E commands have no declared group. Preserve prerequisites from all groups.
+        boolean generated = lastCommandToRun >= BrowserE2e.originalPositions(flow.snapshot.definition()).size();
         for (int i = 0; i < lastCommandToRun; i++) {
             var previous = decisions.get(i);
-            if (previous.action() == VerificationPlan.Action.REUSE && i < neededGroups.getOrDefault(spec.group(i),-1))
+            if (previous.action() == VerificationPlan.Action.REUSE && (generated || i < neededGroups.getOrDefault(spec.group(i),-1)))
                 decisions.set(i, new VerificationPlan.Decision(i, previous.argv(), VerificationPlan.Action.RUN,
                         "在新副本重新準備後續指令環境", previous.matched(), previous.fingerprint(), null, null, null));
         }
@@ -249,9 +250,18 @@ public class IndependentVerifier {
             if (decision.action() != VerificationPlan.Action.RUN) continue;
             Path log = run.resolve("check-" + i + ".log");
             long commandStart = System.nanoTime();
-            var cases = com.zipe.aiteam.review.CaseEvidence.prepare(repo,spec.reports(i));
+            String summary;
             while (true) {
-                try { execute(task.id(), decision.argv(), repo, home, policy, log, deadline); break; }
+                var cases = CaseEvidence.prepare(repo,spec.reports(i));
+                try {
+                    execute(task.id(), decision.argv(), repo, home, policy, log, deadline);
+                    try { summary=cases.capture(log); }
+                    catch (Exception invalid) {
+                        throw new CheckFailed(decision.argv(),0,log.toString(),
+                                "指令成功但逐案證據未通過核對，請查證報告來源及完整性：" + invalid.getClass().getSimpleName());
+                    }
+                    break;
+                }
                 catch (CommandExit exit) { throw classify(exit); }
                 catch (VerificationTimeout timeout) {
                     // project.autonomy：這一輪有通過的指令，就在同一個 clone 給剩下的指令新的總時限，從被中止的那條重跑。
@@ -262,7 +272,6 @@ public class IndependentVerifier {
                 }
             }
             passedThisRound++;
-            String summary=cases.capture(log);
             long elapsed=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-commandStart);
             CommandResult result = new CommandResult(decision.argv(), 0, log.toString(), hash(log));
             results.add(result);
@@ -340,18 +349,18 @@ public class IndependentVerifier {
         return List.copyOf(pins);
     }
     /** 同一配置版本、同一指令、相同輸入指紋、紀錄檔仍在且雜湊相符的歷史結果；找不到回 null。 */
-    VerificationPlan.HistoryEntry reusable(FlowRun flow, List<String> argv, String fingerprint) {
-        return reusable(flow, argv, fingerprint, null);
-    }
-
-    private VerificationPlan.HistoryEntry reusable(FlowRun flow, List<String> argv, String fingerprint, String requiredHead) {
+    private VerificationPlan.HistoryEntry reusable(FlowRun flow, List<String> argv, String fingerprint,
+                                                     String requiredHead,String task,String reports) {
         if (flow.verificationHistory == null) return null;
         for (int i = flow.verificationHistory.size() - 1; i >= 0; i--) {
             var entry = flow.verificationHistory.get(i);
             if (entry == null || !argv.equals(entry.argv()) || !fingerprint.equals(entry.fingerprint())
                     || !flow.snapshot.revision().equals(entry.configuration())
                     || (requiredHead != null && !requiredHead.equals(entry.head()))) continue;
-            if (logIntact(entry.log(), entry.sha256())) return entry;
+            try {
+                CaseEvidence.verify(commandRoot(task),entry.log(),entry.sha256(),reports,entry.caseSummary());
+                return entry;
+            } catch (Exception invalid) { /* Try an older matching receipt or schedule a fresh run. */ }
         }
         return null;
     }
@@ -360,12 +369,8 @@ public class IndependentVerifier {
         flow.verificationHistory.add(entry);
         while (flow.verificationHistory.size() > VerificationPlan.HISTORY_LIMIT) flow.verificationHistory.removeFirst();
     }
-    private boolean logIntact(String log, String sha256) {
-        try {
-            Path root = props.homePath().resolve("verification-runs").toRealPath();
-            Path path = Path.of(log);
-            return path.toRealPath().startsWith(root) && hash(path).equals(sha256);
-        } catch (Exception e) { return false; }
+    private Path commandRoot(String task) {
+        return props.homePath().resolve("verification-runs").resolve(task);
     }
     FileEvidence compareFiles(Task task, FlowRun flow, String head) throws Exception {
         List<String> paths = FileComparison.paths(flow);
@@ -440,6 +445,8 @@ public class IndependentVerifier {
                         && (historical || DocumentImages.verified(flow,spec.docOnlyPaths(),receipt.docOnlyChanges(),workspaces,receipt.taskId(),head)))
                     ? null : "純文件收據不符配置或含非文件變更";
         if (receipt.decisions() != null) return decisionReason(receipt, spec, head, requiredCommands);
+        if (spec.junitDirectories()!=null && spec.junitDirectories().stream().anyMatch(dir -> !dir.isEmpty()))
+            return "舊收據缺少逐案決定，需重新驗證";
         if (receipt.commands() == null || receipt.commands().size() != spec.commands().size()) return "獨立驗證缺少必要指令結果";
         try {
             Path root = props.homePath().resolve("verification-runs").toRealPath();
@@ -474,8 +481,12 @@ public class IndependentVerifier {
                 if (d.action() == VerificationPlan.Action.SKIP) {
                     if (selection.needs(i) || requiredCommands.contains(d.argv()))
                         return "略過的指令重算後需要執行：" + String.join(" ", d.argv());
-                } else if (d.log() == null || d.sha256() == null || !logIntact(d.log(), d.sha256())) {
-                    return "獨立驗證紀錄遺失或雜湊不符：" + String.join(" ", d.argv());
+                } else {
+                    try {
+                        CaseEvidence.verify(commandRoot(receipt.taskId()),d.log(),d.sha256(),spec.reports(i),d.reason());
+                    } catch (Exception invalid) {
+                        return "獨立驗證紀錄遺失或雜湊不符、逐案索引無效：" + String.join(" ",d.argv());
+                    }
                 }
             }
         } catch (Exception e) { return "無法核實獨立驗證決定：" + e.getClass().getSimpleName(); }
@@ -508,7 +519,9 @@ public class IndependentVerifier {
                     || !JsonAdditionsComparison.originalBase(receipt.taskId(), flow, taskStore).equals(evidence.base())
                     || !Objects.equals(head, evidence.head()) || !FileComparison.planDigest(flow).equals(evidence.planDigest())
                     || !checks.equals(evidence.checks())) return "缺少有效的 JSON 比對收據";
-            if (!logIntact(evidence.log(), evidence.sha256())) return "JSON 比對紀錄遺失或雜湊不符";
+            Path jsonLog=Path.of(evidence.log());
+            if (!jsonLog.toRealPath().getParent().equals(commandRoot(receipt.taskId()).toRealPath())
+                    || !hash(jsonLog).equals(evidence.sha256())) return "JSON 比對紀錄遺失或雜湊不符";
             var mapper = new ObjectMapper();
             var expected = Map.of("base", evidence.base(), "head", head, "planDigest", evidence.planDigest(),
                     "results", checks.stream().map(check -> new JsonCheckResult(check, true)).toList());
@@ -697,7 +710,8 @@ public class IndependentVerifier {
             if (inherited.containsKey(key)) builder.environment().put(key, inherited.get(key));
     }
     static String hash(Path file) throws Exception {
-        if (!Files.isRegularFile(file) || Files.size(file) > 8_500_000) throw new IllegalStateException("證據檔案不存在或過大");
+        // Process output remains capped at 8 MB. Allow the bounded trailer of XML, class and result hashes.
+        if (!Files.isRegularFile(file) || Files.size(file) > CaseEvidence.LOG_LIMIT) throw new IllegalStateException("證據檔案不存在或過大");
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
     }
 }

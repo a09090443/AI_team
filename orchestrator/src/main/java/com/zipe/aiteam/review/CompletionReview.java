@@ -346,7 +346,8 @@ public final class CompletionReview {
     public static String check(FlowRun f,Node n,Start start,WorkspaceManager ws,String task,JsonNode report,
                                Observer observer,Supplier<String> proofs,Supplier<Set<String>> matched,
                                BiConsumer<String,String> audit) throws Exception {
-        if (!required(f,n)) return null;
+        // 保留起點與系統操作收據更新，只略過額外的模型核對。
+        if (!required(f,n) || !com.zipe.aiteam.agents.AgentPolicy.inspectionEnabled(f.snapshot.definition())) return null;
         Objects.requireNonNull(start,"缺少本次實作監控起點");
         String role=actor(f,n);
         String raw=ws.implementationDiff(task,start.base());

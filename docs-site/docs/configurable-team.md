@@ -107,15 +107,23 @@ v2 的四個內附範例預設關閉。先核對團隊 JSON 的 `systemAgents`�
 
 | 身分 | 責任與觸發條件 |
 |---|---|
-| 專案 PM | 保留入口、需求基準、直接對話與初始提案。原角色 ID 可繼續使用 coordinator。 |
-| `system_coordinator` | 接手 dispatchers 指定的原 PM 固定唯讀 REPORT 節點，含規劃與分流。多位合格候選時獨立核對上游提案，意見不同退回重判。 |
-| `system_inspector` | 已設定 requirementReview 時負責五問建議，完工時獨立核證。專案 Code Reviewer 僅承接專案審查等獲授權工作。 |
-| `system_supervisor` | 執行既有監督與變更監督。保留原啟用條件、時限與核准。 |
+| 專案 PM | 負責需求基準與直接對話，預設兼任規劃與分流。 |
+| `system_coordinator` | 預設停用。啟用後接手指定分流節點與多候選選角複核。 |
+| `system_supervisor` | 預設停用。啟用後依監督設定介入與複核。 |
+| `system_inspector` | 預設在已設定 requirementReview 時負責五問建議，完工時獨立核證。專案 Code Reviewer 僅承接專案審查等獲授權工作。 |
 | `system_toolsmith` | 僅接手已配置的工作坊製作與修復，沿用原製作者工具清單。 |
 
-保留的系統 ID 由載入器產生，不可列入專案角色、代理或候選。實作及多人選節點須逐一設定 requires，動態規劃使用範本 ID。角色須具備全部專業，同時通過原候選、操作及權限檢查。工具相同或曾經失敗都不足以改派。
+**選用查核角色**　啟用角色分離後，可在團隊 JSON 設定 `systemAgents.inspectorEnabled: false`。新任務不建立 `system_inspector`，不呼叫五問建議與實作完工查核模型，也不改派專案角色代跑。仍須配置有效的 `requirementReview.reviewer`（若啟用需求審核），供獨立五問測試等明確操作使用。PM 的需求分析、範圍與證據規劃、系統操作收據、計畫核准、獨立驗證、QA 和審查照原配置執行。代價是失去額外的風險建議與實作偏差判讀。刪除欄位或設為 true 並重新載入配置即可恢復，新設定只影響新快照。
 
-總控獨立核對派工時，`role` 必須與合格候選 ID 完全相符，`reason` 必須是非空白字串。稽核摘要節錄 500 個字元並列出摘要碼，完整安全處理後的理由交給派工複核。資格、回覆格式、無人適任與人選分歧分開判定。原始輸出仍受 runtime 的總資源與完整性限制。
+**總控與監督開關**　啟用系統角色分離後，在團隊 JSON 的 `systemAgents` 物件分別設定 `coordinatorEnabled` 和 `supervisorEnabled`。兩者皆為布林值、預設 false，與 `inspectorEnabled` 相互獨立。改為 true 並重新載入配置即可供新任務使用。舊任務依快照角色繼續，不受後續切換影響。
+
+- `coordinatorEnabled` 關閉時，需求入口 PM 保留分流節點與專案選模，不做額外選角複核。開啟時，`systemAgents.dispatchers` 列出的固定唯讀 REPORT 節點從 PM 改由系統總控接手，去除節點模型覆寫。多位合格候選的提案由總控複核。
+- `supervisorEnabled` 關閉時，保留本機提醒，不把執行、派工、決策或升級監督轉派給其他角色。此時啟用 `changeControl` 須配置獨立的專案 supervisor。開啟時，系統監督者按既有場景設定與預算執行，並擔任已配置的變更監督者。
+- 候選資格、資源證據、核准及獨立驗收仍適用。未分離的團隊維持原設定。
+
+新舊系統角色 ID 均保留，不可列入專案角色、代理或候選。實作及多人選節點須逐一設定 requires，動態規劃使用範本 ID。角色須具備全部專業，同時通過原候選、操作及權限檢查。工具相同或曾經失敗都不足以改派。
+
+以下選角複核只適用於包含 `system_coordinator` 的快照。總控獨立核對派工時，`role` 必須與合格候選 ID 完全相符，`reason` 必須是非空白字串。稽核摘要節錄 500 個字元並列出摘要碼，完整安全處理後的理由交給派工複核。資格、回覆格式、無人適任與人選分歧分開判定。原始輸出仍受 runtime 的總資源與完整性限制。
 
 啟用既有補證流程時，首次缺證可由 evidenceOwners 指派具有 evidence.collect 及 Read、Grep、Glob 的非作者唯讀查證。每個節點、來源與契約組合只建立一次紀錄。查核者重判，回報不能代替收據。可選的 `evidenceOperations` 將固定節點 ID 對應至一個已授權操作 ID，須開啟 systemOperations、在操作 nodes 清單內且 isolatedBuild 為 true。僅明確提出重驗且雙方權限允許時隔離代跑。動態工作圖不繼承代跑授權。
 
@@ -125,7 +133,7 @@ v2 的四個內附範例預設關閉。先核對團隊 JSON 的 `systemAgents`�
 
 ### 交付與驗收範圍
 
-`project.autonomy.scopeRecovery` 預設關閉，僅新快照生效。需啟用 `dispatchRecovery`、`autonomousResolution`、`capabilityPlanning`、`requirementReview.evidencePlanning`、`resources.enabled` 和 `systemAgents.evidenceOutputs`。派工修正重驗須使用能提供可核對 Read 事件的監督 runtime。現有解析器支援 Claude Code 的 session JSONL。無對應收據的 runtime 無法放行這類重驗。
+`project.autonomy.scopeRecovery` 預設關閉，僅新快照生效。需啟用 `dispatchRecovery`、`autonomousResolution`、`capabilityPlanning`、`requirementReview.evidencePlanning`、`resources.enabled` 和 `systemAgents.evidenceOutputs`。舊快照由系統監督者進行派工修正重驗時，須使用能提供可核對 Read 事件的監督 runtime。現有解析器支援 Claude Code 的 session JSONL。無對應收據的 runtime 無法放行這類重驗。
 
 需求角色在封存前取得測試計畫適用的沙箱說明。每個 `delivery_checks` 項目以 `product_scope` 區別原話與推論，`verification_scope` 列工程驗證與反例，`authority` 列授權依據、未知項及核對時機。使用者未提及的工作不能推定為已禁止或已核准。例如果使用者只要範例，應分別查證交付範例、平台回歸、啟用新服務及資料移轉，各自都須符合授權。
 
@@ -143,9 +151,11 @@ v2 啟用系統角色分工後，在 `systemAgents` 加入 `"evidenceOutputs": {
 
 ### 派工異常監督
 
-在已啟用系統角色分離的 v2 團隊設定 `project.autonomy.dispatchRecovery: true`，載入時一併封存 `teams/prompts/dispatch-recovery.md` 和 `teams/schemas/dispatch-recovery.json`。預設關閉，舊快照不回填。關閉時沿用原本一次交接補正；理由顯示長度與選角資格分開的修正適用所有獨立總控核對。
+新分離快照保留 `project.autonomy.dispatchRecovery`（預設關閉）供既有設定與 `scopeRecovery` 相依檢查使用。即使為 `true` 也不載入派工監督提示與 schema。交接格式或工作單有誤時由原節點限次補正，未通過則走受阻路線。仍須查核候選資格、工作單及操作權限。
 
-新模式在上游選角、集中工作單、操作資格、總控回覆或派工監督未通過時，先記錄同版證據。啟用 `scopeRecovery` 時，派工初審可同時選擇下列動作，系統按本輪資格配對負責角色。初審未選定可用動作時，由監督者透過 `INCIDENT` 額度診斷。它不能改變候選、操作授權、驗收或核准。僅適用實際進入派工驗證的交接，已核准的動態工作圖不會因此重新規劃或擴權。
+以下至本節結尾只適用於含 `system_supervisor` 且已啟用派工修正的快照。它們使用封存的 `teams/prompts/dispatch-recovery.md` 和 `teams/schemas/dispatch-recovery.json`。
+
+這類快照在上游選角、集中工作單、操作資格、總控回覆或派工監督未通過時，先記錄同版證據。啟用 `scopeRecovery` 時，派工初審可同時選擇下列動作，系統按本輪資格配對負責角色。初審未選定可用動作時，由監督者透過 `INCIDENT` 額度診斷。它不能改變候選、操作授權、驗收或核准。僅適用實際進入派工驗證的交接，已核准的動態工作圖不會因此重新規劃或擴權。
 
 | 動作 | 執行與限制 |
 |---|---|
@@ -162,10 +172,10 @@ v2 啟用系統角色分工後，在 `systemAgents` 加入 `"evidenceOutputs": {
 
 預設工作表在 `src/main/resources/system-agents/models.json`。由低至高套用方案、`systemAgents.models` 同名完整工作設定、系統角色環境變數、層級及個別工作環境變數。例見 `deploy/env.sh.template`。切換 runtime 須同時給模型。推理強度只適用 Codex。
 
-- `AI_TEAM_SYSTEM_PROFILE` 可選 balanced、economy、quality。後兩者分別統一總控預設為 standard 或 deep。一般派工用 dispatch，有待重判介入用 incident，完工仍缺證且有受阻紀錄用 replanning。
+- `AI_TEAM_SYSTEM_PROFILE` 仍接受 balanced、economy、quality，保留於快照供相容與稽核使用。啟用總控時，balanced 使用各工作預設，economy 使用 standard，quality 使用 deep，再套用工作設定與 `AI_TEAM_SYSTEM_COORDINATOR_*` 覆寫。停用時分流沿用專案 PM 與節點模型。
 - `AI_TEAM_SYSTEM_INSPECTOR_REQUIREMENT_EFFORT`、`COMPLETION_EFFORT` 和 `EVIDENCE_EFFORT`（後兩者同前綴）預設均為 gpt-6.2-sol 的 medium。當前節點有待重判的監督介入才用 deep（high），同時有待核對完工基準才用 critical（xhigh）。五問不隨重試升級。
 - `AI_TEAM_PROJECT_BUILDER_DEEP_MODEL` 示範專案角色的選用層級。依有證據引用的 task_assessment，L0、L1 且風險與不確定性均低可用 fast，L3、L4、風險或不確定性高，或有監督異議用 deep。異議與高風險或高不確定性並存可用 critical。未配置層級回角色原設定。動態層級沿用同一 runtime。
-- `AI_TEAM_MODEL_ROUTING_ENABLED=false` 停用上述情境調整。監督仍按工作種類選 live、dispatch、incident、dispute，工作坊按製作或修復選模。`AI_TEAM_MODEL_MAX_ESCALATIONS` 為最高升級層級（0 至 2，預設 2），不按失敗次數累加。主階段選擇按快照版本、節點、到訪及角色固定。額度耗盡不自動切換供應商。
+- `AI_TEAM_MODEL_ROUTING_ENABLED=false` 停用上述情境調整。停用系統監督者時忽略 `supervisor.*` 工作模型及 `AI_TEAM_SYSTEM_SUPERVISOR_*` 覆寫，舊快照沿用原選模。工作坊按製作或修復選模。`AI_TEAM_MODEL_MAX_ESCALATIONS` 為最高升級層級（0 至 2，預設 2），不按失敗次數累加。主階段選擇按快照版本、節點、到訪及角色固定。額度耗盡不自動切換供應商。
 
 ### 同一角色在不同節點使用不同模型
 
@@ -344,7 +354,7 @@ App-Level Token 留空**：發言與交接 tag 使用同一個角色身分，不
   - 動態工作項首次派工或返工前，系統依拓樸序核對該項的直接、間接前置契約與配置要求，再建立工作單。缺少有效結果時沿用原恢復、重做與次數限制。核准圖內的依賴不可當作未走的選用路線略過。續接執行中的同一輪沿用原檢查。
   - 新 v2 任務每段實作都執行[完工核對](agent-supervision.md#實作完成後的獨立核對)。以下選用的語意觀察只適用於其他工作項與舊流程。
   - 語意偏離（opt-in，`observeDriftBudget`&gt;0）：每個工作項完成、且決定性檢查（越界／權限／契約）都過後，喚唯讀 AI 觀察者（只給 Read／Grep／Glob）判斷它實際做的事是否仍服務宣告的目標與最終目標，受每任務 budget 約束。判定偏離時寫受阻發現、循**既有 `blocked` 路由**交 triage 重新處置；觀察者**不核准、不授權、不改快照、不停給真人**。
-    啟用系統角色分離時，工作圖的核准前審閱及語意觀察由 `system_supervisor` 執行，沿用原觸發條件與觀察額度，原 `observerRole` 仍排除於工作項候選。未分離時，`project.dynamicPlan.observerRole` 可指定專用唯讀角色，語意觀察採用該角色在任務快照中的 runtime、model 與 reasoningEffort；省略時沿用 planner 角色。專用觀察者不列為工作項候選。`node-web-dynamic.json` 未分離時使用 Antigravity 的 `gemini-4-neon-medium`，由主 App 回報系統進度，沒有獨立角色 App，無法直接 @ 觀察者。工作圖進度由系統依流程狀態產生，不呼叫模型。
+    只有含 `system_supervisor` 的分離快照由該角色審閱及觀察工作圖。其他快照沿用專案設定，`project.dynamicPlan.observerRole` 可指定專用唯讀角色，語意觀察採用該角色在任務快照中的 runtime、model 與 reasoningEffort；省略時沿用 planner 角色。專用觀察者不列為工作項候選。`node-web-dynamic.json` 新任務使用 Antigravity 的 `gemini-4-neon-medium`，由主 App 回報系統進度，沒有獨立角色 App，無法直接 @ 觀察者。工作圖進度由系統依流程狀態產生，不呼叫模型。
     觀察者只在有明確證據時回 `DRIFTING`。不確定時提示要求回 `ALIGNED`，執行失敗則記錄略過。這是完工後的偏離偵測，`ALIGNED` 不能證明角色已理解所有要求。
 
 沙箱 E2E 工作圖另有核准前收據分工核對。設定專用 `observerRole`、正數 `observeDriftBudget`，且讓骨架的分流 `routes.plan` 指回 planner，可在送核准前再做一次唯讀語意審閱。觀察者提出具體工作項與分工偏離的證據後，既有 blocked 路線交總控修正。每份通過結構檢查的草稿隨 planner 到訪次數審閱，完工後的觀察額度依原設定計算。詳見[沙箱 E2E](browser-e2e.md#使用已部署的沙箱驗收)。
@@ -412,7 +422,7 @@ App-Level Token 留空**：發言與交接 tag 使用同一個角色身分，不
 
 ### 單一協調角色派工（2026-12-11）
 
-頂層選填 `"coordination": { "dispatcher": "triage" }`，以配置指定的唯讀 REPORT 節點為總控；角色取自該節點，不寫死 PM 或特定專案。未分離時需求、planner（如有）與 dispatcher 必須屬同一角色。分離後需求由專案 PM 負責；專業節點受阻一律回同一協調角色，dispatcher 的配置路線必須涵蓋所有專業工作。總控不能兼任實作、驗收或審查，也不能成為專業節點候選人。
+頂層選填 `"coordination": { "dispatcher": "triage" }`，以配置指定的唯讀 REPORT 節點為總控；角色取自該節點，不寫死 PM 或特定專案。原始設定中需求、planner（如有）與 dispatcher 同屬專案 PM。下文「總控」指此派工職責。只有包含系統總控的快照將需求與分流交給不同角色。專業節點受阻一律回同一協調角色，dispatcher 的配置路線必須涵蓋所有專業工作。總控不能兼任實作、驗收或審查，也不能成為專業節點候選人。
 
 - 靜態流程：專業工作沒有符合目前版本的工作單時先回總控；總控以既有 `route` 選配置路線，核發 `work_order`：`node`、`role`、`objective`、`acceptance_ids`、`deliverables`、`completion_criteria`、`reason`、`rework`。非專業工作路線填 null。系統核對目標、候選角色、驗收連結及有界文字，不接受工作單自訂權限或操作。
 - 動態流程：真人核准的 planner 工作圖是同一總控角色預先安排的佇列；首次執行各工作項時直接建立工作單，不為正常轉移增加總控模型呼叫。有問題或既有工作單輸入失效時，再回總控整理與重派。這沿用既有工作圖核准，沒有新增真人確認。
@@ -472,6 +482,8 @@ App-Level Token 留空**：發言與交接 tag 使用同一個角色身分，不
   單階段超過 100 個新增 commit 會停止要求查核。沒有可寫目錄時拒絕，不自動放寬。
   在 `LIMITED` 節點中，工作區內符合 `project.protectedPaths` 的檔案與目錄會逐一釘成唯讀（`ConfiguredExecutor.protectedPins`）；
   審查時須分開判定當前的唯讀查詢、`LIMITED` 驗收及 `WORKSPACE` 實作。不能單憑 `protectedPaths` 斷定工作區實作必定被禁止，仍須核對角色工具、工作區政策、沙箱及核准範圍。草稿有多個必要操作不相容時，會按原因合併列出受影響的驗收與操作，避免逐一重送。
+
+  所有新團隊快照均保護 `**/AGENTS.md`，涵蓋根目錄和子目錄。這項保護也適用於整個工作區可寫的角色。不可透過分段改派或規則提案修改。需求分析、設計與驗收應將範例清單等資訊安排在可寫文件。若需求明確要求變更受保護檔，保留需求並揭露權限缺口，不得自行移除驗收條件。
   走訪時不進入 `node_modules`，因為裡面是安裝產物，不是產品檔案，驗收的 `npm ci` 還要整個刪掉重裝。
   沒有 git 追蹤檔的操作輸出目錄（`writes`，判斷同下方「操作輸出目錄自動排除」，每次都重新問 git，不讀 `.git/info/exclude`）也整個不釘選。
   理由：QA 副本被釘成唯讀時，下一輪清理會得到 `Device or resource busy`；進入 `node_modules` 會釘上千個檔案，
@@ -1638,6 +1650,8 @@ java -jar "<jar>" "--backfill-experience=<task-id>:<published-head>" --approve-l
 - 審核前先記 RECHECK，占用每日一件及該證據任務兩次呼叫額度。中斷不退回，避免重啟後重複派工。達上限不妨礙停薦、封存與到期刪除。見[事件稽核](data-model.md#專案經驗表)。
 
 ## 執行中監督
+
+停用系統監督者的分離快照只執行本機事件記錄、進度提醒與既有服務探測。下文的模型監督及決策監督適用於未分離流程與含監督者的快照。
 
 若要判讀派工為何被擋下、原角色會收到什麼建議，請見[受阻後重派與實際案例](pm-triage.md#受阻後重派)。
 

@@ -181,7 +181,36 @@ class ConfiguredExecutorTest {
         verify(runtime).execute(any(),any());
     }
 
-    @Test void q0IsInTheActualStageRequestAndDoesNotReplaceBusinessEvidence() throws Exception {
+    @Test void writerRecheckUsesFreshReadOnlySessionAndKeepsOriginalExecutionEvidence() throws Exception {
+        enableStageQ0();
+        flow.node="implementation";
+        flow.workspaceReady=true;
+        var task=new Task("42","c","t","u","更新範例");
+        task.state(Task.State.STAGE_RUNNING);
+        when(store.find("42")).thenReturn(Optional.of(task));
+        var calls=new ArrayList<AgentRuntime.RuntimeRequest>();
+        when(runtime.execute(any(),any())).thenAnswer(c->{
+            AgentRuntime.RuntimeRequest request=c.getArgument(0);
+            calls.add(request);
+            var body=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("summary","attempt "+calls.size());
+            body.putObject("project_understanding").put("purpose","查證").put("scope","範例")
+                    .put("recheck","重驗").putArray("sources").addObject().put("path","AGENTS.md")
+                    .put("anchor",calls.size()==1?"original invalid citation":"本專案使用 TypeScript").put("finding","使用 TypeScript");
+            return new AgentRuntime.RuntimeResult("sid"+calls.size(),"",body,null,false,null,null,null);
+        });
+        var out=executor.execute(task,flow,flow.snapshot.definition().nodes().get(flow.node));
+        assertThat(calls).hasSize(2);
+        var retry=calls.getLast();
+        assertThat(retry.allowedTools()).containsExactly("Read","Grep","Glob");
+        assertThat(retry.resumeSessionId()).isNull();
+        assertThat(retry.sandboxPolicy().writablePaths()).doesNotContain(repo);
+        assertThat(retry.prompt()).contains("禁止啟動或重送操作");
+        assertThat(out.structuredOutput().path("summary").asText()).isEqualTo("attempt 2");
+        assertThat(out.sessionId()).isEqualTo("sid1");
+        assertThat(flow.understanding).extracting(row->row.path("status").asText()).containsExactly("NEEDS_EVIDENCE","CITED");
+    }
+
+    private void enableStageQ0() throws Exception {
         var json=new com.fasterxml.jackson.databind.ObjectMapper();
         var d=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(flow.snapshot.definition());
         d.withObject("/project/autonomy/knowledgeDiscovery").put("enabled",true).put("decisionReview",true)
@@ -198,6 +227,12 @@ class ConfiguredExecutorTest {
         when(workspace.knowledgeHead(any())).thenReturn("a".repeat(40));
         when(workspace.readCommittedText(eq(repo),anyString(),eq("AGENTS.md"),anyInt()))
                 .thenReturn(Files.readString(repo.resolve("AGENTS.md")));
+    }
+
+    @Test void q0IsInTheActualStageRequestAndDoesNotReplaceBusinessEvidence() throws Exception {
+        enableStageQ0();
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        var team=flow.snapshot.definition();
         when(runtime.execute(any(),any())).thenAnswer(c->{
             AgentRuntime.RuntimeRequest request=c.getArgument(0);
             assertThat(request.prompt()).contains("Q0 專案理解");
@@ -1219,9 +1254,39 @@ class ConfiguredExecutorTest {
         assertThat(Files.readString(request.systemPromptFile())).isEqualTo(flow.snapshot.assets().get("prompts/frontend-uiux.md")
                 + "\n\n【團隊共用工作規則】\n" + flow.snapshot.assets().get("prompts/shared.md")
                 + "\n\n【本次階段指示，優先於角色的一般工作說明】\n" + flow.snapshot.assets().get("prompts/implement.md")
+                + flow.snapshot.assets().get(com.zipe.aiteam.agents.AgentPolicy.INSTRUCTIONS_POLICY)
                 + "\n\n" + flow.snapshot.assets().get(IssueTracker.CONTRACT) + com.zipe.aiteam.runtime.OutputLanguage.RULE);
         verify(store).saveCheckpoint(argThat(cp -> cp.role().equals("frontend") && cp.runtime().equals("claude-code")));
     }
+    @Test void instructionsArePinnedEvenForWorkspaceWritersAcrossTeams() throws Exception {
+        var nested=Files.writeString(repo.resolve("src/AGENTS.md"),"nested");
+        for (String team : List.of("node-web","gradle-fullstack","maven-library")) {
+            var run=new FlowRun(TeamCatalog.load(Path.of("teams/"+team+".json"),key->repo.toString()));
+            run.node="implementation";
+            if (team.equals("gradle-fullstack")) {
+                var script=Files.writeString(Files.createDirectories(repo.resolve("scripts")).resolve("drift-scan.sh"),"exit 0\n");
+                var pinned=TeamCatalog.withScriptPin(run.snapshot.definition(),"drift-scan",IndependentVerifier.hash(script));
+                run.snapshot=new TeamDefinition.Snapshot("pinned",pinned,repo.toString(),run.snapshot.assets());
+            }
+            var node=run.snapshot.definition().nodes().get(run.node);
+            assertThat(node.scope()).isEqualTo(TeamDefinition.Scope.WORKSPACE);
+            var paths=run.snapshot.definition().project().protectedPaths();
+            assertThat(PathRules.allows(paths,"AGENTS.md")).isTrue();
+            assertThat(PathRules.allows(paths,"new/deep/AGENTS.md")).isTrue();
+            var policy=executor.policy(run,node,runtime,repo);
+            assertThat(policy.readOnlyPins()).contains(nested,repo.resolve("AGENTS.md")).doesNotContain(repo.resolve("src/main.ts"));
+            var audit=new FlowWorkspace(null,props,store,executor,workspace,null,null,null,null);
+            run.beforeHead="base";
+            var task=new Task("42","c","t","u","新增範例");
+            for(String path:List.of("AGENTS.md","new/deep/AGENTS.md")) {
+                when(workspace.auditPaths("42","base")).thenReturn(List.of(path));
+                assertThatThrownBy(()->audit.auditScope(task,run,node)).isInstanceOf(SecurityException.class);
+            }
+            when(workspace.auditPaths("42","base")).thenReturn(List.of("src/main.ts"));
+            audit.auditScope(task,run,node);
+        }
+    }
+
     @Test void limitedNodeCannotWriteProductOrWholeWorkspace() throws Exception {
         var policy = executor.policy(flow, flow.snapshot.definition().nodes().get("verification"), runtime, repo);
         assertThat(policy.writablePaths()).contains(repo.resolve("tests"), repo.resolve(".git"))

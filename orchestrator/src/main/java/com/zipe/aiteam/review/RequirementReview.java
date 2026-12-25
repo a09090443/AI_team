@@ -379,7 +379,8 @@ public final class RequirementReview {
         if (f.advisoryReview && preflight==null) {
             preflight=AcceptanceControl.check(task,f,report,request,id,supervisor,save);
             if (preflight==null) {
-                RiskAdvisor.collect(task,f,report,request,id,capabilities,answers,reviewer,save,notify);
+                if (com.zipe.aiteam.agents.AgentPolicy.inspectionEnabled(f.snapshot.definition()))
+                    RiskAdvisor.collect(task,f,report,request,id,capabilities,answers,reviewer,save,notify);
                 return Outcome.ACCEPT;
             }
         }

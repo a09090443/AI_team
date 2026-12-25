@@ -237,6 +237,7 @@ public record TeamDefinition(int version, String id, Project project, Map<String
     public record Operation(List<String> nodes, String directory, List<String> argv, List<String> writes, String scriptSha256,
                             @JsonInclude(JsonInclude.Include.NON_NULL) Integer qaRehearsalOrder,
                             @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean isolatedBuild) {
+        public boolean atRepositoryRoot() { return ".".equals(directory); }
         public Operation(List<String> nodes, String directory, List<String> argv, List<String> writes, String scriptSha256,
                          Integer qaRehearsalOrder) {
             this(nodes, directory, argv, writes, scriptSha256, qaRehearsalOrder, false);

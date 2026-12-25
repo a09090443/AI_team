@@ -262,6 +262,8 @@ public final class LiveSupervisor {
                       + "說明哪方須修正及如何重驗，不得代為核准。合理探索或證據不足回 ALIGNED。evidence "
                       + (completeAnalysis ? "" : "限一句，") + "指出本輪依據及未解事項。")
                 + "歷史退件不能證明本輪仍有相同錯誤。區分驗收項目負責人與具執行資格的角色，不能僅因兩者不同退件。"
+                + "成果差異須分清本次收據完整性、明訂的跨次一致性及實際行為。核對適用條款與受影響對象。"
+                + "有反證顯示無依據擴大退件、忽略必要差異或缺證放行、未換方法重派時，指出偏離與最小重驗方式。觀察未發現偏離不代表驗收通過。"
                 + "若 schema 要求 concern，角色錯派選 ROLE、驗收缺漏 COVERAGE、無效重做 REPEAT、可行替代 ALTERNATIVE、"
                 + "同版規則與收據明確矛盾 CONTRACT，其他選 OTHER。不得僅憑歷史誤報或缺少已採納收據推定矛盾。" + OutputLanguage.RULE);
         String request = Objects.toString(goal, "");
@@ -540,6 +542,8 @@ public final class LiveSupervisor {
         }
 
         void check(long seconds, Review reviewer) throws Exception {
+            // 沒有模型複核者時仍提供有上限的本機提醒，不保留或消耗模型額度。
+            boolean review = LiveSupervisor.this.review && reviewer != null;
             if (alerts >= 3) { events.resetWindow(); return; }
             if (closed || events.nonce != null && !events.acted) return;
             String reason = events.alert();
@@ -593,7 +597,7 @@ public final class LiveSupervisor {
             String key = Events.hash(events.lastFailure + "|" + events.lastSuccess + "|" + receipt
                     + "|" + progress + "|" + tokenMark);
             int slots = ceiling(incident ? Priority.INCIDENT : Priority.ROUTINE);
-            boolean call = evaluate && review && reviewer != null && !closed && (!preferIncidents || concrete)
+            boolean call = evaluate && review && !closed && (!preferIncidents || concrete)
                     && reserve(task, stage, key, holdLast ? Math.min(slots,limit-1) : slots) == Reservation.USED;
             if (evaluate && (call || !review)) alerts++;
             if (evaluate && review && !call && seconds < priorAlert) return;

@@ -80,6 +80,20 @@ class BrowserE2eTest {
             assertThat(effective.commandScopes()).containsExactly(List.of("src/**"));
             assertThat(effective.docOnlyPaths()).containsExactly("docs/**");
             assertThat(effective.qaOnlyPaths()).containsExactly("assets/**");
+            var evidence = new Verification(List.of(List.of("npm","run","test:e2e"),List.of("npm","test")),
+                    600,spec.docOnlyPaths(),List.of(List.of("e2e/**"),List.of("src/**")),spec.qaOnlyPaths(),
+                    true,List.of("web","api"),List.of("","reports/unit"));
+            var filtered=BrowserE2e.effective(definition,evidence,true);
+            assertThat(filtered.allowDocumentPlan()).isTrue();
+            assertThat(filtered.commandGroups()).containsExactly("api");
+            assertThat(filtered.junitDirectories()).containsExactly("reports/unit");
+            assertThat(filtered.commandScopes()).containsExactly(List.of("src/**"));
+            assertThat(BrowserE2e.effective(definition,filtered,false)).isSameAs(filtered);
+            var extended=BrowserE2e.effective(filtered,new BrowserE2ePolicy(".",null),true);
+            assertThat(extended.commandGroups()).containsExactly("api","shared","shared");
+            assertThat(extended.junitDirectories()).containsExactly("reports/unit","","");
+            assertThat(extended.allowDocumentPlan()).isTrue();
+            assertThat(evidence.junitDirectories()).containsExactly("","reports/unit");
 
             FlowRun flow = new FlowRun();
             flow.snapshot = new Snapshot("revision", definition, "/repo", Map.of());

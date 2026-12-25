@@ -220,39 +220,48 @@ public final class BrowserE2e {
      */
     static Verification effective(Verification spec, BrowserE2ePolicy policy, boolean ready) {
         if (spec == null || policy == null || !ready) return spec;
-        List<List<String>> commands = new ArrayList<>(spec.commands());
-        List<List<String>> scopes = spec.commandScopes() == null ? null : new ArrayList<>(spec.commandScopes());
+        var extra = verificationCommands(policy).stream().filter(argv -> !spec.commands().contains(argv)).toList();
         String scope = ".".equals(policy.directory()) ? "**" : policy.directory() + "/**";
-        for (List<String> argv : verificationCommands(policy)) {
-            if (commands.contains(argv)) continue;
-            commands.add(argv);
-            if (scopes != null) scopes.add(List.of(scope));
-        }
-        if (commands.size() == spec.commands().size()) return spec;
-        return new Verification(List.copyOf(commands), spec.timeoutSeconds(), spec.docOnlyPaths(),
-                scopes == null ? null : List.copyOf(scopes), spec.qaOnlyPaths());
+        return remap(spec, positions(spec, List.of()), extra, List.of(scope));
     }
 
-    /** 有部署目標時不在獨立 clone 重跑本機 E2E；建置與單元測試保留。 */
-    static Verification effective(TeamDefinition team, Verification spec, boolean ready) {
-        if (!SandboxE2e.preferred(team)) return effective(spec, policy(team), ready);
-        if (spec == null) return null;
-        var localCommands = new ArrayList<List<String>>();
-        if (policy(team) != null) localCommands.addAll(verificationCommands(policy(team)));
-        if (team.project().operations() != null)
-            for (String id : List.of(OP_E2E, OP_BROWSERS)) {
-                Operation operation = team.project().operations().get(id);
-                if (operation != null) localCommands.add(operation.argv());
-            }
-        var commands = new ArrayList<List<String>>();
-        var scopes = spec.commandScopes() == null ? null : new ArrayList<List<String>>();
-        for (int i = 0; i < spec.commands().size(); i++) {
-            if (localCommands.contains(spec.commands().get(i))) continue;
-            commands.add(spec.commands().get(i));
-            if (scopes != null) scopes.add(spec.commandScopes().get(i));
+    /** Stable mapping from execution positions back to approved operation and delivery indices. */
+    public static List<Integer> originalPositions(TeamDefinition team) {
+        return positions(team.project().verification(), excludedCommands(team));
+    }
+
+    private static List<List<String>> excludedCommands(TeamDefinition team) {
+        var local = new ArrayList<List<String>>();
+        if (SandboxE2e.preferred(team)) {
+            java.util.Optional.ofNullable(policy(team)).map(BrowserE2e::verificationCommands).ifPresent(local::addAll);
+            var operations = java.util.Optional.ofNullable(team.project().operations()).orElseGet(java.util.Map::of);
+            List.of(OP_E2E, OP_BROWSERS).stream().map(operations::get).filter(java.util.Objects::nonNull)
+                    .map(Operation::argv).forEach(local::add);
         }
-        return new Verification(List.copyOf(commands), spec.timeoutSeconds(), spec.docOnlyPaths(),
-                scopes == null ? null : List.copyOf(scopes), spec.qaOnlyPaths());
+        return local;
+    }
+
+    private static List<Integer> positions(Verification spec,List<List<String>> excluded) {
+        return java.util.stream.IntStream.range(0,spec.commands().size())
+                .filter(i -> !excluded.contains(spec.commands().get(i))).boxed().toList();
+    }
+
+    static Verification effective(TeamDefinition team, Verification spec, boolean ready) {
+        if (spec == null || !SandboxE2e.preferred(team)) return effective(spec, policy(team), ready);
+        return remap(spec, positions(spec,excludedCommands(team)), List.of(), List.of());
+    }
+
+    private static <T> List<T> column(List<T> values,List<Integer> kept,List<T> extra) {
+        return java.util.Optional.ofNullable(values).map(v ->
+                Stream.concat(kept.stream().map(v::get), extra.stream()).toList()).orElse(null);
+    }
+    private static Verification remap(Verification spec, List<Integer> kept, List<List<String>> extra, List<String> scope) {
+        if (extra.isEmpty() && kept.size()==spec.commands().size()) return spec;
+        return new Verification(column(spec.commands(),kept,extra),spec.timeoutSeconds(),spec.docOnlyPaths(),
+                column(spec.commandScopes(),kept,java.util.Collections.nCopies(extra.size(),scope)),
+                spec.qaOnlyPaths(),spec.allowDocumentPlan(),
+                column(spec.commandGroups(),kept,java.util.Collections.nCopies(extra.size(),"shared")),
+                column(spec.junitDirectories(),kept,java.util.Collections.nCopies(extra.size(),"")));
     }
 
     /** 獨立驗證本輪是否實際執行了 test:e2e（略過或重用都不算）。 */

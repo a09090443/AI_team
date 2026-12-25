@@ -119,6 +119,9 @@ export const docs = [
     code: ['orchestrator/src/main/java/com/zipe/aiteam/review/ProjectUnderstanding.java','orchestrator/src/main/resources/project-understanding.txt',
       'orchestrator/src/main/java/com/zipe/aiteam/review/ProjectKnowledge.java','orchestrator/src/main/java/com/zipe/aiteam/flow/ConfiguredExecutor.java','orchestrator/src/main/java/com/zipe/aiteam/flow/DispatchInput.java',
       'orchestrator/src/main/java/com/zipe/aiteam/experience/ProjectMemory.java','orchestrator/src/main/java/com/zipe/aiteam/review/DecisionReview.java','orchestrator/src/main/java/com/zipe/aiteam/review/RequirementReview.java',
+      'orchestrator/src/main/java/com/zipe/aiteam/flow/FlowRun.java',
+      'orchestrator/src/test/java/com/zipe/aiteam/flow/ConfiguredExecutorTest.java',
+      'orchestrator/src/test/java/com/zipe/aiteam/flow/FlowEngineTest.java',
       'orchestrator/src/test/java/com/zipe/aiteam/flow/ProjectKnowledgeTest.java'],
   },
   {
@@ -219,7 +222,11 @@ export const docs = [
     status: 'current',
     summary: 'project.operations 操作契約、各階段沙箱預檢、真人計畫核准與自動測試分離、舊任務配置遷移。',
     readWhen: '讓新專案宣告建置／測試指令，或處理配置更新後的舊任務。',
-    code: ['orchestrator/src/main/java/com/zipe/aiteam/flow/OperationContract.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/TeamMigration.java', 'orchestrator/teams/scripts/'],
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/flow/OperationContract.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/TeamMigration.java', 'orchestrator/teams/scripts/',
+      'orchestrator/src/main/java/com/zipe/aiteam/agents/AgentPolicy.java',
+      'orchestrator/src/main/java/com/zipe/aiteam/flow/ConfiguredExecutor.java',
+      'orchestrator/src/main/java/com/zipe/aiteam/flow/FlowWorkspace.java',
+      'orchestrator/src/test/java/com/zipe/aiteam/flow/ProtectedPathFallbackTest.java'],
   },
   {
     id: 'direct-ssh-deployment',

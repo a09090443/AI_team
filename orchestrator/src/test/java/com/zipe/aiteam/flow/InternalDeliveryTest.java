@@ -104,7 +104,64 @@ class InternalDeliveryTest {
                     "artifacts/dist/app.js","checksums.sha256");
         }
         Files.writeString(root.resolve("builds/42/run-x").resolve(f.internalBuild.hashes().get("dist/app.js")),"modified");
+        assertThatThrownBy(()->InternalDelivery.inspect(f,home,"42","head")).hasMessageContaining("摘要不符");
         assertThatThrownBy(()->InternalDelivery.finish(home,"42",f,"head",ws)).hasMessageContaining("已變更");
+    }
+
+    @Test void retainedArchiveCanBeInspectedWithoutExportingContentsOrAccessToOtherTasks() throws Exception {
+        try(var zip=new java.util.zip.ZipOutputStream(Files.newOutputStream(repo.resolve("dist/app.js")))) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("lib/component.class"));
+            zip.write("sensitive content".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        InternalDelivery.capture(f,"head",run,repo,decisions);
+        VerificationScenes.discard(run);
+        var entries=InternalDelivery.inspect(f,home,"42","head");
+        assertThat(entries.toString()).contains("lib/component.class","sha256").doesNotContain("sensitive content");
+        assertThatThrownBy(()->InternalDelivery.inspect(f,home,"43","head")).hasMessageContaining("非本輪");
+        assertThatThrownBy(()->InternalDelivery.inspect(f,home,"42","different")).hasMessageContaining("非本輪");
+    }
+
+    private void configureInspection(String mode) throws Exception {
+        ObjectNode definition=json.valueToTree(f.snapshot.definition());
+        var output=(ObjectNode)definition.at("/project/autonomy/internalDelivery/artifacts/0");
+        output.remove("inspection");
+        if (mode!=null) output.put("inspection",mode);
+        var team=json.treeToValue(definition,TeamDefinition.class);
+        var assets=new java.util.HashMap<>(f.snapshot.assets());
+        InternalDelivery.register(team,assets);
+        f.snapshot=new TeamDefinition.Snapshot("rev",team,f.snapshot.repository(),assets);
+    }
+
+    @Test void previewFollowsSnapshotPolicyEvenWhenNameDoesNotLookLikeAnArchive() throws Exception {
+        try(var zip=new java.util.zip.ZipOutputStream(Files.newOutputStream(repo.resolve("dist/app.js")))) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("lib/app.js"));
+        }
+        InternalDelivery.capture(f,"head",run,repo,decisions);
+        for (String mode:java.util.Arrays.asList(null,"DIGEST","ZIP_DIRECTORY","DIGEST")) {
+            configureInspection(mode);
+            var item=InternalDelivery.inspect(f,home,"42","head").getFirst();
+            assertThat(item.has("zipEntries")).isEqualTo("ZIP_DIRECTORY".equals(mode));
+            assertThat(item.has("sha256")).isTrue();
+        }
+        assertThatThrownBy(() -> configureInspection("shell")).isInstanceOf(com.fasterxml.jackson.core.JsonProcessingException.class);
+        assertThatThrownBy(() -> json.readValue("1", InternalDelivery.Inspection.class))
+                .isInstanceOf(com.fasterxml.jackson.core.JsonProcessingException.class);
+        configureInspection("ZIP_DIRECTORY");
+        ObjectNode definition=json.valueToTree(f.snapshot.definition());
+        ((com.fasterxml.jackson.databind.node.ArrayNode)definition.at("/project/autonomy/internalDelivery/artifacts"))
+                .addObject().put("commandIndex",0).put("directory","dist").put("glob","app.*").put("inspection","DIGEST");
+        f.snapshot=new TeamDefinition.Snapshot("rev",json.treeToValue(definition,TeamDefinition.class),
+                f.snapshot.repository(),f.snapshot.assets());
+        assertThat(InternalDelivery.inspect(f,home,"42","head").getFirst().has("zipEntries")).isFalse();
+    }
+
+    @Test void configuredPreviewNeverExtractsUnsafeMembers() throws Exception {
+        configureInspection("ZIP_DIRECTORY");
+        try(var zip=new java.util.zip.ZipOutputStream(Files.newOutputStream(repo.resolve("dist/app.js")))) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("../escape"));
+        }
+        InternalDelivery.capture(f,"head",run,repo,decisions);
+        assertThatThrownBy(() -> InternalDelivery.inspect(f,home,"42","head")).hasMessageContaining("路徑無效");
     }
 
     @Test void noPublicIssueOrManualPublishForPrivateTask() {

@@ -276,7 +276,9 @@ public class ConfiguredExecutor {
         String id = assignment.node();
         Node target = d.nodes().get(id);
         boolean incident = flow.blockedFindings.containsKey(id) || flow.lastBlockReason != null;
-        if (!incident && target.scope() == Scope.READ_ONLY && d.systemAgents()==null) return;
+        // FlowReports 已先核對派工資格。兩個角色皆停用時不組裝額外的模型複核資料。
+        if (AgentPolicy.withoutSupervisor(d) && !AgentPolicy.hasCoordinator(d)
+                || !incident && target.scope() == Scope.READ_ONLY && d.systemAgents()==null) return;
         var eligible = eligibility(flow,DispatchRecovery.baseline(flow,source,report)).eligible(id,target);
         String facts = "區分不同角色各自查證的範圍，先核對原始來源與可能反證。不能把選角抽查與需求通讀直接判為矛盾。上游角色 "+source.role()+"，選角複核者 "+AgentPolicy.COORDINATOR+"。本輪已通過節點檢查，尚未採納。報告摘要碼 " + Traceability.digest(report)
                 + "，本輪情境操作 " + Diagnostics.clip(report.path("scenarios").findValues("operation_ids").toString(), 1400)
@@ -318,6 +320,12 @@ public class ConfiguredExecutor {
     }
     private Optional<LiveSupervisor.Concern> review(Task task, FlowRun flow, Node node, LiveSupervisor.Priority priority,
                                                     String facts, boolean strict, boolean dispatch, boolean required) {
+        return AgentPolicy.reviewActor(flow,node).flatMap(actor ->
+                reviewAs(actor,task,flow,node,priority,facts,strict,dispatch,required));
+    }
+
+    private Optional<LiveSupervisor.Concern> reviewAs(String actor, Task task, FlowRun flow, Node node,
+            LiveSupervisor.Priority priority, String facts, boolean strict, boolean dispatch, boolean required) {
         var role = node.executionRole(flow.snapshot.definition());
         String evidence = facts + com.zipe.aiteam.review.EvidenceCycle.supervision(flow)
                 + resources(flow,node.role()) + memory.reference(task,flow) + AutonomousResolution.supervisionContext(flow) + "，當前角色 " + node.role() + "，歷史阻礙（非本輪結果） " + Diagnostics.clip(flow.lastBlockReason, 500)
@@ -335,8 +343,8 @@ public class ConfiguredExecutor {
             var result = binding.assessDecision(runtime, subject, flow.contract(node).goal(Diagnostics.safe(task.requestText())), shared(task,flow,node)+RequirementReview.supervisionBudget(flow,node)+input+handoff, strict, dispatch,
                     Optional.of(priority).filter(p -> p==LiveSupervisor.Priority.FINAL_DRAFT && Collaboration.directed(flow))
                             .map(p -> EvidencePlan.open(flow).keySet()).orElse(Set.of()), review ->
-                    DispatchRecovery.verified(invoke(task, flow, "LIVE_REVIEW", AgentPolicy.supervisor(flow,node.role()), runtime,
-                            DispatchInput.readOnly(task, flow, AgentPolicy.supervisor(flow,node.role()), review, root,runtime.id()), ignored -> {}), required && dispatch));
+                    DispatchRecovery.verified(invoke(task, flow, "LIVE_REVIEW", actor, runtime,
+                            DispatchInput.readOnly(task, flow, actor, review, root,runtime.id()), ignored -> {}), required && dispatch));
             java.util.function.Consumer<DecisionHistory.Entry> remember = entry ->
                     memory.observe(task,flow,ProjectMemory.Event.ADVISORY,entry.id(),entry.verdict()+" "+entry.concern()+" "+entry.evidence());
             if (dispatch) return DecisionHistory.dispatch(flow,result,remember);
@@ -413,7 +421,7 @@ public class ConfiguredExecutor {
             if (node.instructions() != null) system += "\n\n【本次階段指示，優先於角色的一般工作說明】\n" + flow.snapshot.assets().get(node.instructions());
         }
         var view=flow.contract(node);
-        system += view.system();
+        system += view.system()+flow.snapshot.assets().getOrDefault(com.zipe.aiteam.agents.AgentPolicy.INSTRUCTIONS_POLICY,"");
         system += discovery.instructions()+AgentInquiry.rules(flow);
         if (IssueTracker.enabled(flow) && flow.pinReview == null) system += "\n\n" + flow.snapshot.assets().get(IssueTracker.CONTRACT);
         // 驗收腳本預審：同一角色、唯讀，換上預審的指示與 schema（ScriptPinReview）。
@@ -449,7 +457,8 @@ public class ConfiguredExecutor {
                 + "\n測試規範：" + (ServiceDelivery.serviceStage(flow, node) ? "啟動用 serviceTarget.checks，停止用 stop、stopped，失敗自修並重驗；不套用開發 QA 計畫。" : flow.snapshot.definition().project().testInstructions()));
         context.append(AgentDispatch.notice(flow, node, suggestions(flow,node)));
         context.append(com.zipe.aiteam.review.EvidenceCycle.brief(flow,node));
-        context.append("\n決策監督共用額度（資料，不得降低必要驗收）：").append(supervisor.budget(task.id()));
+        var reviewActor = AgentPolicy.reviewActor(flow,node);
+        reviewActor.ifPresent(actor -> context.append("\n決策監督共用額度（資料，不得降低必要驗收）：").append(supervisor.budget(task.id())));
         context.append(view.guidance()).append(view.original("\n補充與已知阻礙：\n"+(focused ? FlowContext.withoutRepeatedFindings(flow.context) : flow.context)));
         context.append(executionFacts(task, flow, node));
         context.append(remoteNotice);
@@ -538,6 +547,7 @@ public class ConfiguredExecutor {
                 .append("\n真人需求／驗收負責人：").append(flow.acceptanceOwner)
                 .append("\n系統獨立驗證收據（不是模型自陳）：").append(receiptView(flow, node))
                 .append(receiptReuseNotice(flow, node));
+        context.append(com.zipe.aiteam.review.CaseEvidence.handoff(flow,node,props.homePath(),task.id(),operationHead,call));
         if (!flow.dialogue && node.gate() == Gate.VERIFICATION && !DeferredAcceptance.lines(flow).isEmpty())
             context.append("\n測試計畫已依專案設定延後下列驗收項目（本環境無法驗證，PR 會逐項列出）：\n・")
                     .append(String.join("\n・", DeferredAcceptance.lines(flow)))
@@ -704,7 +714,7 @@ public class ConfiguredExecutor {
                 watch.verifyWith(() -> ServiceSupport.liveStatus(props.homePath(), target, ServiceSupport::httpStatus));
             }
             var callback = LiveSupervisor.start(watch, session -> store.saveCheckpoint(cp.withSession(session)),
-                    facts -> {
+                    reviewActor.<LiveSupervisor.Review>map(actor -> facts -> {
                         var binding=supervisor.forReview(flow,runtimes,LiveSupervisor.Priority.ROUTINE);
                         var observer=binding.reviewer(runtime);
                         var progress=Optional.ofNullable(runner).map(SystemOperationRunner::progress).orElse("無固定代跑器");
@@ -712,11 +722,11 @@ public class ConfiguredExecutor {
                                 shared(task,flow,node)+RequirementReview.supervisionBudget(flow,node)
                                 +supervisionContext+com.zipe.aiteam.review.EvidenceCycle.liveReceipts(flow,priorOperations)+facts+"\n"+progress
                                 +resources(flow,node.role())+memory.reference(task,flow), review ->
-                            invoke(task, flow, "LIVE_REVIEW", AgentPolicy.supervisor(flow,node.role()), observer,
-                                    DispatchInput.readOnly(task, flow, AgentPolicy.supervisor(flow,node.role()), review, root,observer.id()), ignored -> {}));
+                            invoke(task, flow, "LIVE_REVIEW", actor, observer,
+                                    DispatchInput.readOnly(task, flow, actor, review, root,observer.id()), ignored -> {}));
                         assessment.recordDrift(objection,facts+"\n"+progress);
                         watch.explain(assessment);
-                        return assessment.verdict(); });
+                        return assessment.verdict(); }).orElse(null));
             result = com.zipe.aiteam.review.ProjectUnderstanding.consult(flow.node,request.timeout(),
                     () -> ProjectKnowledge.head(workspaces,cwd),
                     () -> store.find(task.id()).map(t -> t.state()!=Task.State.STAGE_RUNNING).orElse(true),
@@ -726,10 +736,12 @@ public class ConfiguredExecutor {
                                 runtime.escalationPins(props.userHome())));
                         var retry = new AgentRuntime.RuntimeRequest(task.id(),name,cwd,request.systemPromptFile(),
                                 originalRequest.prompt()+guidance+"本輪唯讀，禁止啟動或重送操作。以最新固定收據重新產出整份報告，缺證回報受阻。"
-                                +new OperationJobs(props.homePath()).read(task.id(),flow.node,operationHead).notice(),
+                                +new OperationJobs(props.homePath()).read(task.id(),flow.node,operationHead).notice()
+                                +Optional.ofNullable(runner).stream().flatMap(r->r.receipts().stream())
+                                    .map(r->"\n"+r.auditLine(flow.node)).collect(java.util.stream.Collectors.joining()),
                                 List.of("Read","Grep","Glob"),originalRequest.jsonSchema(),null,request.maxTurns(),remaining,
                                 readOnly,request.model(),request.reasoningEffort());
-                        return invoke(task,flow,"STAGE",node.role(),runtime,
+                        return invoke(task,flow,com.zipe.aiteam.review.ProjectUnderstanding.retryKind(flow,request),node.role(),runtime,
                                 DispatchInput.readOnly(task,flow,node.role(),retry,root),ignored -> {});
                     });
             SandboxE2e.announce(flow,node,task,roleSlack,priorJobs,props.homePath(),operationHead);
@@ -1360,7 +1372,11 @@ public class ConfiguredExecutor {
         if (entries.isEmpty()) return "";
         StringBuilder notice = new StringBuilder("\n已授權的專案獨立驗證入口（在隔離副本的 repo 根目錄執行）：");
         entries.forEach((id, argv) -> notice.append("\n- ").append(id).append(" = ").append(argv));
-        return notice.append("\n先核對專案文件、CI 或建置設定的既有入口與實際覆蓋範圍。測試計畫可在 operation_ids 引用符合情境的 ID。"
+        return notice.append("\n優先以 project-verification ID 指定固定建置與測試，由系統在乾淨副本執行。"
+                + "只有條件確實不同且必須獨立驗收時才另列角色操作，註明環境、反例與取證方式。"
+                + "相同指令的未指定重複入口會從驗收操作清單排除。勿依賴副本回收後的檔案。"
+                + "若角色環境與獨立執行器結果矛盾，保留雙方收據、執行入口與環境差異，交分流查核；不可用不同旗標的指令代替核准條件。"
+                + "\n先核對專案文件、CI 或建置設定的既有入口與實際覆蓋範圍。測試計畫可在 operation_ids 引用符合情境的 ID。"
                 + "系統執行或重用通過收據，QA 依收據及實際輸出判定，不另跑同一指令；未涵蓋的條件須另有可核實證據。").toString();
     }
 
@@ -1537,16 +1553,23 @@ public class ConfiguredExecutor {
         }
         if (flow.dialogue || node.scope() == Scope.READ_ONLY) return SandboxPolicy.readOnly(state);
         List<Path> writable = new ArrayList<>(state.writable());
-        if (node.scope() == Scope.WORKSPACE) writable.add(cwd);
-        else { writable.addAll(PathRules.writableRoots(cwd, node.writablePaths())); writable.add(cwd.resolve(".git")); }
+        List<String> protectedPatterns;
+        if (node.scope() == Scope.WORKSPACE) {
+            writable.add(cwd);
+            protectedPatterns = com.zipe.aiteam.agents.AgentPolicy.immutablePaths(flow);
+        } else {
+            writable.addAll(PathRules.writableRoots(cwd, node.writablePaths()));
+            writable.add(cwd.resolve(".git"));
+            protectedPatterns = flow.snapshot.definition().project().protectedPaths();
+        }
         addWritableCaches(flow,writable);
         List<Path> pins = new ArrayList<>(state.readOnlyPins());
         pins.addAll(OperationContract.sandboxPins(flow, cwd));
         pins.add(cwd.resolve(".git/config")); pins.add(cwd.resolve(".git/hooks"));
         // 不讓可寫測試目錄包含管理者宣告的產品檔案。
-        if (node.scope() == Scope.LIMITED) {
+        if (!protectedPatterns.isEmpty()) {
             Set<String> outputs = OperationContract.outputDirs(flow.snapshot.definition());
-            pins.addAll(protectedPins(cwd, flow.snapshot.definition().project().protectedPaths(),
+            pins.addAll(protectedPins(cwd, protectedPatterns,
                     outputs.isEmpty() ? Set.of() : Set.copyOf(workspaces.untrackedOutputDirs(cwd, outputs))));
         }
         return new SandboxPolicy(List.copyOf(writable), List.copyOf(pins), 4096, 400, 512, node.localTestNetwork());

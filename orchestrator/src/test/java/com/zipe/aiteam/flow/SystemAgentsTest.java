@@ -1,6 +1,7 @@
 package com.zipe.aiteam.flow;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.zipe.aiteam.agents.*;
 import com.zipe.aiteam.runtime.AgentRuntime.RuntimeResult;
 import java.nio.file.*;
@@ -31,9 +32,24 @@ class SystemAgentsTest {
         var f=load(id);
         var d=f.snapshot.definition();
         assertThat(d.roles().keySet().stream().filter(key->system(d,key)).toList())
-                .containsExactly(COORDINATOR,INSPECTOR,SUPERVISOR,TOOLSMITH);
+                .containsExactly(INSPECTOR,TOOLSMITH);
+        assertThat(withoutSupervisor(d)).isTrue();
+        assertThat(reviewActor(f,d.nodes().get(d.entry()))).isEmpty();
+        assertThat(f.snapshot.assets()).doesNotContainKeys("system-agents/"+SUPERVISOR+".md","system-agents/"+COORDINATOR+".md");
+        assertThat(d.systemAgents().models().keySet()).noneMatch(k->k.startsWith("supervisor.") || k.startsWith("coordinator."));
+        assertThat(supervisor(f,"observer")).isEqualTo("observer");
+        env.put("AI_TEAM_SYSTEM_SUPERVISOR_LIVE_RUNTIME","unused");
+        env.put("AI_TEAM_SYSTEM_COORDINATOR_DISPATCH_RUNTIME","unused");
+        assertThat(load(id).snapshot.revision()).isEqualTo(f.snapshot.revision());
         assertThat(d.nodes().get(d.entry()).role()).isNotEqualTo(COORDINATOR);
-        assertThat(d.nodes().get("triage").role()).isEqualTo(COORDINATOR);
+        for (var idToDispatch:d.systemAgents().dispatchers()) {
+            f.node=idToDispatch;
+            var node=d.nodes().get(f.node);
+            assertThat(node.role()).isEqualTo(d.nodes().get(d.entry()).role());
+            assertThat(assignmentNotice(d,node)).contains("專案 PM").doesNotContain("系統總控");
+            f.pendingInterventions.put(f.node,"drift");
+            assertThat(AgentRouting.stage(f,node,node.executionRole(d))).isEqualTo(node.executionRole(d));
+        }
         assertThat(d.roles().get(INSPECTOR).botTokenEnv()).isNull();
         assertThat(d.roles().get(INSPECTOR).reasoningEffort()).isEqualTo("medium");
         assertThat(d.roles().get("tester").botTokenEnv()).isNotBlank();
@@ -44,10 +60,41 @@ class SystemAgentsTest {
         env.remove("AI_TEAM_SYSTEM_AGENTS");
         var previous=load(id);
         assertThat(previous.snapshot.definition().systemAgents()).isNull();
+        assertThat(withoutSupervisor(previous.snapshot.definition())).isFalse();
+        var entry=previous.snapshot.definition().nodes().get(d.entry());
+        assertThat(reviewActor(previous,entry)).contains(entry.role());
         assertThat(json.writeValueAsString(previous.snapshot.definition())).doesNotContain("systemAgents");
     }
-    @Test void multipleQualifiedCandidatesNeedIndependentAgreement() throws Exception {
+    static void restoreCoordinator(ObjectNode tree,Map<String,String> assets) throws Exception {
+        String path="system-agents/"+COORDINATOR+".md";
+        assets.put(path,"依專案 PM 的需求基準協調派工。");
+        tree.withObject("/roles").putObject(COORDINATOR).put("name","AI Team｜任務協調")
+                .put("runtime","claude-code").put("model","claude-sonnet-5-6").put("prompt",path)
+                .putArray("tools").add("Read").add("Grep").add("Glob");
+        for(var id:tree.at("/systemAgents/dispatchers"))
+            tree.withObject("/nodes/"+id.asText()).put("role",COORDINATOR).remove("model");
+        try(var in=SystemAgentsTest.class.getResourceAsStream("/system-agents/models.json")) {
+            tree.withObject("/systemAgents/models").setAll((ObjectNode)new ObjectMapper().readTree(in));
+        }
+    }
+    FlowRun oldSnapshot() throws Exception {
+        var snap=load("node-web").snapshot;
+        ObjectNode tree=json.valueToTree(snap.definition());
+        var assets=new TreeMap<>(snap.assets());
+        restoreCoordinator(tree,assets);
+        var team=json.treeToValue(tree,TeamDefinition.class);
+        return new FlowRun(new TeamDefinition.Snapshot(TeamCatalog.revision(team,snap.repository(),assets),team,snap.repository(),assets));
+    }
+    @Test void projectDispatchChecksEligibilityWithoutSecondModel() throws Exception {
         var f=load("node-web");
+        AgentPolicy.DispatchReview unexpected=(a,b,c,d)->fail("不應額外呼叫系統總控");
+        var eligible=List.of("builder","frontend");
+        assertThat(confirm(f,"tester",eligible,"builder","facts",unexpected,s->fail(s),IllegalArgumentException::new)).isEmpty();
+        assertThatThrownBy(()->confirm(f,"tester",eligible,"unknown","facts",unexpected,s->fail(s),IllegalArgumentException::new))
+                .hasMessageContaining("提案不在已核准候選內");
+    }
+    @Test void multipleQualifiedCandidatesNeedIndependentAgreement() throws Exception {
+        var f=oldSnapshot();
         var audit=new ArrayList<String>();
         var eligible=List.of("builder","frontend");
         AgentPolicy.DispatchReview review=(actor,prompt,context,schema)->{
@@ -115,7 +162,7 @@ class SystemAgentsTest {
         assertThat(EvidenceWork.collect(f,"tester",INSPECTOR,"other","contract","gap","facts",null,null)).isEmpty();
     }
     @Test void dispatchDecisionFrozenForVisit() throws Exception {
-        var f=load("node-web"); f.node="triage";
+        var f=oldSnapshot(); f.node="triage";
         var n=f.snapshot.definition().nodes().get(f.node);
         var base=n.executionRole(f.snapshot.definition());
         assertThat(AgentRouting.stage(f,n,base).model()).contains("sonnet");
@@ -144,6 +191,76 @@ class SystemAgentsTest {
         assertThat(AgentRouting.inspect(f,INSPECTOR).reasoningEffort()).isEqualTo("high");
         f.pendingCompletionBases.put(f.node,"base");
         assertThat(AgentRouting.inspect(f,INSPECTOR).reasoningEffort()).isEqualTo("xhigh");
+    }
+
+    @ParameterizedTest @ValueSource(strings={"gradle-fullstack","maven-library","node-web"})
+    void optionalInspectorKeepsExecutionChecksAndOldSnapshots(String id) throws Exception {
+        var previous=load(id).snapshot;
+        var tree=json.readTree(Path.of("teams/"+id+".json").toFile());
+        tree.withObject("/systemAgents").put("inspectorEnabled",false);
+        var assets=new HashMap<String,String>();
+        AgentPolicy.compile(json,tree,env::get,assets);
+        var team=json.treeToValue(tree,TeamDefinition.class);
+        assertThat(team.roles()).doesNotContainKey(INSPECTOR).containsKey(TOOLSMITH);
+        assertThat(assets).doesNotContainKey("system-agents/"+INSPECTOR+".md");
+        assertThat(inspectionEnabled(team)).isFalse();
+        assertThat(AgentPolicy.materialize(team,Map.of()).inspectorEnabled()).isFalse();
+        var restored=json.readValue(json.writeValueAsBytes(previous),TeamDefinition.Snapshot.class);
+        assertThat(inspectionEnabled(restored.definition())).isTrue();
+        assertThat(restored.definition().roles()).containsKey(INSPECTOR);
+        var flow=FlowRun.newTask(new TeamDefinition.Snapshot("test",team,previous.repository(),assets));
+        var runner=team.nodes().get("implementation");
+        assertThat(com.zipe.aiteam.review.CompletionReview.required(flow,runner)).isTrue();
+        assertThat(com.zipe.aiteam.review.CompletionReview.check(flow,runner,null,null,"test",null,
+                (actor,data)->{throw new AssertionError(actor);},(actor,event)->{throw new AssertionError(event);})).isNull();
+    }
+
+    @ParameterizedTest @ValueSource(strings={"gradle-fullstack","maven-library","node-web"})
+    void rolesCanBeReenabledIndependently(String id) throws Exception {
+        var original=json.readTree(Path.of("teams/"+id+".json").toFile());
+        for(boolean coordinator:List.of(false,true)) for(boolean supervisor:List.of(false,true)) {
+            var tree=original.deepCopy();
+            tree.withObject("/systemAgents").put("coordinatorEnabled",coordinator)
+                    .put("supervisorEnabled",supervisor).put("inspectorEnabled",false);
+            var assets=new TreeMap<String,String>();
+            AgentPolicy.compile(json,tree,env::get,assets);
+            var team=json.treeToValue(tree,TeamDefinition.class);
+            TeamCatalog.validate(team);
+            var restored=json.readValue(json.writeValueAsBytes(team),TeamDefinition.class);
+            var p=restored.systemAgents();
+            assertThat(hasCoordinator(restored)).isEqualTo(coordinator);
+            assertThat(withoutSupervisor(restored)).isEqualTo(!supervisor);
+            assertThat(restored.roles()).doesNotContainKey(INSPECTOR);
+            assertThat(p.models().containsKey("coordinator.dispatch")).isEqualTo(coordinator);
+            assertThat(p.models().containsKey("supervisor.live")).isEqualTo(supervisor);
+            assertThat(assets.containsKey("system-agents/"+COORDINATOR+".md")).isEqualTo(coordinator);
+            assertThat(assets.containsKey("system-agents/"+SUPERVISOR+".md")).isEqualTo(supervisor);
+            for(var dispatcher:p.dispatchers()) {
+                var role=restored.nodes().get(dispatcher).role();
+                assertThat(role).isEqualTo(coordinator ? COORDINATOR : restored.nodes().get(restored.entry()).role());
+                assertThat(validDispatcher(restored,role)).isTrue();
+            }
+        }
+    }
+
+    @Test void inspectorOffKeepsRequirementSealWithoutCallingProjectReviewer() throws Exception {
+        var tree=json.readTree(Path.of("teams/node-web.json").toFile());
+        tree.withObject("/systemAgents").put("inspectorEnabled",false);
+        tree.withObject("/project/autonomy").put("capabilityPlanning",true).put("autonomousResolution",true)
+                .putObject("requirementReview").put("reviewer","tester").put("maxRevisions",1);
+        AgentPolicy.compile(json,tree,env::get,new HashMap<>());
+        var team=json.treeToValue(tree,TeamDefinition.class);
+        com.zipe.aiteam.review.RequirementReview.validate(team);
+        var f=FlowRun.newTask(new TeamDefinition.Snapshot("test",team,root.toString(),Map.of()));
+        var task=new com.zipe.aiteam.task.Task("42","channel","thread","owner","sample");
+        var draft=json.createObjectNode().put("route","implementation").put("summary","sample");
+        assertThat(com.zipe.aiteam.review.RequirementReview.evaluate(task,f,draft,null,"",
+                input->{throw new AssertionError("unexpected reviewer");},()->{},e->{throw new AssertionError();}))
+                .isEqualTo(com.zipe.aiteam.review.RequirementReview.Outcome.ACCEPT);
+        com.zipe.aiteam.review.RequirementReview.seal(task,f,team.nodes().get(team.entry()),draft);
+        assertThat(f.requirementSeal).isNotNull();
+        assertThat(f.requirementReviews).isEmpty();
+        assertThat(f.executionRecovery).isTrue();
     }
 
     @Test void fiveQuestionsAndFirstMissingEvidenceStayMedium() throws Exception {

@@ -70,6 +70,7 @@ public final class OperationContract {
         var team = flow.snapshot.definition();
         var selected = scoped(flow,flow.node,Traceability.baseline(flow));
         var node = team.nodes().get(flow.node);
+        VerificationPlan.excludeDuplicates(flow,node,selected);
         if (node != null && node.gate() == Gate.SERVICE) {
             boolean stopping = ServiceDelivery.stopping(flow, node);
             selected.entrySet().removeIf(e -> stopping != (ServiceDelivery.STOP_CHECKS.containsValue(e.getKey())
@@ -180,7 +181,7 @@ public final class OperationContract {
         return pins;
     }
     static boolean pinnedSandboxScript(Operation operation) {
-        return operation.nodes() != null && operation.nodes().size() == 1 && ".".equals(operation.directory())
+        return operation.nodes() != null && operation.nodes().size() == 1 && operation.atRepositoryRoot()
                 && operation.argv().size() == 4 && "python3".equals(operation.argv().getFirst())
                 && operation.argv().get(1).endsWith("/skills/service-build/scripts/client.py")
                 && "exec".equals(operation.argv().get(2))

@@ -88,6 +88,16 @@ class ProtectedPathFallbackTest {
                 ProtectedPathFallback.plannedPaths(flow, node))).containsExactly("sub/.npmrc");
     }
 
+    @Test void planCannotDelegateInstructionFilesEvenUnderAllowedRulesDirectory() throws Exception {
+        var flow=new FlowRun(TeamCatalog.load(Path.of("teams/gradle-fullstack.json"),key->tmp.toString()));
+        var node=flow.snapshot.definition().nodes().get("implementation");
+        var plan=mapper.createObjectNode();
+        plan.putArray("protected_path_changes").add(".claude/rules/AGENTS.md").add(".claude/rules/example.md");
+        flow.receipts.put("plan",plan);
+        assertThat(ProtectedPathFallback.allowedFiles(flow,node)).containsExactly(".claude/rules/example.md");
+        assertThat(RulesProposal.protectedBy(flow.snapshot.definition().project().protectedPaths(),".claude/rules/AGENTS.md")).isTrue();
+    }
+
     @Test void rejectsUnsafeOrContradictoryModificationPlans() {
         for (String path : List.of("../a.md", ".claude/rules/**", ".claude/settings.json", "/tmp/a.md", ".claude//a.md")) {
             ObjectNode plan = mapper.createObjectNode();

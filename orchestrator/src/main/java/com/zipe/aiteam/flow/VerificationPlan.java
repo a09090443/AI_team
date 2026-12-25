@@ -40,13 +40,29 @@ public final class VerificationPlan {
     static Map<String, List<String>> projectCommands(TeamDefinition definition) {
         var configured = definition.project().verification();
         if (definition.version() < 2 || configured == null || configured.commands() == null) return Map.of();
-        var effective = BrowserE2e.effective(definition, configured, false);
         Map<String, List<String>> commands = new LinkedHashMap<>();
-        for (int i = 0; i < configured.commands().size(); i++) {
-            var argv = configured.commands().get(i);
-            if (effective.commands().contains(argv)) commands.put("project-verification:" + (i + 1), argv);
-        }
+        for (int i : BrowserE2e.originalPositions(definition))
+            commands.put("project-verification:" + (i + 1), configured.commands().get(i));
         return commands;
+    }
+
+    /** The independent executor owns exact root commands selected by the plan.
+     * Separately required role checks, pinned scripts and differing flags stay distinct. */
+    static void excludeDuplicates(FlowRun flow, Node node, Map<String,Operation> available) {
+        var receipt=flow.independentEvidence;
+        if (node==null || node.gate()!=Gate.VERIFICATION || node.plan()==null || receipt==null
+                || receipt.decisions()==null || flow.dialogue || !flow.snapshot.revision().equals(receipt.configuration())
+                || !Objects.equals(flow.baselineRevision,receipt.baseline())) return;
+        var ids=new HashSet<String>();
+        Optional.ofNullable(flow.receipts.get(node.plan())).ifPresent(plan -> plan.path("scenarios").forEach(
+                scenario -> scenario.path("operation_ids").forEach(id -> ids.add(id.asText()))));
+        var entries=projectCommands(flow.snapshot.definition());
+        var owned=receipt.decisions().stream().filter(d -> d.action()==Action.RUN || d.action()==Action.REUSE)
+                .filter(d -> d.log()!=null && d.sha256()!=null).map(Decision::argv)
+                .filter(argv -> ids.stream().map(entries::get).anyMatch(argv::equals)).toList();
+        available.entrySet().removeIf(e -> !ids.contains(e.getKey()) && e.getValue().atRepositoryRoot()
+                && e.getValue().scriptSha256()==null && !e.getValue().isolatedBuild() && e.getValue().qaRehearsalOrder()==null
+                && owned.contains(e.getValue().argv()));
     }
 
     static Set<List<String>> requiredProjectCommands(FlowRun flow) {
@@ -146,7 +162,12 @@ public final class VerificationPlan {
     public static List<String> fingerprints(Verification spec, List<String> tree) {
         int n = spec.commands().size();
         List<StringBuilder> material = new ArrayList<>();
-        for (int i = 0; i < n; i++) material.add(new StringBuilder(String.join("\u0000", spec.commands().get(i))).append('\n'));
+        for (int i = 0; i < n; i++) {
+            var key = new StringBuilder(String.join("\u0000", spec.commands().get(i))).append('\n');
+            if (!spec.reports(i).isEmpty()) key.append("junit-v3\0").append(spec.reports(i)).append('\0')
+                    .append(com.zipe.aiteam.review.CaseEvidence.runner()).append('\n');
+            material.add(key);
+        }
         for (String entry : tree) {
             int tab = entry.indexOf('\t');
             if (tab < 0) throw new IllegalStateException("無法解析 git ls-tree 條目");

@@ -6,6 +6,8 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 # 系統全貌
 
+`AgentPolicy` 在建立新快照時加入各層 `AGENTS.md` 的保護政策。`ConfiguredExecutor` 釘選既有檔案，`FlowWorkspace` 查核變更路徑。`ProjectUnderstanding` 在寫入節點缺證時要求原角色唯讀補查，仍缺證由既有受阻路線處理。
+
 `scopeRecovery` 由 `ResourcePolicy` 提供交付範圍欄位及分流查核，`Traceability` 在封存前驗證，`TaskContract` 傳遞同版線索。`DispatchRecovery` 核對本輪監督指定的修復方式與負責角色資格，`LiveSupervisor` 透過 `CommandRuns` 核對重驗的讀檔紀錄。
 
 `review/EvidenceCycle` 提供情境證據欄位與核對紀錄。`OperationProof` 在固定操作邊界量測配置指定的輸出。`AutonomousResolution` 共用前置缺口判斷，角色選擇查證方法，獨立核對後才可採納。
@@ -17,6 +19,7 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 啟用 [Q0](/docs/project-understanding) 時，`ConfiguredExecutor` 與 `DispatchInput` 在保存派工前加入角色理解契約，`ProjectUnderstanding` 核對回覆並將查證歷程寫入 `FlowRun.understanding`。
 唯讀諮詢由 `ProjectUnderstanding.consult` 限制 Q0 補正次數與剩餘時間。原角色重新查證後，只有完整通過核對的答案才進入 `Consultation.record`。
 新版服務階段也可在同版安全條件下唯讀補正一次 Q0。SandboxE2e 核對核准計畫與開放問題，IndependentVerifier 依群組重驗並可由 CaseEvidence 保存逐案摘要。
+BrowserE2e 保留原始指令位置，OperationContract 在 QA 派工時排除未另行指定的重複入口。重用、ConfiguredExecutor 交接與驗收各自透過 CaseEvidence.verify 核對逐案 JSON 與日誌。InternalDelivery.visit 共用查閱及交付查核，依快照設定提供產物摘要或封裝清單。
 
 啟用完整分析的新快照由 `RequirementReview.dispatchAdvice` 核對封存前草稿。封存後，`EvidenceCycle.supervision` 串接五問、來源定位及證據分工。`OperationProof.beforeDispatch` 在分流前重查歷史收據，`LiveSupervisor` 發出提醒，`CompletionReview` 逐輪核對識別碼、差異及證據。見[五問與監督交接](/docs/agent-supervision#五問與監督交接)。
 
@@ -34,6 +37,10 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 `SourcePlan` 按快照擴充需求 schema、核對來源及原檔引用。`ConfiguredExecutor` 將來源提供給階段、諮詢與監督，`FlowReports` 在既有轉交補查內請求缺證診斷。`DecisionHistory` 只交接本輪新裁定的遮蔽摘要。發布與備援資料由 `SourcePlan` 直接讀取快照，執行時仍須另行驗權。
 
 獨立 SERVICE 可依需求基準執行[停機與查核](/docs/service-delivery#停止既有沙箱服務)。ServiceDelivery 核對報告，FlowReports 從 OperationJobs 查核固定執行器的收據。
+
+`AgentPolicy.compile` 分別按 `coordinatorEnabled` 與 `supervisorEnabled` 建立總控及監督者。執行時以快照角色判定，`AgentPolicy.hasCoordinator` 決定總控複核，`reviewActor` 選擇監督者。兩者預設停用，保留專案 PM 分流、資格檢查與本機提醒。`DispatchRecovery` 需要系統監督者及派工修正設定。下段模型監督與異議流程適用於仍有模型監督的快照。
+
+角色分離時，`AgentPolicy.compile` 依 `systemAgents.inspectorEnabled` 建立查核角色。設為 false 時，`RequirementReview.evaluate` 保留需求預檢與變更控制，省略五問建議。實作仍建立 `CompletionReview.start` 起點以更新收據，`CompletionReview.check` 略過模型呼叫，不另啟工作圖觀察者代查。
 
 `ConfiguredExecutor` 與舊版 `StageRunner` 在主角色執行期間啟動 [LiveSupervisor](/docs/configurable-team#執行中監督)。背景工作只讀工具事件與授權收據，在本輪專用檔案回饋並留下稽核。`FlowReports` 在節點報告檢查時核對偏離後的收訖及行動證據，缺證交原引擎處理，配置式派工另由 `ConfiguredExecutor` 依 runtime 與操作契約篩選候選、寫入前重驗，並和真人升級檢查共用唯讀監督額度。決策監督依類別傳回查證指引。資源探索啟用後，派工補查共用交接修正額度，`DecisionHistory` 保存同次到訪的異議。`DispatchInput` 與發布共用 `FlowGates.exemptDependency` 檢查同版核准與收據。資源探索和證據規劃均開啟時，`DecisionHistory` 另保存未解五問的監督理由，`ResourcePolicy.stage` 提供雙方同代資料，`EvidencePlan` 核對修正或異議的來源。五問正式送審前，`FlowReports` 由 `RequirementReview.beforeSubmission` 檢查補件及最後一輪決策監督，兩者各限一次重送，正式審核仍獨立執行。重驗退件計畫時，`FlowGates` 將被檢查的計畫節點交給 `Traceability` 查操作資格，分流節點不會取代原計畫。動態工作圖的 `WorkObserver` 保留完工與草稿審閱。
 

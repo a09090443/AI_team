@@ -381,8 +381,11 @@ final class FlowWorkspace {
         if (!dirs.isEmpty()) workspaces.excludeOutputDirs(task.id(), dirs);
     }
     void auditScope(Task task, FlowRun flow, Node node) throws Exception {
-        if (AgentDispatch.enabled(node) && node.scope() == Scope.WORKSPACE && flow.beforeHead != null
-                && implementationPaths(task, flow, node).stream().anyMatch(ProtectedPathFallback::denied))
+        var immutable = com.zipe.aiteam.agents.AgentPolicy.immutablePaths(flow);
+        if (node.scope() == Scope.WORKSPACE && flow.beforeHead != null
+                && (AgentDispatch.enabled(node) || !immutable.isEmpty())
+                && implementationPaths(task, flow, node).stream().anyMatch(path ->
+                    PathRules.allows(immutable,path) || AgentDispatch.enabled(node) && ProtectedPathFallback.denied(path)))
             throw new SecurityException("自主派工實作修改了禁止的工具行為或版控路徑");
         if (!node.workspace() || node.scope() != Scope.LIMITED) return;
         if (flow.beforeHead == null) throw new SecurityException("缺少限寫階段起始 commit，不能核實寫入範圍");

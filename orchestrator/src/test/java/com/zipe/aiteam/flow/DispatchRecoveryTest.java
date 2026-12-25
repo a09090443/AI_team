@@ -50,9 +50,15 @@ class DispatchRecoveryTest {
     }
     void enable() throws Exception {
         ObjectNode tree=json.valueToTree(flow.snapshot.definition());
+        // 模擬移除前封存的角色與模型，後續重啟與派工測試仍走舊快照。
+        var role=tree.withObject("/roles").putObject(SUPERVISOR);
+        role.put("name","AI Team｜執行監督").put("runtime","claude-code").put("model","haiku")
+                .put("prompt","system-agents/"+SUPERVISOR+".md").putArray("tools").add("Read").add("Grep").add("Glob");
+        var assets=new TreeMap<>(flow.snapshot.assets());
+        SystemAgentsTest.restoreCoordinator(tree,assets);
         tree.withObject("/project/autonomy").put("dispatchRecovery",true);
         var team=json.treeToValue(tree,TeamDefinition.class);
-        var assets=new TreeMap<>(flow.snapshot.assets());
+        assets.put(role.path("prompt").asText(),"獨立查證決策與反證。");
         DispatchRecovery.configure(team,assets,key->assets.put(key,Files.readString(Path.of("teams",key))));
         flow.snapshot=new TeamDefinition.Snapshot(TeamCatalog.revision(team,repo.toString(),assets),team,repo.toString(),assets);
     }
@@ -385,7 +391,7 @@ class DispatchRecoveryTest {
         assertThat(states).endsWith(State.BLOCKED).doesNotContain(State.VERIFIED);
         assertThat(flow.assignmentHistory).isEmpty();
     }
-    @Test void freshConfigurationPinsContractsAndOldSnapshotsRemainOff() throws Exception {
+    @Test void newSnapshotsRejectInvalidDispatchThenAcceptCorrectionWithoutSupervisor() throws Exception {
         var root=Files.createDirectories(tmp.resolve("teams"));
         try(var files=Files.walk(Path.of("teams"))) {
             for(var src:files.filter(Files::isRegularFile).toList()) {
@@ -400,8 +406,15 @@ class DispatchRecoveryTest {
         json.writeValue(config.toFile(),tree);
         var env=Map.of("AI_TEAM_SYSTEM_AGENTS","true","AI_TEAM_NODE_REPO",repo.toString());
         var loaded=TeamCatalog.load(config,env::get);
-        assertThat(loaded.assets()).containsKeys(DispatchRecovery.SCHEMA,DispatchRecovery.PROMPT);
-        assertThat(DispatchRecovery.enabled(loaded.definition())).isTrue();
+        assertThat(loaded.assets()).doesNotContainKeys(DispatchRecovery.SCHEMA,DispatchRecovery.PROMPT);
+        assertThat(DispatchRecovery.enabled(loaded.definition())).isFalse();
+        flow=new FlowRun(json.readValue(json.writeValueAsBytes(loaded),TeamDefinition.Snapshot.class));
+        wire();
+        assertThatThrownBy(this::check).isInstanceOf(AgentDispatch.HandoffFormat.class);
+        assertThat(flow.dispatchIncidents).isEmpty();
+        ((ObjectNode)report.path("handoff")).put("role","tester");
+        assertThat(check().assignment().role()).isEqualTo("tester");
+        assertThat(calls).isEmpty();
         assertThatThrownBy(()->TeamCatalog.load(config,k->k.equals("AI_TEAM_SYSTEM_AGENTS")?"false":env.get(k)))
                 .hasMessageContaining("dispatchRecovery");
         var old=TeamCatalog.load(Path.of("teams/node-web.json"),env::get);

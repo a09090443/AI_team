@@ -1,5 +1,11 @@
 # 資料模型
 
+新任務快照的 `assets` 以 `repository-instructions-v1` 保存規範檔保護指示，`project.protectedPaths` 包含 `**/AGENTS.md`。啟用 Q0 時另存 `writer-q0-recheck=1`。寫入者缺證時，`FlowRun.understanding` 的原紀錄可含 `recheckHead`，表示選定的補查提交。從後續 `WRITER_Q0_RECHECK` 紀錄核對實際版本、來源及結果。沒有後續紀錄不能當作通過。未變更資料表，舊快照不回填。
+
+`snapshot.definition.systemAgents.inspectorEnabled` 為選填布林值，缺省不序列化並沿用原查核行為。false 時快照沒有 `system_inspector` 角色與提示，保留模型配置及原專案 reviewer。此時沒有五問建議與完工模型呼叫不代表已通過核對。舊任務依原快照執行，無 DDL 異動。
+
+`snapshot.definition.systemAgents.coordinatorEnabled` 與 `supervisorEnabled` 為選填布林值，預設 false 且 false 不序列化。新快照只加入啟用的 `system_coordinator`、`system_supervisor` 角色、提示與工作模型。停用總控時分流節點沿用需求入口的專案 PM。執行時依封存角色判斷，舊快照即使沒有開關仍可使用原角色。`dispatchRecovery` 即使為真，也須快照保有該角色才會建立 `dispatchIncidents`。下述派工監督事件及修正收據供含監督者的快照使用。沒有資料表遷移。
+
 `snapshot.definition.project.autonomy.scopeRecovery` 缺省為 false，關閉時不序列化。啟用後需求收據的 `delivery_checks[]` 多出文字欄位 `product_scope`、`verification_scope`、`authority` 及 `scope_status`（COMPATIBLE 或 CONFLICT）。既有快照不補值。轉交查核沿用 `resolution[].resource_checks`、`routeChecks`。重驗的 `sources` 是唯讀觀察者輸出，稽核保存來源數量及清單摘要碼，原檔內容不寫入該事件。沒有 DDL 變更。
 
 `FlowRun.snapshot.definition.systemAgents.evidenceOutputs` 可缺省，為操作 ID 到相對輸出清單的映射。新版測試情境可含 `proof`。`routeChecks` 以轉移序次與節點為鍵，保存一般派工的候選、必要相依、待補驗項與原因。`evidenceReviews` 以序次、實作節點、輪次及內容摘要碼為鍵，保存來源與契約識別、模型判斷、採納狀態、待驗 ID 及查核依據。兩集合缺省空白，空時不序列化。操作收據可附 `outputs_before` 及 `outputs_after`，`outputs_current` 在重查時取得。沒有新增資料表。
@@ -465,6 +471,11 @@ true 啟用受控 rules 提案套用，false／省略維持改派。新欄位出
 `fingerprint`、`log`、`sha256`（RUN／REUSE 才有）、`sourceHead`（REUSE 的來源 commit）；有 `decisions` 時 `commands[]` 只列本輪實際執行的結果。
 `changedFiles` 最多 500 個；`taskId` 供發布前重算。舊收據三者為 null，沿用 `commands[]` 逐一核對。
 新版 v2 快照以 assets 的 `approved-qa-handoff` 標記交接契約。verification 可附 commandGroups 與 junitDirectories。歷史項目可附 caseSummary，逐案摘要存於雜湊涵蓋的驗證日誌。
+
+逐案索引 v3 的 JSON 以 `checks[].index.reports[]` 對應各份報告，每份包含 `xml` 雜湊及 `cases` 三欄陣列清單（類別雜湊、案例雜湊、是否略過）。啟用時會改變對應指令的指紋，舊文字索引與空摘要不沿用。
+驗收與審查的 `verification-evidence.json` 是從收據、日誌與內部產物產生的查閱檔，不新增資料表。
+啟用內部交付的新快照在 assets 保存 `artifact-inspection-v1=1`。`project.autonomy.internalDelivery.artifacts[].inspection` 可省略，省略時不序列化。新快照預設 `DIGEST`，明列 `ZIP_DIRECTORY` 可提供中央目錄。舊快照未帶標記時保留既有檔頭辨識。
+其中 `verifierProfile` 描述獨立執行器的隔離方式、作業系統、架構與服務 JVM，不能用來推定專案實際選用的 JDK 或套件版本。
 
 `FlowRun` 新增 `verificationHistory`：List&lt;`VerificationPlan.HistoryEntry`&gt;，每項 `argv`、`fingerprint`、`configuration`、`head`、`log`、`sha256`，
 最多 20 筆；缺欄位的舊資料初始化為空。**回滾到舊 JAR 會讀不了含這些欄位的任務**，須配合部署前 DB 備份。

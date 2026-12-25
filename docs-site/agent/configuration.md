@@ -9,7 +9,7 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 
 `project.autonomy.scopeRecovery` 預設 `false`。啟用前核對系統分工、派工修正、證據規劃、資源探索及讀檔收據能力，詳見[交付與驗收範圍](/docs/configurable-team#交付與驗收範圍)。
 
-`project.autonomy.dispatchRecovery` 預設 `false`。僅在 v2 且啟用系統角色分離時可開啟。需保留唯讀監督與修正後重驗額度。詳見[派工異常監督](/docs/configurable-team#派工異常監督)。
+`project.autonomy.dispatchRecovery` 預設 `false`。僅在 v2 且啟用系統角色分離時可開啟。含系統監督者的快照才使用異常診斷與重驗額度，否則沿用一般交接補正。詳見[派工異常監督](/docs/configurable-team#派工異常監督)。
 
 選用 `AI_TEAM_PRIVATE_CONFIG=true` 時，ExecutionSandbox 把 XDG_CONFIG_HOME 指向每個 systemd 單元的私有 /tmp/agent-config。預設關閉，未放寬家目錄權限。重啟後生效。會影響依 XDG 尋找設定的 CLI，先驗證登入與建置，再於實例啟用。獨立驗證仍用私有 HOME，子程序清空環境時不保證保留此值。
 
@@ -61,7 +61,9 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 | `AI_TEAM_EXPLAINER_MODEL`、`AI_TEAM_EXPLAINER_ENABLED` | 系統錯誤白話說明所用模型（預設 haiku）與開關；布林值不能設成空字串 |
 | `AI_TEAM_RESUME_IDLE_MINUTES` | 續跑時舊 session 閒置超過幾分鐘就改開新 session，預設 60、`0`＝停用（一律接回）；**不能設成空字串**。見 [長時間中斷後改開新 session](/docs/quota-continuation#長時間中斷後改開新-session2026-11-07) |
 | `AI_TEAM_CODEX_STALL_MINUTES` | codex 串流停滯門檻：沒有進行中的工具呼叫、事件流與 session 紀錄都超過幾分鐘沒有變化就提早中止並改開新 session 重試，預設 12、`0`＝停用；**不能設成空字串**。見 [模型串流停滯提早中止](/docs/codex-cli-argument-contract#6-模型串流停滯提早中止2026-12-05) |
-| `AI_TEAM_SYSTEM_AGENTS`、`AI_TEAM_SYSTEM_PROFILE` | v2 角色分離開關與總控方案。內附範例預設關閉，見 [派工與選模](/docs/configurable-team#系統與專案角色分離) |
+| `systemAgents.coordinatorEnabled`、`systemAgents.supervisorEnabled` | 團隊 JSON 選填布林值，各自預設 false。角色分離時可分別開啟系統總控與監督者。 |
+| `systemAgents.inspectorEnabled` | 團隊 JSON 選填布林值，預設 true。角色分離時設 false，僅新快照略過五問建議與完工模型核對。 |
+| `AI_TEAM_SYSTEM_AGENTS`、`AI_TEAM_SYSTEM_PROFILE` | v2 角色分離開關與總控選模方案。停用總控時分流使用專案 PM 選模。內附範例預設關閉，見 [派工與選模](/docs/configurable-team#系統與專案角色分離) |
 | `AI_TEAM_MODEL_ROUTING_ENABLED`、`AI_TEAM_MODEL_MAX_ESCALATIONS` | 動態選模開關及最高升級層級，預設 true、2 |
 | `AI_TEAM_SYSTEM_<角色>[_<工作>]_*`、`AI_TEAM_PROJECT_<角色ID>[_<層級>]_*` | 分離模式可設 RUNTIME、MODEL、REASONING_EFFORT（或 EFFORT）。鍵名用大寫，建立快照時解析 |
 | `AI_TEAM_MODEL_<角色>`、`AI_TEAM_RUNTIME_<角色>`、`AI_TEAM_CODE_REVIEW` | **僅 legacy 模式**；配置式模式改在 JSON 的 `roles` 設定 |
@@ -147,7 +149,7 @@ repo 由主 repo 的 `origin` 判斷，token 需要 **Issues: Read and write**�
 | `nodes.<實作>.protectedPathFallback` | 選填 `{"role", "paths"}`：前置計畫的 protected_path_changes 明列原實作角色 runtime 寫不了的路徑、且其中有落在 `paths`（目錄 `/**`）內的，就分段改派這些檔案（範圍外的不交出去，原角色要改時被拒而停下問人；2026-10-08 前要「全部」在範圍內才改派）：該角色只改 `paths` 內的檔案（系統核對全部在範圍內後代為提交），其餘工作仍由原角色完成；行為設定類路徑寫死禁止（見 multi-runtime） |
 | `nodes.<實作>.protectedPathFallback.programRules` | 選填布林值，省略／false＝既有改派；true 僅允許原角色為 claude-code。計畫與配置允許的清單全是已存在的 `.claude/rules/**/*.md` 時，先由原角色唯讀產生 path／sha256／content 提案、程式驗證套用；最多10檔、每檔64 KiB、總量256 KiB。提案不合或不支援安全目錄操作時回既有改派；開始寫入後的失敗停止流程。不得覆蓋專案 protectedPaths；仍須 fallback role／paths。詳見 [rules 程式套用](/docs/multi-runtime#rules-由程式套用2026-11-06) |
 | `requiredTools` | 啟動時沙箱工具鏈自檢逐一檢查，缺任一項服務不啟動 |
-| `protectedPaths`、`cachePaths` | 任何角色不可寫的路徑；允許的快取目錄（只限 `.m2/repository`、`.npm`、`.gradle/caches`、`.cache/<名稱>`；瀏覽器 E2E 用 `.cache/ms-playwright`，見 browser-e2e） |
+| `protectedPaths`、`cachePaths` | 限寫角色與分段改派不得寫入的路徑。新快照自動加入 `**/AGENTS.md`，此項也約束整個工作區的實作者。快取目錄限 `.m2/repository`、`.npm`、`.gradle/caches`、`.cache/<名稱>`，瀏覽器 E2E 用 `.cache/ms-playwright`，見 browser-e2e。 |
 | `requirePlanApproval`、`autoApprovePlanWhenValid` | 測試計畫是否須有核准收據、是否允許系統檢查通過後自動核准（預設 false） |
 
 ### `roles.<角色 ID>`
@@ -182,7 +184,7 @@ repo 由主 repo 的 `origin` 判斷，token 需要 **Issues: Read and write**�
 | `systemOperations` | 選填，預設不啟用。`true` 時本實作節點的固定操作由協調器在外層沙箱代跑，模型只送操作 ID（`system-op.py run <ID>`）。限 `IMPLEMENTATION`、`workspace: true`、未開 `localTestNetwork`，`requiredTools` 須含 `python3`。固定操作可另設 `project.operations.<id>.isolatedBuild`（預設 false），僅支援 WORKSPACE 實作節點代跑的非釘選操作，驗證後丟棄副本。開啟 `evidenceRecovery` 時，本輪已成功、但之後來源又被修改的操作，會在完工核對前由系統依最終版本補跑一次，不需另設（見[過期收據由系統補跑](/docs/agent-supervision#補證及受阻分流)）。見[系統代跑](/docs/local-test-capabilities#實作節點的固定操作由系統代跑systemoperations2026-12-06) |
 
 Antigravity 可在配置式角色指定 `runtime: "antigravity"`，選填 `model`，並設定可執行的絕對路徑 `ANTIGRAVITY_BIN`。
-只允許 `READ_ONLY` 節點與 Read／Grep／Glob 工具；仍須先完成本人登入。 啟用 Task Contract 時各團隊的實作完工核對獨立執行，無須設定觀察額度。啟用系統分離時由 `system_supervisor` 觀察動態工作圖。未分離時可用 `project.dynamicPlan.observerRole` 指定語意觀察的唯讀角色，省略沿用 planner。見[多 Runtime 設計](/docs/multi-runtime#antigravity-cli唯讀選用)。
+只允許 `READ_ONLY` 節點與 Read／Grep／Glob 工具；仍須先完成本人登入。 啟用 Task Contract 時各團隊的實作完工核對獨立執行，無須設定觀察額度。含監督者的分離快照由 `system_supervisor` 觀察動態工作圖。其他快照可用 `project.dynamicPlan.observerRole` 指定語意觀察的唯讀角色，省略沿用 planner。見[多 Runtime 設計](/docs/multi-runtime#antigravity-cli唯讀選用)。
 | `plan` | 驗收節點引用的計畫節點 |
 | `next`、`blocked`、`routes` | 成功、受阻時的下一站，以及 agent 可回傳的 route 鍵；保留目標 `human`、`end`。需求節點可加 `"light": "plan"` 讓小修改略過設計（只能略過未執行的 REPORT 節點），見[團隊名單與精簡路線](/docs/configurable-team#團隊名單與精簡路線2026-10-28) |
 | `requires` | 必須先有有效收據的前置節點；`APPROVAL` 節點至少要涵蓋實作、計畫、驗收、審查 |
@@ -277,6 +279,9 @@ E2E 預設依授權環境選擇：已有 `serviceTarget` 時使用 `sandbox-e2e`
 `project.operations.*.nodes` 可用 `template:<範本 ID>` 指向有工作區的可寫實作、限寫服務或限寫驗收範本。核准工作圖後，操作會綁定採用該範本的工作項。`sandbox-e2e` 的驗收範本須恰好產生一個工作項。見[跨專案契約](/docs/cross-project-execution)。
 
 測試計畫可引用系統為 `project.verification.commands` 列出的 `project-verification:<配置序號>`，從 1 起算。沿用獨立驗證的指令、沙箱與收據，同一入口只須宣告一次。
+選填 `verification.commandGroups` 與 `verification.junitDirectories` 要逐一對應原始指令。後者空字串表示該指令不擷取逐案報告。
+`project.autonomy.internalDelivery.artifacts[].inspection` 在新快照預設 `DIGEST`。需要 ZIP 相容封裝的檔名清單時選 `ZIP_DIRECTORY`，同檔所有命中規則均須允許。
+同一套固定測試優先指定獨立驗證 ID。若另有角色環境的驗收要求，必須另外指定操作及其證據。見[工程流程](/docs/engineering-workflow)。
 
 沙箱 E2E 團隊可在骨架分流設定 `routes.plan` 指回 planner，搭配專用 `observerRole` 與正數 `observeDriftBudget` 啟用核准前收據分工的語意審閱。重生後 `plan` 路線改指測試計畫。部署操作只綁部署節點，`inspect-deployment-receipts` 由系統提供給測試計畫與 QA。見[沙箱 E2E](/docs/browser-e2e#使用已部署的沙箱驗收)。
 
@@ -350,7 +355,7 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 
 ## 資源探索設定
 
-團隊 JSON 頂層 `resources.enabled` 預設關閉。啟用後共用核准與收據摘要，派工決策監督可要求原角色補查，不增加監督或諮詢額度。可選 `purposes`、`endpointRoles`、`preparations`、`publishedMethods` 與 `acceptedMethods`。詳見[配置與範例](/docs/configurable-team#資源探索與補裝)。升級前的嚴格監督須搭配自主處理和決策監督，長期經驗另行啟用。
+團隊 JSON 頂層 `resources.enabled` 預設關閉。啟用後共用核准與收據摘要，保有決策監督時可要求原角色補查，不增加監督或諮詢額度。可選 `purposes`、`endpointRoles`、`preparations`、`publishedMethods` 與 `acceptedMethods`。詳見[配置與範例](/docs/configurable-team#資源探索與補裝)。升級前的嚴格監督須搭配自主處理和決策監督，長期經驗另行啟用。
 
 該開關同時提供階段狀態及工具庫候選摘要。搭配 `project.autonomy.requirementReview.evidencePlanning`，新產生的五問修正項須選 `REVISE` 或 `DISPUTE`，未結案的同代退件可讀到監督意見。既有快照仍依各自的開關，先前的修正紀錄不改寫。
 

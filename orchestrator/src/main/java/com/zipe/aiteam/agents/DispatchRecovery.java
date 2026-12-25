@@ -50,22 +50,26 @@ public final class DispatchRecovery {
     @FunctionalInterface public interface Asset { void load(String name) throws Exception; }
 
     public static void configure(TeamDefinition team,Map<String,String> assets,Asset asset) throws Exception {
-        if (ResourcePolicy.scoped(team) && (!enabled(team) || !team.project().autonomy().capabilityPlanning()
+        if (ResourcePolicy.scoped(team) && (!requested(team) || !team.project().autonomy().capabilityPlanning()
                 || !team.project().autonomy().autonomousResolution() || team.resources()==null || !team.resources().enabled()
                 || team.systemAgents()==null || team.systemAgents().evidenceOutputs()==null
                 || com.zipe.aiteam.review.RequirementReview.policy(team)==null
                 || !com.zipe.aiteam.review.RequirementReview.policy(team).evidencePlanning()))
             throw new IllegalArgumentException("scopeRecovery 需啟用派工修正、資源查核、自主處理、能力與證據規劃");
-        if (!enabled(team)) return;
-        if (team.systemAgents()==null || !team.roles().containsKey(SUPERVISOR))
-            throw new IllegalArgumentException("dispatchRecovery 需要啟用系統監督角色");
+        if (!requested(team)) return;
+        if (team.systemAgents()==null)
+            throw new IllegalArgumentException("dispatchRecovery 需要啟用系統角色分離");
+        if (withoutSupervisor(team)) return;
         asset.load(PROMPT);
         asset.load(SCHEMA);
         if(assets.get(PROMPT).isBlank() || !JSON.readTree(assets.get(SCHEMA)).path("properties").has("incident"))
             throw new IllegalArgumentException("派工監督契約不完整");
     }
-    public static boolean enabled(TeamDefinition team) {
+    private static boolean requested(TeamDefinition team) {
         return team.project().autonomy()!=null && team.project().autonomy().dispatchRecovery();
+    }
+    public static boolean enabled(TeamDefinition team) {
+        return requested(team) && !withoutSupervisor(team);
     }
     public static boolean enabled(FlowRun flow) {
         return !flow.dialogue && enabled(flow.snapshot.definition());

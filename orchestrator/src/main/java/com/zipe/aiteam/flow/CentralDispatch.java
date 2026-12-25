@@ -63,7 +63,7 @@ final class CentralDispatch {
         TeamCatalog.require(d.version() >= 2 && dispatcher != null && dispatcher.kind() == Kind.AGENT
                 && dispatcher.gate() == Gate.REPORT && dispatcher.scope() == Scope.READ_ONLY, "coordination.dispatcher 須為 v2 唯讀 REPORT 節點");
         String role = dispatcher.role();
-        TeamCatalog.require(com.zipe.aiteam.agents.AgentPolicy.validDispatcher(d, role), "需求與總控必須是同一協調角色，啟用系統分工時須分離");
+        TeamCatalog.require(com.zipe.aiteam.agents.AgentPolicy.validDispatcher(d, role), "分流角色須符合快照設定：啟用系統總控時由總控負責，否則由需求入口的專案 PM 負責");
         d.nodes().forEach((id, n) -> {
             if (n.kind() != Kind.AGENT) return;
             if (role.equals(n.role()) || id.equals(d.entry())) {
