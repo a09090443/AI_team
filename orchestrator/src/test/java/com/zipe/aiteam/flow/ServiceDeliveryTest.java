@@ -246,7 +246,7 @@ class ServiceDeliveryTest {
 
     /** #1073：新 commit 只改 qa/ 時沿用前次沙箱部署與部署代號；任何疑慮（範圍外變更、他人動過目標、工作區不乾淨）都照常重新部署。 */
     @Test void commitThatOnlyTouchesUnaffectedPathsCarriesTheSandboxDeployment(@org.junit.jupiter.api.io.TempDir Path home) throws Exception {
-        FlowRun flow = sandboxFlow(home, "#!/bin/bash\nexit 0\n", java.util.List.of("qa/**"));
+        FlowRun flow = sandboxFlow(home, "#!/bin/bash\nexit 0\n", java.util.List.of("qa/**", "backend/src/test/java/**", "tests/**"));
         TeamDefinition team = flow.snapshot.definition();
         TeamDefinition.Node deploy = team.nodes().get("deploy");
         flow.baselineRevision = "baseline";
@@ -311,6 +311,7 @@ class ServiceDeliveryTest {
         // 碰到範圍外的檔案就重新部署；agent 自己寫的沿用標記在部署完成時會被清掉。
         when(workspace.changedPathsBetween("42", deployed, next)).thenReturn(java.util.List.of("qa/sandbox-e2e.sh", "src/App.java"));
         assertThat(SandboxE2e.carryDeployment(flow, "deploy", deploy, next, true, workspace, home, "42")).isNull();
+        assertQaRepairCarry(flow, team, deploy, workspace, home, deployed, next, generation);
         var forged = report().put("_sandbox_e2e_carried", "x");
         flow.node = "deploy";
         SandboxE2e.stampDeployment(flow, forged);
@@ -320,6 +321,64 @@ class ServiceDeliveryTest {
         off.priorReceipts.putAll(flow.priorReceipts);
         off.baselineRevision = "baseline";
         assertThat(SandboxE2e.carryDeployment(off, "deploy", deploy, next, true, workspace, home, "42")).isNull();
+    }
+
+    private void assertQaRepairCarry(FlowRun flow, TeamDefinition team, TeamDefinition.Node deploy,
+                                     com.zipe.aiteam.workspace.WorkspaceManager workspace, Path home,
+                                     String deployed, String next, String generation) throws Exception {
+        // 原部署完成後才發現缺口。退役時清單可能已包含新問題，原收據不能被直接改成通過。
+        flow.node = "deploy";
+        flow.acceptanceOwner = "qa-owner";
+        flow.receipts.put("intake", mapper.readTree("""
+                {"requirements":[{"id":"R1","acceptance_items":[{"id":"A1"}]}]}
+                """));
+        ObjectNode old = (ObjectNode) flow.priorReceipts.get("deploy").path("report");
+        old.put("issue_revision", IssueTracker.revision(flow)).putArray("issue_checks");
+        old.putArray("issue_updates");
+        var plan = mapper.readTree("""
+                {"scenarios":[{"id":"header","requirement_ids":["R1"],"operation_ids":["project-verification:1"]},
+                              {"id":"browser","requirement_ids":["R2"],"operation_ids":["sandbox-e2e"]}]}
+                """);
+        flow.receipts.put("plan", plan);
+        var issue = mapper.readTree("""
+                {"id":"gap","scope":"REPAIR","requirement_ids":["R1"],"description":"缺少錯誤出口的斷言"}
+                """);
+        flow.issueInventory.put("gap", issue);
+        var finding = mapper.createObjectNode().put("baseline_revision", flow.baselineRevision)
+                .put("plan_revision", Traceability.digest(plan)).put("issue_revision", IssueTracker.revision(flow));
+        finding.putArray("issue_updates").add(issue);
+        flow.blockedFindings.put("verification", finding);
+        flow.snapshot = new TeamDefinition.Snapshot("sandbox", team, "/repo",
+                java.util.Map.of(IssueTracker.CONTRACT, "v1", SandboxE2e.QA_HANDOFF, "v1"));
+        var approval = PlanApproval.approve(flow, "plan", Traceability.digest(plan), "qa-owner");
+        flow.planApprovals.put("plan", approval);
+        when(workspace.changedPathsBetween("42", deployed, next)).thenReturn(java.util.List.of("backend/src/test/java/ApiTest.java"));
+        assertThat(SandboxE2e.carryDeployment(flow, "deploy", deploy, next, true, workspace, home, "42")).isNull();
+        flow.snapshot = new TeamDefinition.Snapshot("sandbox", team, "/repo",
+                java.util.Map.of(IssueTracker.CONTRACT, "v1", SandboxE2e.QA_HANDOFF, SandboxE2e.CARRY_QA));
+        for (String path : java.util.List.of("backend/src/test/java/ApiTest.java", "tests/checkout.spec.ts")) {
+            when(workspace.changedPathsBetween("42", deployed, next)).thenReturn(java.util.List.of(path));
+            var repaired = SandboxE2e.carryDeployment(flow, "deploy", deploy, next, true, workspace, home, "42");
+            assertThat(repaired).isNotNull();
+            assertThat(repaired.report().at("/issue_checks/0/status").asText()).isEqualTo("OPEN");
+            assertThat(repaired.report().path("_sandbox_e2e_deployment").asText()).isEqualTo(generation);
+            assertThat(IssueTracker.checksReason(repaired.report(), flow)).contains("問題尚未解決");
+            assertThat(old.path("issue_checks").size()).isZero();
+        }
+        ((ObjectNode)flow.priorReceipts.get("deploy")).withArray("actionable_issues").add("gap");
+        assertThat(SandboxE2e.carryDeployment(flow, "deploy", deploy, next, true, workspace, home, "42")).isNotNull();
+        flow.incomingHandoff = new FlowRun.HandoffEdge(team.nodes().get("verification").blocked(), "deploy");
+        assertThat(SandboxE2e.carryDeployment(flow, "deploy", deploy, next, true, workspace, home, "42")).isNull();
+        flow.incomingHandoff = null;
+        flow.planApprovals.clear();
+        assertThat(SandboxE2e.carryDeployment(flow, "deploy", deploy, next, true, workspace, home, "42")).isNull();
+        flow.planApprovals.put("plan", approval);
+        finding.put("plan_revision", "stale");
+        assertThat(SandboxE2e.carryDeployment(flow, "deploy", deploy, next, true, workspace, home, "42")).isNull();
+        finding.put("plan_revision", Traceability.digest(plan));
+        flow.issueInventory.put("gap", ((ObjectNode)issue).deepCopy().put("scope", "DECISION"));
+        finding.put("issue_revision", IssueTracker.revision(flow));
+        assertThat(SandboxE2e.carryDeployment(flow, "deploy", deploy, next, true, workspace, home, "42")).isNull();
     }
 
     @Test void documentRouteRequiresOptInAndIndependentEvidence(@org.junit.jupiter.api.io.TempDir Path home) throws Exception {

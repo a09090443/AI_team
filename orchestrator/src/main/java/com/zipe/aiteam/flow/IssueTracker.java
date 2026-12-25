@@ -52,6 +52,37 @@ public final class IssueTracker {
     public static String revision(FlowRun flow) {
         return Traceability.digest(JSON.valueToTree(flow.issueInventory));
     }
+    /** 只在部署副本補 OPEN。退役時的清單可能已包含 QA 新發現，須重建並核對原報告的版本。 */
+    static boolean carryDeploymentIssues(FlowRun flow, String deploy, JsonNode prior, ObjectNode copy) {
+        var previous = new LinkedHashMap<>(flow.issueInventory);
+        Set<String> checked = new HashSet<>();
+        copy.path("issue_checks").forEach(check -> checked.add(check.path("id").asText()));
+        var added = previous.entrySet().stream()
+                .filter(e -> actionable(e.getValue()) && !checked.contains(e.getKey()))
+                .map(Map.Entry::getKey).toList();
+        added.forEach(previous::remove);
+        String original = copy.path("issue_revision").asText();
+        var nodes = flow.snapshot.definition().nodes();
+        String qa = nodes.get(deploy).next();
+        var finding = flow.blockedFindings.get(qa);
+        var plan = flow.receipts.get(nodes.get(qa).plan());
+        boolean canDefer = !added.isEmpty() && enabled(flow) && hasIssueFields(copy)
+                && SandboxE2e.CARRY_QA.equals(flow.snapshot.assets().get(SandboxE2e.QA_HANDOFF))
+                && finding != null && plan != null && flow.baselineRevision.equals(finding.path("baseline_revision").asText())
+                && Traceability.digest(plan).equals(finding.path("plan_revision").asText())
+                && checkedRevisionStillValid(flow, finding.path("issue_revision").asText())
+                && Traceability.digest(JSON.valueToTree(previous)).equals(original)
+                && added.stream().allMatch(id -> SandboxE2e.verifiesAfterDeploy(flow, deploy, flow.issueInventory.get(id))
+                    && iterable(finding.path("issue_updates")).stream().anyMatch(item -> id.equals(item.path("id").asText())
+                        && item.path("requirement_ids").equals(flow.issueInventory.get(id).path("requirement_ids"))));
+        // 沒有可交接的新問題時，沿用既有檢查。報告的版本和逐項完整性仍由 FlowGates 核實。
+        if (!canDefer) return !ReceiptReuse.newActionableIssues(flow, prior);
+        added.forEach(id -> copy.withArray("issue_checks").addObject().put("id", id).put("status", "OPEN")
+                .put("evidence", "沿用部署，原問題版本 " + original + "，依核准計畫交 QA 獨立重驗"));
+        copy.put("issue_revision", revision(flow));
+        return true;
+    }
+
     public static String notice(FlowRun flow) {
         if (!enabled(flow)) return "";
         String raw = flow.contract(flow.snapshot.definition().nodes().get(flow.node)).issues(revision(flow));

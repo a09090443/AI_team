@@ -619,8 +619,9 @@ public final class FlowReports {
         JsonNode previousFinding = decision.previousFinding();
         // 裁定後的前進額度只給一路通過的情況；任何受阻都照常停下。
         OwnerIssueDecision.clearForward(flow);
-        flow.lastBlockReason = Diagnostics.clip("節點 " + flow.node + "：" + block
-                + "\n" + SlackReport.render(report), 4500);
+        String coverage = QaGate.coverageHandoff(flow.receipts.get(node.plan()), report, previousFinding);
+        flow.lastBlockReason = Diagnostics.clip("節點 " + flow.node + "：" + coverage
+                + block + "\n" + SlackReport.render(report), 4500);
         flow.blockedFindings.put(flow.node, report);
         executor.remember(task,flow,Event.BLOCKED,Traceability.digest(report),block);
         if (gateReason != null && gateReason.equals(block)) {
@@ -628,7 +629,7 @@ public final class FlowReports {
             flow.systemRetries.merge(ContractRecovery.failureKey(flow, flow.node, block), 1, Integer::sum);
         }
         else flow.systemRetries.remove(flow.node + ContractRecovery.GATE_ONLY);
-        flow.context = FlowContext.append(flow.context, "節點 " + flow.node + " 受阻：\n" + block + "\n報告：" + report);
+        flow.context = FlowContext.append(flow.context, "節點 " + flow.node + " 受阻：\n" + coverage + block + "\n報告：" + report);
         // 受阻原因要進稽核：#1071 部署報告兩次被同一規則退回，稽核只有狀態轉換，停止說明看不出「同一原因已退回兩次」。
         if (!decision.blockAudited())
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED, "節點 " + flow.node + "：" + Diagnostics.clip(block, 500));

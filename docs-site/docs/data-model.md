@@ -634,6 +634,8 @@ OperationJobs 只讀取同 task／node／目前 HEAD 的有效記錄，拒絕 jo
 
 2026-12-08 起，系統沿用前次沙箱部署時（`serviceTarget.deployUnaffectedPaths`，見[工程流程](engineering-workflow.md#延後驗收與沿用前次結果2026-10-23)），部署收據保留原 `_sandbox_e2e_deployment`，另加 `_sandbox_e2e_carried`：`head`（服務實際部署時的 commit，啟動收據以它查 journal）、`start_job`、`changed`（之後變更的檔案，最多 50 個）；`FlowRun.heads` 中部署節點記目前 commit。部署節點真的執行完成時系統移除此欄位，agent 自行寫入的不算。舊收據沒有此欄位。
 
+`approved-qa-handoff` 值為 `v2` 的新快照可在沿用部署的副本中將符合交接條件的新增問題附加到 `issue_checks`，保留 `OPEN` 及原 `issue_revision` 的證據，副本綁目前問題版本。既有欄位及資料表不變，`v1` 或無標記的舊快照不補列。
+
 流程也用 `systemRetries` 的 `<節點>#rejected:<摘要>` 記錄相同輸入及閘門退件次數，`#document-plan-expanded` 表示實際變更超出純文件範圍，本任務須採完整計畫。團隊快照的 `project.verification.allowDocumentPlan` 未填為 false，預設不序列化。
 
 技術交接沿用 `systemRetries`。鍵 `<節點>#failed-method:<摘要>` 累計已受阻方法，`<節點>#drift:<摘要>` 標記已採納的同版偏差證據。摘要不包含角色名稱或模型判定理由，事件與實際方法另查稽核、派工及階段回報。兩者都不授予額外重試額度。沒有新增資料表。

@@ -456,7 +456,7 @@ public final class LiveSupervisor {
             continuity=!context.isEmpty();
             if (!continuity || pendingSlots.isEmpty() && visit<2) return;
             reminder="本節點第 "+visit+" 次到訪，待補驗節點 "+pendingSlots
-                    +"。執行前比對派工限制、契約與歷史收據。先說明條件改變及缺口，若互斥先諮詢，勿重做已成功的副作用。";
+                    +"。執行前比對派工限制、契約與歷史收據。先說明條件改變及缺口，若互斥先諮詢，勿重做已成功的副作用。驗收反覆受阻時對照情境 ID、歷輪差異與漏查原因，掃完同類分支後集中回報。";
             try { publish("派工前提醒",reminder); }
             catch (Exception unavailable) { record("派工提醒寫入失敗，仍須依本輪契約查核"); }
         }

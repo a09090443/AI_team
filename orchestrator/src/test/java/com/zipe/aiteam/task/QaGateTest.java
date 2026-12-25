@@ -24,6 +24,21 @@ class QaGateTest {
     @Test void completeEvidencePasses() throws Exception {
         assertThat(QaGate.executionReason(plan(), report())).isNull();
     }
+    @Test void oneReviewCollectsAllGapsAndOnlyComparesMatchingRevisions() throws Exception {
+        var p = plan();
+        for (String id : java.util.List.of("S2", "S3", "S4"))
+            p.withArray("scenarios").add(((ObjectNode)p.at("/scenarios/0")).deepCopy().put("id", id));
+        var r = report().put("baseline_revision","base").put("plan_revision","plan");
+        var first = (ObjectNode) r.at("/scenario_results/0");
+        r.withArray("scenario_results").add(first.deepCopy().put("scenario_id","S2").put("evidence",""));
+        r.withArray("scenario_results").add(first.deepCopy().put("scenario_id","S3").put("status","BLOCKED"));
+        assertThat(QaGate.executionReason(p, r)).contains("S2", "evidence", "S3", "未通過", "遺漏", "S4");
+        var previous = r.deepCopy();
+        ((ObjectNode)previous.at("/scenario_results/1")).put("evidence","prior");
+        assertThat(QaGate.coverageHandoff(p,r,previous)).contains("[S2, S3, S4]", "重複受阻 [S3, S4]").doesNotContain("S1");
+        assertThat(QaGate.coverageHandoff(p,r,previous.put("plan_revision","other"))).doesNotContain("重複受阻");
+    }
+
     @Test void incompletePlanCannotStartImplementation() throws Exception {
         var p = plan();
         ((ObjectNode)p.path("scenarios").get(0)).put("expected_result", " ");
