@@ -37,7 +37,54 @@ function countReturns(returns) {
   return {count:unique.size, complete, bySource, byDestination, events:[...unique.values()]};
 }
 
-function measure({id, returns, start, end, waits, calls, stages, snapshots, qa = 'verification'}) {
+// Use verified execution IDs, not every call that happens to overlap a return.
+function reworkCosts(errorReturns, rounds, calls, waiting, range) {
+  const index = new Map(calls.map(c => [c[0],c]));
+  const used = new Set(), rows = [], periods = [], reruns = [];
+  const keys = new Set(errorReturns.events?.map(e => e.key));
+  assert(Array.isArray(rounds));
+  const active = intervals => union([...waiting,...intervals]) - union(waiting);
+  function cost(intervals, ids) {
+    const elapsedMs = union(intervals), activeMs = active(intervals);
+    const selected = ids.map(id => index.get(id));
+    const missing = selected.filter(c => c[4] === null).length;
+    const knownTokens = selected.reduce((sum,c) => sum + (c[4] ?? 0),0);
+    return {elapsedMs, activeMs, waitMs:elapsedMs-activeMs, knownTokens, missing,
+      tokens:missing ? null : knownTokens, calls:ids.length};
+  }
+  const rerunIds = [];
+  for (const {key,at,restart,until,outcome,callIds} of rounds) {
+    assert(keys.delete(key), '返工缺少對應退回或重複歸屬');
+    assert(typeof outcome === 'string' && outcome.trim() && Array.isArray(callIds));
+    const interval = range(at,until), [a,b] = interval;
+    const split = restart === null ? b : range(restart,until)[0];
+    assert(a <= split, '重跑早於退回');
+    const before = [], after = [];
+    for (const id of callIds) {
+      assert(index.has(id) && !used.has(id), '返工呼叫不存在或重複計費');
+      used.add(id);
+      const [,,start,end] = index.get(id);
+      const x = instant(start), y = instant(end);
+      assert(a <= x && y <= b && !(x < split && y > split), '呼叫跨越返工邊界，請核對原始收據');
+      (restart === null || x < split ? before : after).push(id);
+    }
+    periods.push(interval);
+    if (restart !== null) reruns.push([split,b]);
+    rerunIds.push(...after);
+    rows.push({key,at,restart,until,outcome,callIds,
+      routing:cost([[a,split]],before), rerun:restart === null ? null : cost([[split,b]],after),
+      total:cost([interval],callIds)});
+  }
+  rows.sort((x,y) => instant(x.at)-instant(y.at));
+  const complete = errorReturns.complete && !keys.size;
+  const measured = rows.length || complete;
+  return {complete, unmeasured:[...keys], rows,
+    rerunCount:measured ? reruns.length : null,
+    rerun:measured ? cost(reruns,rerunIds) : null,
+    total:measured ? cost(periods,[...used]) : null};
+}
+
+function measure({id, returns, rounds = [], start, end, waits, calls, stages, snapshots, qa = 'verification'}) {
   const first = instant(start), last = instant(end);
   assert(last >= first && stages.length && new Set(stages).size === stages.length && snapshots.length);
   function range(a,b) {
@@ -78,7 +125,9 @@ function measure({id, returns, start, end, waits, calls, stages, snapshots, qa =
   const estimatedPeak = Math.max(...progress.map(s => s.estimated));
   const agentMs = union(spans);
   const otherMs = elapsedMs - union([...spans,...waiting]);
-  return {id, errorReturns:countReturns(returns), elapsedMs, activeMs, waitMs, agentMs, otherMs, agentDuringWaitMs:agentMs+otherMs-activeMs,
+  const errorReturns = countReturns(returns);
+  const rework = reworkCosts(errorReturns, rounds, calls, waiting, range);
+  return {id, errorReturns, rework, elapsedMs, activeMs, waitMs, agentMs, otherMs, agentDuringWaitMs:agentMs+otherMs-activeMs,
     tokens, missing, nodes, progress, peak, estimatedPeak, current:progress.at(-1).effective,
     tokensPerPoint:estimatedPeak ? tokens/estimatedPeak : null,
     secondsPerPoint:estimatedPeak ? activeMs/1000/estimatedPeak : null,
