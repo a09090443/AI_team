@@ -100,6 +100,12 @@ agent_team/
 │       │       └── test_service_agent.py # 執行工具測試
 │       ├── slack-agent-registration/ # 管理端角色 Slack App 註冊
 │       │   └── SKILL.md              # 角色配置、授權、續辦及身分驗收
+│       ├── task-efficiency/          # 任務全程效率分析
+│       │   ├── SKILL.md              # 用量、等待、進度與收據核對
+│       │   ├── agents/
+│       │   │   └── openai.yaml       # Skill 顯示資訊與呼叫範例
+│       │   └── scripts/
+│       │       └── measure.mjs        # 彙整各階段用量、耗時和完成度
 │       └── virtualbox-control/       # 本機 VirtualBox VM 建立與管理（上游原版）
 │           ├── SKILL.md              # 目標確認、電源／快照／資源操作與破壞性操作授權
 │           ├── agents/
@@ -158,6 +164,12 @@ agent_team/
 │       │       └── test_service_agent.py # 執行工具測試
 │       ├── slack-agent-registration/ # Slack 角色註冊 skill 的同步鏡像
 │       │   └── SKILL.md              # 由單一來源產生
+│       ├── task-efficiency/          # 任務效率分析的同步鏡像
+│       │   ├── SKILL.md              # 查核及計算步驟
+│       │   ├── agents/
+│       │   │   └── openai.yaml       # 呼叫資訊
+│       │   └── scripts/
+│       │       └── measure.mjs        # 計算腳本
 │       └── virtualbox-control/       # VirtualBox 控制 skill 的同步鏡像
 │           ├── SKILL.md
 │           ├── agents/

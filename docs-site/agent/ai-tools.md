@@ -63,6 +63,7 @@ skill 是執行步驟，規則本文仍只寫在 `AGENTS.md`；兩者衝突時�
 
 | 名稱 | 用途 |
 |---|---|
+| `task-efficiency` | 用 `$task-efficiency 最近五筆任務` 從建單到交付核對各階段 Token、執行與等待耗時、返工及完成度。依任務快照的必要階段等權估算，分列歷史最高、QA 部分折算和目前有效進度。缺用量時標示下界。 |
 | `service-build` | Slack agent 可重用的環境準備、建置、啟動、檢查與修復流程，主機連線獨立配置 |
 | `design-import` | 把任何來源的設計稿（claude.ai 設計 artifact、網頁、Figma、截圖、HTML）整理成設計包放進目標 repo，再派工給前端 agent，見[設計稿交給前端 agent](#設計稿交給前端-agent) |
 | `docs-sync` | 依「文件優先」規則開工前找文件、發現缺漏或落差時修正、功能異動後核對文件並驗證 |
