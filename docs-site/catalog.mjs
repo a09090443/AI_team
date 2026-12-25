@@ -145,6 +145,8 @@ export const docs = [
       'orchestrator/src/main/java/com/zipe/aiteam/review/RequirementReview.java',
       'orchestrator/src/main/java/com/zipe/aiteam/review/AcceptanceControl.java',
       '.agents/skills/five-question-test/SKILL.md',
+      '.agents/skills/task-efficiency/SKILL.md', '.agents/skills/task-efficiency/scripts/measure.mjs',
+      '.agents/skills/task-efficiency/agents/openai.yaml',
       'orchestrator/src/main/java/com/zipe/aiteam/review/FiveQuestionReplay.java',
       'orchestrator/src/main/java/com/zipe/aiteam/review/QuestionReplay.java',
       'orchestrator/src/test/java/com/zipe/aiteam/review/FiveQuestionReplayTest.java',

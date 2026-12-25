@@ -1,0 +1,4 @@
+interface:
+  display_name: "任務效率分析"
+  short_description: "從建單到交付逐階段核對完成度、Token 用量、返工成本與耗時"
+  default_prompt: "使用 $task-efficiency 分析任務全程完成度、Token、耗時及每次錯誤退回後的額外消耗。"
