@@ -8,7 +8,9 @@ import java.util.*;
 /** Preserve objections within a node visit, without promoting reviewer output to instructions. */
 public final class DecisionHistory {
     private DecisionHistory() {}
-    public record Entry(String id, String verdict, Concern concern, String evidence) {}
+    public record Entry(String id, String verdict, Concern concern, String evidence, Recovery recovery) {
+        public Entry(String id,String verdict,Concern concern,String evidence) { this(id,verdict,concern,evidence,null); }
+    }
     private static String reviewKey(FlowRun f) {
         return "review/"+f.snapshot.revision()+"/"+f.node+"/"+f.baselineHistory.size();
     }
@@ -43,7 +45,7 @@ public final class DecisionHistory {
     public static Assessment dispatch(FlowRun f, Assessment result, java.util.function.Consumer<Entry> remember) {
         String id = UUID.randomUUID().toString().substring(0,12);
         String proof = ProjectUnderstanding.retain(f,Diagnostics.safe(result.evidence()).replaceAll("[\\p{Cntrl}<>@]"," "),600);
-        var entry = new Entry(id,result.verdict(),result.concern(),proof);
+        var entry = new Entry(id,result.verdict(),result.concern(),proof,result.recovery());
         f.escalationHistory.put("dispatch/"+key(f)+"/"+id,entry);
         remember.accept(entry);
         return new Assessment(entry.verdict(),entry.concern(),id+" "+proof);

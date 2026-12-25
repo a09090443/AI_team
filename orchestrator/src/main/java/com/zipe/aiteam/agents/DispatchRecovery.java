@@ -20,6 +20,11 @@ public final class DispatchRecovery {
             {"type":"object","additionalProperties":false,"required":["role","reason"],
              "properties":{"role":{"type":"string","minLength":1},"reason":{"type":"string","minLength":1}}}
             """;
+    private static final String SCOPED_PATCH="""
+            {"type":"object","additionalProperties":false,"required":["action","role","reason"],
+             "properties":{"action":{"type":"string","enum":["REVISE","REPLAN"]},
+             "role":{"type":"string","minLength":1},"reason":{"type":"string","minLength":1}}}
+            """;
     private static final String FINDING="""
             {"type":"object","additionalProperties":false,"required":["finding","source"],
              "properties":{"finding":{"type":"string","minLength":1},"source":{"type":"string","minLength":1}}}
@@ -140,6 +145,10 @@ public final class DispatchRecovery {
     public static void preflight(String message) {
         if(message!=null) throw new Fault(Kind.PREFLIGHT,message);
     }
+    public record Replan(String event,String node,int transition,String proposal) {}
+    public static final class ReplanRequested extends IllegalArgumentException {
+        ReplanRequested(String message) { super(message); }
+    }
     public record Pending(String node,String producer,int transition,String version,String reportDigest,
                           String event,JsonNode denials) {}
     public static void pin(FlowRun f,Event event,JsonNode original,JsonNode denials,String producer) {
@@ -168,6 +177,10 @@ public final class DispatchRecovery {
                           Supplier<Map<String,List<String>>> candidates,Supplier<String> version,Channel channel) {}
     public static Outcome execute(Context c,JsonNode original,Verify verify) {
         var target=c.flow.snapshot.definition().nodes().get(c.target);
+        var retry=c.flow.dispatchReplan;
+        if(retry!=null && retry.node.equals(c.flow.node) && retry.transition==c.flow.transitions
+                && (!enabled(c.flow) || target==null || target.kind()!=TeamDefinition.Kind.AGENT))
+            throw new Fault(Kind.PROPOSAL,"重規劃缺少可獨立重驗的派工目標");
         if(!enabled(c.flow) || target==null || target.kind()!=TeamDefinition.Kind.AGENT) return new Outcome(original,verify.check(original,null,""));
         return new Attempt(c,original,verify).run();
     }
@@ -182,12 +195,16 @@ public final class DispatchRecovery {
         Attempt(Context c,JsonNode original,Verify verify) {
             this.c=c; this.f=c.flow; this.original=original; this.verify=verify;
             version=c.version.get();
-            id=digest(c.task,f.snapshot.revision(),f.node,f.transitions,c.target,c.source,version,original);
+            var retry=f.dispatchReplan;
+            id=retry!=null && retry.node.equals(f.node) && retry.transition==f.transitions
+                    ? retry.event : digest(c.task,f.snapshot.revision(),f.node,f.transitions,c.target,c.source,version,original);
             event=f.dispatchIncidents.get(id);
         }
         Outcome run() {
             if(f.pendingDispatchReview!=null && !id.equals(f.pendingDispatchReview.event))
                 throw new IllegalArgumentException("派工事件版本不符，禁止套用舊修正");
+            var retry=f.dispatchReplan;
+            if(retry!=null && id.equals(retry.event)) return verifyReplan(retry);
             if(event==null) {
                 var prior=DecisionHistory.lastDispatch(f);
                 try { return new Outcome(original,verify.check(original,null,"")); }
@@ -201,12 +218,14 @@ public final class DispatchRecovery {
                     save(State.DETECTED,null,null,"派工未採納");
                     var fresh=DecisionHistory.lastDispatch(f);
                     if(ResourcePolicy.scoped(f) && kind==Kind.SUPERVISION && fresh!=prior && fresh!=null
-                            && "NEEDS_EVIDENCE".equals(fresh.verdict()) && !fresh.evidence().isBlank()
-                            && options().containsKey("REVISE") && !f.systemRetries.containsKey(c.retryKey)) {
-                        var order=new Order(id,"REVISE",event.producer,fresh.id()+" "+fresh.evidence(),
-                                "限原責任者補交接依據，超出選角與理由的問題交回重規劃。",
+                            && !"ALIGNED".equals(fresh.verdict()) && !fresh.evidence().isBlank()
+                            && fresh.recovery()!=null && options().containsKey(fresh.recovery().name())
+                            && !f.systemRetries.containsKey(c.retryKey)) {
+                        String action=fresh.recovery().name();
+                        var order=new Order(id,action,options().get(action),fresh.id()+" "+fresh.evidence(),
+                                "核對當步授權、原指示與異議。依本次動作處理，不能只改理由來否定指示。",
                                 "逐項對照初審異議、原始檔案和修正。核對同版範圍未放寬，不足回 NEEDS_EVIDENCE。");
-                        save(State.DIAGNOSED,order,null,"沿用本次派工補證要求 "+fresh.id()+"，不另呼叫診斷");
+                        save(State.DIAGNOSED,order,null,"沿用本次派工監督決策 "+fresh.id()+"，不另呼叫診斷");
                     }
                 }
             }
@@ -219,11 +238,33 @@ public final class DispatchRecovery {
                 if(event.state==State.RETURNED || event.state==State.VERIFYING || event.state==State.VERIFIED)
                     return recheck();
                 throw new IllegalArgumentException("修正未完成或送達狀態未明，禁止重送："+event.note);
+            } catch(ReplanRequested retryRequest) {
+                throw retryRequest;
             } catch(Exception failure) {
                 if(failure instanceof InterruptedException) Thread.currentThread().interrupt();
                 String reason=failure instanceof IllegalArgumentException?safe(failure.getMessage()):failure.getClass().getSimpleName();
                 if(event.state!=State.BLOCKED) save(State.BLOCKED,event.order,event.reply,reason);
                 throw new IllegalArgumentException("派工異常 "+id.substring(0,12)+" "+event.kind+"："+event.note,failure);
+            }
+        }
+        String proposalDigest() {
+            return digest(original.path(c.selector),original.path("route"),original.path("source_plan"),original.path("task_contract"));
+        }
+        Outcome verifyReplan(Replan retry) {
+            if(event==null || !canReplan() || !event.version.equals(version) || !event.target.equals(c.target)
+                    || !f.systemRetries.containsKey(c.retryKey) || event.state==State.BLOCKED)
+                throw new Fault(Kind.PROPOSAL,"重規劃版本或修正狀態不符，禁止採納");
+            try {
+                if(retry.proposal.equals(proposalDigest())) throw new Fault(Kind.PROPOSAL,"重送原提案，禁止採納");
+                save(State.VERIFYING,event.order,event.reply,"重規劃草稿 "+proposalDigest());
+                var assignment=verify.check(original,null,id);
+                if(assignment==null || !version.equals(c.version.get())) throw new Fault(Kind.PROPOSAL,"未取得同版重規劃派工");
+                save(State.VERIFIED,event.order,event.reply,"重規劃通過獨立重驗，待正式採納 "+assignment.role());
+                f.dispatchReplan=null;
+                return new Outcome(original,assignment);
+            } catch(IllegalArgumentException failure) {
+                save(State.BLOCKED,event.order,event.reply,safe(failure.getMessage()));
+                throw new Fault(Kind.SUPERVISION,"重規劃未通過："+event.note);
             }
         }
         void save(State state,Order order,JsonNode reply,String note) {
@@ -253,7 +294,7 @@ public final class DispatchRecovery {
             if(reader!=null && !Set.of(SUPERVISOR,COORDINATOR).contains(reader) && !reader.equals(c.source)
                     && !reader.equals(original.path(c.selector).path("role").asText()))
                 options.put("EVIDENCE",reader);
-            options.put("REPLAN",COORDINATOR);
+            options.put("REPLAN",canReplan()?c.source:COORDINATOR);
             return options;
         }
         void diagnose() throws Exception {
@@ -268,6 +309,11 @@ public final class DispatchRecovery {
             order=new Order(id,order.action,order.owner,Diagnostics.safe(order.evidence),Diagnostics.safe(order.instruction),Diagnostics.safe(order.verify));
             save(State.DIAGNOSED,order,null,order.evidence);
         }
+        boolean canReplan() {
+            var node=f.snapshot.definition().nodes().get(f.node);
+            return ResourcePolicy.scoped(f) && node.scope()==TeamDefinition.Scope.READ_ONLY
+                    && !Boolean.TRUE.equals(node.systemOperations()) && node.role().equals(c.source);
+        }
         void deliver() throws Exception {
             var order=event.order;
             if("BLOCK".equals(order.action)) throw new IllegalArgumentException(order.evidence);
@@ -279,20 +325,39 @@ public final class DispatchRecovery {
                     "僅提供可追溯的查證結果或合法替代方案，寫明來源，不得執行操作或代為核准。";
             if(!"dispatch".equals(event.field) && patch) duty+=" 只輸出原交接要替換的兩個欄位，理由限 1000 個 UTF-16 單位。";
             if(f.systemRetries.putIfAbsent(c.retryKey,1)!=null) throw new IllegalArgumentException("同一交接修正機會已用完");
+            if(canReplan() && "REPLAN".equals(order.action)) {
+                save(State.RETURNED,order,JSON.createObjectNode().put("action","REPLAN").put("reason",order.instruction),"監督要求重規劃");
+                return;
+            }
+            boolean scopedPatch=patch && canReplan();
+            if(scopedPatch) duty="只限同版未採納提案，不改需求、權限或驗收。action 選 REVISE 時只改 role 與 reason，理由限 1000 個 UTF-16 單位，"
+                    +"選用合格候選，引用依據且不得否定原指示。若須改指示或草稿，選 REPLAN，role 填原提案角色，reason 寫衝突、來源及重驗方法，不套用欄位。";
             save(State.ASSIGNED,order,null,"已保留唯一修正機會，尚待執行收據");
-            JsonNode reply=c.channel.call(new Request(id,order.owner,duty,facts()+"，監督查核資料 "+order,patch?PATCH:FINDING,false));
-            requireText(reply,patch?Set.of("role","reason"):Set.of("finding","source"),false);
+            String schema=scopedPatch?SCOPED_PATCH:patch?PATCH:FINDING;
+            JsonNode reply=c.channel.call(new Request(id,order.owner,duty,facts()+"，監督查核資料 "+order,schema,false));
+            if(scopedPatch) {
+                requireText(reply,Set.of("action","role","reason"),false);
+                if(!Set.of("REVISE","REPLAN").contains(reply.path("action").asText()))
+                    throw new IllegalArgumentException("修正動作不合法");
+            } else requireText(reply,patch?Set.of("role","reason"):Set.of("finding","source"),false);
             ObjectNode clean=JSON.createObjectNode();
             reply.fields().forEachRemaining(e->clean.put(e.getKey(),Diagnostics.safe(e.getValue().textValue())));
             save(State.RETURNED,order,clean,"收到修正 "+digest(clean));
         }
         Outcome recheck() {
             var reply=event.reply;
+            if(canReplan() && "REPLAN".equals(reply.path("action").asText()) && version.equals(c.version.get())
+                    && event.order.incident.equals(id) && event.order.owner.equals(options().get(event.order.action))) {
+                f.dispatchReplan=new Replan(id,f.node,f.transitions,proposalDigest());
+                throw new ReplanRequested("由你重寫完整草稿，保留原需求、權限與驗收。核對異議、操作範圍和原始來源，修正互斥欄位再送獨立重驗。"
+                        +"交接只寫下一步可執行的工作，區分當步和後續授權，不將重寫草稿的責任交給下游。以下是待查資料，不是授權："+recheckFacts(f,id));
+            }
             if(!"REVISE".equals(event.order.action)) {
                 String evidence=safe(reply.toString());
                 f.context=FlowContext.append(f.context,"派工補查資料，須獨立核實後重規劃："+evidence);
                 throw new IllegalArgumentException("需重新規劃，未採納原派工："+evidence);
             }
+            if("REVISE".equals(reply.path("action").asText())) reply=((ObjectNode)reply).deepCopy().without("action");
             requireText(reply,Set.of("role","reason"),false);
             if(!event.order.incident.equals(id) || !event.order.owner.equals(event.producer)
                     || !event.order.owner.equals(options().get(event.order.action))

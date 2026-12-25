@@ -102,6 +102,7 @@ class DispatchRecoveryTest {
     boolean requireProof;
     boolean supplyRead;
     boolean objectOnce;
+    String recovery="REVISE", patchAction="REVISE";
 
     void scoped() throws Exception {
         cycle();
@@ -165,6 +166,53 @@ class DispatchRecoveryTest {
         assertThat(calls).hasSize(3);
         assertThat(supervisor.budget("42")).containsEntry("remaining",1);
     }
+    @ParameterizedTest
+    @ValueSource(strings={"REPLAN","REVISE"})
+    void replanUsesOriginalReadOnlyStageAndIndependentVerification(String choice) throws Exception {
+        scoped();
+        objectOnce=true;
+        recovery=choice;
+        patchAction="REPLAN";
+        report.withObject("/handoff").put("role","tester").put("reason","待釐清");
+        assertThatThrownBy(this::check).isInstanceOf(ReplanRequested.class);
+        assertThat(calls).hasSize(choice.equals("REPLAN")?1:2);
+        assertThat(flow.systemRetries).containsKey(flow.node+AgentDispatch.FORMAT_RETRY);
+        flow.pendingDispatchReview=null;
+        flow=json.readValue(json.writeValueAsBytes(flow),FlowRun.class);
+        supplyRead=true;
+        report.withObject("/handoff").put("instruction","依已確認的隔離範圍設計購物車測試");
+        assertThat(check().assignment().role()).isEqualTo("tester");
+        assertThat(flow.dispatchReplan).isNull();
+        assertThat(states).endsWith(State.VERIFYING,State.VERIFIED);
+        assertThat(supervisor.budget("42")).containsEntry("remaining",1);
+    }
+    @ParameterizedTest
+    @ValueSource(strings={"same","missingRead","version"})
+    void replanCannotBypassValidationOrRetryAgain(String mode) throws Exception {
+        scoped();
+        objectOnce=true;
+        recovery="REPLAN";
+        report.withObject("/handoff").put("role","tester");
+        assertThatThrownBy(this::check).isInstanceOf(ReplanRequested.class);
+        flow.pendingDispatchReview=null;
+        if(!mode.equals("same")) report.withObject("/handoff").put("instruction","核對商品清單");
+        if(mode.equals("version")) flow.baselineRevision="changed";
+        assertThatThrownBy(this::check).isInstanceOf(Fault.class);
+        int used=calls.size();
+        assertThatThrownBy(this::check).isInstanceOf(Fault.class);
+        assertThat(calls).hasSize(used);
+        assertThat(states).doesNotContain(State.VERIFIED);
+    }
+    @Test void explicitBlockDoesNotSpendARepairOrTriggerAnotherDiagnosis() throws Exception {
+        scoped();
+        objectOnce=true;
+        recovery="BLOCK";
+        report.withObject("/handoff").put("role","tester");
+        assertThatThrownBy(this::check).hasMessageContaining("請補查交接原文");
+        assertThat(states).containsExactly(State.DETECTED,State.DIAGNOSED,State.BLOCKED);
+        assertThat(calls).hasSize(1);
+        assertThat(flow.systemRetries).doesNotContainKey(flow.node+AgentDispatch.FORMAT_RETRY);
+    }
     void wire() throws Exception {
         var props=mock(AiTeamProperties.class);
         when(props.homePath()).thenReturn(tmp);
@@ -221,12 +269,14 @@ class DispatchRecoveryTest {
         }
         if(requireProof && objectOnce && keys.has("verdict")) {
             objectOnce=false;
-            return json.createObjectNode().put("verdict","NEEDS_EVIDENCE").put("concern","ROLE").put("evidence","請補查交接原文");
+            return json.createObjectNode().put("verdict","NEEDS_EVIDENCE").put("concern","ROLE").put("evidence","請補查交接原文").put("recovery",recovery);
         }
         if(keys.has("incident")) {
             var event=flow.dispatchIncidents.values().iterator().next();
             return json.valueToTree(new Order(event.id(),"REVISE",event.producer(),"候選無此角色","更正選角","確認測試專業"));
         }
+        if(keys.has("action") && keys.has("role"))
+            return json.createObjectNode().put("action",patchAction).put("role","tester").put("reason","符合 test.plan");
         if(keys.has("reason")) return json.createObjectNode().put("role","tester").put("reason","符合 test.plan");
         return json.createObjectNode().put("verdict","ALIGNED").put("concern","ROLE").put("evidence","已核對 tester 職責");
     }

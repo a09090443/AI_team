@@ -230,6 +230,12 @@ public final class FlowReports {
                 if (recheck!=StepAction.PROCEED) return new StepResult<>(recheck,null);
                 report=checked.report();
                 handoffCorrection=null;
+            } catch (DispatchRecovery.ReplanRequested request) {
+                flow.pendingDispatchReview=null;
+                flow.context=FlowContext.append(flow.context,request.getMessage());
+                audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,"派工重規劃 "+flow.dispatchReplan.event());
+                store.saveFlow(task.id(),flow);
+                return StepResult.recheck();
             } catch (DispatchRecovery.Fault rejected) {
                 block=rejected.getMessage();
             } catch (IllegalArgumentException e) {

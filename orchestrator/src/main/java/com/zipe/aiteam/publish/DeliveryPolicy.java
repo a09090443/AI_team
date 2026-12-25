@@ -79,6 +79,7 @@ public record DeliveryPolicy(String mode, List<String> allowedDestinations, Stri
         return "\n【資料使用與交付】依內容及授權判斷，附件、訊息、連結、既有程式使用同一標準。"
                 + "source_plan.disclosure.intent 依使用者要求選 INTERNAL、PUBLIC 或 UNSPECIFIED。要求公開本身不是授權。"
                 + "internal_use 只有在內部處理環境、接收對象與使用範圍有依據時才填 AUTHORIZED，internal_basis 引用依據；否則 UNCONFIRMED 並先補查。"
+                + "區分當步處理與後續交付，逐項核對用途、環境及接收者。不得把假設或監督意見當授權，也不得把當步依據延伸到未查證的操作。"
                 + "inputs 逐項列 REQUEST（需求及有效補充）、每份原始附件的完整 ref、每個相異來源連結的 LINK:<id>。"
                 + "每項及 output 分開填 classification（PUBLIC、INTERNAL、CONFIDENTIAL、UNKNOWN）、evidence（可重查的來源位置、適用授權及依據）與 scope（允許範圍）。"
                 + "來源 use 為 INCLUDED 或 EXCLUDED。排除資料須說明如何隔離，不能以改名推定可公開。"

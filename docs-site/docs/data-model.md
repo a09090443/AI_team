@@ -4,6 +4,8 @@
 
 `FlowRun.snapshot.definition.systemAgents.evidenceOutputs` 可缺省，為操作 ID 到相對輸出清單的映射。新版測試情境可含 `proof`。`routeChecks` 以轉移序次與節點為鍵，保存一般派工的候選、必要相依、待補驗項與原因。`evidenceReviews` 以序次、實作節點、輪次及內容摘要碼為鍵，保存來源與契約識別、模型判斷、採納狀態、待驗 ID 及查核依據。兩集合缺省空白，空時不序列化。操作收據可附 `outputs_before` 及 `outputs_after`，`outputs_current` 在重查時取得。沒有新增資料表。
 
+派工初審的 `escalationHistory` 項目可帶 `recovery`（REVISE、REPLAN、EVIDENCE、BLOCK、DIAGNOSE）。舊資料缺值時不推定修復方式。`FlowRun.dispatchReplan` 暫存原事件 `event`、來源 `node`、轉移序次 `transition` 和原提案摘要碼 `proposal`，重驗通過後清除。未設定時省略。修正回覆可帶 `action` 區分套用與退回重規劃。
+
 `FlowRun.dispatchIncidents` 以事件摘要碼保存來源、目標、責任角色、欄位、失敗條件、候選、版本、狀態、修正單與安全處理後的回覆。`pendingDispatchReview` 暫存待驗事件、來源節點、角色、轉移次數、輸入版本、原報告摘要與工具拒絕資料。恢復時比對原階段收據和版本，只自動沿用符合條件的唯讀階段。送達不明不重送。集合為空及待驗欄位為 null 時省略，`project.autonomy.dispatchRecovery` 缺省為 false。沿用 `flow_run`，無新增資料表。
 
 配置式 `FlowRun` 的 `snapshot.definition.systemAgents` 保存編譯後的系統職責、專業、補證對應、模型及升級上限。舊快照缺此欄即沿用原模式。`modelSelections` 以版本、節點、到訪、角色記錄工作、依據與選模結果。`evidenceWork` 以版本、節點、來源、契約記錄主責、查核者、缺口、狀態（PENDING、RETURNED 或 UNVERIFIED）及查證線索。RETURNED 不表示通過。兩個集合預設空白，無新增資料表。

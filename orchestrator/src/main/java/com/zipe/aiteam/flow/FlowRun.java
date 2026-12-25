@@ -27,6 +27,8 @@ public class FlowRun {
     public Map<String,com.zipe.aiteam.agents.DispatchRecovery.Event> dispatchIncidents = new LinkedHashMap<>();
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public com.zipe.aiteam.agents.DispatchRecovery.Pending pendingDispatchReview;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public com.zipe.aiteam.agents.DispatchRecovery.Replan dispatchReplan;
     public String node;
     /** 由引擎在準備工作驗收後綁定，舊快照無此欄位。 */
     public record FinalDelivery(String node, String review, String head, String planRevision) {}
