@@ -83,7 +83,7 @@ public class TeamCatalog {
             assets.put(IssueTracker.CONTRACT, IssueTracker.INSTRUCTIONS);
             assets.put(DispatchInput.CONTRACT, DispatchInput.VERSION);
             assets.put(WorkBrief.CONTRACT, "v1");
-            assets.put(SandboxE2e.QA_HANDOFF, "v1");
+            assets.put(SandboxE2e.QA_HANDOFF, SandboxE2e.CARRY_QA);
             com.zipe.aiteam.publish.InternalDelivery.register(definition,assets);
         }
         if (RequirementReview.policy(definition) != null) {

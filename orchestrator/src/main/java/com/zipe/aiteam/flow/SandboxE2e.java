@@ -282,6 +282,7 @@ final class SandboxE2e {
     }
 
     static final String QA_HANDOFF = "approved-qa-handoff";
+    static final String CARRY_QA = "v2";
     static boolean verifiesAfterDeploy(FlowRun flow, String deploy, JsonNode issue) {
         return verifiesAfterDeploy(flow, flow.snapshot.definition().nodes().get(deploy), issue);
     }
@@ -291,7 +292,7 @@ final class SandboxE2e {
         var team = flow.snapshot.definition();
         if (deployment == null || !isQa(team, deployment.next())) return false;
         Node qa = team.nodes().get(deployment.next());
-        if (PlanApproval.blockingReason(flow, qa.plan()) != null) return false;
+        if (flow.receipts.get(qa.plan()) == null || PlanApproval.blockingReason(flow, qa.plan()) != null) return false;
         var covered = new java.util.HashSet<String>();
         var sandboxCovered = new java.util.HashSet<String>();
         for (JsonNode scenario : flow.receipts.get(qa.plan()).path("scenarios")) {
@@ -330,7 +331,7 @@ final class SandboxE2e {
         if (preferred(team) && (node.gate() == Gate.TEST_PLAN || node.gate() == Gate.VERIFICATION)) {
             String configuration = configurationReason(team);
             return "\nE2E 環境（系統查得）：已有授權部署目標 " + team.project().serviceTarget().name()
-                    + "，優先使用沙箱系統。先部署本次 commit，再由 QA 使用 sandbox-e2e 測試真實前後端；"
+                    + "，優先使用沙箱系統。以系統核實的本次部署或沿用部署為準，QA 仍須在新提交執行 sandbox-e2e 測試真實前後端；"
                     + "本機預覽、Mock API 與本機獨立驗證收據不能取代沙箱驗收。沙箱故障或版本不符時交既有部署／分流路線修復，不得降成本機通過。"
                     + (configuration == null ? "計畫至少包含一個 sandbox-e2e 情境，列測試資料、預期及反例。" + MEDIA
                     : "配置缺口：" + configuration + "；回報缺口，由既有配置維護流程補齊，不自行新增目標或擴權。");
@@ -349,6 +350,12 @@ final class SandboxE2e {
         return evidence;
     }
 
+    private static boolean trustedStartCommand(List<String> argv) {
+        return (argv.size() == 3 || argv.size() == 4)
+                && argv.get(1).endsWith("/skills/service-build/scripts/client.py")
+                && (argv.size() == 3 ? "start" : "exec").equals(argv.get(2));
+    }
+
     static String deploymentReason(FlowRun flow, String nodeId, JsonNode report, Path home, String task, String head) {
         var team = flow.snapshot.definition();
         Node node = team.nodes().get(nodeId);
@@ -356,9 +363,7 @@ final class SandboxE2e {
         var target = team.project().serviceTarget();
         Operation start = team.project().operations().get(target.checks().get("start"));
         var argv = start.argv();
-        if ((argv.size() != 3 && argv.size() != 4)
-                || !argv.get(1).endsWith("/skills/service-build/scripts/client.py")
-                || !(argv.size() == 3 ? "start" : "exec").equals(argv.get(2)))
+        if (!trustedStartCommand(argv))
             return "沙箱 QA 前的啟動操作須使用可核對收據的固定服務執行器";
         String evidence = startEvidence(report);
         // 沿用的部署（carryDeployment）：啟動收據在服務實際部署時的 HEAD 底下。
@@ -384,7 +389,7 @@ final class SandboxE2e {
     /**
      * 實作之後的新 commit 只改了 {@code serviceTarget.deployUnaffectedPaths} 宣告的路徑（例如驗收腳本）時，
      * 沙箱上跑的服務與前次部署相同，沿用前次部署（保留部署代號），不重新部署（#1073：兩次只改 qa/ 仍各重跑一輪部署）。
-     * 條件全部由系統查得：配置版本與需求基準相同、工作區乾淨、git diff 全在宣告路徑內、沒有新的待處理問題、
+     * 條件全部由系統查得：配置版本與需求基準相同、工作區乾淨、git diff 全在宣告路徑內、新增待修項須能依原核准計畫交 QA、
      * 前次啟動之後沒有其他作業動過同一目標、舊報告重新通過節點閘門。任何一項不成立就照常部署。
      */
     static Carry carryDeployment(FlowRun flow, String nodeId, Node node, String head, boolean clean,
@@ -392,11 +397,14 @@ final class SandboxE2e {
         var team = flow.snapshot == null ? null : flow.snapshot.definition();
         var target = team == null ? null : team.project().serviceTarget();
         if (target == null || target.deployUnaffectedPaths() == null || flow.dialogue || head == null || !clean) return null;
-        if (!ServiceDelivery.postDevelopment(node) || !isQa(team, node.next())) return null;
+        // 分流直接派回部署時，不能讓純測試差異抵銷明確的重部署要求。
+        var edge = flow.incomingHandoff;
+        boolean dispatched = edge != null && nodeId.equals(edge.target())
+                && team.nodes().values().stream().anyMatch(n -> edge.source().equals(n.blocked()));
+        if (dispatched || flow.changeTarget != null || !ServiceDelivery.postDevelopment(node) || !isQa(team, node.next())) return null;
         JsonNode prior = flow.priorReceipts.get(nodeId);
         if (prior == null || !flow.snapshot.revision().equals(prior.path("configuration").asText())
-                || flow.baselineRevision == null || !flow.baselineRevision.equals(prior.path("baseline").asText(null))
-                || ReceiptReuse.newActionableIssues(flow, prior)) return null;
+                || flow.baselineRevision == null || !flow.baselineRevision.equals(prior.path("baseline").asText(null))) return null;
         JsonNode report = prior.path("report");
         if (!report.path(GENERATION).asText("").matches("[0-9a-f-]{36}")) return null;
         String deployed = report.path(CARRIED).path("head").asText(prior.path("head").asText(""));
@@ -405,21 +413,19 @@ final class SandboxE2e {
         try { changed = workspaces.changedPathsBetween(task, deployed, head); }
         catch (WorkspaceManager.WorkspaceException | RuntimeException e) { return null; }
         if (changed.isEmpty() || !changed.stream().allMatch(p -> PathRules.allows(target.deployUnaffectedPaths(), p))) return null;
-        if (deploymentReason(flow, nodeId, report, home, task, deployed) != null) return null;
         // 前次啟動作業之後，任何其他作業（含其他任務）動過同一目標，就不能確定沙箱上還是這次的服務。
         Operation start = team.project().operations().get(target.checks().get("start"));
-        String script = start.argv().size() == 4 ? start.argv().get(3) : "";
-        String evidence = startEvidence(report);
         var jobs = new OperationJobs(home);
-        var started = OperationJobs.reported(jobs.read(task, nodeId, deployed).jobs().stream()
-                .filter(j -> "SUCCEEDED".equals(j.state()) && start.argv().get(2).equals(j.action()) && script.equals(j.script()))
-                .toList(), target.name(), evidence, "");
-        if (started == null || jobs.targetTouchedSince(target.name(), started.updated(), task, nodeId, deployed)) return null;
+        var starts = successfulStarts(jobs.read(task, nodeId, deployed), target.name(), start.argv());
+        var started = OperationJobs.reported(starts, target.name(), startEvidence(report), "");
+        if (!trustedStartCommand(start.argv()) || started == null
+                || jobs.targetTouchedSince(target.name(), started.updated(), task, nodeId, deployed)) return null;
         ObjectNode restored = report.deepCopy();
         var carried = restored.putObject(CARRIED);
         carried.put("head", deployed).put("start_job", started.id());
         changed.stream().limit(50).forEach(carried.withArray("changed")::add);
-        return FlowGates.blockingReason(node, restored, flow) == null ? new Carry(restored, deployed, changed) : null;
+        return IssueTracker.carryDeploymentIssues(flow, nodeId, prior, restored)
+                && FlowGates.blockingReason(node, restored, flow) == null ? new Carry(restored, deployed, changed) : null;
     }
 
     static String attest(FlowRun flow, JsonNode report, Path home, String task, String head) {
