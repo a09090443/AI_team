@@ -15,7 +15,29 @@ function union(intervals) {
   return total;
 }
 
-function measure({id, start, end, waits, calls, stages, snapshots, qa = 'verification'}) {
+// One transition may have several audit records. Count the transition once.
+function countReturns(returns) {
+  if (returns == null) return {count:null, complete:false};
+  const {complete, events} = returns;
+  assert(typeof complete === 'boolean' && Array.isArray(events));
+  const unique = new Map(), bySource = Object.create(null), byDestination = Object.create(null);
+  for (const {key, source, destination, evidence} of events) {
+    assert([key, source, destination, evidence].every(v => typeof v === 'string' && v.trim()),
+      '退回需附轉移識別、來源、去向與稽核依據');
+    const prior = unique.get(key);
+    if (prior) {
+      assert(prior.source === source && prior.destination === destination, '同次退回的路徑矛盾');
+      if (!prior.evidence.includes(evidence)) prior.evidence.push(evidence);
+      continue;
+    }
+    unique.set(key, {key, source, destination, evidence:[evidence]});
+    bySource[source] = (bySource[source] ?? 0) + 1;
+    byDestination[destination] = (byDestination[destination] ?? 0) + 1;
+  }
+  return {count:unique.size, complete, bySource, byDestination, events:[...unique.values()]};
+}
+
+function measure({id, returns, start, end, waits, calls, stages, snapshots, qa = 'verification'}) {
   const first = instant(start), last = instant(end);
   assert(last >= first && stages.length && new Set(stages).size === stages.length && snapshots.length);
   function range(a,b) {
@@ -56,7 +78,7 @@ function measure({id, start, end, waits, calls, stages, snapshots, qa = 'verific
   const estimatedPeak = Math.max(...progress.map(s => s.estimated));
   const agentMs = union(spans);
   const otherMs = elapsedMs - union([...spans,...waiting]);
-  return {id, elapsedMs, activeMs, waitMs, agentMs, otherMs, agentDuringWaitMs:agentMs+otherMs-activeMs,
+  return {id, errorReturns:countReturns(returns), elapsedMs, activeMs, waitMs, agentMs, otherMs, agentDuringWaitMs:agentMs+otherMs-activeMs,
     tokens, missing, nodes, progress, peak, estimatedPeak, current:progress.at(-1).effective,
     tokensPerPoint:estimatedPeak ? tokens/estimatedPeak : null,
     secondsPerPoint:estimatedPeak ? activeMs/1000/estimatedPeak : null,
