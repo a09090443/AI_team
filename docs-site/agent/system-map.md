@@ -375,6 +375,8 @@ FlowEngine先執行固定ServiceSupport worker並用StageProgress回報，再呼
 
 ## 專案長期經驗
 
+啟用交付學習時，`FlowDialogue` 完成角色對話後交給 `ProjectMemory.captureDeliveryFeedback` 核對原單與身分。`ProjectMemory.prepare` 依團隊配置提供環境查證提示及待驗線索。`InlineLearning` 與 `ExperienceLearner` 沿用同版收據與獨立審查，追蹤候選在後續任務是否解決。
+
 `ProjectMemory` 同步記錄受阻線索、固定操作收據摘要、ToolLibrary 核對的交接索引檔數及後續節點進展，與背景驗證的成功經驗分開保存。
 
 TeamCatalog 驗證 MemoryPolicy，DynamicPlan 保留快照設定。ConfiguredExecutor 透過 ProjectMemory 在正式派工前檢索、回報後取出查詢與回饋。ExperienceLearner 從終態補單，優先領取已授權的 AUTO 工作。LearningEvents 從稽核、階段與使用紀錄還原事件，逐組核對來源與經驗。LearningFollowup 核對缺項、逐筆檢索、安排下一輪及記錄停止原因。LearningBatch 核對最多五筆提案與逐項審查，ArtifactTrace 依使用紀錄重驗跨任務檔案。純文件結案經 IndependentVerifier、DocumentImages 和 WorkspaceManager 重驗原始提交。AiTeamApplication 的單次補學習入口跳過 Slack 監聽、任務恢復與正常領單。LOW 由 InlineLearning 在正式驗收及審查回合收取提案和判斷，結案後核對證據。BACKGROUND 使用既有唯讀沙箱另行萃取與驗證。兩種策略均不改核准和結案。見[專案長期經驗](/docs/configurable-team#專案長期經驗)。

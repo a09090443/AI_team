@@ -9,6 +9,38 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.*;
 
 class TeamCatalogTest {
+    @Test void deliveryLearningDefaultsOnlyForEligibleNewTeams() throws Exception {
+        Files.createDirectories(tmp.resolve(".git"));
+        copyTree(Path.of("teams"),tmp);
+        Path file=tmp.resolve("team.json");
+        var team=config();
+        var roles=team.path("roles").fieldNames();
+        var memory=team.putObject("experienceMemory").put("enabled",true).put("projectId","test")
+                .put("learning",true).put("retrieval",true)
+                .put("extractorRole",roles.next()).put("verifierRole",roles.next());
+        team.putObject("resources").put("enabled",true);
+        assertThat(mapper.treeToValue(team,TeamDefinition.class).experienceMemory().deliveryLearning()).isNull();
+        mapper.writeValue(file.toFile(),team);
+        var enabled=TeamCatalog.load(file,k->tmp.toString());
+        assertThat(enabled.definition().experienceMemory().deliveryLearning()).isTrue();
+        memory.put("deliveryLearning",true);
+        mapper.writeValue(file.toFile(),team);
+        assertThat(TeamCatalog.load(file,k->tmp.toString()).revision()).isEqualTo(enabled.revision());
+        memory.put("deliveryLearning",false);
+        mapper.writeValue(file.toFile(),team);
+        assertThat(TeamCatalog.load(file,k->tmp.toString()).definition().experienceMemory().deliveryLearning()).isFalse();
+        memory.remove("deliveryLearning");
+        for (var flag:List.of("enabled","learning","retrieval")) {
+            memory.put(flag,false);
+            mapper.writeValue(file.toFile(),team);
+            assertThat(TeamCatalog.load(file,k->tmp.toString()).definition().experienceMemory().deliveryLearning()).isNull();
+            memory.put(flag,true);
+        }
+        team.remove("resources");
+        mapper.writeValue(file.toFile(),team);
+        assertThat(TeamCatalog.load(file,k->tmp.toString()).definition().experienceMemory().deliveryLearning()).isNull();
+    }
+
     @Test void resolutionDefaultsApplyOnlyToTeamFiles() throws Exception {
         Files.createDirectories(tmp.resolve(".git"));
         var team = config();

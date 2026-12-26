@@ -36,6 +36,14 @@ final class LearningBatch {
           "omissions":{"type":"string"},"confirmedUsage":{"type":"array","items":{"type":"integer"}}},
           "required":["evidence","coverage","decisions","omissions","gaps","confirmedUsage"]}
         """;
+    static String propose(MemoryPolicy policy) {
+        return PROPOSE+(policy.delivery() ? "交付回饋只作候選。若已解決，提取可重驗的環境前提、使用動作及成功證據，未驗證不得寫成成功。" : "");
+    }
+
+    static String check(MemoryPolicy policy) {
+        return CHECK+(policy.delivery() ? "交付經驗須核對同版獨立收據是否涵蓋所稱的使用動作，只有回饋、建置或服務健康不得認定功能可用。" : "");
+    }
+
     static final String PROPOSE=LearningEvents.PLAN+"列出 0 到 5 筆可分別搜尋的做法，每項只寫一個主題，不重複既有經驗。無新知識時 items=[]。"
             +"逐項檢查自主排錯、歷史產物重用及驗收。若有跨任務比對證據，將歷史產物重用單獨提取，reuse=true，"
             +"說明先找受阻任務可用成果、核對權限與需求、逐檔比對並獨立重驗，無證據不得聲稱已重用。其他主題 reuse=false。";

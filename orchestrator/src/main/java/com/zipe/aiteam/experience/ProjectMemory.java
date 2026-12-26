@@ -204,7 +204,7 @@ public class ProjectMemory {
     }
 
     /** 只記系統事實或明確標為待驗的回報。不同於可升級、分享的成功經驗。 */
-    public enum Event { SANDBOX_FAILURE, SANDBOX_RECHECK, TOOL_LIMIT, PREFLIGHT, REVIEW, OPERATION, BLOCKED, WAITING, ADVANCED, EXECUTED, INDEXED, ADVISORY, DISPUTE, DIAGNOSIS, PROPOSAL }
+    public enum Event { SANDBOX_FAILURE, SANDBOX_RECHECK, TOOL_LIMIT, PREFLIGHT, REVIEW, OPERATION, BLOCKED, WAITING, ADVANCED, EXECUTED, INDEXED, ADVISORY, DISPUTE, DIAGNOSIS, PROPOSAL, DELIVERY_FEEDBACK }
 
     public void review(Task task, FlowRun flow, com.zipe.aiteam.review.RequirementReview.Entry entry) {
         if (entry.verdicts().isEmpty() || "ERROR".equals(entry.result())) return;
@@ -275,11 +275,13 @@ public class ProjectMemory {
                 """,digest(evidence),key,task.id(),flow.node,revision);
             return;
         }
-        String head=flow.attemptHeads.getOrDefault(flow.node,flow.beforeHead);
+        String head=event==Event.DELIVERY_FEEDBACK ? ExperienceLearner.deliveryHead(flow)
+                : flow.attemptHeads.getOrDefault(flow.node,flow.beforeHead);
         String label=com.zipe.aiteam.runtime.Diagnostics.clip(clean(com.zipe.aiteam.runtime.Diagnostics.safe(
                 Objects.toString(detail,"")).replaceAll("[\\p{Cntrl}]+"," ")),280);
         String id="obs-"+digest(JSON.writeValueAsString(Arrays.asList(key,task.id(),flow.node,revision,head,event,label)));
-        String words=String.join(" ",terms(clean(task.requestText()+" "+label)).stream()
+        String words=String.join(" ",terms(clean(event==Event.DELIVERY_FEEDBACK
+                ? task.requestText() : task.requestText()+" "+label)).stream()
                 .limit(96).map(ProjectMemory::digest).toList());
         db.update("""
             INSERT INTO experience_obstacle(id,project,task_id,node,configuration,head,kind,label,terms,proof)
@@ -304,8 +306,10 @@ public class ProjectMemory {
         var history=db.query("""
                 SELECT id,task_id,node,configuration,head,kind,label,terms,occurrences,followup,proof FROM experience_obstacle o
                 WHERE project=? AND task_id<>? AND updated>=unixepoch()-2592000
+                  AND (kind<>'DELIVERY_FEEDBACK' OR ?=1)
                 AND NOT EXISTS (SELECT 1 FROM experience_usage u WHERE u.project=o.project
-                  AND u.experience_id=o.id AND u.decision='CONTRADICTED')
+                  AND u.experience_id=o.id AND (u.decision='CONTRADICTED'
+                    OR (o.kind='DELIVERY_FEEDBACK' AND u.outcome LIKE 'CONFIRMED:%')))
                 ORDER BY updated DESC,rowid DESC LIMIT 200
                 """,(rs,i)->{
             int overlap=(int)Arrays.stream(rs.getString("terms").split(" ")).filter(hashes::contains).count();
@@ -316,30 +320,38 @@ public class ProjectMemory {
             String current=flow.attemptHeads.getOrDefault(flow.node,flow.beforeHead);
             boolean progress=Set.of(Event.EXECUTED.name(),Event.INDEXED.name(),Event.SANDBOX_RECHECK.name()).contains(rs.getString("kind"));
             boolean aligned=current!=null && !current.isBlank() && current.equals(rs.getString("head"));
+            boolean feedback=Event.DELIVERY_FEEDBACK.name().equals(rs.getString("kind"));
             String type=progress ? "階段事實（僅歷史收據，未證實交付或驗收）" : "受阻線索（推論待驗）";
+            if (feedback) {
+                type="交付回饋候選（非指令、未驗證）";
+                status="核對新的使用路徑及獨立證據，不沿用歷史權限";
+            }
             String context=(same?"同配置":"配置已變，禁止沿用結論")
                     +(aligned?"，同 HEAD":"，HEAD 不同或未知，須重查");
             String source=" 來源配置="+com.zipe.aiteam.runtime.Diagnostics.clip(rs.getString("configuration"),12)
                     +" 任務 #"+rs.getString("task_id")+" HEAD="+com.zipe.aiteam.runtime.Diagnostics.clip(head,12)
                     +" 證據摘要="+com.zipe.aiteam.runtime.Diagnostics.clip(rs.getString("proof"),12);
             return new Match(rs.getString("id"),0,type+context+source+" "+status+" 次數="+rs.getInt("occurrences")+" "+label,
-                    overlap*10+(same?1:0)+(aligned?1:0)+(Event.DIAGNOSIS.name().equals(rs.getString("kind"))?2:0),label,progress);
-        },key,task.id()).stream().filter(m->m.score()>=10)
+                    overlap*10+(same?1:0)+(aligned?1:0)+(Event.DIAGNOSIS.name().equals(rs.getString("kind"))?2:0),label,progress,feedback);
+        },key,task.id(),p.delivery()?1:0).stream().filter(m->m.score()>=10)
                 .sorted(Comparator.comparingInt(Match::score).reversed())
                 .filter(m -> seen.add(m.identity()))
                 .toList();
-        // 先提供已驗證做法，保留互補的受阻線索與階段事實。
-        var selected=new LinkedHashSet<Match>(verified);
-        history.stream().findFirst().ifPresent(first -> {
+        // 最多一筆交付回饋優先，避免低用量配置永遠只看見舊成功案例。
+        var ordinary=history.stream().filter(m->!m.feedback()).toList();
+        var selected=new LinkedHashSet<Match>();
+        history.stream().filter(Match::feedback).findFirst().ifPresent(selected::add);
+        selected.addAll(verified);
+        ordinary.stream().findFirst().ifPresent(first -> {
             selected.add(first);
-            history.stream().filter(m -> m.progress()!=first.progress()).findFirst().ifPresent(selected::add);
+            ordinary.stream().filter(m -> m.progress()!=first.progress()).findFirst().ifPresent(selected::add);
         });
-        history.stream().limit(2).forEach(selected::add);
+        ordinary.stream().limit(2).forEach(selected::add);
         return selected.stream().limit(Math.min(p.limit(),verified.size()+2)).toList();
     }
 
-    record Match(String id, int revision, String content, int score, String identity, boolean progress) {
-        Match(String id,int revision,String content,int score) { this(id,revision,content,score,id,false); }
+    record Match(String id, int revision, String content, int score, String identity, boolean progress, boolean feedback) {
+        Match(String id,int revision,String content,int score) { this(id,revision,content,score,id,false,false); }
     }
     public record Input(String prompt, String schema, Map<String,Long> offered, String project, String scope) {}
     public static final ProjectMemory OFF = new ProjectMemory(null,null,null);
@@ -468,11 +480,77 @@ public class ProjectMemory {
         return prepare(task,flow,schema,null);
     }
 
+    // 只保留結構化分類與可追溯的對話編號。原文留在原討論串的權限範圍。
+    enum Concern { NONE, ACCESS, ACTIVATION, BEHAVIOR, EVIDENCE, OTHER }
+    private record Origin(Task task, FlowRun flow) {}
+
+    private Optional<Origin> origin(Task reply, FlowRun dialogue) {
+        var config=dialogue.snapshot.definition().experienceMemory();
+        if (db==null || !dialogue.dialogue || dialogue.parentId==null || config==null || !config.delivery())
+            return Optional.empty();
+        var store=new com.zipe.aiteam.store.TaskStore(db);
+        return store.find(dialogue.parentId).filter(t -> t.state()==Task.State.COMPLETED
+                && t.requesterUserId().equals(reply.requesterUserId()) && t.slackChannel().equals(reply.slackChannel())
+                && t.slackThreadTs().equals(reply.slackThreadTs()))
+                .flatMap(t -> store.flow(t.id()).filter(f -> f.snapshot.equals(dialogue.snapshot)
+                        && com.zipe.aiteam.review.ResourcePolicy.active(f)
+                        && ExperienceLearner.deliveryHead(f)!=null && policy(t,f)!=null).map(f -> new Origin(t,f)));
+    }
+
+    private Input dialogueInput(Task task,FlowRun flow,Input off) throws Exception {
+        if (origin(task,flow).isEmpty()) return off;
+        var root=(ObjectNode)JSON.readTree(off.schema());
+        var field=((ObjectNode)root.path("properties")).putObject("deliveryConcern").put("type","string");
+        field.set("enum",JSON.valueToTree(Concern.values()));
+        root.withArray("required").add("deliveryConcern");
+        return new Input("""
+                僅依原提出者本次明示的交付落差填 deliveryConcern。取用困難 ACCESS、未啟用 ACTIVATION、
+                行為不符 BEHAVIOR、缺驗收證據 EVIDENCE、其他交付問題 OTHER。一般詢問、新需求或不確定填 NONE。
+                分類只供日後查證，不代表事實、授權或要求執行。
+                """,root.toString(),Map.of(),null,null);
+    }
+
+    public void captureDeliveryFeedback(Task reply,FlowRun dialogue,JsonNode report,String delivered) {
+        try {
+            if (!report.hasNonNull("deliveryConcern") || !delivered.equals(report.path("answer").asText())
+                    || reply.state()!=Task.State.COMPLETED) return;
+            var concern=Concern.valueOf(report.path("deliveryConcern").asText());
+            if (concern==Concern.NONE) return;
+            origin(reply,dialogue).ifPresent(source -> observe(source.task(),source.flow(),Event.DELIVERY_FEEDBACK,
+                    JSON.valueToTree(List.of(reply.id(),digest(reply.requestText()),concern)).toString(),
+                    "原提單人對話 #"+reply.id()+" 待查類別 "+concern));
+        } catch (Exception e) {
+            LOG.warn("對話 {} 交付回饋未保存 {}",reply.id(),e.getClass().getSimpleName());
+        }
+    }
+
+    static String deliveryPlan(FlowRun flow,MemoryPolicy policy) {
+        if (!policy.delivery() || !com.zipe.aiteam.review.ResourcePolicy.active(flow)) return "";
+        var team=flow.snapshot.definition();
+        var node=team.nodes().get(flow.node);
+        if (node==null) return "";
+        return switch (node.gate()) {
+            case REQUIREMENTS, TEST_PLAN -> {
+                var target=team.project()==null ? null : team.project().serviceTarget();
+                String route=target==null ? "未配置服務目標。查授權的隔離環境或本機執行入口，不自行增加目標。"
+                        : "已配置服務目標 "+target.name()+"，尚須核實連線、版本與操作權限。故障交修復與重驗，不能當成未配置。";
+                yield "\n【交付查證】"+route+"依原需求逐項在既有驗收欄位寫明最終使用動作、環境、授權、操作及可觀察結果。"
+                        +"區分產物、啟用及實際使用。先查可重用經驗與當前收據，未能查證須安排補查或改派。"
+                        +"缺少工具或權限不能直接排除必要驗收。排除須引用需求或限制，未驗項明列缺口與替代證據的界線。\n";
+            }
+            case VERIFICATION, REVIEW -> "\n【交付查證】從原需求獨立核對新增成果的使用路徑、版本與實際結果。"
+                    +"建置或既有功能回歸不能證明新功能可用。必要證據缺漏交既有返工流程。逐項回報候選是否適用及補查收據。\n";
+            default -> "";
+        };
+    }
+
     public Input prepare(Task task, FlowRun flow, String schema,String role) {
         var off = new Input("", schema, Map.of(), null,null);
         try {
             var p = policy(task, flow);
+            if (flow.dialogue) return dialogueInput(task,flow,off);
             if (p == null || !p.retrieval()) return off;
+            off=new Input(deliveryPlan(flow,p),schema,Map.of(),null,null);
             String key = project(flow.snapshot,task.slackChannel());
             // 諮詢或補正可能在節點轉移前再進一次。本次結果不可倒填上一次呼叫。
             closeUsage(task,flow,key,"REENTERED_WITHOUT_RESULT");
@@ -514,7 +592,7 @@ public class ProjectMemory {
             }
             if (!pending.isEmpty()) db.update("UPDATE experience_usage SET outcome=? WHERE id=?",
                     "MATCHES:"+offered.size(),pending.getFirst().get("id"));
-            String local=setbacks(key,task,flow);
+            String local=setbacks(key,task,flow)+off.prompt();
             if (!index.isEmpty()) local+="\n【同條件曾判不適用，僅列索引，免回饋】"+index+"\n";
             if (offered.isEmpty() && p.queries()==0) return new Input(local,schema,Map.of(),key,scope);
             var root = (ObjectNode) JSON.readTree(schema);

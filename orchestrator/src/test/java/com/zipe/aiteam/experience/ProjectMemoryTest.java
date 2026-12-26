@@ -183,6 +183,126 @@ class ProjectMemoryTest {
     }
     String one(String sql) { return db.queryForObject(sql,String.class); }
 
+    private void enableDelivery(boolean target) throws Exception {
+        var tree=(ObjectNode)JSON.valueToTree(flow.snapshot);
+        tree.withObject("/definition/resources").put("enabled",true);
+        tree.withObject("/definition/experienceMemory").put("deliveryLearning",true).put("retrieval",true);
+        var entry=tree.withObject("/definition/nodes").putObject(flow.node);
+        entry.put("kind","AGENT").put("gate","TEST_PLAN").put("role","extract");
+        if (target) tree.withObject("/definition/project/serviceTarget").put("name","integration")
+                .putObject("checks").put("health","probe");
+        else tree.withObject("/definition/project").remove("serviceTarget");
+        flow.snapshot=JSON.treeToValue(tree,TeamDefinition.Snapshot.class);
+        when(catalog.snapshot()).thenReturn(flow.snapshot);
+        save(Task.State.COMPLETED);
+    }
+
+    @Test void planningDistinguishesConfiguredButBrokenFromNoEnvironmentAndOldSnapshot() throws Exception {
+        var old=store.flow(task.id()).orElseThrow();
+        enableDelivery(true);
+        var plan=memory.prepare(task,flow,schema);
+        assertThat(plan.prompt()).contains("integration","故障交修復","操作權限","未驗項");
+        assertThat(LearningBatch.check(flow.snapshot.definition().experienceMemory())).contains("同版獨立收據");
+        assertThat(LearningBatch.check(old.snapshot.definition().experienceMemory())).isEqualTo(LearningBatch.CHECK);
+        assertThat(memory.prepare(task,old,schema).prompt()).doesNotContain("交付查證");
+        assertThat(JSON.writeValueAsString(old.snapshot)).doesNotContain("deliveryLearning");
+        assertThat(old.snapshot.definition().experienceMemory().compatible(flow.snapshot.definition().experienceMemory())).isTrue();
+        var changed=(ObjectNode)JSON.valueToTree(flow.snapshot.definition().experienceMemory());
+        changed.put("topK",1);
+        assertThat(old.snapshot.definition().experienceMemory().compatible(JSON.treeToValue(changed,MemoryPolicy.class))).isFalse();
+        enableDelivery(false);
+        assertThat(memory.prepare(new Task("201","channel","thread","owner","排程執行"),flow,schema).prompt())
+                .contains("未配置服務目標","隔離環境").doesNotContain("integration");
+    }
+
+    @Test void sameRequestKeepsItsTextAndRechecksNewFeatureBeyondPlatformHealth() throws Exception {
+        var request=new Task("109","channel","new","owner","根據規格書實作API範例");
+        enableDelivery(true);
+        var tree=(ObjectNode)JSON.valueToTree(flow.snapshot);
+        for (var gate:List.of(TeamDefinition.Gate.REQUIREMENTS,TeamDefinition.Gate.TEST_PLAN,
+                TeamDefinition.Gate.VERIFICATION,TeamDefinition.Gate.REVIEW)) {
+            tree.withObject("/definition/nodes/"+flow.node).put("gate",gate.name());
+            flow.snapshot=JSON.treeToValue(tree,TeamDefinition.Snapshot.class);
+            when(catalog.snapshot()).thenReturn(flow.snapshot);
+            String prompt=memory.prepare(request,flow,schema).prompt();
+            if (gate==TeamDefinition.Gate.REQUIREMENTS || gate==TeamDefinition.Gate.TEST_PLAN)
+                assertThat(prompt).contains("已配置服務目標","環境","授權","啟用","補查或改派");
+            else assertThat(prompt).contains("原需求","既有功能回歸不能證明新功能可用","返工");
+        }
+        assertThat(request.requestText()).isEqualTo("根據規格書實作API範例");
+        assertThat(calls).isZero();
+    }
+
+    @Test void ownerFeedbackIsScopedUntrustedDeduplicatedAndNeedsIndependentProof() throws Exception {
+        enableDelivery(true);
+        var dialogue=new FlowRun(flow.snapshot);
+        dialogue.dialogue=true;
+        dialogue.parentId=task.id();
+        var reply=new Task("102","channel","thread","owner","為什麼服務沒有啟用？ private-value");
+        var answer=JSON.createObjectNode().put("answer","reply").put("deliveryConcern","ACTIVATION");
+        assertThat(memory.prepare(reply,dialogue,schema).schema()).contains("deliveryConcern");
+        memory.captureDeliveryFeedback(reply,dialogue,answer,"reply");
+        reply.state(Task.State.COMPLETED);
+        memory.captureDeliveryFeedback(reply,dialogue,answer,"fallback");
+        memory.captureDeliveryFeedback(reply,dialogue,answer.deepCopy().put("deliveryConcern","NONE"),"reply");
+        for (var other:List.of(new Task("103","channel","thread","other","q"),
+                new Task("104","channel","other","owner","q"),new Task("105","other","thread","owner","q"))) {
+            other.state(Task.State.COMPLETED);
+            assertThat(memory.prepare(other,dialogue,schema).schema()).isEqualTo(schema);
+            memory.captureDeliveryFeedback(other,dialogue,answer,"reply");
+        }
+        assertThat(one("select count(*) from experience_obstacle")).isEqualTo("0");
+        for (int i=0;i<2;i++) memory.captureDeliveryFeedback(reply,dialogue,answer,"reply");
+        assertThat(one("select occurrences from experience_obstacle")).isEqualTo("1");
+        assertThat(one("select head from experience_obstacle")).isEqualTo("commit");
+        var next=new Task("106","channel","other","owner",task.requestText());
+        var offered=memory.prepare(next,flow,schema);
+        assertThat(offered.prompt()).contains("交付回饋候選","ACTIVATION","#102","未驗證").doesNotContain("private-value");
+        assertThat(offered.offered()).hasSize(1);
+        assertThat(memory.prepare(new Task("108","channel","t","owner","不同議題"),flow,schema).offered()).isEmpty();
+        assertThat(memory.prepare(new Task("107","other","t","owner",task.requestText()),flow,schema).offered()).isEmpty();
+        var previous=flow.snapshot;
+        flow.snapshot=new TeamDefinition.Snapshot("rev",previous.definition(),"other-repository",Map.of());
+        when(catalog.snapshot()).thenReturn(flow.snapshot);
+        assertThat(memory.prepare(next,flow,schema).offered()).isEmpty();
+        assertThat(one("select count(*) from experience")).isEqualTo("0");
+        assertThat(calls).isZero();
+    }
+
+    @Test void candidateNeedsSeparateReviewBeforeRetirementEvenWithOneSlot() throws Exception {
+        lowMode();
+        enableDelivery(false);
+        var prior=new Task("100","channel","old","owner",task.requestText());
+        prior.state(Task.State.COMPLETED);
+        store.save(prior);
+        store.saveFlow(prior.id(),flow);
+        var dialogue=new FlowRun(flow.snapshot);
+        dialogue.parentId=prior.id();
+        dialogue.dialogue=true;
+        var reply=new Task("102","channel","old","owner","測試證據不足");
+        reply.state(Task.State.COMPLETED);
+        memory.captureDeliveryFeedback(reply,dialogue,JSON.createObjectNode()
+                .put("answer","ok").put("deliveryConcern","EVIDENCE"),"ok");
+        db.update("INSERT INTO experience(id,project,state,content) VALUES('old',?,'VERIFIED',?)",
+                key,"{\"title\":\"資料庫測試\"}");
+        var input=memory.prepare(task,flow,schema);
+        assertThat(input.offered()).hasSize(1);
+        assertThat(input.prompt()).contains("交付回饋候選");
+        var feedback=JSON.createObjectNode();
+        feedback.putArray("experienceFeedback").addObject().put("id",input.offered().keySet().iterator().next())
+                .put("decision","ADAPTED").put("reason","補查本次交付證據");
+        memory.feedback(task,flow,input,new AgentRuntime.RuntimeResult("s","",feedback,null,false,null,"",null));
+        regularTurn(false,"qa",true);
+        assertThat(one("select count(*) from experience_usage where outcome like 'CONFIRMED:%'")).isEqualTo("0");
+        regularTurn(true,"independent",true);
+        db.update("INSERT INTO experience_job(job,task_id,phase,state,project) VALUES('100:COMPLETED:commit','100','COMPLETED','DONE',?)",key);
+        learner.tick();
+        assertThat(one("select count(*) from experience_usage where outcome like 'CONFIRMED:%'")).isEqualTo("1");
+        assertThat(memory.prepare(new Task("103","channel","t","owner",task.requestText()),flow,schema).prompt())
+                .doesNotContain("交付回饋候選");
+        assertThat(calls).isZero();
+    }
+
     @Test void learnsOnceAndOnlyOffersWithinProjectAndChannel() {
         learner.tick();
         learner.tick();
@@ -558,7 +678,11 @@ class ProjectMemoryTest {
                 .put("evidence","來源比對已通過").put("query","來源雜湊");
             side.put("omissions","已覆核").putArray("decisions").addObject().put("index",0).put("approved",approved)
                 .put("reason","核對收據").put("query","資料庫測試").putArray("resolves");
-            side.putArray("confirmedUsage").add(999);
+            var confirmations=side.putArray("confirmedUsage").add(999);
+            if (flow.snapshot.definition().experienceMemory().delivery()) {
+                assertThat(input.prompt()).contains("EVIDENCE");
+                confirmations.add(input.usageId().longValue());
+            }
         } else side.putArray("items").addObject().put("reuse",false).put("title","資料庫測試").put("category","TESTING").put("conditions","SQL")
                 .put("limitations","相同版本").put("lesson","確認方言");
         memory.inline.capture(task,flow,input,new AgentRuntime.RuntimeResult(session,"",report,null,false,null,"",null));

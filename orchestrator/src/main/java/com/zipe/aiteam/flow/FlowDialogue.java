@@ -167,6 +167,8 @@ final class FlowDialogue {
         flowNotices.attach(task, flow, node, role, result.structuredOutput());
         issueRequest(task, flow, node, result.structuredOutput());
         flowNotices.state(task, Task.State.COMPLETED, "角色對話已完成");
+        Objects.requireNonNullElse(executor.memory,com.zipe.aiteam.experience.ProjectMemory.OFF)
+                .captureDeliveryFeedback(task,flow,result.structuredOutput(),answer);
     }
     /**
      * agent 在報告的 github_issue_request 請系統列出或接手 issue（見 GitHubIssueFlow.offers）。

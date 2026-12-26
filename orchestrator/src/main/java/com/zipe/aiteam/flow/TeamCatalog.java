@@ -62,6 +62,7 @@ public class TeamCatalog {
         }
         Map<String,String> assets = new TreeMap<>();
         com.zipe.aiteam.agents.AgentPolicy.compile(mapper,tree,env,assets);
+        com.zipe.aiteam.experience.MemoryPolicy.applyDefaults(tree);
         TeamDefinition definition = mapper.treeToValue(tree, TeamDefinition.class);
         validate(definition);
         com.zipe.aiteam.agents.DispatchRecovery.configure(definition,assets,

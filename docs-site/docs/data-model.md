@@ -720,6 +720,8 @@ channelCommandRouting），寫在 flow_run 的 snapshot.definition；舊快照�
 
 ## 專案經驗表
 
+載入團隊設定時，若已啟用記憶、學習、檢索與資源管理，省略或設為 null 的 `experienceMemory.deliveryLearning` 會在計算版本前補為 `true`。明確的 `false` 會保留。讀取既有任務快照不補值，缺欄位仍視為關閉。符合條件的角色對話報告增加 `deliveryConcern`，可為 NONE、ACCESS、ACTIVATION、BEHAVIOR、EVIDENCE 或 OTHER。非 NONE 的交付回饋使用既有 `experience_obstacle.kind=DELIVERY_FEEDBACK`。來源為已結案的原任務，head 為交付版本，label 只含對話編號及類別，proof 綁定對話編號、提問摘要值和分類，terms 使用原需求詞彙摘要。沒有新增資料表或回填舊快照。
+
 [分站移機演練](INSTALL.md#db-management)保留整庫及經驗關聯，重驗報告獨立存放，不更新 experience.state、事件、採用回饋或舊任務快照。
 
 團隊快照另可含 `snapshot.definition.resources`，缺值時不序列化，欄位見[資源探索](configurable-team.md#資源探索與補裝)。啟用後階段輸出的 `resolution` 可含 `blocker` 與 `resource_checks`。代跑的探測、補裝與重探各自沿用原系統操作收據。輔助經驗查詢不新增使用紀錄。含新配置的快照不能交給不認識該欄位的舊版讀取。

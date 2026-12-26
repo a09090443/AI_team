@@ -370,6 +370,8 @@ AI_TEAM_RESUME_DIALOGUE_TASK只在一次啟動指定舊AWAIT_HUMAN、dialogue=tr
 
 ## 專案長期經驗設定
 
+同時啟用 `resources.enabled`、`experienceMemory.enabled`、`experienceMemory.learning` 和 `experienceMemory.retrieval` 時，新任務預設啟用交付環境查證與原提單人回饋。可設 `experienceMemory.deliveryLearning: false` 關閉。新設定只套用新快照，舊對話沿用原單快照。詳見[檢索與回饋](/docs/configurable-team#檢索與回饋)。
+
 同時開啟 `resources.enabled` 和 `experienceMemory.enabled` 時，`learning` 控制異議、監督意見、受阻線索、固定操作執行結果與工具交接核對摘要的寫入，`retrieval` 控制檢索。LOW 模式也適用，無額外模型呼叫。
 
 團隊 JSON 根層可加入以下區段。示範角色 ID 請換成配置已定義的角色。可先只啟用學習，核對結果後在新任務開啟檢索。修改前讓舊工作先完成，背景工作會略過政策已不一致的快照。
