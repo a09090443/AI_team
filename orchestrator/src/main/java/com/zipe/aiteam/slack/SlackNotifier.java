@@ -90,7 +90,7 @@ public class SlackNotifier {
         if (!independent(role)) return false;
         return updateProgress(props.secretReference(role.botTokenEnv()),channel,ts,text);
     }
-    boolean updateSystemProgress(String channel,String ts,String text) {
+    public boolean updateSystemProgress(String channel,String ts,String text) {
         return updateProgress(props.slackBotToken(),channel,ts,text);
     }
     private boolean updateProgress(String token,String channel,String ts,String text) {

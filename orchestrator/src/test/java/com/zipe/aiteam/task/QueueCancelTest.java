@@ -59,6 +59,45 @@ class QueueCancelTest {
         return t;
     }
 
+    @Test void queueCardTracksTheStoredStateAndFallsBackWhenSlackRejectsUpdate() {
+        when(props.queueProgress()).thenReturn(true);
+        when(slack.post(eq(Identity.SYSTEM),eq("c"),eq("t90"),contains("已排入"))).thenReturn("1.2");
+        when(slack.updateSystemProgress(eq("c"),eq("1.2"),anyString())).thenReturn(true,false);
+        var task=saved("90",Task.State.QUEUED);
+        var item=new TaskOrchestrator.QueuedTask(task,()->saved("90",Task.State.COMPLETED));
+        app.enqueue(item);
+        app.executeQueued(item);
+        verify(slack).updateSystemProgress(eq("c"),eq("1.2"),contains("開始執行"));
+        verify(slack).updateSystemProgress(eq("c"),eq("1.2"),contains("已完成"));
+        verify(slack).post(eq(Identity.SYSTEM),eq("c"),eq("t90"),contains("已完成"));
+    }
+
+    @Test void backgroundBaselineDoesNotBlockTheWorkerOrDuplicateRuns() throws Exception {
+        when(props.backgroundBaseline()).thenReturn(true);
+        var baseline=mock(com.zipe.aiteam.flow.BaselineVerifier.class);
+        when(baseline.enabled()).thenReturn(true);
+        var entered=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        var done=new CountDownLatch(1);
+        when(baseline.run()).thenAnswer(call->{
+            entered.countDown();
+            release.await(8,TimeUnit.SECONDS);
+            throw new IllegalStateException("test");
+        });
+        app=new TaskOrchestrator(props,mock(StageRunner.class),slack,store,mock(AuditLog.class),
+                mock(ExecutionSandbox.class),mock(WorkspaceManager.class),mock(PullRequestPublisher.class));
+        ReflectionTestUtils.setField(app,"baseline",baseline);
+        try {
+            app.requestBaseline("c","u","check");
+            assertThat(entered.await(3,TimeUnit.SECONDS)).isTrue();
+            app.requestBaseline("c","u","repeat");
+            app.enqueue(new TaskOrchestrator.QueuedTask(saved("91",Task.State.QUEUED),done::countDown));
+            assertThat(done.await(3,TimeUnit.SECONDS)).isTrue();
+            verify(baseline).run();
+            verify(slack).post(eq(Identity.SYSTEM),eq("c"),isNull(),contains("不重複排程"));
+        } finally { release.countDown(); }
+    }
+
     @Test void cancelRemovesQueuedTaskWithoutStartingAnyAgent() {
         Task duplicate = saved("60", Task.State.QUEUED);
         Runnable action = mock(Runnable.class);

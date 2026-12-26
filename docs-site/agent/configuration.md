@@ -53,6 +53,9 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 | `AI_TEAM_TASK_TIMEOUT_SECONDS`、`AI_TEAM_GIT_TIMEOUT_SECONDS` | 全域逾時覆寫（0＝用各階段設定）與 git 逾時 |
 | `AI_TEAM_PROGRESS_INTERVAL_SECONDS` | 進度卡更新秒數，預設 300、最小 30；**不能設成空字串** |
 | `AI_TEAM_REPORT_DETAIL` | 預設 `brief` 精簡停止說明，`full` 也受 Slack 外送限制，無法取出完整階段紀錄。此設定不會開啟個人開發者模式。 |
+| `AI_TEAM_BACKGROUND_BASELINE` | 預設 true。單一背景基準驗證，與工作區獨立驗證互斥。false 時沿用中央佇列。 |
+| `AI_TEAM_QUEUE_PROGRESS` | 預設 true。更新原排隊訊息，更新失敗時改回原討論串。false 時另發開始通知。 |
+| `AI_TEAM_VERIFICATION_READONLY_DIRS` | 預設空白。以逗號分隔可整體唯讀的相對目錄，禁止在其中新增檔案。異動會改變驗證鍵。 |
 | `AI_TEAM_BASELINE_VERIFY` | `on`（預設）或 `off`。on 時服務啟動會在「目前驗證指令／工具鏈＋基準分支最新 commit」還沒有結果時自動跑一次（只改提示詞、角色或流程不會觸發）[基準驗證](/docs/baseline-verification)；off 只關掉自動觸發，Slack「基準驗證」指令照樣可用 |
 | `AI_TEAM_SLACK_FILES`、`AI_TEAM_SLACK_FILES_MAX_BYTES`、`AI_TEAM_SLACK_FILES_CONVERT` | 接收使用者附檔（2026-11-06 起）。`on`（預設）時 @訊息附上的檔案在 agent 執行前下載到工作目錄的 `.ai-team-inbox/`（不進 git／PR）；`off` 時附檔不交給 agent 並在討論串說明。單檔上限預設 20971520（20 MiB），最多 50 MiB；每則訊息最多 10 個，只收文件類檔案（文字／資料格式、PDF、Office）。`AI_TEAM_SLACK_FILES_CONVERT`（預設 `on`）另把 PDF、docx、xlsx、xls、pptx 轉出同名加 `.md` 的純文字輔助版本（原檔保留），`off` 只放原檔。Slack App 需要 `files:read`，見 [接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06) |
 | `AI_TEAM_SLACK_PDF2MD_PATH` | 選用 Linux 本機 `pdf2md` 的絕對路徑。空白（預設）使用 PDFBox。設定後未加密 PDF 優先在 Bubblewrap 內以 `pdf2md` 轉成 Markdown，失敗回退 PDFBox。見 [安裝方式](/docs/INSTALL#選用-pdf-轉換器) |

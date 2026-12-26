@@ -169,4 +169,16 @@ class BaselineVerifierTest {
         verify(verifier, never()).execute(anyString(), anyList(), any(), any(), any(), any(), anyLong());
         assertThat(baseline.notice(snapshot.definition())).contains("基準驗證沒能執行");
     }
+    @Test void groupedPinsOnlyStrengthenProtectedPaths() throws Exception {
+        var repo=java.nio.file.Files.createTempDirectory("pin-test");
+        var dir=java.nio.file.Files.createDirectories(repo.resolve("source/sub"));
+        var a=java.nio.file.Files.createFile(dir.resolve("a"));
+        var b=java.nio.file.Files.createFile(repo.resolve("source-other"));
+        var pins=IndependentVerifier.pinsFor(repo);
+        var grouped=com.zipe.aiteam.sandbox.ExecutionSandbox.groupVerificationPins(repo,pins,"source/sub,source,absent");
+        org.assertj.core.api.Assertions.assertThat(grouped).containsExactlyInAnyOrder(repo.resolve(".git"),repo.resolve("source"),b);
+        org.assertj.core.api.Assertions.assertThat(pins).contains(a,b);
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->com.zipe.aiteam.sandbox.ExecutionSandbox
+                .groupVerificationPins(repo,pins,"../parent")).isInstanceOf(IllegalArgumentException.class);
+    }
 }

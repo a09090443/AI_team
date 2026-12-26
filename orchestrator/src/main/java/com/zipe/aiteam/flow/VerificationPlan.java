@@ -166,6 +166,8 @@ public final class VerificationPlan {
             var key = new StringBuilder(String.join("\u0000", spec.commands().get(i))).append('\n');
             if (!spec.reports(i).isEmpty()) key.append("junit-v3\0").append(spec.reports(i)).append('\0')
                     .append(com.zipe.aiteam.review.CaseEvidence.runner()).append('\n');
+            java.util.Optional.of(com.zipe.aiteam.sandbox.ExecutionSandbox.verificationRoots()).filter(s->!s.isEmpty())
+                    .ifPresent(s->key.append("readonly\0").append(s).append('\0'));
             material.add(key);
         }
         for (String entry : tree) {

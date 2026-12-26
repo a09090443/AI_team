@@ -161,7 +161,7 @@ public class IndependentVerifier {
             throw new IllegalStateException("驗證期間來源工作區變更，收據作廢");
     }
 
-    private Receipt verify(Task task, FlowRun flow, boolean reuseOnly) throws Exception {
+    private synchronized Receipt verify(Task task, FlowRun flow, boolean reuseOnly) throws Exception {
         sandbox.requireReadyForCodeChanges();
         if (!task.id().matches("[0-9]+")) throw new IllegalStateException("無效任務 ID");
         String head = workspaces.headSha(task.id());
@@ -346,7 +346,7 @@ public class IndependentVerifier {
                 if (!path.startsWith(repo.resolve(".git")) && Files.isRegularFile(path)) pins.add(path);
             }
         }
-        return List.copyOf(pins);
+        return ExecutionSandbox.groupVerificationPins(repo,pins,ExecutionSandbox.verificationRoots());
     }
     /** 同一配置版本、同一指令、相同輸入指紋、紀錄檔仍在且雜湊相符的歷史結果；找不到回 null。 */
     private VerificationPlan.HistoryEntry reusable(FlowRun flow, List<String> argv, String fingerprint,
