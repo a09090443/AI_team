@@ -310,6 +310,7 @@ agent_team/
 │   │   │   ├── InternalDelivery.java # 內部交付限制、獨立產物與封裝收據
 │   │   │   └── PullRequestPublisher.java # 推分支與開 PR、查詢 PR 狀態、推回既有 PR
 │   │   ├── support/                  # 直接委託及隔離工具庫
+│   │   │   ├── ManagedScript.java    # 系統隨配置提供的腳本以檔名與內容識別
 │   │   │   ├── SourceSandbox.java    # 受信解譯器與隔離產物收據
 │   │   │   ├── ToolLibrary.java      # 版本搜尋、重驗、交接與封存
 │   │   │   ├── Workshop.java         # Markdown 支援單、獨立驗證、版本與交付
@@ -410,6 +411,8 @@ agent_team/
 │   │   │   └── AuditLog.java         # 稽核紀錄（資料庫＋log）
 │   │   ├── task/                     # 任務治理：狀態機、佇列、閘門、額度
 │   │   │   ├── TaskOrchestrator.java # 管線串接、並行控制、狀態機、審批閘門
+│   │   │   ├── WorkLanes.java        # 任務並行：主／唯讀通道、部署／發布／建置資源輪流使用
+│   │   │   ├── DeploymentLedger.java # 依作業紀錄判斷部署是否已被其他任務取代
 │   │   │   ├── Task.java             # 任務與 Task.State
 │   │   │   ├── Checkpoint.java       # 中斷階段的可恢復現場
 │   │   │   ├── StageOutcome.java     # 單一階段產出

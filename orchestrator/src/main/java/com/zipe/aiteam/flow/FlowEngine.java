@@ -317,12 +317,18 @@ public class FlowEngine {
                 store.save(task);
             }
             while (!flowNotices.aborted(task)) {
-                if (runFlowStep(task, flow, attempt) == StepAction.STOP) return;
+                if (lanes.yields(task, flow, () -> stopping(task), () -> run(store.find(task.id()).orElseThrow()))
+                        || runFlowStep(task, flow, attempt) == StepAction.STOP) return;
             }
         } catch (Exception e) {
             flowRecovery.handleFlowFailure(task, flow, attempt, e);
         }
     }
+
+    /** 任務並行時的通道與共用資源；由 TaskOrchestrator 啟動時交入，預設一次一件。 */
+    volatile com.zipe.aiteam.task.WorkLanes lanes = com.zipe.aiteam.task.WorkLanes.serial();
+    public void lanes(com.zipe.aiteam.task.WorkLanes lanes) { this.lanes = lanes; }
+    boolean stopping(Task task) { return interruptRequests.containsKey(task.id()) || flowNotices.aborted(task); }
 
     private void normalizeHandoffHistory(Task task, FlowRun flow) {
         AutomaticHandoff.Normalization normalization = AutomaticHandoff.normalizeLegacyKeys(flow);
@@ -389,7 +395,7 @@ public class FlowEngine {
         StepResult<NodeExecution> execution = com.zipe.aiteam.agents.DispatchRecovery.resume(flow,node,task,
                 target->CentralDispatch.inputs(flow,target,com.zipe.aiteam.agents.DispatchRecovery.head(flow,null,
                         ()->workspaces.headSha(task.id()))),
-                ()->executeNode(task,flow,node,attempt),
+                ()->lanes.build(node.gate()==Gate.VERIFICATION,task,()->stopping(task),()->executeNode(task,flow,node,attempt)),
                 saved->StepResult.ready(new NodeExecution(node,saved,saved.structuredOutput())));
         if (execution.action() != StepAction.PROCEED) return execution.action();
 

@@ -370,9 +370,10 @@ final class SandboxE2e {
         String deployed = report.path(CARRIED).path("head").asText("");
         if (!deployed.isBlank()) head = deployed;
         var jobs = successfulStarts(new OperationJobs(home).read(task, nodeId, head),target.name(),argv);
-        if (OperationJobs.reported(jobs, target.name(), evidence, "") == null)
+        var started = OperationJobs.reported(jobs, target.name(), evidence, "");
+        if (started == null)
             return "缺少目前提交的可信沙箱啟動收據；請執行目前 HEAD 的 start 並在 checks.evidence 引用成功 job ID";
-        return null;
+        return com.zipe.aiteam.task.DeploymentLedger.replacedReason(home, target.name(), started.updated(), task);
     }
 
     static void stampDeployment(FlowRun flow, JsonNode report) {

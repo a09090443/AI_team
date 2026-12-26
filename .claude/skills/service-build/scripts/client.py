@@ -201,6 +201,23 @@ def prior_effect(root, flow, operation, head, current_id=None):
     return prior
 
 
+def deployment_replaced(home, own):
+    """Another task has since changed the same target. Matches DeploymentLedger.replacedBy in the orchestrator."""
+    for path in (home / "operation-jobs").glob("*/*.json"):
+        if path.parent.name == own.get("task") or path.is_symlink() or not re.fullmatch(r"[0-9a-f]{32}", path.stem):
+            continue
+        try:
+            job = mapping(json.loads(path.read_text()))
+        except (ValueError,OSError):
+            continue
+        updated = job.get("updated")
+        if (job.get("target") == own.get("target") and isinstance(updated,(int,float))
+                and updated > (own.get("updated") or 0) and not job.get("deployment_generation")
+                and job.get("action") not in {"prepare", "health", "diagnose"}):
+            return True
+    return False
+
+
 def submit(action, timeout=WAIT_PER_CALL, script=None):
     if action not in ACTIONS | SANDBOX_ACTIONS or (action in SANDBOX_ACTIONS) != (script is not None):
         raise ValueError("unsupported service action")
@@ -264,6 +281,8 @@ def submit(action, timeout=WAIT_PER_CALL, script=None):
                     target = service_parts(flow)[2].get("name")
                     if job.get("target") != target or job.get("node") != flow.get("activeNode"):
                         continue
+                    if action == "start" and deployment_replaced(root.parent.parent, job):
+                        break
                     print(json.dumps(job["result"], ensure_ascii=False))
                     return 0
         request = {"id": uuid.uuid4().hex, "action": action, "task": root.name[5:],

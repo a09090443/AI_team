@@ -455,6 +455,21 @@ class WorkspaceManagerTest {
         assertThat(manager.refreshOrigin(ahead, "").syncedHead()).isNull();
     }
 
+    @Test
+    void 有其他agent正在讀主repo時不換工作樹_讀完才快轉() throws Exception {
+        String initial = out(repo, "git", "rev-parse", "HEAD");
+        Path shared = tmp.resolve("shared");
+        run(tmp, "git", "clone", "--quiet", origin.toString(), shared.toString());
+        String advanced = advanceBase("later.md", "新內容\n");
+        try (var first = WorkspaceManager.reading(shared); var second = WorkspaceManager.reading(shared)) {
+            first.close();
+            assertThat(manager.refreshOrigin(shared, "master").syncedHead()).isNull();
+            assertThat(out(shared, "git", "rev-parse", "HEAD")).isEqualTo(initial);
+            assertThat(out(shared, "git", "rev-parse", "origin/master")).as("遠端記錄仍更新").isEqualTo(advanced);
+        }
+        assertThat(manager.refreshOrigin(shared, "master").syncedHead()).isEqualTo(advanced);
+    }
+
     /** 主 repo 工作樹有修改而沒快轉時，讀 origin/基準 仍看得到已合併的新檔（瀏覽器 E2E 就緒判定用）。 */
     @Test
     void 讀遠端基準檔案不受未快轉的工作樹影響() throws Exception {

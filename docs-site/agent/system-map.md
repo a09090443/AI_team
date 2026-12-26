@@ -6,7 +6,7 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 # 系統全貌
 
-基準驗證預設使用獨立背景執行緒，和 `IndependentVerifier` 的工作區驗證互斥。一般任務由 `TaskOrchestrator` 依序派工，依 Slack 訊息識別更新排隊卡。
+基準驗證預設使用獨立背景執行緒，和 `IndependentVerifier` 的工作區驗證互斥。一般任務由 `TaskOrchestrator` 派工，預設依序，啟用[任務並行](/docs/parallel-tasks)後可同時執行，依 Slack 訊息識別更新排隊卡。
 
 `FlowEngine` 每輪先處理中斷。未開始的任務可由 `SlackAnswers` 與 `SlackNotifier` 核對管理者登錄的精確問句、頻道及使用者網址，送出成功直接結案。選配的 `AnswerPolicy` 讓兩個配置角色依來源描述各自選擇，系統重新核對登錄資料。判讀在專案目錄執行，共用 Q0 查證與工具授權。附件由 `AttachmentRelease` 核對受信目錄的內容及目的地收據。`ConfiguredExecutor` 也提供唯讀參考來源選擇。一般純詢問與角色對話在結案前另查 Slack 送出結果，進度卡成功不等於已回答。
 
@@ -80,7 +80,8 @@ BrowserE2e 保留原始指令位置，OperationContract 在 QA 派工時排除�
 | Agent 執行 | runtime CLI（Claude Code／Codex／opencode） | 角色提示、工具白名單、回合上限、結構化輸出 |
 | 產物 | Git／GitHub | 每任務獨立 clone、分支、commit、PR |
 
-中央佇列由 `TaskOrchestrator` 的單一工作迴圈依序執行；`QueuedTask` 保留任務身分，
+中央佇列由 `TaskOrchestrator` 依排入順序執行，預設一條主通道；`WorkLanes` 依配置增加主通道與唯讀通道，並分配部署、發布、建置等共用資源
+（[任務並行](/docs/parallel-tasks)）。`QueuedTask` 保留任務身分，
 排入時以實際 active／pending 工作回報前方任務，開始時通知原討論串。
 FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身分；不能用資料庫任務編號排序代表續跑的 FIFO 順序。
 

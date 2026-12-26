@@ -572,6 +572,10 @@ final class FlowPublication {
 
     /** 已在 PUBLISH_RUNNING：重新檢查證據與工作區後推分支、開 PR。核准按鈕與負責人「開 PR」共用。 */
     private void publishApproved(Task task, FlowRun flow) {
+        engine.lanes.publishing(task, () -> engine.stopping(task), () -> publishNow(task, flow));
+    }
+
+    private void publishNow(Task task, FlowRun flow) {
         if (flowNotices.aborted(task)) return;
         try {
             engine.requireWorkspace(task, flow);
@@ -791,7 +795,7 @@ final class FlowPublication {
                     slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
                             + " 缺少有效的系統獨立驗證收據，正在全新 clone 重新執行；通過後才會開 PR。");
                     try (var progress = new StageProgress(slack, store, task, "系統獨立驗證", props.progressIntervalSeconds(), true)) {
-                        current.independentEvidence = verifier.verify(task, current);
+                        current.independentEvidence = engine.lanes.build(task, () -> engine.stopping(task), () -> verifier.verify(task, current));
                     }
                 }
                 String reason = publicationReason(task, current, head);

@@ -99,6 +99,33 @@ class FlowEngineTest {
         for (String node : List.of("wp", "wi", "wv", "wr"))
             verify(audit).record(eq(task.id()), any(), eq(AuditLog.ACTION_DISPATCH), startsWith("節點=" + node + "；角色="));
     }
+    @Test void readLaneStopsAfterIntakeAndTheMainLaneContinuesWithoutRepeatingIt() throws Exception {
+        var handed = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+        var lanes = new com.zipe.aiteam.task.WorkLanes(1, 1, (t, r, h) -> {}, (t, rerun) -> { handed.set(rerun); return true; });
+        engine.lanes(lanes);
+        // 交回主通道後會從資料庫重讀任務，不是同一個物件。
+        when(workspace.provision(any(), any(), anyString())).thenAnswer(c -> { provisioned = true; return tmp; });
+        try {
+            lanes.enter(com.zipe.aiteam.task.WorkLanes.Lane.READ);
+            engine.run(task);
+        } finally { lanes.enter(com.zipe.aiteam.task.WorkLanes.Lane.MAIN); }
+        assertThat(calls).as("唯讀通道只做入口分流").hasSize(1).first().asString().startsWith("intake:");
+        assertThat(provisioned).as("沒有建立工作區").isFalse();
+        assertThat(handed.get()).isNotNull();
+        handed.get().run();
+        assertThat(store.find(task.id()).orElseThrow().state()).as("calls=%s", calls).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(calls.stream().filter(c -> c.startsWith("intake:")).count()).isEqualTo(1);
+        assertThat(store.flow(task.id()).orElseThrow().visits.get("intake")).isEqualTo(1);
+    }
+
+    @Test void parallelSettingsKeepTheWholeFlowResult() throws Exception {
+        var waits = new ArrayList<String>();
+        engine.lanes(new com.zipe.aiteam.task.WorkLanes(2, 1, (t, r, h) -> waits.add(r), (t, rerun) -> false));
+        engine.run(task);
+        assertThat(store.find(task.id()).orElseThrow().state()).as("calls=%s", calls).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(waits).as("只有一個任務時不等待").isEmpty();
+    }
+
     @Test void failedReadOnlyRecheckReturnsToTriageAndRequiresNewAcceptance() throws Exception {
         mode="writerRecheck";
         engine.run(task);

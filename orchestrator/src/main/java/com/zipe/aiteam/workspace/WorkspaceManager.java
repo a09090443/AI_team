@@ -116,7 +116,7 @@ public class WorkspaceManager {
 
         // 只 fetch，不碰主 repo 的本機分支與工作樹 —— 主 repo 對這個系統而言是唯讀的基準。
         try {
-            git(repo, "fetch", "--quiet", "origin");
+            fetchMain(repo, "fetch", "--quiet", "origin");
         } catch (WorkspaceException e) {
             log.warn("fetch 主 repo 失敗，將以本機既有的 origin 基準建立工作區：{}", e.getMessage());
         }
@@ -360,7 +360,7 @@ public class WorkspaceManager {
      */
     public BaseRef baseRef(Path repository, String configuredBase) throws WorkspaceException {
         try {
-            git(repository, "fetch", "--quiet", "origin");
+            fetchMain(repository, "fetch", "--quiet", "origin");
         } catch (WorkspaceException e) {
             log.warn("fetch 主 repo 失敗，基準驗證改用本機既有的 origin 基準：{}", e.getMessage());
         }
@@ -379,6 +379,19 @@ public class WorkspaceManager {
     }
 
     private final java.util.Map<Path, java.time.Instant> fetchedAt = new java.util.concurrent.ConcurrentHashMap<>();
+    /** 正以該目錄為工作目錄執行的 agent 數；多任務並行時，主 repo 的工作樹不能在別人讀到一半時換版本。 */
+    private static final java.util.Map<Path, Integer> READERS = new java.util.concurrent.ConcurrentHashMap<>();
+    public interface Reading extends AutoCloseable { @Override void close(); }
+    /** agent 執行期間登記正在讀取的目錄。 */
+    public static Reading reading(Path directory) {
+        Path key = directory.toAbsolutePath().normalize();
+        synchronized (key.toString().intern()) { READERS.merge(key, 1, Integer::sum); }
+        return () -> READERS.computeIfPresent(key, (path, count) -> count == 1 ? null : count - 1);
+    }
+    /** 同一個主 repo 一次只 fetch 一個，避免並行任務互搶 ref 鎖。 */
+    private void fetchMain(Path repository, String... args) throws WorkspaceException {
+        synchronized (repository.toAbsolutePath().normalize().toString().intern()) { git(repository, args); }
+    }
 
     /**
      * 唯讀節點直接在主 repo 執行，系統不 fetch 的話它們看到的是上一次建工作區時的遠端狀態。
@@ -418,8 +431,11 @@ public class WorkspaceManager {
             String target = gitOutput(repository, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + base + "^{commit}");
             if (!base.equals(gitOutput(repository, "symbolic-ref", "--quiet", "--short", "HEAD"))) return null;
             if (!gitOutput(repository, "status", "--porcelain", "--untracked-files=no").isEmpty()) return null;
-            if (!target.equals(gitOutput(repository, "rev-parse", "HEAD")))
+            if (!target.equals(gitOutput(repository, "rev-parse", "HEAD"))) {
+                // 呼叫端持有這個 repo 的鎖；有其他 agent 正在讀時不換工作樹，提示改以 origin/<基準> 為準。
+                if (READERS.containsKey(repository.toAbsolutePath().normalize())) return null;
                 git(repository, "merge", "--ff-only", "--quiet", target);
+            }
             return target;
         } catch (WorkspaceException e) {
             log.warn("主 repo 未快轉到 origin/{}，唯讀節點沿用目前工作樹：{}", base, e.getMessage());
@@ -703,7 +719,7 @@ public class WorkspaceManager {
         if (branch == null || !branch.matches("[A-Za-z0-9._/-]{1,200}") || branch.contains(".."))
             throw new WorkspaceException("無效的基準分支");
         String ref = "refs/heads/" + branch;
-        git(repository, "fetch", "--quiet", "--no-tags", "origin", "+" + ref + ":refs/remotes/origin/" + branch);
+        fetchMain(repository, "fetch", "--quiet", "--no-tags", "origin", "+" + ref + ":refs/remotes/origin/" + branch);
         return gitOutput(repository, "rev-parse", "--verify", "refs/remotes/origin/" + branch + "^{commit}");
     }
 
@@ -1025,7 +1041,7 @@ public class WorkspaceManager {
         if (!headSha(taskId).equals(expectedHead)) throw new WorkspaceException("工作區 HEAD 不是已發布的 commit，拒絕同步：預期 " + expectedHead);
         if (!clean(taskId)) throw new WorkspaceException("工作區有未提交的修改，拒絕同步");
         // 同步一定要最新基準：fetch 失敗就停，不用舊記錄合併出一個仍然衝突的結果。
-        git(repository, "fetch", "--quiet", "--prune", "origin");
+        fetchMain(repository, "fetch", "--quiet", "--prune", "origin");
         git(ws, "fetch", "--quiet", repository.toString(), "refs/remotes/origin/" + base);
         String baseSha = gitOutput(ws, "rev-parse", "FETCH_HEAD");
         try {

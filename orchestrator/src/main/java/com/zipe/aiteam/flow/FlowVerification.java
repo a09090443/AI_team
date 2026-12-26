@@ -163,7 +163,8 @@ final class FlowVerification {
             if (!operations.isEmpty()) {
                 Node qa = AgentDispatch.effective(flow, rehearsalNode);
                 executor.validateQaRehearsal(flow, qa, operations);
-                Path receipt = verifier.rehearseQa(task, flow, rehearsalNode, qa, operations);
+                Path receipt = engine.lanes.build(task, () -> engine.stopping(task),
+                        () -> verifier.rehearseQa(task, flow, rehearsalNode, qa, operations));
                 if (receipt != null) audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
                         "QA 配置試跑通過：" + receipt + "；正式驗收仍須取得本任務收據");
             }
@@ -181,7 +182,7 @@ final class FlowVerification {
                     // 自動續驗在 verify 內、同一個 clone 進行（AutonomousRecovery.claimVerificationContinuation）；這裡只回報用了幾輪。
                     String verifiedHead = workspaces.headSha(task.id());
                     int roundsBefore = AutonomousRecovery.verificationRounds(flow, verifiedHead);
-                    try { flow.independentEvidence = verifier.verify(task, flow); }
+                    try { flow.independentEvidence = engine.lanes.build(task, () -> engine.stopping(task), () -> verifier.verify(task, flow)); }
                     finally {
                         int rounds = AutonomousRecovery.verificationRounds(flow, verifiedHead) - roundsBefore;
                         if (rounds > 0) {

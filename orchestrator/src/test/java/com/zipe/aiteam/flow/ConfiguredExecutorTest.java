@@ -438,6 +438,7 @@ class ConfiguredExecutorTest {
         when(req.taskId()).thenReturn("42");
         when(req.role()).thenReturn("verify");
         when(req.model()).thenReturn("frozen-model");
+        when(req.workingDirectory()).thenReturn(tmp);
         when(runtime.execute(eq(req), any())).thenAnswer(call -> {
             assertThat(executor.activeCalls()).singleElement().satisfies(a -> {
                 assertThat(a.taskId()).isEqualTo("42");

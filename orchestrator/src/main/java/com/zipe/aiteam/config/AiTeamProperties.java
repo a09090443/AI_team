@@ -252,6 +252,12 @@ public class AiTeamProperties {
     @Value("${AI_TEAM_MAX_CONCURRENCY:1}")
     private int maxConcurrency;
 
+    /** 同時執行的任務數與唯讀分流通道數（WorkLanes）；預設一次一件、沒有唯讀通道。 */
+    @Value("${AI_TEAM_PARALLEL_TASKS:1}")
+    private int parallelTasks = 1;
+    @Value("${AI_TEAM_READONLY_SLOTS:0}")
+    private int readOnlySlots;
+
     @Value("${AI_TEAM_TASK_TIMEOUT_SECONDS:0}")
     private long taskTimeoutSeconds;
 
@@ -406,6 +412,8 @@ public class AiTeamProperties {
     public Path   logsPath()       { return Path.of(logsPath); }
     public Path   workspacesPath() { return Path.of(workspacesPath); }
     public int    maxConcurrency() { return maxConcurrency; }
+    public int    parallelTasks()  { return parallelTasks; }
+    public int    readOnlySlots()  { return readOnlySlots; }
 
     /** 作業系統層級的家目錄，與 AI_TEAM_HOME（~/ai-team）不同，別混用。 */
     public Path   userHome()       { return Path.of(System.getProperty("user.home")); }

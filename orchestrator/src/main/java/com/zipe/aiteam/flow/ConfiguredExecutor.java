@@ -62,7 +62,8 @@ public class ConfiguredExecutor {
         Object key = new Object();
         activeCalls.put(key, new ActiveCall(request.taskId(), request.role(), role, runtime.id(),
                 request.model(), java.time.Instant.now().toString()));
-        try (var inbox = task == null || !props.slackFiles() ? null :
+        try (var reading = com.zipe.aiteam.workspace.WorkspaceManager.reading(request.workingDirectory());
+             var inbox = task == null || !props.slackFiles() ? null :
                 InboundFiles.acquire(props.homePath(), task.id(), task.slackChannel(), task.slackThreadTs(),
                         request.workingDirectory(), Path.of(flow.snapshot.repository()), flow.attachments)) {
             Optional.ofNullable(inbox).filter(InboundFiles.Lease::attached).map(ignored -> attachmentAudit)
