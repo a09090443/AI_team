@@ -38,7 +38,7 @@ public final class CommandEvidence {
     }
 
     /** 完全相同，或後面只接重導向、管線與指令分隔（例如 `2>&1 | tail -50`）。 */
-    static boolean matches(String command, String expected) {
+    public static boolean matches(String command, String expected) {
         String actual = normalize(command);
         if (actual.equals(expected)) return true;
         if (!actual.startsWith(expected + " ")) return false;

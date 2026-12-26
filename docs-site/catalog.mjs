@@ -197,7 +197,7 @@ export const docs = [
     status: 'current',
     summary: '基準驗證在基準分支跑獨立驗證指令。QA 配置也可指定限寫、離線的本機試跑操作。',
     readWhen: '接入新專案、部署新配置後確認驗證指令能否通過，或任務被告知已知基準失敗時。',
-    code: ['orchestrator/src/main/java/com/zipe/aiteam/flow/BaselineVerifier.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/IndependentVerifier.java', 'orchestrator/src/main/java/com/zipe/aiteam/review/CaseEvidence.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/OperationContract.java', 'orchestrator/src/main/java/com/zipe/aiteam/task/TaskOrchestrator.java', 'orchestrator/src/main/java/com/zipe/aiteam/workspace/WorkspaceManager.java'],
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/flow/BaselineVerifier.java', 'orchestrator/src/main/java/com/zipe/aiteam/review/RehearsalEvidence.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/IndependentVerifier.java', 'orchestrator/src/main/java/com/zipe/aiteam/review/CaseEvidence.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/OperationContract.java', 'orchestrator/src/main/java/com/zipe/aiteam/task/TaskOrchestrator.java', 'orchestrator/src/main/java/com/zipe/aiteam/workspace/WorkspaceManager.java'],
   },
   {
     id: 'engineering-workflow',
@@ -356,7 +356,7 @@ export const docs = [
     status: 'current',
     summary: '主 App 的任務卡、獨立角色的進度與交接，以及階段結果和核對中斷的差異。',
     readWhen: '解讀 Slack 上的執行中狀態卡或調整更新間隔。',
-    code: ['orchestrator/src/main/java/com/zipe/aiteam/slack/RoleProgress.java', 'orchestrator/src/test/java/com/zipe/aiteam/slack/RoleProgressTest.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/ConfiguredExecutor.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/FlowWorkspace.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/StageProgress.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/SlackAudience.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/SlackAnswers.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/DeveloperMode.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/SlackListener.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/SlackNotifier.java', 'orchestrator/src/test/java/com/zipe/aiteam/slack/RoleRoutingTest.java'],
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/slack/RoleProgress.java', 'orchestrator/src/test/java/com/zipe/aiteam/slack/RoleProgressTest.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/ConfiguredExecutor.java', 'orchestrator/src/main/java/com/zipe/aiteam/flow/FlowWorkspace.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/StageProgress.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/SlackAudience.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/AnswerPolicy.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/SlackAnswers.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/DeveloperMode.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/SlackListener.java', 'orchestrator/src/main/java/com/zipe/aiteam/slack/SlackNotifier.java', 'orchestrator/src/test/java/com/zipe/aiteam/slack/RoleRoutingTest.java'],
   },
 
   // 失敗、審查與額度

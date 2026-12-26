@@ -396,19 +396,26 @@ final class FlowWorkspace {
                 throw new SecurityException("限寫階段越權，禁止下游與發布：" + path);
         }
     }
+    static List<String> verificationOwners(FlowRun flow,List<String> paths) {
+        var team=flow.snapshot.definition();
+        var current=team.nodes().get(flow.node);
+        return team.nodes().entrySet().stream()
+                .filter(e -> e.getValue().gate()==Gate.VERIFICATION && e.getValue().scope()==Scope.LIMITED)
+                .filter(e -> e.getKey().equals(flow.node) || current.gate()==Gate.REVIEW
+                        && flow.receipts.containsKey(e.getKey()) && flow.node.equals(e.getValue().next()))
+                .filter(e -> !paths.isEmpty() && paths.stream().noneMatch(path -> path.equals(".git") || path.startsWith(".git/")
+                        || !PathRules.allows(e.getValue().writablePaths(),path)
+                        || PathRules.allows(team.project().protectedPaths(),path)))
+                .map(Map.Entry::getKey).toList();
+    }
+
     /** 系統代為提交驗收補的測試；成功時已把流程指回驗收節點。 */
     boolean commitVerificationChanges(Task task, FlowRun flow) throws Exception {
         var nodes = flow.snapshot.definition().nodes();
-        List<String> limited = nodes.entrySet().stream()
-                .filter(e -> e.getValue().gate() == Gate.VERIFICATION && e.getValue().scope() == Scope.LIMITED)
-                .map(Map.Entry::getKey).toList();
-        if (limited.size() != 1) return false;
-        String verificationId = limited.getFirst();
-        Node verification = nodes.get(verificationId);
         List<String> paths = workspaces.uncommittedPaths(task.id());
-        if (paths.isEmpty() || paths.stream().anyMatch(path -> path.equals(".git") || path.startsWith(".git/")
-                || !PathRules.allows(verification.writablePaths(), path)
-                || PathRules.allows(flow.snapshot.definition().project().protectedPaths(), path))) return false;
+        var owners = verificationOwners(flow,paths);
+        if (owners.size()!=1) return false;
+        String verificationId=owners.getFirst();
         String head = workspaces.commitPaths(task.id(), paths, "測試: 保存驗收補充的測試（系統代為提交）");
         // Capture the previous deployment while its report and original head still agree.
         // The existing carry check revalidates paths, pin, successful job and target generation.

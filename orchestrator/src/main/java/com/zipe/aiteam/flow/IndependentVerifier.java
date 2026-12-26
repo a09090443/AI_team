@@ -562,7 +562,9 @@ public class IndependentVerifier {
         var team = flow.snapshot.definition();
         var role = team.roles().get(qa.role());
         var mapper = new ObjectMapper();
-        var inputs = mapper.createObjectNode().put("contract", 1).put("repository", flow.snapshot.repository())
+        String head = workspaces.headSha(task.id());
+        var inputs = mapper.createObjectNode().put("contract", 2).put("repository", flow.snapshot.repository())
+                .put("head",head).put("revision",flow.snapshot.revision())
                 .put("node", qaId).put("role", qa.role()).put("runtime", role.runtime().toString())
                 .put("loopback", qa.localTestNetwork());
         inputs.set("tools", mapper.valueToTree(role.tools()));
@@ -580,8 +582,7 @@ public class IndependentVerifier {
         inputs.put("toolchain", BaselineVerifier.toolchain(tools, System.getenv("PATH"), System.getenv("JAVA_HOME")));
         Path root = props.homePath().resolve("qa-rehearsal").resolve(Traceability.digest(inputs)).toAbsolutePath().normalize();
         Path success = root.resolve("passed.json");
-        if (Files.isRegularFile(success, LinkOption.NOFOLLOW_LINKS)) return null;
-        String head = workspaces.headSha(task.id());
+        if (com.zipe.aiteam.review.RehearsalEvidence.valid(success,head,operations,IndependentVerifier::hash)) return null;
         Files.createDirectories(root);
         VerificationScenes.requireSpace(root);
         Path run = Files.createTempDirectory(root, "run-");
@@ -621,6 +622,8 @@ public class IndependentVerifier {
                 try {
                     execute(task.id(), op.argv(), OperationContract.resolve(repo, op.directory()),
                             home, policy, log, deadline, true, environment);
+                } catch (CommandExit exit) {
+                    throw classify(exit);
                 } catch (Exception e) {
                     throw new IllegalStateException("QA 配置試跑失敗：" + entry.getKey()
                             + "。請依證據修正固定操作或環境。紀錄：" + log, e);

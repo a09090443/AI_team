@@ -337,16 +337,18 @@ public class FlowEngine {
     private StepAction runFlowStep(Task task, FlowRun flow, NodeAttempt attempt) throws Exception {
         // 中斷時 agent 剛好已經交出結果：照常處理結果，停在下一步開始前。
         if (stopForInterrupt(task, flow)) return StepAction.STOP;
-        if (slack.registeredAnswer(task,flow)) {
+        if (slack.registeredAnswer(task,flow,(role,input) -> executor.answerJudge(task,flow).check(role,input),
+                () -> interruptRequests.containsKey(task.id()) || flowNotices.aborted(task))) {
             var answer=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
-                    .put("route","question").put("summary","已提供管理者登錄的服務入口，本次未測試服務狀態。");
+                    .put("route","question").put("summary","已提供管理者登錄的資料，本次未測試服務狀態。");
             flow.receipts.put(flow.node,answer);
             store.saveStage(task.id(),new StageOutcome(flow.node,null,answer,null,0));
             store.saveFlow(task.id(),flow);
-            audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_STATE,"已核對服務入口與頻道授權，Slack 已接受回答");
-            flowNotices.state(task,Task.State.COMPLETED,"✅ 任務 #"+task.id()+" 已回答服務入口");
+            audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_STATE,"已核對登錄資料與頻道授權，Slack 已接受回答");
+            flowNotices.state(task,Task.State.COMPLETED,"✅ 任務 #"+task.id()+" 已回答提問");
             return StepAction.STOP;
         }
+        if (stopForInterrupt(task,flow) || flowNotices.aborted(task)) return StepAction.STOP;
         if (flow.dialogue) {
             flowDialogue.runDialogue(task, flow);
             return StepAction.STOP;

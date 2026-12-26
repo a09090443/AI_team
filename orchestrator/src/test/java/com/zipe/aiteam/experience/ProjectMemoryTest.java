@@ -929,6 +929,25 @@ class ProjectMemoryTest {
         assertThat(memory.clean("password=example xoxb-12345678901234")).doesNotContain("example","xoxb-");
     }
 
+    @Test void runtimeFailureAndRetryRemainDistinctAcrossTasksWithoutRawCommands() throws Exception {
+        var tree=(ObjectNode)JSON.valueToTree(flow.snapshot);
+        ((ObjectNode)tree.path("definition")).putObject("resources").put("enabled",true);
+        flow.snapshot=JSON.treeToValue(tree,TeamDefinition.Snapshot.class);
+        flow.evidenceRecovery=true;
+        save(Task.State.AWAIT_HUMAN);
+        var next=new Task("103","channel","t","u","unrelated");
+        var node=mock(TeamDefinition.Node.class);
+        when(node.role()).thenReturn("tester");
+        when(node.gate()).thenReturn(TeamDefinition.Gate.VERIFICATION);
+        when(node.scope()).thenReturn(TeamDefinition.Scope.LIMITED);
+        var op=new TeamDefinition.Operation(List.of("entry"),".",List.of("check","privateArg"),List.of());
+        memory.environment(task,flow,node,"runner",List.of(new CommandRuns.CommandRun("check privateArg",2),
+                new CommandRuns.CommandRun("check privateArg",0)),Map.of("verify",op));
+        assertThat(memory.environmentHint(next,flow,node)).contains("SANDBOX_FAILURE","SANDBOX_RECHECK","exit=2","exit=0")
+                .doesNotContain("privateArg");
+        assertThat(memory.environmentHint(new Task("104","other","t","u","x"),flow,node)).isEmpty();
+    }
+
     @Test void capabilityHintUsesFollowupAndDoesNotCarryOtherTaskText() throws Exception {
         var tree=(ObjectNode)JSON.valueToTree(flow.snapshot);
         ((ObjectNode)tree.path("definition")).putObject("resources").put("enabled",true);

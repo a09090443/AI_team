@@ -329,6 +329,7 @@ agent_team/
 │   │   │   ├── ProjectUnderstanding.java # Q0 專案理解摘要與來源定位核對
 │   │   │   ├── SourcePlan.java        # 需求與附件來源、授權範圍及缺證診斷
 │   │   │   ├── EvidenceCycle.java     # 情境證據計畫、逐項重驗與路線相依紀錄
+│   │   │   ├── RehearsalEvidence.java # 核對試跑版本、順序與原始紀錄完整性
 │   │   │   ├── OperationProof.java    # 固定操作執行前後的來源摘要、收據及日誌完整性核對
 │   │   │   ├── CaseEvidence.java      # 檢查 JUnit 報告並保存逐案摘要
 │   │   │   ├── CompletionReview.java  # 實作完成後獨立核對契約、差異與建議
@@ -377,6 +378,7 @@ agent_team/
 │   │   │   ├── DeveloperMode.java    # 個人開發者模式與僅本人可見的統計通知
 │   │   │   ├── RoleProgress.java     # 角色帳號進度、交接與完工核對結果
 │   │   │   ├── SlackAudience.java    # Slack 使用者摘要、重複通知及外送內容限制
+│   │   │   ├── AnswerPolicy.java     # 依團隊授權選擇問答來源、核對可見答案及唯讀工具
 │   │   │   ├── SlackAnswers.java     # 已登錄入口查詢、回答交付、計畫預覽與結案摘要
 │   │   │   ├── SlackReport.java      # 階段報告的 Slack 呈現
 │   │   │   ├── HumanGate.java        # 停下等人時的白話說明與選項按鈕

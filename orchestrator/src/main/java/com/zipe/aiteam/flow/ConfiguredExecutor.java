@@ -7,6 +7,7 @@ import com.zipe.aiteam.review.RequirementReview;
 import com.zipe.aiteam.review.AgentInquiry;
 import com.zipe.aiteam.review.DecisionReview;
 import com.zipe.aiteam.slack.InboundFiles;
+import com.zipe.aiteam.slack.AnswerPolicy;
 import com.zipe.aiteam.review.DocumentImages;
 import com.zipe.aiteam.review.EvidencePlan;
 import com.zipe.aiteam.review.SourcePlan;
@@ -469,7 +470,8 @@ public class ConfiguredExecutor {
         if (flow.dialogue) {
             context.append(parentWorkspaceState(flow));
             // 每次組提示都重新查，改寫回覆時拿到的也是當下現況；不存進 flow.context，避免單筆上限截掉清單。
-            context.append(DialogueReferences.collect(role.references()));
+            context.append(DialogueReferences.collect(AnswerPolicy.references(props.homePath(),task,flow,
+                    role.references(),answerJudge(task,flow))));
         } else {
             context.append(AutonomousRecovery.timeBudgetNotice(flow, timeoutSeconds));
             if (evidence != null) context.append("\n系統派工前證據（不是建置成功或真人核准）：").append(evidence);
@@ -669,7 +671,7 @@ public class ConfiguredExecutor {
         });
         var inspection = DocumentImages.prepare(flow,node,workspaces,task.id(),call,runtime.id());
         String completePrompt = context + AgentInquiry.context(flow) + AgentInquiry.capabilities(flow,node,runtime)
-                + memory.recoveryHint(task,flow,role) + memory.methods(task,flow) + view.original(InboundFiles.reference(flow.attachments)) + inspection.prompt() + experience.prompt() + inline.prompt() + skills.prompt() + LiveSupervisor.instructions(watch) + FailureReport.INSTRUCTIONS
+                + memory.environmentHint(task,flow,node) + memory.recoveryHint(task,flow,role) + memory.methods(task,flow) + view.original(InboundFiles.reference(flow.attachments)) + inspection.prompt() + experience.prompt() + inline.prompt() + skills.prompt() + LiveSupervisor.instructions(watch) + FailureReport.INSTRUCTIONS
                         + (requirementChange ? FailureReport.REQUIREMENT_CHANGE_INSTRUCTIONS : "")
                         + (deferUnverifiable ? DeferredAcceptance.INSTRUCTIONS : "")
                         + (reviewCoverage ? ReviewCoverage.INSTRUCTIONS : "")
@@ -757,9 +759,11 @@ public class ConfiguredExecutor {
                     .filter(reason -> !com.zipe.aiteam.review.CompletionReview.reconsider(flow,node,flow.completionStart,
                             objection.get(),reason,runner != null && !runner.receipts().isEmpty()))
                     .ifPresent(reason -> supervision.put(task.id(), reason));
-            commandRuns.put(task.id(), mergeRuns(runtime.commandRuns(request, result, started),
+            var observed=runtime.commandRuns(request,result,started);
+            commandRuns.put(task.id(), mergeRuns(observed,
                     systemOperationReceipts.getOrDefault(task.id(), List.of()),
                     OperationContract.forExecution(flow)));
+            memory.environment(task,flow,node,runtime.id(),observed,OperationContract.forExecution(flow));
         } catch (RuntimeException e) {
             // 指令紀錄只是交叉核對的證據；讀不到不能讓已完成的節點失敗。
         }
@@ -1067,6 +1071,26 @@ public class ConfiguredExecutor {
                 com.zipe.aiteam.review.RiskAdvisor.prompt(flow),context,
                 schema,"LIVE_REVIEW",ProjectKnowledge.routing(flow).map(ProjectKnowledge.Policy.ReviewRouting::inspectorSeconds).orElse(300));
         return RequirementReview.checkedReply(result,flow.advisoryReview);
+    }
+
+    AnswerPolicy.Judge answerJudge(Task task,FlowRun flow) {
+        return (roleId,input) -> {
+            sandbox.requireReadyForCodeChanges();
+            Role role=flow.snapshot.definition().roles().get(roleId);
+            AgentRuntime runtime=runtimes.require(role.runtime());
+            Path root=props.homePath().resolve("flow-assets").resolve(task.id()).resolve(flow.snapshot.revision());
+            Files.createDirectories(root);
+            Path prompt=Files.createTempFile(root,"answer-", ".md");
+            Files.writeString(prompt,DispatchInput.system(AnswerPolicy.SYSTEM));
+            var policy=SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()),runtime.escalationPins(props.userHome())));
+            var request=new AgentRuntime.RuntimeRequest(task.id(),flow.node+".answer-"+roleId,
+                    Files.createTempDirectory(root,"judge-"),prompt,input,List.of(),AnswerPolicy.SCHEMA,null,3,
+                    Duration.ofSeconds(30),policy,Objects.toString(role.model(),""),role.reasoningEffort());
+            var result=invoke(task,flow,"ANSWER_CHECK",roleId,runtime,request,session -> {});
+            return Optional.ofNullable(result).filter(r -> !r.isError())
+                    .filter(r -> ToolTrust.blockingReason(role,r.permissionDenials())==null)
+                    .map(AgentRuntime.RuntimeResult::structuredOutput).orElse(null);
+        };
     }
 
     private AgentRuntime.RuntimeResult observeReadOnly(Task task, FlowRun flow, String roleId, String suffix,

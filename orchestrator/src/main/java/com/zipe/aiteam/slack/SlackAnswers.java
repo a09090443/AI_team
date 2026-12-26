@@ -14,19 +14,23 @@ public final class SlackAnswers {
     private SlackAnswers() {}
     private static final ObjectMapper JSON=new ObjectMapper();
 
-    private static JsonNode read(Path file) throws Exception {
+    static JsonNode read(Path file) throws Exception {
         if (!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS) || Files.size(file)>32768
                 || !file.toRealPath().equals(file.toAbsolutePath().normalize())) return JSON.missingNode();
         return JSON.readTree(file.toFile());
     }
 
     static Optional<String> lookup(Path home,String target,String channel,String question) {
+        return question==null ? Optional.empty() : endpoint(home,target,channel,question);
+    }
+
+    static Optional<String> endpoint(Path home,String target,String channel,String question) {
         if (home==null || target==null || !target.matches("[a-z0-9][a-z0-9-]{0,63}")) return Optional.empty();
         try {
             Path dir=home.resolve("service-context");
             var policy=read(dir.resolve(target+".slack.json"));
             if (!target.equals(policy.path("target").asText()) || !listed(policy.path("channels"),channel)
-                    || !listed(policy.path("queries"),question.strip())) return Optional.empty();
+                    || question!=null && !listed(policy.path("queries"),question.strip())) return Optional.empty();
             var registration=read(dir.resolve(target+".json"));
             if (!target.equals(registration.path("target").asText())) return Optional.empty();
             String url=policy.path("url").asText();
@@ -40,7 +44,7 @@ public final class SlackAnswers {
         return Optional.empty();
     }
 
-    private static boolean listed(JsonNode array,String value) {
+    static boolean listed(JsonNode array,String value) {
         if (!array.isArray() || value==null || value.isBlank()) return false;
         for (var item:array) if (item.isTextual() && value.equals(item.textValue())) return true;
         return false;
@@ -48,10 +52,14 @@ public final class SlackAnswers {
 
     static Optional<String> registered(Path home,Task task,FlowRun flow) {
         var target=flow.snapshot.definition().project().serviceTarget();
-        if (target==null || flow.attachments!=null || flow.changeTarget!=null || flow.successor!=null || flow.parentId!=null
-                || flow.spinoffOf!=null || flow.continuationOf!=null || flow.transitions!=0
-                || !flow.visits.isEmpty() || !flow.receipts.isEmpty() || flow.activeNode!=null) return Optional.empty();
+        if (target==null || !fresh(flow)) return Optional.empty();
         return lookup(home,target.name(),task.slackChannel(),task.requestText());
+    }
+
+    static boolean fresh(FlowRun flow) {
+        return flow.attachments==null && flow.changeTarget==null && flow.successor==null && flow.parentId==null
+                && flow.spinoffOf==null && flow.continuationOf==null && flow.transitions==0
+                && flow.visits.isEmpty() && flow.receipts.isEmpty() && flow.activeNode==null;
     }
 
     public static JsonNode questionReport(FlowRun flow) {

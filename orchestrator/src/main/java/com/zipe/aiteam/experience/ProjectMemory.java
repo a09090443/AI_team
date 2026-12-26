@@ -43,6 +43,49 @@ public class ProjectMemory {
         return digest(role.runtime()+"|"+new TreeSet<>(Objects.requireNonNullElse(role.tools(),List.<String>of())));
     }
 
+    /** Record runtime attempts before the system runner supersedes them in the normal handoff. */
+    public void environment(Task task,FlowRun flow,TeamDefinition.Node node,String runtime,
+                            List<com.zipe.aiteam.runtime.CommandRuns.CommandRun> runs,Map<String,TeamDefinition.Operation> operations) {
+        if (db==null || runs==null || runs.isEmpty() || operations==null) return;
+        operations.forEach((id,op)->{
+            String expected=String.join(" ",op.argv());
+            boolean failed=false;
+            int index=0;
+            for (var run:runs) {
+                index++;
+                if (!CommandEvidence.matches(run.command(),expected)) continue;
+                if (run.failed()) failed=true;
+                if (!failed) continue;
+                String signature=digest(JSON.valueToTree(List.of(runtime,node.role(),node.scope(),node.localTestNetwork(),
+                        op.directory(),op.argv(),op.writes())).toString());
+                String detail="操作="+id+" 角色="+node.role()+" runtime="+runtime+" 環境摘要="+signature.substring(0,12)
+                        +" 次序="+index+" exit="+run.exitCode();
+                observe(task,flow,run.failed()?Event.SANDBOX_FAILURE:Event.SANDBOX_RECHECK,signature+"-"+index+"-"+run.exitCode(),detail);
+            }
+        });
+    }
+
+    public String environmentHint(Task task,FlowRun flow,TeamDefinition.Node node) {
+        if (db==null || !com.zipe.aiteam.review.ResourcePolicy.active(flow)
+                || node.gate()!=TeamDefinition.Gate.IMPLEMENTATION && node.gate()!=TeamDefinition.Gate.VERIFICATION) return "";
+        try {
+            var p=policy(task,flow);
+            if (p==null || !p.learning()) return "";
+            var rows=db.queryForList("""
+                    SELECT task_id, node, kind, label, head FROM experience_obstacle o
+                    WHERE project=? AND configuration=? AND kind IN (?,?) AND updated>=unixepoch()-2592000
+                    AND NOT EXISTS (SELECT 1 FROM experience_usage u WHERE u.project=o.project
+                        AND u.experience_id=o.id AND u.decision='CONTRADICTED')
+                    ORDER BY updated DESC,rowid DESC LIMIT 6
+                    """,project(flow.snapshot,task.slackChannel()),flow.snapshot.revision(),
+                    Event.SANDBOX_FAILURE.name(),Event.SANDBOX_RECHECK.name());
+            if (rows.isEmpty()) return "";
+            return "\n相同配置的沙箱操作紀錄（最新在前，僅線索）"+rows+
+                    "。先查是否影響本輪。指令比對無法證明執行目錄與實際測項，後續 exit=0 或代跑成功不代表已修復。"
+                    +"請比對環境、已試方法與差異，在授權內修正並以當前版本在受影響環境實跑重驗，缺權限就交接負責角色，附收據。\n";
+        } catch(Exception unavailable) { return ""; }
+    }
+
     public String recoveryHint(Task task,FlowRun flow,TeamDefinition.Role role) {
         if (db==null || !flow.evidenceRecovery || !com.zipe.aiteam.review.ResourcePolicy.active(flow)) return "";
         try {
@@ -161,7 +204,7 @@ public class ProjectMemory {
     }
 
     /** 只記系統事實或明確標為待驗的回報。不同於可升級、分享的成功經驗。 */
-    public enum Event { TOOL_LIMIT, PREFLIGHT, REVIEW, OPERATION, BLOCKED, WAITING, ADVANCED, EXECUTED, INDEXED, ADVISORY, DISPUTE, DIAGNOSIS, PROPOSAL }
+    public enum Event { SANDBOX_FAILURE, SANDBOX_RECHECK, TOOL_LIMIT, PREFLIGHT, REVIEW, OPERATION, BLOCKED, WAITING, ADVANCED, EXECUTED, INDEXED, ADVISORY, DISPUTE, DIAGNOSIS, PROPOSAL }
 
     public void review(Task task, FlowRun flow, com.zipe.aiteam.review.RequirementReview.Entry entry) {
         if (entry.verdicts().isEmpty() || "ERROR".equals(entry.result())) return;
@@ -271,7 +314,7 @@ public class ProjectMemory {
             String status=rs.getString("followup")==null ? "未見節點前進" : "後續節點已前進，非驗收通過";
             boolean same=flow.snapshot.revision().equals(rs.getString("configuration"));
             String current=flow.attemptHeads.getOrDefault(flow.node,flow.beforeHead);
-            boolean progress=Set.of(Event.EXECUTED.name(),Event.INDEXED.name()).contains(rs.getString("kind"));
+            boolean progress=Set.of(Event.EXECUTED.name(),Event.INDEXED.name(),Event.SANDBOX_RECHECK.name()).contains(rs.getString("kind"));
             boolean aligned=current!=null && !current.isBlank() && current.equals(rs.getString("head"));
             String type=progress ? "階段事實（僅歷史收據，未證實交付或驗收）" : "受阻線索（推論待驗）";
             String context=(same?"同配置":"配置已變，禁止沿用結論")

@@ -139,6 +139,17 @@ final class FlowVerification {
         return true;
     }
     StepAction verifyBeforeExecution(Task task, FlowRun flow, Node node) throws Exception {
+        try {
+            return checkBeforeExecution(task,flow,node);
+        } catch (IndependentVerifier.CheckFailed failed) {
+            // 被中斷的驗證不能當成程式錯誤交回實作。
+            if (engine.interruptRequests.containsKey(task.id())) throw failed;
+            if (routeFailedCheck(task, flow, node, failed)) return StepAction.RECHECK;
+            throw failed;
+        }
+    }
+
+    private StepAction checkBeforeExecution(Task task, FlowRun flow, Node node) throws Exception {
         if (node.workspace()) engine.requireWorkspace(task, flow);
         if (node.gate() == Gate.SERVICE)
             SandboxE2e.requireDeploymentPin(flow, node, workspaces, task.id());
@@ -178,11 +189,6 @@ final class FlowVerification {
                                     + rounds + " 輪（上限 " + AutonomousRecovery.of(flow).verificationContinuations() + "）；已通過的指令不重跑");
                         }
                     }
-                } catch (IndependentVerifier.CheckFailed failed) {
-                    // 被中斷的驗證也會以非零結束，不能當成程式錯誤交回實作。
-                    if (engine.interruptRequests.containsKey(task.id())) throw failed;
-                    if (routeFailedCheck(task, flow, node, failed)) return StepAction.RECHECK;
-                    throw failed;
                 }
                 store.saveFlow(task.id(), flow);
                 audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "獨立驗證收據：" + flow.independentEvidence);

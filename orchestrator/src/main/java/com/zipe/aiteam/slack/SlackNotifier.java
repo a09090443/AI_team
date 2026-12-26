@@ -209,16 +209,23 @@ public class SlackNotifier {
     }
 
     /** Source, recipient and URL are bound to a local administrator policy, never model text. */
-    public boolean registeredAnswer(com.zipe.aiteam.task.Task task,com.zipe.aiteam.flow.FlowRun flow) {
+    public boolean registeredAnswer(com.zipe.aiteam.task.Task task,com.zipe.aiteam.flow.FlowRun flow,
+                                    AnswerPolicy.Judge judge,java.util.function.BooleanSupplier cancelled) throws Exception {
         if (!props.allowedUsers().contains(task.requesterUserId())) return false;
-        var url=SlackAnswers.registered(props.homePath(),task,flow);
-        if (url.isEmpty()) return false;
-        String message="✅ 任務 #"+task.id()+"｜已登錄服務入口\n<"+url.get()+"|"+url.get()+">\n本次查詢未實測服務狀態。";
+        var choice=AnswerPolicy.route(props.homePath(),task,flow,judge);
+        if (choice.isEmpty() || cancelled.getAsBoolean()) return false;
+        var source=choice.get();
+        log.info("任務 {} 選用已授權回答來源 {}",task.id(),source.key());
+        if (!source.endpoint()) {
+            if (!SlackAnswers.deliver(this,task,null,source.text())) throw new IllegalStateException("回答未取得傳送收據");
+            return true;
+        }
+        String message="✅ 任務 #"+task.id()+"｜已登錄服務入口\n<"+source.text()+"|"+source.text()+">\n本次查詢未實測服務狀態。";
         for (int attempt=0;attempt<2;attempt++) {
             try {
                 var result=clients.get(Identity.SYSTEM).chatPostMessage(r->r.channel(task.slackChannel())
                         .threadTs(task.slackThreadTs()).unfurlLinks(false).unfurlMedia(false).text(message));
-                if (result.isOk() && result.getTs()!=null) return true;
+                if (result.isOk() && result.getTs()!=null && !result.getTs().isBlank()) return true;
             } catch (Exception failure) {
                 log.warn("登錄入口傳送失敗 {}",failure.getClass().getSimpleName());
             }

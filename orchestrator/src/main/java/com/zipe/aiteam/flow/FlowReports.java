@@ -305,7 +305,7 @@ public final class FlowReports {
             }
         }
         if (block==null && SlackAnswers.question(report)) {
-            block=SlackAnswers.correction(report.path("summary").asText());
+            block=com.zipe.aiteam.slack.AnswerPolicy.review(props.homePath(),task,flow,report,report.path("summary").asText(),executor.answerJudge(task,flow));
             if (block!=null && flow.systemRetries.putIfAbsent(flow.node+":answer-rewrite",1)==null) {
                 flow.context=FlowContext.append(flow.context,block);
                 store.saveFlow(task.id(),flow);

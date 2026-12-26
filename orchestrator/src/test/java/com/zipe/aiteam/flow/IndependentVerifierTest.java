@@ -61,6 +61,26 @@ class IndependentVerifierTest {
             }
         };
     }
+    @Test void multipleVerificationOwnersRequireCurrentScopeOrUniqueRecordedPredecessor() throws Exception {
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        var tree=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.valueToTree(flow.snapshot.definition());
+        var nodes=tree.withObject("/nodes");
+        var first=nodes.withObject("/verification").put("next","review");
+        nodes.set("second",first.deepCopy());
+        flow.snapshot=new TeamDefinition.Snapshot("v",mapper.treeToValue(tree,TeamDefinition.class),"repo",Map.of());
+        flow.node="second";
+        var paths=List.of("tests/new.js");
+        assertThat(FlowWorkspace.verificationOwners(flow,paths)).containsExactly("second");
+        assertThat(FlowWorkspace.verificationOwners(flow,List.of("package.json"))).isEmpty();
+        assertThat(FlowWorkspace.verificationOwners(flow,List.of(".git/config"))).isEmpty();
+        flow.node="review";
+        assertThat(FlowWorkspace.verificationOwners(flow,paths)).isEmpty();
+        flow.receipts.put("verification",mapper.createObjectNode());
+        assertThat(FlowWorkspace.verificationOwners(flow,paths)).containsExactly("verification");
+        flow.receipts.put("second",mapper.createObjectNode());
+        assertThat(FlowWorkspace.verificationOwners(flow,paths)).hasSize(2);
+    }
+
     @Test void qaRehearsalRunsDeclaredOrderAndCachesOnlySuccessForMatchingConfiguration() throws Exception {
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         var tree = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.valueToTree(flow.snapshot.definition());
@@ -82,6 +102,14 @@ class IndependentVerifierTest {
         calls.clear();
         assertThat(rehearse(task, mapper, tree)).isNull();
         assertThat(calls).isEmpty();
+
+        Files.writeString(success,"{}");
+        assertThat(rehearse(task,mapper,tree)).isEqualTo(success);
+        var log=Path.of(mapper.readTree(success.toFile()).at("/results/0/log").asText());
+        Files.writeString(log,"changed");
+        assertThat(rehearse(task,mapper,tree)).isEqualTo(success);
+        when(workspace.headSha("42")).thenReturn("b".repeat(40));
+        assertThat(rehearse(task,mapper,tree)).exists().isNotEqualTo(success);
 
         build.putArray("argv").add("npm").add("run").add("build:qa");
         fail = true;

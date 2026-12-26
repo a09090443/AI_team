@@ -65,6 +65,10 @@ final class FlowDialogue {
         return java.util.Optional.ofNullable(ServiceSupport.replyReason(props.homePath(),task.id(),task.requestText(),answer))
                 .orElseGet(()->SlackAnswers.correction(answer));
     }
+    private String checkedReply(Task task,FlowRun flow,AgentRuntime.RuntimeResult result,String answer) {
+        return java.util.Optional.ofNullable(dialogueReplyReason(task,flow,answer)).orElseGet(() ->
+                com.zipe.aiteam.slack.AnswerPolicy.review(props.homePath(),task,flow,result.structuredOutput(),answer,executor.answerJudge(task,flow)));
+    }
     private String dialogueFallback(Task task, FlowRun flow) {
         if(ServiceSupport.current(props.homePath(),task.id()).has("endpoints"))
             return ServiceSupport.verifiedReply(props.homePath(),task.id());
@@ -132,7 +136,7 @@ final class FlowDialogue {
         audit.record(task.id(), flow.dialogueRole, AuditLog.ACTION_RUNTIME, "配置角色唯讀對話", result.costEstimate(), result.sessionId());
         if (result.isError() || block != null || result.structuredOutput().path("answer").asText().isBlank()) throw new IllegalStateException("對話未完成：" + block);
         String answer=result.structuredOutput().path("answer").asText();
-        String replyProblem=dialogueReplyReason(task,flow,answer);
+        String replyProblem=checkedReply(task,flow,result,answer);
         if(replyProblem!=null) {
             flow.context=FlowContext.append(flow.context,replyProblem);store.saveFlow(task.id(),flow);
             audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,"對話建議或入口不符合目前狀態，沿同一問題自動修正回覆");
@@ -142,7 +146,7 @@ final class FlowDialogue {
                 String correctedBlock=FailureReport.blockingReason("generic",corrected.structuredOutput());
                 String candidate=corrected.structuredOutput().path("answer").asText();
                 if(!corrected.isError()&&correctedBlock==null&&!candidate.isBlank()
-                        &&dialogueReplyReason(task,flow,candidate)==null) {
+                        &&checkedReply(task,flow,corrected,candidate)==null) {
                     result=corrected;answer=candidate;
                 } else answer=dialogueFallback(task,flow);
             } catch(Exception failure) {

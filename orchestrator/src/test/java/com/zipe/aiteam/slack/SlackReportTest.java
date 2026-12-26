@@ -7,6 +7,36 @@ import static org.junit.jupiter.api.Assertions.*;
 class SlackReportTest {
     private final ObjectMapper mapper = new ObjectMapper();
 
+    @Test void semanticSelectionNeedsTwoIndependentChecksAndCurrentPermission(@org.junit.jupiter.api.io.TempDir java.nio.file.Path home) throws Exception {
+        var dir=java.nio.file.Files.createDirectory(home.resolve("service-context"));
+        java.nio.file.Files.createDirectory(home.resolve(".git"));
+        var team=com.zipe.aiteam.flow.TeamCatalog.load(java.nio.file.Path.of("teams/node-web.json"),key->home.toString());
+        var flow=new com.zipe.aiteam.flow.FlowRun(team);
+        var policy=mapper.createObjectNode().put("team",team.definition().id()).put("selector","coordinator").put("reviewer","tester");
+        policy.putArray("channels").add("allowed");
+        policy.putArray("facts").addObject().put("key","hours").put("description","服務時間").put("text","週一到週五提供服務");
+        var file=dir.resolve(team.definition().id()+".answers.json");
+        java.nio.file.Files.writeString(file,policy.toString());
+        var task=new com.zipe.aiteam.task.Task("12","allowed","t","u","哪些日子能用？");
+        var yes=mapper.createObjectNode().put("key","hours").put("complete",true).put("supported",true).put("readOnly",true);
+        var tools=java.util.List.of(new com.zipe.aiteam.flow.TeamDefinition.Reference("排程","https://example.org/a"),
+                new com.zipe.aiteam.flow.TeamDefinition.Reference("服務日期","https://example.org/b"));
+        assertEquals(java.util.List.of(tools.getLast()),AnswerPolicy.references(home,task,flow,tools,(r,i)->{
+            assertFalse(i.contains("https:"));
+            return yes.deepCopy().put("key","1");
+        }));
+        assertEquals(tools,AnswerPolicy.references(home,task,flow,tools,(r,i)->yes));
+        assertEquals("週一到週五提供服務",AnswerPolicy.route(home,task,flow,(r,i)->yes).orElseThrow().text());
+        assertTrue(AnswerPolicy.route(home,task,flow,(r,i)->yes.deepCopy().put("readOnly",r.equals("coordinator"))).isEmpty());
+        assertTrue(AnswerPolicy.route(home,task,flow,(r,i)->yes.deepCopy().put("key","unknown")).isEmpty());
+        assertNotNull(AnswerPolicy.review(home,task,flow,yes,"收到問題",(r,i)->yes.deepCopy().put("key","").put("supported",false)));
+        assertNull(AnswerPolicy.review(home,task,flow,yes,"週一到週五提供服務",(r,i)->yes.deepCopy().put("key","")));
+        assertTrue(AnswerPolicy.route(home,task,flow,(r,i)->{
+            if (r.equals("tester")) java.nio.file.Files.writeString(file,"{}");
+            return yes;
+        }).isEmpty());
+    }
+
     @Test void onlyPinnedUserEntryForExactQuestionAndChannel(@org.junit.jupiter.api.io.TempDir java.nio.file.Path home) throws Exception {
         var dir=java.nio.file.Files.createDirectory(home.resolve("service-context"));
         var endpoint=mapper.createObjectNode().put("url","https://example.org/ui/").put("probe_url","http://localhost:9000");
