@@ -300,13 +300,15 @@ final class FlowCommands {
             closeByOwner(task, flow, from, user, command.substring(HumanOptions.CLOSE_COMMAND.length()).trim());
             return;
         }
-        if (handleRecovery(task, flow, feedback, user, from, enqueue)) return;
+        // Preserve null for quota continuation in the task context. Commands only receive text.
+        String actionText=Objects.toString(feedback,"");
+        if (handleRecovery(task, flow, actionText, user, from, enqueue)) return;
         if (feedback != null && (feedback.equals(ScriptPinChange.DIFF) || feedback.startsWith(ScriptPinChange.APPROVE + " "))) {
             approveScriptPin(task, flow, feedback, user, from, enqueue);
             return;
         }
-        if (handleApproval(task, flow, feedback, user, from, enqueue)) return;
-        if (handleConfigUpdate(task, flow, feedback, user, from)) return;
+        if (handleApproval(task, flow, actionText, user, from, enqueue)) return;
+        if (handleConfigUpdate(task, flow, actionText, user, from)) return;
         boolean confirmPendingDecision = user.equals(flow.acceptanceOwner) && from == Task.State.AWAIT_HUMAN
                 && (feedback == null || !feedback.startsWith("核准需求變更 ")) && IssueTracker.pendingDecisionConfirmation(flow);
         if (flow.changeTarget != null && !confirmPendingDecision && (!user.equals(flow.acceptanceOwner) || feedback == null
@@ -374,7 +376,6 @@ final class FlowCommands {
     }
 
     private boolean handleApproval(Task task, FlowRun flow, String feedback, String user, Task.State from, Consumer<Runnable> enqueue) {
-        if (feedback == null) return false;
         boolean graph = feedback.startsWith("核准工作圖");
         if (!graph && !feedback.startsWith("核准測試計畫")) return false;
         String label = graph ? "工作圖" : "測試計畫";
@@ -433,7 +434,6 @@ final class FlowCommands {
     /** 指令格式錯誤也要攔下，不能當一般補充續跑。個別授權碼、版本與權限仍由契約驗證。 */
     private boolean handleRecovery(Task task, FlowRun flow, String feedback, String user, Task.State from,
                                    Consumer<Runnable> enqueue) {
-        if (feedback == null) return false;
         for (var command : recoveryCommands) {
             if (!feedback.startsWith(command.name())) continue;
             if (from != Task.State.AWAIT_HUMAN || command.ownerOnly() && !user.equals(flow.acceptanceOwner)) return true;
@@ -570,7 +570,7 @@ final class FlowCommands {
 
     /** 處理「檢視配置更新」／「核准配置更新 &lt;token&gt;」；非此指令回 false（{@link TeamMigration}）。 */
     private boolean handleConfigUpdate(Task task, FlowRun flow, String feedback, String user, Task.State from) {
-        if (feedback == null || !(feedback.equals("檢視配置更新") || feedback.startsWith("核准配置更新"))) return false;
+        if (!(feedback.equals("檢視配置更新") || feedback.startsWith("核准配置更新"))) return false;
         if (from != Task.State.AWAIT_HUMAN || !user.equals(flow.acceptanceOwner) || flow.changeTarget != null) {
             slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "只允許原負責人在停止等待人工且無待核准需求變更時處理配置更新。"); return true;
         }

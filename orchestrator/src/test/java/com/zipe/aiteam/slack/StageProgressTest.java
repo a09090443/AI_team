@@ -8,6 +8,21 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class StageProgressTest {
+    @Test void currentStageControlIsRetiredAlongsideTheOriginalCard() {
+        var slack=mock(SlackNotifier.class);
+        var store=mock(TaskStore.class);
+        var task=new Task("42","c","t","u","request");
+        task.statusMessageTs("main");
+        task.state(Task.State.STAGE_RUNNING);
+        when(store.find("42")).thenReturn(Optional.of(task));
+        when(slack.post(any(),eq("c"),eq("t"),contains("驗收"),anyList())).thenReturn("latest");
+        try(var progress=StageProgress.stage(slack,store,task,"驗收",300)) {
+            verify(slack).update(any(),eq("c"),eq("main"),contains("驗收"),anyList());
+            verify(slack).post(any(),eq("c"),eq("t"),contains("驗收"),anyList());
+        }
+        verify(slack).update(any(),eq("c"),eq("latest"),contains("已結束"),isNull());
+    }
+
     @Test void 任務共用狀態卡且不覆寫等待核准() {
         var slack = mock(SlackNotifier.class);
         var store = mock(TaskStore.class);

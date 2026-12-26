@@ -457,7 +457,7 @@ public final class LiveSupervisor {
             if (!continuity || pendingSlots.isEmpty() && visit<2) return;
             reminder="本節點第 "+visit+" 次到訪，待補驗節點 "+pendingSlots
                     +"。執行前比對派工限制、契約與歷史收據。先說明條件改變及缺口，若互斥先諮詢，勿重做已成功的副作用。驗收反覆受阻時對照情境 ID、歷輪差異與漏查原因，掃完同類分支後集中回報。";
-            try { publish("派工前提醒",reminder); }
+            try { publish("派工前提醒",reminder,true); }
             catch (Exception unavailable) { record("派工提醒寫入失敗，仍須依本輪契約查核"); }
         }
 
@@ -603,7 +603,7 @@ public final class LiveSupervisor {
             if (evaluate && review && !call && seconds < priorAlert) return;
             asked |= call;
             publish(facts, reminder+(call ? "複核中，數秒後再讀本檔。" : "")
-                    + "停止無進展的重試，核對目標與收據，保留成功結果，僅補缺口。");
+                    + "停止無進展的重試，核對目標與收據，保留成功結果，僅補缺口。", !incident && !call);
             if (!evaluate || closed) return;
             String independent = verification.get();
             if (!independent.isBlank()) {
@@ -640,16 +640,20 @@ public final class LiveSupervisor {
                     + "工具證據。請依現有收據改派並獨立重驗，勿重送成功操作。" : null);
         }
 
-        private synchronized void publish(String facts, String instruction) throws Exception {
+        private void publish(String facts,String instruction) throws Exception { publish(facts,instruction,false); }
+
+        private synchronized void publish(String facts, String instruction,boolean routine) throws Exception {
             if (closed) return;
             Path temp = Files.createTempFile(feedback.getParent(), "notice-", ".tmp");
             Files.writeString(temp, facts + "。" + instruction);
             Files.move(temp, feedback, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            record(facts + "。" + instruction);
+            record(facts + "。" + instruction,routine);
         }
 
-        private void record(String message) {
-            if (!closed) audit.record(task, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_RECOVERY,
+        private void record(String message) { record(message,false); }
+
+        private void record(String message,boolean routine) {
+            if (!closed) audit.record(task, AuditLog.ACTOR_SYSTEM, routine ? "SUPERVISION_NOTE" : AuditLog.ACTION_RECOVERY,
                     "執行中監督 " + stage + " " + feedback.getFileName() + " " + message);
         }
 

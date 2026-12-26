@@ -304,6 +304,15 @@ public final class FlowReports {
                 }
             }
         }
+        if (block==null && SlackAnswers.question(report)) {
+            block=SlackAnswers.correction(report.path("summary").asText());
+            if (block!=null && flow.systemRetries.putIfAbsent(flow.node+":answer-rewrite",1)==null) {
+                flow.context=FlowContext.append(flow.context,block);
+                store.saveFlow(task.id(),flow);
+                audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,"回答未通過顯示檢查，交回原角色改寫一次");
+                return StepResult.recheck();
+            }
+        }
         if (node.gate() == Gate.SERVICE) settleServiceArtifacts(task, flow, node, block == null);
         // 只有產出是「主張」的唯讀節點才需要這條規則；產物型節點的 commit 與測試結果
         // 由下游獨立驗證再查一次。#1014 的 implementation 就是因為一個 for 迴圈被誤判。

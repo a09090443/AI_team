@@ -316,6 +316,25 @@ public final class InternalDelivery {
         public void close() throws IOException { zip.close(); }
     }
 
+    /** Recheck the immutable local delivery before accepting it as learning evidence. */
+    public static boolean verified(Path home,String id,FlowRun flow) {
+        var r=flow.internalReceipt;
+        if (!flow.internalOnly || r==null || r.sha256()==null || !r.sha256().matches("[a-f0-9]{64}")
+                || !id.matches("[A-Za-z0-9_-]+") || !(id+"-"+r.sha256()+".zip").equals(r.file())
+                || !flow.snapshot.revision().equals(r.revision()) || flow.baselineRevision==null
+                || !flow.baselineRevision.equals(r.baseline())) return false;
+        try {
+            Path file=store(home).resolve("deliveries").resolve(r.file());
+            if (!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)
+                    || !file.toRealPath().equals(file.toAbsolutePath().normalize())) return false;
+            var digest=MessageDigest.getInstance("SHA-256");
+            try (var in=new DigestInputStream(Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS),digest)) {
+                in.transferTo(OutputStream.nullOutputStream());
+            }
+            return r.sha256().equals(HexFormat.of().formatHex(digest.digest()));
+        } catch (Exception unavailable) { return false; }
+    }
+
     public static Receipt finish(Path home, String id, FlowRun f, String head, WorkspaceManager ws) throws Exception {
         if (!id.matches("[0-9]+") || !f.internalOnly || policy(f.snapshot.definition()) == null
                 || f.prUrl != null || f.pullRequestSync != null || f.independentEvidence == null

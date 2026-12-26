@@ -71,7 +71,8 @@ final class FlowPublication {
             store.saveFlow(task.id(), flow);
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE,
                     "內部交付完成 commit=" + head + " sha256=" + flow.internalReceipt.sha256());
-            String message = "任務 #" + task.id() + " 已完成內部交付，未推送 Git。請由授權管理者依任務編號及收據於內部主機取件。";
+            String message = com.zipe.aiteam.slack.SlackAnswers.completion(task,flow,
+                    "已完成內部交付，未推送 Git。請由授權管理者依任務編號及收據於內部主機取件。");
             flowNotices.state(task, Task.State.COMPLETED, message);
             slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), message);
             return;

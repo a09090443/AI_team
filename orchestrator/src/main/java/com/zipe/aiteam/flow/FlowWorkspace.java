@@ -410,6 +410,12 @@ final class FlowWorkspace {
                 || !PathRules.allows(verification.writablePaths(), path)
                 || PathRules.allows(flow.snapshot.definition().project().protectedPaths(), path))) return false;
         String head = workspaces.commitPaths(task.id(), paths, "測試: 保存驗收補充的測試（系統代為提交）");
+        // Capture the previous deployment while its report and original head still agree.
+        // The existing carry check revalidates paths, pin, successful job and target generation.
+        nodes.forEach((id, candidate) -> {
+            if (candidate.gate() == Gate.SERVICE && ServiceDelivery.postDevelopment(candidate)
+                    && verificationId.equals(candidate.next())) ReceiptReuse.retire(flow,id);
+        });
         flow.independentEvidence = null;
         flow.node = verificationId;
         flow.activeNode = null;

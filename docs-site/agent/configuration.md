@@ -7,6 +7,8 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 
 # 設定參考
 
+管理者可透過 `service-context/<target>.slack.json` 啟用[登錄入口查詢](/docs/slack-progress#登錄入口查詢)，明列 `target`、`channels`、`queries` 與 `url`。預設關閉，獨立於任務配置，送出前以現行登錄與頻道重新核對。
+
 `project.autonomy.scopeRecovery` 預設 `false`。啟用前核對系統分工、派工修正、證據規劃、資源探索及讀檔收據能力，詳見[交付與驗收範圍](/docs/configurable-team#交付與驗收範圍)。
 
 `project.autonomy.dispatchRecovery` 預設 `false`。僅在 v2 且啟用系統角色分離時可開啟。含系統監督者的快照才使用異常診斷與重驗額度，否則沿用一般交接補正。詳見[派工異常監督](/docs/configurable-team#派工異常監督)。

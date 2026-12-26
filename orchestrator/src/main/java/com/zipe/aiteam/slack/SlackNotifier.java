@@ -208,6 +208,24 @@ public class SlackNotifier {
         }
     }
 
+    /** Source, recipient and URL are bound to a local administrator policy, never model text. */
+    public boolean registeredAnswer(com.zipe.aiteam.task.Task task,com.zipe.aiteam.flow.FlowRun flow) {
+        if (!props.allowedUsers().contains(task.requesterUserId())) return false;
+        var url=SlackAnswers.registered(props.homePath(),task,flow);
+        if (url.isEmpty()) return false;
+        String message="✅ 任務 #"+task.id()+"｜已登錄服務入口\n<"+url.get()+"|"+url.get()+">\n本次查詢未實測服務狀態。";
+        for (int attempt=0;attempt<2;attempt++) {
+            try {
+                var result=clients.get(Identity.SYSTEM).chatPostMessage(r->r.channel(task.slackChannel())
+                        .threadTs(task.slackThreadTs()).unfurlLinks(false).unfurlMedia(false).text(message));
+                if (result.isOk() && result.getTs()!=null) return true;
+            } catch (Exception failure) {
+                log.warn("登錄入口傳送失敗 {}",failure.getClass().getSimpleName());
+            }
+        }
+        throw new IllegalStateException("服務入口未取得 Slack 傳送收據");
+    }
+
     /** 以任務快照的 token 引用發言，配置刪除角色也不改成另一個人的帳號。 */
     public String postConfigured(com.zipe.aiteam.flow.TeamDefinition.Role role, String channel, String thread, String text) {
         String token = props.secretReference(role.botTokenEnv());
@@ -219,18 +237,20 @@ public class SlackNotifier {
         } catch (Exception e) { log.error("角色 {} 發言失敗：{}", role.name(), com.zipe.aiteam.runtime.Diagnostics.describe(e)); return null; }
     }
 
+    public static final String RETAINED = "附件內容未經獨立確認，未對外傳送";
+
     /**
      * 檔案來源驗證不能證明內容可公開。缺少獨立內容核可時禁止傳送。
      * @return null＝成功；否則是 Slack 的錯誤碼或例外摘要，由呼叫端轉成討論串說明，不中斷流程。
      */
     public String uploadConfigured(com.zipe.aiteam.flow.TeamDefinition.Role role, String channel, String thread,
                                    List<com.zipe.aiteam.flow.Attachments.Candidate> files) {
-        return "附件內容未經獨立確認，未對外傳送";
+        return RETAINED;
     }
 
     /** 系統產生的截圖與影片也適用相同限制，回傳值同 {@link #uploadConfigured}。 */
     public String uploadSystem(String channel, String thread, List<com.zipe.aiteam.flow.Attachments.Candidate> files) {
-        return "附件內容未經獨立確認，未對外傳送";
+        return RETAINED;
     }
 
     /**

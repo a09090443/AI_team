@@ -96,17 +96,7 @@ final class FlowNotices {
     /** 給人看的步驟名稱：節點 id 是配置裡的英文代號，說明裡用中文。 */
     static String stepName(FlowRun flow) {
         Node node = flow.snapshot == null ? null : flow.snapshot.definition().nodes().get(flow.node);
-        if (node == null || node.gate() == null) return flow.node;
-        return switch (node.gate()) {
-            case REQUIREMENTS -> "需求整理";
-            case TEST_PLAN -> "測試計畫";
-            case IMPLEMENTATION -> "實作";
-            case VERIFICATION -> "驗收";
-            case REVIEW -> "審查";
-            case REPORT -> "分析";
-            case SERVICE -> "建置服務與可用性檢查";
-            default -> flow.node;
-        };
+        return SlackAudience.stageName(node,flow.node);
     }
     boolean aborted(Task task) { return store.find(task.id()).map(t -> t.state() == Task.State.ABORTED).orElse(false); }
     void state(Task task, Task.State state, String text) {
@@ -247,7 +237,8 @@ final class FlowNotices {
             var pages = PlanReview.pages(task.id(), plan, flow.receipts.get(plan), pending);
             if (pages.subList(0, pages.size() - 1).stream().anyMatch(SlackAudience::restricted)) {
                 slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                        "任務 #" + task.id() + "｜測試計畫須在受限環境完整審閱，未提供部分內容或核准按鈕。");
+                        pending ? "任務 #" + task.id() + "｜測試計畫須在受限環境完整審閱，未提供部分內容或核准按鈕。"
+                                : SlackAnswers.preview(flow.receipts.get(plan)));
                 return;
             }
             for (String page : pages) {
@@ -321,17 +312,29 @@ final class FlowNotices {
      * 獨立驗證本輪跑了瀏覽器 E2E 時，依外送限制記錄截圖處置。
      * 截圖不是判定依據；任何失敗只留說明與稽核，不改變收據與流程。
      */
+    private void recordMedia(Task task,String source,List<Attachments.Candidate> files,int videos) {
+        if (files.isEmpty()) return;
+        String error=slack.uploadSystem(task.slackChannel(),task.slackThreadTs(),files);
+        String outcome=error==null ? "已上傳" : uploadStatus(error);
+        audit.record(task.id(),AuditLog.ACTOR_SYSTEM,uploadAction(error),
+                source+" E2E 截圖與影片 "+(files.size()-videos)+" 張截圖、"+videos+" 支影片，"+outcome);
+    }
+
+    private static String uploadStatus(String error) {
+        return SlackNotifier.RETAINED.equals(error) ? "限內部檢閱，未外送" : "上傳失敗（"+error+"）";
+    }
+
+    private static String uploadAction(String error) {
+        return error==null || SlackNotifier.RETAINED.equals(error) ? AuditLog.ACTION_STATE : AuditLog.ACTION_ERROR;
+    }
+
     void shareE2eScreenshots(Task task, FlowRun flow) {
         var receipt = flow.independentEvidence;
         if (receipt == null || receipt.e2eScreenshots() == null) return;
         try {
             var shots = verifier.e2eScreenshots(task.id(), receipt.head());
             int videos = (int) shots.stream().filter(c -> BrowserE2e.isVideo(c.file())).count();
-            if (shots.isEmpty()) return;
-            String error = slack.uploadSystem(task.slackChannel(), task.slackThreadTs(), shots);
-            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, error == null ? AuditLog.ACTION_STATE : AuditLog.ACTION_ERROR,
-                    "瀏覽器 E2E 截圖與影片" + (error == null ? "已上傳 " + (shots.size() - videos) + " 張截圖、" + videos + " 支影片"
-                            : "上傳失敗（" + error + "）"));
+            recordMedia(task, "瀏覽器", shots, videos);
         } catch (Exception e) {
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR, "瀏覽器 E2E 截圖處理失敗：" + Diagnostics.describe(e));
         }
@@ -346,12 +349,7 @@ final class FlowNotices {
             if (job == null) return;
             var media = SandboxE2e.media(props.homePath(), task.id(), job);
             int videos = (int) media.stream().filter(c -> BrowserE2e.isVideo(c.file())).count();
-            String head = report.path("_sandbox_e2e_receipt").path("head").asText("");
-            if (media.isEmpty()) return;
-            String error = slack.uploadSystem(task.slackChannel(), task.slackThreadTs(), media);
-            audit.record(task.id(), AuditLog.ACTOR_SYSTEM, error == null ? AuditLog.ACTION_STATE : AuditLog.ACTION_ERROR,
-                    "沙箱 E2E 截圖與影片" + (error == null ? "已上傳 " + (media.size() - videos) + " 張截圖、" + videos + " 支影片"
-                            : "上傳失敗（" + error + "）"));
+            recordMedia(task, "沙箱", media, videos);
         } catch (Exception e) {
             audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_ERROR, "沙箱 E2E 截圖與影片處理失敗：" + Diagnostics.describe(e));
         }
@@ -365,8 +363,8 @@ final class FlowNotices {
                     : slack.uploadConfigured(role, task.slackChannel(), task.slackThreadTs(), selection.accepted());
             String names = String.join("、", selection.accepted().stream().map(Attachments.Candidate::name).toList());
             if (!selection.accepted().isEmpty())
-                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, error == null ? AuditLog.ACTION_STATE : AuditLog.ACTION_ERROR,
-                        "節點 " + flow.node + " 附件" + (error == null ? "已上傳：" : "上傳失敗（" + error + "）：") + names);
+                audit.record(task.id(), AuditLog.ACTOR_SYSTEM, uploadAction(error),
+                        "節點 " + flow.node + " 附件" + (error == null ? "已上傳：" : uploadStatus(error) + "：") + names);
             if (!selection.rejected().isEmpty())
                 audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_REJECTED,
                         "節點 " + flow.node + " 附件未通過檢查：" + String.join("；", selection.rejected()));

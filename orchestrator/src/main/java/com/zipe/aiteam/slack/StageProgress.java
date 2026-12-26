@@ -18,6 +18,18 @@ public final class StageProgress implements AutoCloseable {
     private final ScheduledExecutorService scheduler;
     private String messageTs;
     private boolean closed;
+    private String recentTs;
+
+    /** Keep the original status card and a single recent control per active stage. */
+    public static StageProgress stage(SlackNotifier slack, TaskStore store, Task task, String label, long seconds) {
+        var progress=new StageProgress(slack,store,task,label,seconds,true);
+        if (!progress.closed && task.statusMessageTs()!=null) {
+            String text="任務 #"+task.id()+"｜"+label+" 進行中";
+            progress.recentTs=slack.post(SlackNotifier.Identity.SYSTEM,task.slackChannel(),task.slackThreadTs(),
+                    text,SlackBlocks.progressBlocks(task.id(),text));
+        }
+        return progress;
+    }
 
     public StageProgress(SlackNotifier slack, TaskStore store, Task task, String label, long seconds) {
         this(slack, store, task, label, seconds, false);
@@ -65,6 +77,8 @@ public final class StageProgress implements AutoCloseable {
         closed = true;
         scheduler.shutdownNow();
         try {
+            if (recentTs!=null) slack.update(SlackNotifier.Identity.SYSTEM,task.slackChannel(),recentTs,
+                    "任務 #"+task.id()+"｜本輪執行已結束，結果請見後續通知。",null);
             if (slack != null && messageTs != null && (task.statusMessageTs() == null
                     || store.find(task.id()).map(t -> t.state().isRunning()).orElse(false))) {
                 publish("正在確認本階段結果。", false);

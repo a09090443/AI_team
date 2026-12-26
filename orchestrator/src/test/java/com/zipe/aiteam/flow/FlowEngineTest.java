@@ -420,6 +420,7 @@ class FlowEngineTest {
 
     @Test void questionWithFindingsOffersSpinoffButtonsAfterCompleting() {
         // #1006：PM 回答時發現文件計數錯誤，只能寫進 out_of_scope；使用者要能一鍵開成新需求。
+        when(slack.post(any(),eq("c"),eq("t"),contains("｜回答"))).thenReturn("answer-ts");
         mode = "question";
         engine.run(task);
 
@@ -433,6 +434,7 @@ class FlowEngineTest {
 
     @Test void spinoffTitlesFallBackToNumbersWhenMissingOrMisaligned() {
         // 舊快照沒有 out_of_scope_titles；長度對不上時無法確定對應，不可貼錯標題。
+        when(slack.post(any(),eq("c"),eq("t"),contains("｜回答"))).thenReturn("answer-ts");
         mode = "question";
         engine.run(task);
         var flow = store.flow(task.id()).orElseThrow();
@@ -446,6 +448,7 @@ class FlowEngineTest {
     }
 
     @Test void noSpinoffButtonsWithoutFindingsOrForImplementationTasks() {
+        when(slack.post(any(),eq("c"),eq("t"),contains("｜回答"))).thenReturn("answer-ts");
         mode = "questionEmpty";
         engine.run(task);
         assertThat(task.state()).isEqualTo(Task.State.COMPLETED);
@@ -459,6 +462,7 @@ class FlowEngineTest {
     }
 
     @Test void spinoffOpensANewTaskInANewThreadOnlyOncePerFinding() {
+        when(slack.post(any(),eq("c"),eq("t"),contains("｜回答"))).thenReturn("answer-ts");
         mode = "question";
         engine.run(task);
         when(slack.post(any(), eq("c"), isNull(), anyString())).thenReturn("new-thread");
@@ -494,6 +498,7 @@ class FlowEngineTest {
     }
 
     @Test void spinoffRefusesOutsidersMissingItemsAndUnfinishedTasks() {
+        when(slack.post(any(),eq("c"),eq("t"),contains("｜回答"))).thenReturn("answer-ts");
         mode = "question";
         engine.run(task);
         List<Runnable> jobs = new ArrayList<>();
@@ -1891,6 +1896,7 @@ class FlowEngineTest {
         verify(audit).record(eq("42"),anyString(),eq(AuditLog.ACTION_STATE),contains("使用者附檔已放入工作目錄"));
     }
     @Test void serviceDialogueCorrectsWrongUrlWithoutHumanOrDeploying() throws Exception {
+        when(slack.postConfigured(any(),eq("c"),eq("t"),contains("｜回答"))).thenReturn("answer-ts");
         when(props.homePath()).thenReturn(tmp);mode="dialogueWrongUrl";
         FlowRun f=store.flow(task.id()).orElseThrow();f.dialogue=true;f.dialogueRole="coordinator";f.node="dialogue";
         store.saveFlow(task.id(),f);

@@ -209,46 +209,36 @@ final class FlowSuccessors {
      * 純詢問結束時，最後一份報告以 route=question 收尾且列了 out_of_scope：這些是角色回答時發現、
      * 但唯讀詢問不能處理的事。實作類任務的 out_of_scope 是刻意排除的範圍，不提供按鈕。
      */
-    static List<String> spinoffItems(FlowRun flow) {
-        JsonNode last = null;
-        for (JsonNode receipt : flow.receipts.values()) last = receipt;
-        if (last == null || !"question".equals(last.path("route").asText())) return List.of();
-        List<String> items = new ArrayList<>();
-        for (JsonNode item : last.path("out_of_scope")) {
-            String text = item.isTextual() ? item.asText().trim() : item.toString();
-            if (!text.isBlank()) items.add(text);
-        }
-        return items;
-    }
-    /**
-     * 與 spinoffItems 一一對應的按鈕短標題；元素為 null 表示沒有標題、按鈕只顯示序號。
-     * 標題陣列與 out_of_scope 不等長時無法確定對應關係，寧可全部不用也不要貼錯標題（舊快照沒有這個欄位也走這裡）。
-     */
-    static List<String> spinoffTitles(FlowRun flow) {
-        JsonNode last = null;
-        for (JsonNode receipt : flow.receipts.values()) last = receipt;
-        if (last == null || !"question".equals(last.path("route").asText())) return List.of();
-        JsonNode scope = last.path("out_of_scope"), titles = last.path("out_of_scope_titles");
-        boolean aligned = titles.isArray() && titles.size() == scope.size();
-        List<String> result = new ArrayList<>();
-        for (int i = 0; i < scope.size(); i++) {
-            JsonNode item = scope.get(i);
-            String text = item.isTextual() ? item.asText().trim() : item.toString();
-            if (text.isBlank()) continue;
-            JsonNode title = aligned ? titles.get(i) : null;
-            result.add(title != null && title.isTextual() && !title.asText().isBlank() ? title.asText().trim() : null);
+    private record Finding(String text,String title) {}
+    private static List<Finding> findings(FlowRun flow) {
+        JsonNode last=SlackAnswers.questionReport(flow);
+        if (last==null) return List.of();
+        JsonNode scope=last.path("out_of_scope"), titles=last.path("out_of_scope_titles");
+        boolean aligned=titles.isArray() && titles.size()==scope.size();
+        List<Finding> result=new ArrayList<>();
+        int i=0;
+        for (JsonNode item:scope) {
+            String text=item.isTextual()?item.asText().trim():item.toString();
+            JsonNode title=titles.path(i++);
+            if (!text.isBlank()) result.add(new Finding(text,aligned && title.isTextual()
+                    && !title.asText().isBlank()?title.asText().trim():null));
         }
         return result;
     }
+    static List<String> spinoffItems(FlowRun flow) {
+        return findings(flow).stream().map(Finding::text).toList();
+    }
+    static List<String> spinoffTitles(FlowRun flow) {
+        return findings(flow).stream().map(Finding::title).toList();
+    }
     private static String lastQuestionSummary(FlowRun flow) {
-        JsonNode last = null;
-        for (JsonNode receipt : flow.receipts.values()) last = receipt;
-        return last == null ? "" : last.path("summary").asText("");
+        return flow.receipts.values().stream().reduce((a,b)->b).map(r->r.path("summary").asText("")).orElse("");
     }
     private void offerSpinoffs(Task task, FlowRun flow) {
-        List<String> items = spinoffItems(flow);
-        if (items.isEmpty()) return;
-        List<String> titles = spinoffTitles(flow);
+        var rows=findings(flow);
+        if (rows.isEmpty()) return;
+        var items=rows.stream().map(Finding::text).toList();
+        var titles=rows.stream().map(Finding::title).toList();
         StringBuilder text = new StringBuilder("回答時另外發現以下事項（這次是詢問，沒有處理）：\n");
         for (int i = 0; i < items.size(); i++) {
             text.append(i + 1).append(". ");
@@ -270,7 +260,11 @@ final class FlowSuccessors {
         }
         AutomaticHandoff.clear(flow);
         store.saveFlow(task.id(), flow);
-        flowNotices.state(task, Task.State.COMPLETED, "任務 #" + task.id() + " 已結束（未發布）");
+        if (SlackAnswers.question(flow) && !SlackAnswers.deliver(slack,task,null,lastQuestionSummary(flow))) {
+            flowNotices.waitHuman(task,flow,"回答缺少可顯示內容或傳送未確認，尚未完成。");
+            return;
+        }
+        flowNotices.state(task, Task.State.COMPLETED, SlackAnswers.completion(task,flow,"已結束（未發布）"));
         offerSpinoffs(task, flow);
     }
     /**

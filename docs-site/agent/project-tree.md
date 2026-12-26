@@ -377,6 +377,7 @@ agent_team/
 │   │   │   ├── DeveloperMode.java    # 個人開發者模式與僅本人可見的統計通知
 │   │   │   ├── RoleProgress.java     # 角色帳號進度、交接與完工核對結果
 │   │   │   ├── SlackAudience.java    # Slack 使用者摘要、重複通知及外送內容限制
+│   │   │   ├── SlackAnswers.java     # 已登錄入口查詢、回答交付、計畫預覽與結案摘要
 │   │   │   ├── SlackReport.java      # 階段報告的 Slack 呈現
 │   │   │   ├── HumanGate.java        # 停下等人時的白話說明與選項按鈕
 │   │   │   ├── HumanInput.java       # 要填內容的選項：按鈕打開 Slack 輸入視窗

@@ -111,6 +111,12 @@ public class ExperienceLearner {
                 finish(job,"SKIPPED","過期或停用");
                 return;
             }
+            if (task.state()==Task.State.COMPLETED && flow.publishedHead==null && flow.internalReceipt==null
+                    && (flow.dialogue || flow.receipts.values().stream().reduce((a,b)->b)
+                        .map(r->"question".equals(r.path("route").asText())).orElse(false))) {
+                finish(job,"SKIPPED","純詢問沒有交付物，不執行交付覆核");
+                return;
+            }
             if (p.low()) learnInline(job,task,flow,p);
             else learn(job,task,flow,p);
         } catch (Exception ex) {
@@ -134,7 +140,7 @@ public class ExperienceLearner {
         var request=followup.input(job);
         int round=request.path("round").asInt();
         if (p==null || !p.learning() || !p.retrieval() || round<1 || round>Math.min(2,p.rounds())
-                || task.state()!=Task.State.COMPLETED || !job.equals("auto:"+round+":"+id+":COMPLETED:"+flow.publishedHead)
+                || task.state()!=Task.State.COMPLETED || !job.equals("auto:"+round+":"+id+":COMPLETED:"+Objects.toString(flow.publishedHead,""))
                 || !flow.snapshot.revision().equals(request.path("configuration").asText())) {
             finish(job,"SKIPPED","版本過期或未授權");
             return true;
@@ -276,10 +282,15 @@ public class ExperienceLearner {
     }
 
     /** 指令日誌或核准的純文件收據，兩種證據分開驗證，不能互相降級。 */
+    static String deliveryHead(FlowRun flow) {
+        return flow.internalOnly && flow.internalReceipt!=null ? flow.internalReceipt.head() : flow.publishedHead;
+    }
+
     String evidence(Task task,FlowRun flow) {
+        if (flow.internalOnly && !com.zipe.aiteam.publish.InternalDelivery.verified(props.homePath(),task.id(),flow)) return "";
         var r = flow.independentEvidence;
         if (r==null || !task.id().equals(r.taskId()) || !flow.snapshot.revision().equals(r.configuration())
-                || r.head()==null || !r.head().equals(flow.publishedHead)
+                || r.head()==null || !r.head().equals(deliveryHead(flow))
                 || !Objects.equals(flow.baselineRevision,r.baseline()) || r.commands()==null) return "";
         try {
             if (r.docOnly()) return memory.verifier.committedDocuments(flow,r.head())
@@ -438,7 +449,7 @@ public class ExperienceLearner {
         String omissions=verdict==null?"缺少獨立審查":verdict.path("omissions").asText("舊版單筆審查");
         var audit=JSON.createObjectNode().put("extractor",p.extractorRole()).put("verifier",p.verifierRole())
                 .put("extractSession",first).put("verifySession",second).put("mode",LearningFollowup.automatic(job)?"AUTO":job.startsWith("backfill:")?"BACKFILL":p.low()?"LOW":"BACKGROUND")
-                .put("head",flow.publishedHead).put("configuration",flow.snapshot.revision())
+                .put("head",deliveryHead(flow)).put("configuration",flow.snapshot.revision())
                 .put("inputHash",inputHash).put("omissions",omissions);
         tx.executeWithoutResult(status -> {
             var states=new ArrayList<String>();

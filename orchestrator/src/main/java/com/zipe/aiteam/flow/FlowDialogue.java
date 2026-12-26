@@ -62,7 +62,8 @@ final class FlowDialogue {
                 .map(t -> t.state()==Task.State.COMPLETED || t.state()==Task.State.PR_CREATED).orElse(false);
         if(closed && ServiceSupport.unsupportedFollowup(answer))
             return "原任務已結案，沒有可續跑的操作；請直接回答問題，不提供執行前綴或臆造指令。";
-        return ServiceSupport.replyReason(props.homePath(),task.id(),task.requestText(),answer);
+        return java.util.Optional.ofNullable(ServiceSupport.replyReason(props.homePath(),task.id(),task.requestText(),answer))
+                .orElseGet(()->SlackAnswers.correction(answer));
     }
     private String dialogueFallback(Task task, FlowRun flow) {
         if(ServiceSupport.current(props.homePath(),task.id()).has("endpoints"))
@@ -151,7 +152,10 @@ final class FlowDialogue {
             var delivered=((com.fasterxml.jackson.databind.node.ObjectNode)result.structuredOutput()).deepCopy().put("answer",answer);
             store.saveStage(task.id(),new StageOutcome(flow.node,result.sessionId(),delivered,result.costEstimate(),0));
         }
-        slack.postConfigured(role, task.slackChannel(), task.slackThreadTs(), SlackAudience.answer(answer));
+        if (!SlackAnswers.deliver(slack,task,role,answer)) {
+            flowNotices.waitHuman(task,flow,"回答缺少可顯示內容或傳送未確認，尚未完成。");
+            return;
+        }
         flowNotices.attach(task, flow, node, role, result.structuredOutput());
         issueRequest(task, flow, node, result.structuredOutput());
         flowNotices.state(task, Task.State.COMPLETED, "角色對話已完成");

@@ -150,7 +150,7 @@ public final class ServiceSupport {
     }
     public static String verifiedReply(Path home,String task) {
         JsonNode evidence=current(home,task);
-        StringBuilder text=new StringBuilder(evidence.path("healthy").asBoolean()?"目前服務入口檢查正常，請改用以下完整網址：":"目前入口仍無法確認正常，已保留診斷結果：");
+        StringBuilder text=new StringBuilder(evidence.path("healthy").asBoolean()?"目前服務入口檢查正常。":"目前入口仍無法確認正常，已保留診斷結果。");
         for(JsonNode e:evidence.path("endpoints"))text.append("\n").append(e.path("audience").asText()).append("：").append(e.path("url").asText())
                 .append("（Agent VM探測HTTP ").append(e.path("http_status").asText("未確認")).append("）");
         return text.append("\n檢查由Agent VM進行，未宣稱已從你的電腦驗證。這不是重新部署；原任務的版本與資料保留。" ).toString();

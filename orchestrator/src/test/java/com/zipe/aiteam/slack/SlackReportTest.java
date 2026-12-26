@@ -7,6 +7,40 @@ import static org.junit.jupiter.api.Assertions.*;
 class SlackReportTest {
     private final ObjectMapper mapper = new ObjectMapper();
 
+    @Test void onlyPinnedUserEntryForExactQuestionAndChannel(@org.junit.jupiter.api.io.TempDir java.nio.file.Path home) throws Exception {
+        var dir=java.nio.file.Files.createDirectory(home.resolve("service-context"));
+        var endpoint=mapper.createObjectNode().put("url","https://example.org/ui/").put("probe_url","http://localhost:9000");
+        var registration=mapper.createObjectNode().put("target","node-web");
+        registration.putArray("access_endpoints").add(endpoint);
+        var policy=mapper.createObjectNode().put("target","node-web").put("url",endpoint.path("url").asText());
+        policy.putArray("queries").add("服務入口");
+        policy.putArray("channels").add("allowed");
+        java.nio.file.Files.writeString(dir.resolve("node-web.json"),registration.toString());
+        var file=dir.resolve("node-web.slack.json");
+        java.nio.file.Files.writeString(file,policy.toString());
+        assertEquals("https://example.org/ui/",SlackAnswers.lookup(home,"node-web","allowed","服務入口").orElseThrow());
+        assertTrue(SlackAnswers.lookup(home,"node-web","other","服務入口").isEmpty());
+        assertTrue(SlackAnswers.lookup(home,"node-web","allowed","服務入口並重啟").isEmpty());
+        java.nio.file.Files.writeString(file,policy.put("url","http://localhost:9000").toString());
+        assertTrue(SlackAnswers.lookup(home,"node-web","allowed","服務入口").isEmpty());
+    }
+
+    @Test void visiblePreviewAndDeliveryRequireActualAnswer() {
+        var plan=mapper.createObjectNode();
+        plan.putArray("scenarios").addObject().put("criterion","驗證集合完整性").put("expected_result","http://localhost:8080/");
+        String preview=SlackAnswers.preview(plan);
+        assertTrue(preview.contains("驗證集合完整性") && !preview.contains("localhost"));
+        assertFalse(SlackAudience.restricted(preview));
+        assertNotNull(SlackAnswers.correction("http://localhost:8080/"));
+        assertEquals("",SlackAnswers.visible("密碼\nprivateValue"));
+        var slack=org.mockito.Mockito.mock(SlackNotifier.class);
+        var task=new com.zipe.aiteam.task.Task("42","c","t","u","查詢");
+        assertFalse(SlackAnswers.deliver(slack,task,null,"http://localhost:8080/"));
+        org.mockito.Mockito.verifyNoInteractions(slack);
+        assertFalse(SlackAnswers.deliver(slack,task,null,"查詢已完成"));
+        org.mockito.Mockito.verify(slack,org.mockito.Mockito.times(2)).post(SlackNotifier.Identity.SYSTEM,"c","t","任務 #42｜回答\n查詢已完成");
+    }
+
     @Test void decodesJsonNewlinesWithoutChangingReceipt() throws Exception {
         var report = mapper.readTree("{\"route\":\"implementation\",\"execution_status\":\"COMPLETED\",\"summary\":\"保留既有實作\\n接續文件建置\"}");
         var before = report.deepCopy();

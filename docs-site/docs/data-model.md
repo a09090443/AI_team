@@ -1,5 +1,7 @@
 # 資料模型
 
+新版 `audit_log.action` 使用 `SUPERVISION_NOTE` 記錄派工前與未觸發異常或複核的例行提醒，這些提醒不進入結案修復事件清單。既有事件不改寫。純問答無交付收據時，結案學習工作可記為 `SKIPPED`。內部交付核對 `internalReceipt`，不填入對外發布欄位，保留既有工作識別。
+
 新任務快照的 `assets` 以 `repository-instructions-v1` 保存規範檔保護指示，`project.protectedPaths` 包含 `**/AGENTS.md`。啟用 Q0 時另存 `writer-q0-recheck=1`。寫入者缺證時，`FlowRun.understanding` 的原紀錄可含 `recheckHead`，表示選定的補查提交。從後續 `WRITER_Q0_RECHECK` 紀錄核對實際版本、來源及結果。沒有後續紀錄不能當作通過。未變更資料表，舊快照不回填。
 
 `snapshot.definition.systemAgents.inspectorEnabled` 為選填布林值，缺省不序列化並沿用原查核行為。false 時快照沒有 `system_inspector` 角色與提示，保留模型配置及原專案 reviewer。此時沒有五問建議與完工模型呼叫不代表已通過核對。舊任務依原快照執行，無 DDL 異動。

@@ -337,6 +337,16 @@ public class FlowEngine {
     private StepAction runFlowStep(Task task, FlowRun flow, NodeAttempt attempt) throws Exception {
         // 中斷時 agent 剛好已經交出結果：照常處理結果，停在下一步開始前。
         if (stopForInterrupt(task, flow)) return StepAction.STOP;
+        if (slack.registeredAnswer(task,flow)) {
+            var answer=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+                    .put("route","question").put("summary","已提供管理者登錄的服務入口，本次未測試服務狀態。");
+            flow.receipts.put(flow.node,answer);
+            store.saveStage(task.id(),new StageOutcome(flow.node,null,answer,null,0));
+            store.saveFlow(task.id(),flow);
+            audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_STATE,"已核對服務入口與頻道授權，Slack 已接受回答");
+            flowNotices.state(task,Task.State.COMPLETED,"✅ 任務 #"+task.id()+" 已回答服務入口");
+            return StepAction.STOP;
+        }
         if (flow.dialogue) {
             flowDialogue.runDialogue(task, flow);
             return StepAction.STOP;
@@ -719,8 +729,8 @@ public class FlowEngine {
             flowServiceArtifacts.collectServiceSupport(task,flow,runner);
             if(flowNotices.aborted(task) || stopForInterrupt(task,flow))return StepResult.stop();
             try (var inbox = flowDialogue.stageInbox(task, flow, runner);
-                 var progress = new StageProgress(slack, store, task,
-                    FlowNotices.stepName(flow), props.progressIntervalSeconds(), true)) {
+                 var progress = StageProgress.stage(slack, store, task,
+                    FlowNotices.stepName(flow), props.progressIntervalSeconds())) {
                 var part = flow.delegatedParts.get(flow.node);
                 if (runner == node && part != null && Objects.equals(part.startHead(), flow.beforeHead))
                     flow.dispatchSegment = new CentralDispatch.Segment(runner.role(), workspaces.headSha(task.id()), List.of());

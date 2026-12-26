@@ -89,6 +89,15 @@ class InternalDeliveryTest {
         assertThat(Consultation.notice(f,f.snapshot.definition().nodes().get("plan"))).contains("禁止循環轉問");
     }
 
+    @Test void internalLearningRequiresTheActualUnmodifiedArchive() throws Exception {
+        InternalDelivery.capture(f,"head",run,repo,decisions);
+        f.internalReceipt=InternalDelivery.finish(home,"42",f,"head",ws);
+        assertThat(InternalDelivery.verified(home,"42",f)).isTrue();
+        assertThat(InternalDelivery.verified(home,"43",f)).isFalse();
+        Files.writeString(InternalDelivery.vault(home).resolve("service/deliveries").resolve(f.internalReceipt.file()),"changed");
+        assertThat(InternalDelivery.verified(home,"42",f)).isFalse();
+    }
+
     @Test void bundlesOnlyVerifiedContentAndRejectsTampering() throws Exception {
         Files.writeString(repo.resolve("dist/unrelated.txt"),"excluded");
         InternalDelivery.capture(f,"head",run,repo,decisions);

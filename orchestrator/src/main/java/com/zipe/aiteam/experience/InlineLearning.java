@@ -134,8 +134,8 @@ public final class InlineLearning {
                 task.id(),project(flow.snapshot,task.slackChannel()),proof);
         if (rows.isEmpty()) return null;
         var row=rows.getFirst();
-        if (!accepted(task,flow,row,"draft",flow.publishedHead)) return null;
-        boolean reviewed=accepted(task,flow,row,"review",flow.publishedHead)
+        if (!accepted(task,flow,row,"draft",ExperienceLearner.deliveryHead(flow))) return null;
+        boolean reviewed=accepted(task,flow,row,"review",ExperienceLearner.deliveryHead(flow))
                 && !row.get("draft_session").equals(row.get("review_session"));
         return new Pair(JSON.readTree((String)row.get("draft")),reviewed?JSON.readTree((String)row.get("review")):null,
                 (String)row.get("draft_session"),reviewed?(String)row.get("review_session"):null);
