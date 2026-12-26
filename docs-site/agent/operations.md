@@ -259,7 +259,7 @@ Claude Code 與 Codex 明確回報額度用盡時，任務會進入 `WAITING_QUO
 - 在沒有工作任務的新討論串派工，會交給原本的 PM 管線；在既有任務討論串派工，交給該任務的分流，不另建平行實作。
 - 對話是獨立唯讀子請求：只准 Read／Grep／Glob，不能 commit、派工、核准或取代 QA／Review 證據。
 - 前提是角色 App 已設定 HTTP 事件入口或 Socket Mode 與 App-Level Token，見 [direct-agent-requests](/docs/direct-agent-requests)。
-- 啟用 `attachments` 後，角色可宣告附件，系統會查核檔案。現行版本沒有獨立內容核可入口，即使 App 有 `files:write` 也不會把角色附件或系統截圖、影片傳到 Slack。稽核顯示「附件內容未經獨立確認」時，系統在呼叫 Slack 上傳前就已阻擋外送。
+- 啟用 `attachments` 後，角色可宣告附件，系統會查核檔案。角色附件、系統截圖及影片須有獨立內容核可（見 `slack-progress.md`）並具備 `files:write` 才可傳送。稽核顯示「附件內容未經獨立確認」時，系統在呼叫 Slack 上傳前就已阻擋外送。
 - 反方向：@主 App 或 @角色時在同一則訊息附文件（txt、md、csv、json、pdf、Office 等；圖片、影音、壓縮檔、原始碼不收），agent 執行前會放進工作目錄的 `.ai-team-inbox/`；PDF、docx、xlsx、xls、pptx 另有系統轉出的 `.md` 純文字版（表格與圖可能失真，原檔仍在）。若 PDF 的 Markdown 提示缺少文字或有編碼問題，請核對原檔；沒收下或下載失敗會在討論串列原因。已收件但檔案不全、快取與任務索引不符時會阻擋派工。副本缺失時系統先從核對過的快取自動補回。
   App 需要 `files:read`；關閉用 `AI_TEAM_SLACK_FILES=off`，見 [接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06)。
 

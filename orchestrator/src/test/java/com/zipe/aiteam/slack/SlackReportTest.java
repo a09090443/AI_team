@@ -7,6 +7,22 @@ import static org.junit.jupiter.api.Assertions.*;
 class SlackReportTest {
     private final ObjectMapper mapper = new ObjectMapper();
 
+    @Test void transientCheckRetriesButNegativeVerdictIsFinal() throws Exception {
+        var attempts=new java.util.concurrent.atomic.AtomicInteger();
+        var verdict=mapper.createObjectNode().put("key","").put("complete",true).put("readOnly",true).put("supported",false);
+        var judge=AnswerPolicy.recovering((r,i)->{
+            if (attempts.incrementAndGet()==1) throw new java.io.IOException();
+            return verdict;
+        },(r,d)->{});
+        assertSame(verdict,judge.check("review","input"));
+        assertEquals(2,attempts.get());
+        assertSame(verdict,judge.check("review","input"));
+        assertEquals(3,attempts.get());
+        var failed=AnswerPolicy.recovering((r,i)->{attempts.incrementAndGet();return null;},(r,d)->{});
+        assertThrows(AnswerPolicy.Unavailable.class,()->failed.check("review","input"));
+        assertEquals(5,attempts.get());
+    }
+
     @Test void pausedQuestionShowsWorkflowFactsWithoutDisclosingRejectedText(@org.junit.jupiter.api.io.TempDir java.nio.file.Path home) throws Exception {
         java.nio.file.Files.createDirectory(home.resolve(".git"));
         var flow=new com.zipe.aiteam.flow.FlowRun(com.zipe.aiteam.flow.TeamCatalog.load(

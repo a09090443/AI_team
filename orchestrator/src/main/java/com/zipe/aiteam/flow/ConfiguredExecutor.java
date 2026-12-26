@@ -1074,7 +1074,7 @@ public class ConfiguredExecutor {
     }
 
     AnswerPolicy.Judge answerJudge(Task task,FlowRun flow) {
-        return (roleId,input) -> {
+        return AnswerPolicy.recovering((roleId,input) -> {
             sandbox.requireReadyForCodeChanges();
             Role role=flow.snapshot.definition().roles().get(roleId);
             AgentRuntime runtime=runtimes.require(role.runtime());
@@ -1083,14 +1083,18 @@ public class ConfiguredExecutor {
             Path prompt=Files.createTempFile(root,"answer-", ".md");
             Files.writeString(prompt,DispatchInput.system(AnswerPolicy.SYSTEM));
             var policy=SandboxPolicy.readOnly(new SandboxPolicy.AgentState(runtime.statePaths(props.userHome()),runtime.escalationPins(props.userHome())));
+            var cwd=checkedDirectory(task,flow,Objects.requireNonNullElseGet(flow.snapshot.definition().nodes().get(flow.node),
+                    () -> FlowDialogue.dialogueNode(flow)),true);
             var request=new AgentRuntime.RuntimeRequest(task.id(),flow.node+".answer-"+roleId,
-                    Files.createTempDirectory(root,"judge-"),prompt,input,List.of(),AnswerPolicy.SCHEMA,null,3,
+                    cwd,prompt,AnswerPolicy.groundedInput(props.homePath(),task,flow,cwd,workspaces,input),
+                    AnswerPolicy.tools(role),AnswerPolicy.SCHEMA,null,3,
                     Duration.ofSeconds(30),policy,Objects.toString(role.model(),""),role.reasoningEffort());
-            var result=invoke(task,flow,"ANSWER_CHECK",roleId,runtime,request,session -> {});
+            var prepared=DispatchInput.readOnly(task,flow,roleId,request,root,runtime.id());
+            var result=invoke(task,flow,"ANSWER_CHECK",roleId,runtime,prepared,session -> {});
             return Optional.ofNullable(result).filter(r -> !r.isError())
                     .filter(r -> ToolTrust.blockingReason(role,r.permissionDenials())==null)
                     .map(AgentRuntime.RuntimeResult::structuredOutput).orElse(null);
-        };
+        }, (role,detail) -> auditAgent(task,role,detail));
     }
 
     private AgentRuntime.RuntimeResult observeReadOnly(Task task, FlowRun flow, String roleId, String suffix,

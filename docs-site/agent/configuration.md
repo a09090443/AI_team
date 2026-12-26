@@ -291,6 +291,10 @@ E2E 預設依授權環境選擇：已有 `serviceTarget` 時使用 `sandbox-e2e`
 
 `project.operations.*.qaRehearsalOrder` 可選填，設為 1–8 的整數，且同一 QA 節點內不得重複。只適用 v2 有工作區、限寫的 `VERIFICATION` 節點與本機固定操作。`sandbox-e2e` 和遠端服務執行器不能加入。需要共用於實作及 QA 的操作可另外宣告 QA 專用的操作 ID。見 [QA 配置試跑](/docs/baseline-verification#接入部署後-qa-時的試跑)。
 
+預演只沿用環境白名單中精確指向已宣告快取實體目錄的路徑，這些綁定也納入預演快取鍵。啟用學習後，獨立驗證退回修正的操作紀錄可與沙箱失敗及重查紀錄一併提供線索。限相同專案、頻道與配置，取近 30 天未遭反證的最近 6 筆，仍須重新驗證。
+
+問答來源的選用引文 `projectEvidence` 與附件核可目錄 `attachment-approvals` 詳見 `slack-progress.md`。
+
 `project.jsonAdditionsComparison: true` 啟用 v2 的內建 `compare-json-additions`，預設關閉。可透過既有配置更新套用至舊任務，
 仍需重訂含此操作的測試計畫。見 [QA 情境流程](/docs/qa-scenario-workflow#允許新增-json-陣列項目)。
 

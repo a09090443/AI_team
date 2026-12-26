@@ -252,12 +252,14 @@ public class SlackNotifier {
      */
     public String uploadConfigured(com.zipe.aiteam.flow.TeamDefinition.Role role, String channel, String thread,
                                    List<com.zipe.aiteam.flow.Attachments.Candidate> files) {
-        return RETAINED;
+        String token=props.secretReference(role.botTokenEnv());
+        MethodsClient client=token.isBlank()?clients.get(Identity.SYSTEM):slack.methods(token);
+        return AttachmentRelease.send(props.homePath(),client,channel,thread,files);
     }
 
     /** 系統產生的截圖與影片也適用相同限制，回傳值同 {@link #uploadConfigured}。 */
     public String uploadSystem(String channel, String thread, List<com.zipe.aiteam.flow.Attachments.Candidate> files) {
-        return RETAINED;
+        return AttachmentRelease.send(props.homePath(),clients.get(Identity.SYSTEM),channel,thread,files);
     }
 
     /**
