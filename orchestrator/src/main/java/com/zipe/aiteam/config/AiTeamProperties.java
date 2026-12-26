@@ -150,6 +150,14 @@ public class AiTeamProperties {
     @Value("${AI_TEAM_BASELINE_VERIFY:on}")
     private String baselineVerify;
 
+    @Value("${AI_TEAM_BACKGROUND_BASELINE:true}")
+    private boolean backgroundBaseline;
+    @Value("${AI_TEAM_QUEUE_PROGRESS:true}")
+    private boolean queueProgress;
+
+    public boolean backgroundBaseline() { return backgroundBaseline; }
+    public boolean queueProgress() { return queueProgress; }
+
     public boolean baselineVerifyOnStart() {
         return baselineVerify == null || !"off".equalsIgnoreCase(baselineVerify.trim());
     }

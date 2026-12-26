@@ -53,6 +53,30 @@ public class ExecutionSandbox {
      * 快取路徑（例如 ~/.cache/gradle）並在團隊配置 cachePaths 宣告。系統獨立驗證另以 env -i
      * 與私有 HOME 執行，不受這個變數影響。
      */
+    /** Only strengthen protection. Directory pins also prevent new files under those roots. */
+    public static String verificationRoots() {
+        return System.getenv().getOrDefault("AI_TEAM_VERIFICATION_READONLY_DIRS","").strip();
+    }
+
+    public static List<Path> groupVerificationPins(Path repo,List<Path> pins,String roots) {
+        if (roots.isBlank()) return List.copyOf(pins);
+        var selected=new java.util.LinkedHashSet<Path>();
+        for (String name:roots.split(",",-1)) {
+            var rel=Path.of(name.strip());
+            if (rel.isAbsolute() || rel.toString().isBlank() || !rel.normalize().equals(rel)
+                    || rel.startsWith("..") || rel.startsWith(".git"))
+                throw new IllegalArgumentException("驗證唯讀目錄須為儲存庫內的正規相對路徑");
+            var dir=repo.resolve(rel);
+            if (Files.isDirectory(dir,java.nio.file.LinkOption.NOFOLLOW_LINKS)) selected.add(dir);
+        }
+        var result=new java.util.LinkedHashSet<Path>();
+        for (Path dir:selected)
+            if (selected.stream().noneMatch(other->!dir.equals(other) && dir.startsWith(other))) result.add(dir);
+        for (var file:pins)
+            if (selected.stream().noneMatch(file::startsWith)) result.add(file);
+        return List.copyOf(result);
+    }
+
     /** An isolated rehearsal inherits only cache locations already allowed by both policies. */
     public static List<String> declaredCacheEnvironment(List<String> caches,Path home) {
         if (caches==null || caches.isEmpty()) return List.of();

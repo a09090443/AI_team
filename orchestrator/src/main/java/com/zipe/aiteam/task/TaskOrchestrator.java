@@ -67,6 +67,11 @@ public class TaskOrchestrator {
     private final Object queueLock = new Object();
     private final java.util.ArrayList<QueuedTask> pending = new java.util.ArrayList<>();
     private QueuedTask active;
+    private record QueueCard(String ts,long entered) {}
+    private final java.util.Map<QueuedTask,QueueCard> cards = new java.util.IdentityHashMap<>();
+    private final java.util.concurrent.atomic.AtomicBoolean checking = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.ExecutorService baselineJobs =
+            java.util.concurrent.Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("baseline-worker").factory());
     /**
      * 排隊工作已被拿去執行的任務（自上次排隊起）。執行結束、active 清空後，狀態可能仍是排隊中
      * （例如本輪沒有改變狀態），只看 active 會讓已執行過的工作又被「取消排隊」成功。重新排隊時移除。
@@ -101,8 +106,10 @@ public class TaskOrchestrator {
             boolean offerCancel = (!current.isEmpty() || !ahead.isEmpty()) && CANCELLABLE.contains(item.task().state())
                     && !com.zipe.aiteam.flow.BaselineVerifier.ID.equals(item.task().id());
             if (offerCancel) message += "\n重複送出的需求可由提出者按「取消排隊」，不會啟動任何 agent。";
-            queueNotice(item.task(), message, offerCancel
+            long entered=System.nanoTime();
+            String ts=queueNotice(item.task(), message, offerCancel
                     ? com.zipe.aiteam.slack.SlackBlocks.queuedBlocks(item.task().id(), message) : null);
+            if (props.queueProgress() && ts!=null && !ts.isBlank()) cards.put(item,new QueueCard(ts,entered));
             pending.add(item);
             taken.remove(item.task().id());
             work.offer(item);
@@ -113,13 +120,38 @@ public class TaskOrchestrator {
         return store.find(task.id()).map(t -> t.state() == Task.State.ABORTED).orElse(false);
     }
 
-    private void queueNotice(Task task, String message) { queueNotice(task, message, null); }
-    private void queueNotice(Task task, String message, List<com.slack.api.model.block.LayoutBlock> blocks) {
+    private String queueNotice(Task task, String message, List<com.slack.api.model.block.LayoutBlock> blocks) {
         try {
-            if (blocks == null || slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), message, blocks) == null)
-                slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), message);
+            if (blocks != null) {
+                String ts=slack.post(Identity.SYSTEM,task.slackChannel(),task.slackThreadTs(),message,blocks);
+                if (ts!=null) return ts;
+            }
+            return slack.post(Identity.SYSTEM,task.slackChannel(),task.slackThreadTs(),message);
+        } catch (Exception e) {
+            log.warn("任務 #{} 佇列通知失敗，仍保留排程",task.id(),e);
+            return null;
         }
-        catch (Exception e) { log.warn("任務 #{} 佇列通知失敗，仍保留排程", task.id(), e); }
+    }
+
+    private void refresh(Task task,QueueCard card,String text) {
+        if (card==null || !slack.updateSystemProgress(task.slackChannel(),card.ts(),text))
+            queueNotice(task,text,null);
+    }
+
+    private void finishCard(Task task,QueueCard card,String timing) {
+        try {
+            var state=store.find(task.id()).map(Task::state).orElse(task.state());
+            String status=switch (state) {
+                case COMPLETED -> "✅ 已完成";
+                case ABORTED -> "🛑 已中止";
+                case PR_CREATED -> "已建立 PR";
+                case AWAIT_HUMAN -> "已暫停";
+                case AWAIT_PR_APPROVAL -> "等待發布核准";
+                case WAITING_QUOTA -> "等待額度";
+                default -> "本輪已結束，請查看後續通知";
+            };
+            refresh(task,card,queueLabel(task)+"｜"+status+"｜"+timing);
+        } catch (Exception e) { log.warn("任務 #{} 無法核對結束狀態",task.id()); }
     }
 
     /**
@@ -128,18 +160,26 @@ public class TaskOrchestrator {
      */
     void executeQueued(QueuedTask item) {
         boolean skip;
+        QueueCard card;
         synchronized (queueLock) {
+            card=cards.remove(item);
             pending.remove(item);
             skip = cancelled(item.task());
             active = skip ? null : item;
             if (!skip) taken.add(item.task().id());
         }
-        if (skip) return;
+        if (skip) {
+            if (card!=null) finishCard(item.task(),card,"未執行");
+            return;
+        }
+        String timing=card==null ? "" : "排隊 " + java.util.concurrent.TimeUnit.NANOSECONDS.toSeconds(System.nanoTime()-card.entered())
+                + " 秒，開始於 " + java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
         try {
-            queueNotice(item.task(), "輪到" + queueLabel(item.task()) + "，開始執行這一輪工作。");
+            refresh(item.task(),card,"輪到" + queueLabel(item.task()) + "，開始執行這一輪工作。" + timing);
             item.run();
         } finally {
             synchronized (queueLock) { active = null; }
+            if (card!=null) finishCard(item.task(),card,timing);
         }
     }
 
@@ -154,6 +194,7 @@ public class TaskOrchestrator {
      * 呼叫者負責權限檢查（白名單、原討論串、提出者，見 SlackListener）。
      */
     public boolean cancelQueued(Task task, String byUser) {
+        var cancelledCards=new java.util.ArrayList<QueueCard>();
         Task.State from = null, seen;
         boolean started;
         synchronized (queueLock) {
@@ -162,6 +203,8 @@ public class TaskOrchestrator {
                     || taken.contains(task.id()) && pending.stream().noneMatch(p -> p.task().id().equals(task.id()));
             if (!started && CANCELLABLE.contains(seen) && store.claimState(task.id(), seen, Task.State.ABORTED)) {
                 from = seen;
+                pending.stream().filter(p->p.task().id().equals(task.id())).map(cards::remove)
+                        .filter(java.util.Objects::nonNull).forEach(cancelledCards::add);
                 pending.removeIf(p -> p.task().id().equals(task.id()));
                 work.removeIf(j -> j instanceof QueuedTask q && q.task().id().equals(task.id()));
             }
@@ -175,6 +218,7 @@ public class TaskOrchestrator {
         }
         task.state(Task.State.ABORTED);
         audit.stateChange(task, from, Task.State.ABORTED, byUser);
+        cancelledCards.forEach(card->finishCard(task,card,"已取消排隊"));
         slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
                 "🛑 任務 #" + task.id() + " 已由 <@" + byUser + "> 取消排隊（原狀態 " + from + "），已移出中央佇列，沒有啟動任何 agent。");
         return true;
@@ -329,18 +373,34 @@ public class TaskOrchestrator {
         }
     }
 
-    /** 啟動觸發與 Slack「基準驗證」指令共用：在頻道開一則根訊息，結果貼在它的討論串。走中央佇列，不與任務同時執行。 */
+    /** 啟動觸發與 Slack「基準驗證」指令共用：在頻道開一則根訊息，結果貼在它的討論串。背景驗證與獨立驗證互斥。 */
     public void requestBaseline(String channel, String user, String reason) {
         if (baseline == null || !baseline.enabled()) {
             slack.post(Identity.SYSTEM, channel, null, "基準驗證只支援配置式團隊（AI_TEAM_DEFINITION），目前未啟用。");
             return;
         }
+        if (props.backgroundBaseline()) {
+            if (!checking.compareAndSet(false,true)) {
+                slack.post(Identity.SYSTEM,channel,null,"基準驗證進行中，本次不重複排程。");
+                return;
+            }
+            try {
+                baselineJobs.execute(()->{
+                    try { startBaseline(channel,user,reason,true); }
+                    finally { checking.set(false); }
+                });
+            } catch (RuntimeException failure) { checking.set(false); throw failure; }
+        } else startBaseline(channel,user,reason,false);
+    }
+
+    private void startBaseline(String channel,String user,String reason,boolean background) {
         String root = slack.post(Identity.SYSTEM, channel, null, "🔎 基準驗證：" + reason
                 + "。\n會在基準分支最新 commit 的全新 clone 執行配置的驗證指令，確認它們在還沒有任何修改時能不能通過；"
-                + "結果貼在這則訊息的討論串。不會修改任何程式，也不會阻擋任務。");
+                + "結果貼在這則訊息的討論串。" + (background ? "背景執行，獨立驗證需依序使用共用資源。" : "依中央佇列順序執行。"));
         Task job = new Task(com.zipe.aiteam.flow.BaselineVerifier.ID, channel, root, user, "基準驗證");
         audit.record(null, user, AuditLog.ACTION_STATE, "排入基準驗證：" + reason);
-        enqueue(new QueuedTask(job, () -> runBaseline(job)));
+        if (background) runBaseline(job);
+        else enqueue(new QueuedTask(job, () -> runBaseline(job)));
     }
 
     private void runBaseline(Task job) {
@@ -1701,5 +1761,6 @@ public class TaskOrchestrator {
     public void shutdown() {
         running = false;
         worker.interrupt();
+        baselineJobs.shutdownNow();
     }
 }

@@ -99,6 +99,8 @@ public class BaselineVerifier {
         input.put("timeoutSeconds", spec == null ? null : spec.timeoutSeconds());
         input.put("verificationContinuations", autonomy == null ? 0 : autonomy.verificationContinuations());
         input.put("toolchain", toolchain);
+        java.util.Optional.of(ExecutionSandbox.verificationRoots()).filter(s->!s.isEmpty())
+                .ifPresent(s->input.put("readOnlyRoots",s));
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(MAPPER.writeValueAsBytes(input)));
         } catch (Exception e) { throw new IllegalStateException("無法計算基準驗證鍵", e); }
@@ -145,6 +147,10 @@ public class BaselineVerifier {
     }
 
     public Report run() throws Exception {
+        synchronized (verifier) { return runExclusive(); }
+    }
+
+    private Report runExclusive() throws Exception {
         var snapshot = catalog.snapshot();
         String revision = snapshot.revision();
         String key = currentKey();
