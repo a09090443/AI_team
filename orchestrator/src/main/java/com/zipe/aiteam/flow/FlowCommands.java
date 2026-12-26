@@ -77,8 +77,8 @@ final class FlowCommands {
             }
             var outcome = wanted.isEmpty() ? null : stages.get(wanted);
             slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
-                    "任務 #" + task.id() + "｜" + (outcome == null || outcome.result() == null
-                            ? "尚無可顯示的結果。" : com.zipe.aiteam.slack.SlackAudience.summary(outcome.result())));
+                    com.zipe.aiteam.slack.SlackAudience.resultView(task,flow,wanted,
+                            outcome == null ? null : outcome.result()));
             return;
         }
         var current = flow.snapshot.definition().nodes().get(flow.node);

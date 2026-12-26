@@ -53,9 +53,58 @@ public final class SlackAudience {
         return restricted(text) || text.isBlank() ? PRIVATE : text;
     }
     public static String summary(JsonNode report) {
-        if (SlackReport.hasDecision(report)) return decision(report);
-        var text = prose(report.path("summary").asText(""));
-        return text.isEmpty() ? "詳細結果請在受限環境查閱。" : text;
+        if (report==null || report.isNull()) return "尚無可顯示的結果。";
+        if (SlackReport.hasDecision(report)) {
+            String choice=decision(report);
+            return PRIVATE.equals(choice) ? "有待確認的決策，選項與依據限內部查閱。" : choice;
+        }
+        String text=prose(report.path("summary").asText(""));
+        if (!text.isEmpty()) return text;
+        // A rejected free-text field stays private in its entirety. Render only bounded, typed facts.
+        var scenarios=report.path("scenario_results");
+        if (scenarios.isArray() && !scenarios.isEmpty()) {
+            int passed=0,failed=0;
+            for (var item:scenarios) {
+                switch (item.path("status").asText()) {
+                    case "PASS" -> passed++;
+                    case "FAIL" -> failed++;
+                }
+            }
+            return "驗收回報共 "+scenarios.size()+" 項，通過 "+passed+" 項，失敗 "+failed
+                    +" 項，其他 "+(scenarios.size()-passed-failed)+" 項。詳細內容限內部查閱。";
+        }
+        if (SlackAnswers.question(report)) return "已產生回答草稿，原文限內部查閱。";
+        return switch (report.path("execution_status").asText()) {
+            case "BLOCKED" -> "角色回報本階段受阻，詳細原因限內部查閱。";
+            case "COMPLETED" -> "角色已交回本階段結果，詳細內容限內部查閱。";
+            default -> "已保存階段回報，沒有可直接顯示的文字。";
+        };
+    }
+
+    /** Read-only report view. A stage's own COMPLETED flag does not establish task completion. */
+    public static String resultView(Task task,FlowRun flow,String id,JsonNode report) {
+        var state=switch (task.state()) {
+            case AWAIT_HUMAN -> "已暫停";
+            case AWAIT_PR_APPROVAL -> "等待核准";
+            case WAITING_QUOTA -> "等待額度";
+            case COMPLETED -> "已完成";
+            case FAILED -> "執行失敗";
+            case ABORTED -> "已中止";
+            case PR_CREATED -> "已建立 PR";
+            case QUEUED, RESUME_QUEUED, TRIAGE_QUEUED -> "排隊中";
+            default -> "執行中";
+        };
+        String stage=SlackAnswers.question(report) ? "問答" : stageName(flow.snapshot.definition().nodes().get(id),"階段回報");
+        String header="任務 #"+task.id()+"｜"+state+"｜"+stage;
+        if (report==null) return header+"\n尚無可顯示的結果。";
+        String detail=summary(report);
+        if (task.state()==Task.State.AWAIT_HUMAN && id.equals(flow.node) && SlackAnswers.question(report)
+                && !flow.receipts.containsKey(id)) {
+            int retries=flow.systemRetries.getOrDefault(id+":answer-rewrite",0);
+            if (retries>0) return header+"\n回答已要求改寫 "+retries+" 次，仍未取得通過紀錄。"
+                    +"\n尚未確認答案交付。查看摘要不會重新執行任務。";
+        }
+        return header+"\n"+detail;
     }
 
     // 每個討論串只記最近一次成功通知的摘要碼。不同結果或完成後可以再次通知。

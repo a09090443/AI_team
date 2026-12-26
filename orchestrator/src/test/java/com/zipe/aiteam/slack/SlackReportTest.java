@@ -7,6 +7,31 @@ import static org.junit.jupiter.api.Assertions.*;
 class SlackReportTest {
     private final ObjectMapper mapper = new ObjectMapper();
 
+    @Test void pausedQuestionShowsWorkflowFactsWithoutDisclosingRejectedText(@org.junit.jupiter.api.io.TempDir java.nio.file.Path home) throws Exception {
+        java.nio.file.Files.createDirectory(home.resolve(".git"));
+        var flow=new com.zipe.aiteam.flow.FlowRun(com.zipe.aiteam.flow.TeamCatalog.load(
+                java.nio.file.Path.of("teams/node-web.json"),key->home.toString()));
+        var task=new com.zipe.aiteam.task.Task("42","channel","thread","owner","private");
+        task.state(com.zipe.aiteam.task.Task.State.AWAIT_HUMAN);
+        var report=mapper.createObjectNode().put("route","question").put("execution_status","COMPLETED")
+                .put("summary","沙箱服務位置 https://example.invalid/\n密碼\nprivateValue");
+        flow.systemRetries.put(flow.node+":answer-rewrite",1);
+        var view=SlackAudience.resultView(task,flow,flow.node,report);
+        assertTrue(view.contains("已暫停") && view.contains("改寫 1 次") && view.contains("未取得通過紀錄"));
+        assertFalse(view.contains("已完成") || view.contains("privateValue") || SlackAudience.restricted(view));
+        assertEquals(view,SlackAudience.outbound(view));
+        assertFalse(SlackAudience.resultView(task,flow,"other",report).contains("改寫"));
+        assertEquals(com.zipe.aiteam.task.Task.State.AWAIT_HUMAN,task.state());
+        assertTrue(flow.receipts.isEmpty());
+        assertFalse(SlackAudience.summary(report).contains("privateValue"));
+        report.remove("route");
+        var rows=report.putArray("scenario_results");
+        for (String status:java.util.List.of("PASS","FAIL","BLOCKED")) rows.addObject().put("status",status);
+        assertTrue(SlackAudience.summary(report).contains("通過 1 項，失敗 1 項，其他 1 項"));
+        report.put("summary","完成檢查\n共三項");
+        assertEquals("完成檢查 共三項",SlackAudience.summary(report));
+    }
+
     @Test void semanticSelectionNeedsTwoIndependentChecksAndCurrentPermission(@org.junit.jupiter.api.io.TempDir java.nio.file.Path home) throws Exception {
         var dir=java.nio.file.Files.createDirectory(home.resolve("service-context"));
         java.nio.file.Files.createDirectory(home.resolve(".git"));
