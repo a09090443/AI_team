@@ -300,6 +300,66 @@ public class WorkspaceManager {
         }
     }
 
+    // ------------------------------------------------------------------ 唯讀副本
+
+    private static final String READ_PREFIX = "read-";
+    private static final String READ_READY = "ai-team-read-copy";
+
+    /** 任務並行時，帶附件的唯讀工作使用的專用副本位置；與可寫工作區分開命名，不會被當成任務工作區。 */
+    public Path readCopyPath(String taskId) { return props.workspacesPath().resolve(READ_PREFIX + taskId); }
+
+    /** 取得唯讀副本，沒有就以主 repo 記錄的 origin/基準 建立。物件與主 repo 用硬連結共用，只多佔工作樹的空間。 */
+    public Path readCopy(String taskId, Path repository, String base) throws WorkspaceException {
+        Path copy = readCopyPath(taskId);
+        if (Files.isRegularFile(copy.resolve(".git").resolve(READ_READY))) return copy;
+        if (!taskId.matches("[0-9]+")) throw new WorkspaceException("無效的任務 ID，拒絕建立唯讀副本");
+        synchronized (repository.toAbsolutePath().normalize().toString().intern()) {
+            discardReadCopy(taskId);
+            try {
+                Files.createDirectories(props.workspacesPath());
+                // 遠端先取別的名字，避免主 repo 的本機分支被誤當成 origin/* 記錄。
+                git(props.workspacesPath(), "clone", "--quiet", "--local", "--no-checkout", "--origin", "main-copy",
+                        repository.toAbsolutePath().toString(), copy.toAbsolutePath().toString());
+                git(copy, "remote", "remove", "main-copy");
+                git(copy, "remote", "add", "origin", gitOutput(repository, "remote", "get-url", "origin"));
+                syncReadCopy(taskId, repository, base);
+                Files.createFile(copy.resolve(".git").resolve(READ_READY));
+                return copy;
+            } catch (IOException e) {
+                throw new WorkspaceException("無法建立任務的唯讀副本", e);
+            }
+        }
+    }
+
+    /** 把唯讀副本更新到主 repo 目前記錄的 origin/基準，回傳其 commit。只在該任務沒有 agent 執行時呼叫。 */
+    public String syncReadCopy(String taskId, Path repository, String base) throws WorkspaceException {
+        Path copy = readCopyPath(taskId);
+        synchronized (repository.toAbsolutePath().normalize().toString().intern()) {
+            git(copy, "fetch", "--quiet", "--prune", repository.toAbsolutePath().toString(), "+refs/remotes/origin/*:refs/remotes/origin/*");
+            git(copy, "checkout", "--quiet", "--force", "--no-track", "-B", base, "refs/remotes/origin/" + base);
+            return gitOutput(copy, "rev-parse", "HEAD");
+        }
+    }
+
+    /** 這一輪結束後移除副本；下一輪需要時重建。失敗只記 log，啟動時會再清一次。 */
+    public void discardReadCopy(String taskId) {
+        if (taskId == null || !taskId.matches("[0-9]+") || props.workspacesPath() == null) return;
+        Path copy = readCopyPath(taskId);
+        if (!Files.exists(copy, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+        try { deleteRecursively(copy); }
+        catch (IOException e) { log.warn("刪除任務 {} 的唯讀副本失敗：{}", taskId, e.toString()); }
+    }
+
+    /** 服務啟動時清除上次中斷留下的唯讀副本。 */
+    public void discardReadCopies() {
+        Path root = props.workspacesPath();
+        if (root == null || !Files.isDirectory(root)) return;
+        try (Stream<Path> s = Files.list(root)) {
+            s.map(p -> p.getFileName().toString()).filter(n -> n.matches(READ_PREFIX + "[0-9]+")).toList()
+                    .forEach(n -> discardReadCopy(n.substring(READ_PREFIX.length())));
+        } catch (IOException e) { log.warn("清除殘留的唯讀副本失敗：{}", e.toString()); }
+    }
+
     /** 目前磁碟上存在的工作區對應的任務編號。啟動清理用。 */
     public List<String> listTaskIds() {
         Path root = props.workspacesPath();
@@ -521,9 +581,12 @@ public class WorkspaceManager {
         try (Stream<Path> walk = Files.walk(p)) {
             List<Path> paths = walk.sorted(Comparator.reverseOrder()).toList();
             for (Path f : paths) {
-                // clone 出來的 .git 內有唯讀的物件檔，不先解除唯讀會刪不掉
-                f.toFile().setWritable(true);
-                Files.deleteIfExists(f);
+                try { Files.deleteIfExists(f); }
+                catch (java.nio.file.AccessDeniedException readOnly) {
+                    // Windows 刪不掉 .git 內唯讀的物件檔才解除；唯讀副本的物件與主 repo 是同一份檔案，不能一律改權限。
+                    f.toFile().setWritable(true);
+                    Files.deleteIfExists(f);
+                }
             }
         }
     }

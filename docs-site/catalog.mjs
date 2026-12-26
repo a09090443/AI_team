@@ -197,7 +197,7 @@ export const docs = [
     status: 'current',
     summary: '同一實例同時執行多個任務：主通道與唯讀通道、共用資源輪流使用，以及部署被其他任務取代時的處理。',
     readWhen: '想讓多個任務同時執行、提問不必等長工作，或排查任務在等什麼資源時。',
-    code: ['orchestrator/src/main/java/com/zipe/aiteam/task/WorkLanes.java', 'orchestrator/src/main/java/com/zipe/aiteam/task/DeploymentLedger.java', 'orchestrator/src/main/java/com/zipe/aiteam/support/ManagedScript.java', 'orchestrator/src/main/java/com/zipe/aiteam/task/TaskOrchestrator.java'],
+    code: ['orchestrator/src/main/java/com/zipe/aiteam/task/WorkLanes.java', 'orchestrator/src/main/java/com/zipe/aiteam/task/DeploymentLedger.java', 'orchestrator/src/main/java/com/zipe/aiteam/support/ManagedScript.java', 'orchestrator/src/main/java/com/zipe/aiteam/task/TaskOrchestrator.java', 'orchestrator/src/main/java/com/zipe/aiteam/workspace/WorkspaceManager.java'],
   },
   {
     id: 'baseline-verification',

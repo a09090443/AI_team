@@ -118,6 +118,31 @@ class FlowEngineTest {
         assertThat(store.flow(task.id()).orElseThrow().visits.get("intake")).isEqualTo(1);
     }
 
+    @Test void interruptWhileWaitingToPublishReturnsToApprovalAndCanBeApprovedAgain() throws Exception {
+        engine.unitStopper = id -> true;
+        var lanes = new com.zipe.aiteam.task.WorkLanes(2, 0,
+                (t, r, h) -> engine.interrupt(store.find(task.id()).orElseThrow(), "u"), (t, rerun) -> false);
+        engine.lanes(lanes);
+        engine.run(task);
+        var held = new java.util.concurrent.CountDownLatch(1); var release = new java.util.concurrent.CountDownLatch(1);
+        Thread other = Thread.startVirtualThread(() -> lanes.publishing(new Task("77", "c", "t77", "u", "x"), () -> false, () -> {
+            held.countDown();
+            try { release.await(); } catch (InterruptedException e) { throw new IllegalStateException(e); }
+        }));
+        held.await();
+        List<Runnable> jobs = new ArrayList<>();
+        engine.approve(task, "u", jobs::add); jobs.getFirst().run();
+        assertThat(store.find(task.id()).orElseThrow().state()).isEqualTo(Task.State.AWAIT_PR_APPROVAL);
+        assertThat(engine.interruptRequests).as("不能留到下一輪").isEmpty();
+        verifyNoInteractions(publisher);
+
+        release.countDown(); other.join();
+        engine.approve(store.find(task.id()).orElseThrow(), "u", jobs::add);
+        assertThat(jobs).as("退回後仍可重新核准").hasSize(2);
+        jobs.getLast().run();
+        verify(publisher).publish(any(), any(), any(), any());
+    }
+
     @Test void parallelSettingsKeepTheWholeFlowResult() throws Exception {
         var waits = new ArrayList<String>();
         engine.lanes(new com.zipe.aiteam.task.WorkLanes(2, 1, (t, r, h) -> waits.add(r), (t, rerun) -> false));

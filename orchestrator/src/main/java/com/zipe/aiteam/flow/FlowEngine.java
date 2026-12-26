@@ -136,7 +136,7 @@ public class FlowEngine {
     }
     public void run(Task task) {
         // 中斷要求只對當下這一輪有效；任務若以其他方式先停下，不能留到下一次續跑才生效。
-        try { runFlow(task); } finally { interruptRequests.remove(task.id()); }
+        try { runFlow(task); } finally { interruptRequests.remove(task.id()); workspaces.discardReadCopy(task.id()); }
     }
     String observeDraft(Task task, FlowRun flow, JsonNode report) {
         var receiptRoute = DynamicPlan.draftReceiptRoute(flow, report);

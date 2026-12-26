@@ -410,6 +410,7 @@ public class TaskOrchestrator {
 
     public void recoverOnStartup() {
         if (reclaimer != null) reclaimer.register(skip -> purgeWorkspaces(skip, "磁碟不足自動回收"), this::reclaimable);
+        workspaces.discardReadCopies(); // 要在恢復任務重新排隊之前
         recoverTasks();
         purgeWorkspaces();
         purgeVerificationScenes();

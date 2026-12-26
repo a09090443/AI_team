@@ -414,6 +414,8 @@ public class AiTeamProperties {
     public int    maxConcurrency() { return maxConcurrency; }
     public int    parallelTasks()  { return parallelTasks; }
     public int    readOnlySlots()  { return readOnlySlots; }
+    /** 可能有兩個任務同時執行。 */
+    public boolean parallel()      { return parallelTasks > 1 || readOnlySlots > 0; }
 
     /** 作業系統層級的家目錄，與 AI_TEAM_HOME（~/ai-team）不同，別混用。 */
     public Path   userHome()       { return Path.of(System.getProperty("user.home")); }

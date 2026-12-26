@@ -125,11 +125,11 @@ public final class WorkLanes {
         catch (Exception impossible) { throw new IllegalStateException(impossible); }
     }
 
-    /** 推分支、開 PR 一次一件；等待時任務已停止就不發布，由停止的一方更新狀態。 */
-    public void publishing(Task task, BooleanSupplier stopped, Runnable action) {
+    /** 推分支、開 PR 一次一件。回傳 false 代表等待時任務已停止、沒有發布，由呼叫端決定停在哪個狀態。 */
+    public boolean publishing(Task task, BooleanSupplier stopped, Runnable action) {
         boolean free = main == 1 || holds(Resource.PUBLISH, task.id());
-        if (!free && !acquire(Resource.PUBLISH, task, stopped)) return;
-        try { action.run(); }
+        if (!free && !acquire(Resource.PUBLISH, task, stopped)) return false;
+        try { action.run(); return true; }
         finally { if (!free) release(Resource.PUBLISH, task.id()); }
     }
 

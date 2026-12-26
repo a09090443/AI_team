@@ -149,7 +149,7 @@ class WorkLanesTest {
             published.add("1");
         }));
         held.await();
-        lanes.publishing(task("2"), () -> true, () -> published.add("2"));
+        assertThat(lanes.publishing(task("2"), () -> true, () -> published.add("2"))).as("呼叫端要知道沒有發布").isFalse();
         Thread third = Thread.startVirtualThread(() -> lanes.publishing(task("3"), () -> false, () -> published.add("3")));
         hold.countDown(); first.join(); third.join();
         assertThat(published).containsExactly("1", "3");

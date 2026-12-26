@@ -316,6 +316,7 @@ Claude Code 與 Codex 明確回報額度用盡時，任務會進入 `WAITING_QUO
 預設一般任務依序執行，調高 maxConcurrency 不會讓多筆一般任務同時開始。需要同時執行時設定 `AI_TEAM_PARALLEL_TASKS` 與
 `AI_TEAM_READONLY_SLOTS`（[任務並行](/docs/parallel-tasks)）：有名額時通知會寫「將同時開始執行」；執行中需要等部署環境、
 建置資源、發布通道或記憶體時，討論串會貼「等待…，目前由任務 #N 使用」，釋放後自動繼續，不需操作。
+等待發布時按「中斷這一輪」不會推送內容，任務退回等待 PR 核准，重新核准即可發布。
 既有等待任務在重新排入時也適用。
 
 :::warning[驗證狀態]
