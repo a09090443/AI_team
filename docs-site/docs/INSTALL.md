@@ -694,6 +694,8 @@ python3 -B deploy/bootstrap/artifacts.py "$store" restore "$key" orchestrator/ta
 
 使用`deploy/deploy-orchestrator.sh <隔離來源根目錄>`，以AI_TEAM_HOME指定既有實例。候選JAR、src/main及teams必須來自隔離建置；orchestrator/full-build.log須是該候選來源的完整成功驗證紀錄。不得在執行中target做clean/build，也不打包env.sh或CLI登入檔。部署的teams是來源teams疊上實例team-overlay的合併結果（`deploy/bootstrap/stage-teams.sh`），停服務前以候選JAR逐一驗證。啟用配置含 `scriptSha256` 時，還須能從 `AI_TEAM_REPO` 的 `origin` 取得配置所指定的基準分支，並核對各腳本內容，詳見[共用配置檢查](configurable-team.md#內附範例與實例-overlay)。啟用中的配置不在來源也不在overlay、或線上teams的overlay檔被直接修改時中止，不動線上服務。既有任務仍保留原快照。部署後的工作區比對容許新版啟動清理刪除已結束任務的工作區（`deploy/bootstrap/workspace-check.sh`），其他工作區必須完全不變，否則自動回復。
 
+**已知限制**　`deploy-orchestrator.sh` 不會自動把實例的 `AI_TEAM_SYSTEM_AGENTS`、`AI_TEAM_SYSTEM_PROFILE` 帶入團隊預檢。`stage-teams.sh` 會讓所有配置共用呼叫端的環境。若啟用中的團隊靠環境變數開啟系統角色，預檢可能因缺少派工或證據規劃而失敗。全域設為 `true` 又會讓缺少 `systemAgents` 的 v2 範例驗證失敗。遇到這種組合時，在隔離部署副本中只對啟用中配置的 `--validate-team` 子程序帶入該實例的角色開關與選模方案，其餘配置沿用各自預設。保留差異紀錄並重新執行完整預檢，不可略過範例或更動正式配置來通關。
+
 升級前確認無執行中或排隊任務，備份JAR、teams（含本次合併結果teams.deployed）與SQLite，核對全部任務工作區；切換後檢查Spring、沙箱、角色 Socket Mode 或 HTTP及資料一致性，失敗由腳本回復程式與資產。task/flow_run/task_checkpoint/direct_request/stage_result/quota_retry六表以唯讀交易逐列JSON編碼後雜湊，避免SQLite CLI輸出大型JSON時長時間占用CPU；快照只保存雜湊，不輸出任務或憑證內容。
 
 `deploy-orchestrator.sh` 以 `DEPLOY` 記錄預檢、備份、停止、切換、啟動、比對與輪替的分段秒數及累計秒數。先等沙箱自檢（最多 60 秒）並核對 Spring 啟動，再等 `SLACK_INGRESS_READY`（最多 90 秒）與啟動清理完成（最多 300 秒）。啟動失敗、錯誤或新版缺少訊號會回復。只有候選 JAR 的 `SlackListener` 沒有就緒標記時沿用舊版 15 秒等待及清理逾時後比對，須另驗角色連線。這些計時與就緒檢查不適用於獨立的 `deploy-jar-safe.sh`。
