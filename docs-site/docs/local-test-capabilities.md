@@ -32,6 +32,18 @@ Node 的 fetch 連 `localhost`／`127.0.0.1` 也會送進 proxy 而被拒（`Net
 因此系統列給 `localTestNetwork` 節點的固定操作一律加上前綴 `env NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1`（`ConfiguredExecutor.LOOPBACK_NO_PROXY`），
 只放行 loopback，外連仍被拒（實測）。配置裡的 argv 不變。VM 的 Codex 網路測試與正式預檢共用 `CodexLocalTestPolicy.LOOPBACK_NO_PROXY`，同時檢查本機 TCP、HTTP、外部直連及代理外連。派工預檢測試使用實例設定產生隔離單元前綴。
 
+**JVM 自我掛載會失敗（2026-12-26）**：本 profile 不開放 Unix socket，而 HotSpot 的 attach 機制要靠它溝通。
+Mockito 5 預設的 inline mock maker 若在執行時才自我掛載，會回報 `Could not self-attach to current VM using external process`。
+同一份測試在實作節點的系統代跑與獨立驗證會通過，因為兩者都不經過這個 Codex profile，所以那裡通過不能證明 QA 也會通過。
+專案端有兩種做法，都不需要開放 Unix socket：
+
+- **測試 JVM 啟動時以 `-javaagent` 載入代理**：保留 final、static 與建構子的 mock 功能。Mockito 5.7.0 的 `mockito-core` 不是 Java agent，要載入的是 `byte-buddy-agent`；其他版本先看 JAR 的 `Premain-Class`。
+- **改用 `mock-maker-subclass`**：只需一個測試設定檔，但不能 mock final 類別、final 方法、static 方法與建構子。
+
+`-Djdk.attach.allowAttachSelf=true`、`-XX:+EnableDynamicAgentLoading`、`-XX:+StartAttachListener`，以及只在 `unix_sockets` 放行 `/tmp`，實測都無法解決。`mock-maker-proxy` 只能 mock 介面。
+
+以 codex-cli 0.179.0、OpenJDK 17 與 21、Mockito 5.7.0 於 VM 交叉實測。一般 systemd 沙箱可掛載，套用本 profile 時建立 Unix socket 回 `Operation not permitted`，關閉網路的 Codex 沙箱也無法掛載。
+
 系統代跑的選用準備規則見[資源探索與補裝](configurable-team.md#資源探索與補裝)。每個探測與補裝都沿用該操作自身的沙箱，沒有新增通用安裝權限。
 
 如果 TypeScript 檢查因增量快取要寫入唯讀的來源目錄，可在專案的固定操作中執行
