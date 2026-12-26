@@ -61,17 +61,22 @@ public class TaskOrchestrator {
 
     /** 讓配置流程能自行開立任務（審查的 skill 提案）；一般入口仍由各呼叫點傳入佇列。 */
     @jakarta.annotation.PostConstruct
-    void bindFlowQueue() { if (flowEngine != null) flowEngine.taskQueue(this::enqueue); }
+    void bindFlowQueue() { if (flowEngine != null) { flowEngine.taskQueue(this::enqueue); flowEngine.lanes(lanes); } }
 
     private final LinkedBlockingQueue<Runnable> work = new LinkedBlockingQueue<>();
     private final Object queueLock = new Object();
     private final java.util.ArrayList<QueuedTask> pending = new java.util.ArrayList<>();
-    private QueuedTask active;
     private record QueueCard(String ts,long entered) {}
     private final java.util.Map<QueuedTask,QueueCard> cards = new java.util.IdentityHashMap<>();
     private final java.util.concurrent.atomic.AtomicBoolean checking = new java.util.concurrent.atomic.AtomicBoolean();
     private final java.util.concurrent.ExecutorService baselineJobs =
             java.util.concurrent.Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("baseline-worker").factory());
+    /** 執行中的工作與它占用的通道；以物件身分比對。 */
+    private final java.util.Map<QueuedTask, WorkLanes.Lane> active = new java.util.IdentityHashMap<>();
+    /** 排入當下判定的互斥對象與是否可走唯讀通道，挑工作時不必每次重讀流程快照。 */
+    private record Placement(String key, boolean readOnly) {}
+    private final java.util.Map<QueuedTask, Placement> placements = new java.util.IdentityHashMap<>();
+    private final WorkLanes lanes;
     /**
      * 排隊工作已被拿去執行的任務（自上次排隊起）。執行結束、active 清空後，狀態可能仍是排隊中
      * （例如本輪沒有改變狀態），只看 active 會讓已執行過的工作又被「取消排隊」成功。重新排隊時移除。
@@ -92,18 +97,24 @@ public class TaskOrchestrator {
 
     void enqueue(Runnable job) {
         if (!(job instanceof QueuedTask item)) throw new IllegalArgumentException("佇列工作缺少任務身分");
+        Placement placement = place(item.task());
         synchronized (queueLock) {
             var ahead = pending.stream().filter(p -> !cancelled(p.task()))
+                    // 可走唯讀通道的工作不必等只能走主通道的工作。
+                    .filter(p -> !placement.readOnly() || lanes.read() == 0 || placement(p).readOnly())
                     .map(p -> shortLabel(p.task())).toList();
-            String current = active == null ? "" : shortLabel(active.task());
+            String current = active.keySet().stream().map(p -> shortLabel(p.task())).sorted().collect(java.util.stream.Collectors.joining("、"));
+            boolean startsNow = ahead.isEmpty() && !busy(placement.key())
+                    && (hasRoom(WorkLanes.Lane.MAIN) || placement.readOnly() && hasRoom(WorkLanes.Lane.READ));
             String message = queueLabel(item.task()) + " 已排入中央佇列。";
             if (current.isEmpty() && ahead.isEmpty()) message += "目前前方沒有其他工作，將開始執行。";
+            else if (startsNow) message += "\n目前執行中：" + current + "\n還有可用名額，將同時開始執行。";
             else message += "\n目前執行中：" + (current.isEmpty() ? "無" : current)
                     + "\n前方排隊任務（依順序）：" + (ahead.isEmpty() ? "無" : String.join(" → ", ahead))
                     + "\n等待前方工作依序釋放執行名額後開始；前方任務完成這一輪、暫停等人或等額度，都會釋放名額。";
             message += "\n不需要重複送出；輪到時會再通知。此為本次排入時的狀態。";
             // 真的要等、且是可取消的排隊狀態才附按鈕；基準驗證不是任務，不能取消。
-            boolean offerCancel = (!current.isEmpty() || !ahead.isEmpty()) && CANCELLABLE.contains(item.task().state())
+            boolean offerCancel = !startsNow && (!current.isEmpty() || !ahead.isEmpty()) && CANCELLABLE.contains(item.task().state())
                     && !com.zipe.aiteam.flow.BaselineVerifier.ID.equals(item.task().id());
             if (offerCancel) message += "\n重複送出的需求可由提出者按「取消排隊」，不會啟動任何 agent。";
             long entered=System.nanoTime();
@@ -111,9 +122,48 @@ public class TaskOrchestrator {
                     ? com.zipe.aiteam.slack.SlackBlocks.queuedBlocks(item.task().id(), message) : null);
             if (props.queueProgress() && ts!=null && !ts.isBlank()) cards.put(item,new QueueCard(ts,entered));
             pending.add(item);
+            placements.put(item, placement);
             taken.remove(item.task().id());
             work.offer(item);
+            queueLock.notifyAll();
         }
+    }
+
+    /** 角色對話會讀原任務的工作區，與原任務互斥；其餘只與自己互斥（交回主通道時前一輪可能還沒結束）。 */
+    private Placement place(Task task) {
+        try {
+            var flow = flowEngine == null ? null : store.flow(task.id()).orElse(null);
+            if (flow != null) return new Placement(flow.dialogue && flow.parentId != null ? flow.parentId : task.id(),
+                    WorkLanes.startsReadOnly(flow));
+            return new Placement(store.direct(task.id()).map(DirectRequest::parentId).filter(java.util.Objects::nonNull).orElse(task.id()), false);
+        } catch (RuntimeException e) {
+            log.warn("任務 #{} 無法判定可用通道，改走主通道：{}", task.id(), e.toString());
+            return new Placement(task.id(), false);
+        }
+    }
+
+    private Placement placement(QueuedTask item) { return placements.getOrDefault(item, new Placement(item.task().id(), false)); }
+    private boolean busy(String key) { return active.keySet().stream().anyMatch(p -> placement(p).key().equals(key)); }
+    private boolean hasRoom(WorkLanes.Lane lane) {
+        return java.util.Collections.frequency(active.values(), lane) < (lane == WorkLanes.Lane.READ ? lanes.read() : lanes.main());
+    }
+
+    /** 唯讀通道做完入口分流，後續要寫入、規劃或部署：交回主通道重新排隊。狀態已被別人改變時一樣結束這一輪。 */
+    private boolean handOff(Task task, Runnable rerun) {
+        Task.State from = task.state();
+        if (!store.claimState(task.id(), from, Task.State.RESUME_QUEUED)) return true;
+        task.state(Task.State.RESUME_QUEUED);
+        audit.stateChange(task, from, Task.State.RESUME_QUEUED, AuditLog.ACTOR_SYSTEM);
+        enqueue(new QueuedTask(task, rerun));
+        return true;
+    }
+
+    private void waitingFor(Task task, String resource, String holder) {
+        boolean checkup = com.zipe.aiteam.flow.BaselineVerifier.ID.equals(task.id());
+        String text = queueLabel(task) + "｜等待" + resource + (holder == null ? "" : "，目前由"
+                + (com.zipe.aiteam.flow.BaselineVerifier.ID.equals(holder) ? "基準驗證" : "任務 #" + holder) + "使用") + "；釋放後會自動繼續，不需要操作。";
+        audit.record(checkup ? null : task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, text);
+        queueNotice(task, text, null);
     }
 
     private boolean cancelled(Task task) {
@@ -159,26 +209,36 @@ public class TaskOrchestrator {
      * 這裡先拿到鎖，active 已是此任務，取消就會被拒絕。不會同時跑起來又被標成中止。
      */
     void executeQueued(QueuedTask item) {
-        boolean skip;
-        QueueCard card;
+        if (claim(item)) perform(item);
+    }
+
+    private boolean claim(QueuedTask item) {
+        QueueCard skipped;
         synchronized (queueLock) {
-            card=cards.remove(item);
             pending.remove(item);
-            skip = cancelled(item.task());
-            active = skip ? null : item;
-            if (!skip) taken.add(item.task().id());
+            if (!cancelled(item.task())) {
+                active.put(item, lanes.lane());
+                taken.add(item.task().id());
+                return true;
+            }
+            placements.remove(item);
+            skipped = cards.remove(item);
         }
-        if (skip) {
-            if (card!=null) finishCard(item.task(),card,"未執行");
-            return;
-        }
+        if (skipped != null) finishCard(item.task(), skipped, "未執行");
+        return false;
+    }
+
+    private void perform(QueuedTask item) {
+        QueueCard card;
+        synchronized (queueLock) { card=cards.remove(item); }
         String timing=card==null ? "" : "排隊 " + java.util.concurrent.TimeUnit.NANOSECONDS.toSeconds(System.nanoTime()-card.entered())
                 + " 秒，開始於 " + java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
         try {
             refresh(item.task(),card,"輪到" + queueLabel(item.task()) + "，開始執行這一輪工作。" + timing);
             item.run();
         } finally {
-            synchronized (queueLock) { active = null; }
+            lanes.releaseAll(item.task().id());
+            synchronized (queueLock) { active.remove(item); placements.remove(item); queueLock.notifyAll(); }
             if (card!=null) finishCard(item.task(),card,timing);
         }
     }
@@ -199,12 +259,13 @@ public class TaskOrchestrator {
         boolean started;
         synchronized (queueLock) {
             seen = store.find(task.id()).map(Task::state).orElse(task.state());
-            started = active != null && active.task().id().equals(task.id())
+            started = active.keySet().stream().anyMatch(p -> p.task().id().equals(task.id()))
                     || taken.contains(task.id()) && pending.stream().noneMatch(p -> p.task().id().equals(task.id()));
             if (!started && CANCELLABLE.contains(seen) && store.claimState(task.id(), seen, Task.State.ABORTED)) {
                 from = seen;
                 pending.stream().filter(p->p.task().id().equals(task.id())).map(cards::remove)
                         .filter(java.util.Objects::nonNull).forEach(cancelledCards::add);
+                placements.keySet().removeIf(p -> p.task().id().equals(task.id()));
                 pending.removeIf(p -> p.task().id().equals(task.id()));
                 work.removeIf(j -> j instanceof QueuedTask q && q.task().id().equals(task.id()));
             }
@@ -225,6 +286,7 @@ public class TaskOrchestrator {
     }
     private final Semaphore slots;
     private final Thread worker;
+    private final List<Thread> workers = new java.util.ArrayList<>();
     private volatile boolean running = true;
 
     public TaskOrchestrator(AiTeamProperties props, StageRunner stageRunner, SlackNotifier slack,
@@ -239,9 +301,17 @@ public class TaskOrchestrator {
         this.workspaces = workspaces;
         this.publisher = publisher;
         this.slots = new Semaphore(props.maxConcurrency());
-        this.worker = new Thread(this::loop, "ai-team-worker");
-        this.worker.setDaemon(true);
-        this.worker.start();
+        this.lanes = new WorkLanes(props.parallelTasks(), props.readOnlySlots(), this::waitingFor, this::handOff);
+        for (int i = 0; i < lanes.main(); i++) workers.add(worker(WorkLanes.Lane.MAIN, i == 0 ? "ai-team-worker" : "ai-team-worker-" + (i + 1)));
+        for (int i = 0; i < lanes.read(); i++) workers.add(worker(WorkLanes.Lane.READ, "ai-team-reader-" + (i + 1)));
+        this.worker = workers.getFirst();
+        workers.forEach(Thread::start);
+    }
+
+    private Thread worker(WorkLanes.Lane lane, String name) {
+        Thread thread = new Thread(() -> { lanes.enter(lane); loop(); }, name);
+        thread.setDaemon(true);
+        return thread;
     }
 
     public Optional<Task> lookup(String taskId) { return store.find(taskId); }
@@ -340,6 +410,7 @@ public class TaskOrchestrator {
 
     public void recoverOnStartup() {
         if (reclaimer != null) reclaimer.register(skip -> purgeWorkspaces(skip, "磁碟不足自動回收"), this::reclaimable);
+        workspaces.discardReadCopies(); // 要在恢復任務重新排隊之前
         recoverTasks();
         purgeWorkspaces();
         purgeVerificationScenes();
@@ -405,7 +476,7 @@ public class TaskOrchestrator {
 
     private void runBaseline(Task job) {
         try {
-            var report = baseline.run();
+            var report = lanes.build(job, () -> !running, baseline::run);
             String summary = com.zipe.aiteam.flow.BaselineVerifier.slackSummary(report);
             slack.post(Identity.SYSTEM, job.slackChannel(), job.slackThreadTs(), summary);
             audit.record(null, AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "基準驗證結果：" + Diagnostics.clip(summary, 1800));
@@ -500,10 +571,15 @@ public class TaskOrchestrator {
     private int purgeWorkspaces(java.util.Set<String> skip, String label) {
         List<String> ids = workspaces.listTaskIds();
         if (ids.isEmpty()) return 0;
+        // 磁碟不足時由某個任務觸發：其他正在執行的任務，以及執行中對話讀取的原任務，工作區都不能動。
+        java.util.Set<String> inUse = new java.util.HashSet<>(skip);
+        synchronized (queueLock) {
+            active.keySet().forEach(p -> { inUse.add(p.task().id()); inUse.add(placement(p).key()); });
+        }
 
         int removed = 0, kept = 0;
         for (String id : ids) {
-            if (skip.contains(id)) { kept++; continue; }
+            if (inUse.contains(id) || store.find(id).map(x -> x.state().isRunning()).orElse(false)) { kept++; continue; }
             Optional<Task> t = store.find(id);
             // 啟用新配置不能順便清除舊模式現場；歷史任務要由明確清理操作處理。
             if (t.isPresent() && flowEngine != null && flowEngine.enabled() && !flowEngine.owns(id)) {
@@ -889,11 +965,28 @@ public class TaskOrchestrator {
 
     // ------------------------------------------------------------------ 管線
 
+    /** 最早排入、這條通道可以做、且沒有互斥工作在執行的那一件。 */
+    private QueuedTask next() {
+        for (Runnable job : work) {
+            if (!(job instanceof QueuedTask item) || busy(placement(item).key())
+                    || lanes.lane() == WorkLanes.Lane.READ && !placement(item).readOnly()) continue;
+            work.remove(item);
+            return item;
+        }
+        return null;
+    }
+
     private void loop() {
         while (running) {
             try {
-                Runnable job = work.poll(1, TimeUnit.SECONDS);
-                if (job instanceof QueuedTask item) executeQueued(item);
+                QueuedTask item;
+                // 挑選與占用在同一把鎖內完成，兩條執行緒不會挑到互斥的工作。
+                synchronized (queueLock) {
+                    item = next();
+                    if (item == null) { queueLock.wait(1000); continue; }
+                    if (!claim(item)) continue;
+                }
+                perform(item);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
@@ -1760,7 +1853,7 @@ public class TaskOrchestrator {
     @PreDestroy
     public void shutdown() {
         running = false;
-        worker.interrupt();
+        workers.forEach(Thread::interrupt);
         baselineJobs.shutdownNow();
     }
 }

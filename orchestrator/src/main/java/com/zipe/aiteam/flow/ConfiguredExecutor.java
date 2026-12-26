@@ -62,7 +62,8 @@ public class ConfiguredExecutor {
         Object key = new Object();
         activeCalls.put(key, new ActiveCall(request.taskId(), request.role(), role, runtime.id(),
                 request.model(), java.time.Instant.now().toString()));
-        try (var inbox = task == null || !props.slackFiles() ? null :
+        try (var reading = com.zipe.aiteam.workspace.WorkspaceManager.reading(request.workingDirectory());
+             var inbox = task == null || !props.slackFiles() ? null :
                 InboundFiles.acquire(props.homePath(), task.id(), task.slackChannel(), task.slackThreadTs(),
                         request.workingDirectory(), Path.of(flow.snapshot.repository()), flow.attachments)) {
             Optional.ofNullable(inbox).filter(InboundFiles.Lease::attached).map(ignored -> attachmentAudit)
@@ -398,7 +399,7 @@ public class ConfiguredExecutor {
                 : AgentRouting.stage(flow,node,node.executionRole(flow.snapshot.definition()));
         AgentRuntime runtime = runtimes.require(role.runtime());
         Path cwd = checkedDirectory(task,flow,node,!flow.dialogue);
-        String remoteNotice = remoteFreshness(flow, cwd);
+        String remoteNotice = remoteFreshness(task, flow, cwd);
         var discovery=ProjectKnowledge.prepare(flow,node,workspaces,cwd);
         SandboxPolicy selectedPolicy = policy(flow, node, runtime, cwd);
         // 新契約專案才啟用；舊快照不因更新程式被暗中加上新派工條件。
@@ -1486,15 +1487,18 @@ public class ConfiguredExecutor {
      * 在主 repo 執行的節點先更新遠端記錄（#1056），並告訴 agent 這份記錄有多新；工作區節點不受影響。
      * fetch 失敗不擋派工，但要求 agent 把涉及遠端的判斷標成無法確認，不得當成最新狀態。
      */
-    String remoteFreshness(FlowRun flow, Path cwd) {
+    String remoteFreshness(Task task, FlowRun flow, Path cwd) throws Exception {
         Path repository = Path.of(flow.snapshot.repository()).toAbsolutePath().normalize();
-        if (!cwd.toAbsolutePath().normalize().equals(repository)) return "";
+        boolean copy = cwd.equals(workspaces.readCopyPath(task.id()));
+        if (!copy && !cwd.toAbsolutePath().normalize().equals(repository)) return "";
         String baseBranch = flow.snapshot.definition().project().baseBranch();
         var freshness = workspaces.refreshOrigin(repository, baseBranch);
         if (freshness == null) return "";
         String base = "origin/" + baseBranch;
         // #1003：沒快轉成功時 agent 讀 HEAD 會把舊 commit 寫成「目前版本」，實際工作區卻建在 origin/<基準>。
-        String head = freshness.syncedHead() != null
+        String head = copy ? "工作目錄是本任務專用的唯讀副本，內容為 " + base + "（"
+                + workspaces.syncReadCopy(task.id(), repository, baseBranch).substring(0, 12) + "），可直接讀檔。"
+                : freshness.syncedHead() != null
                 ? "主 repo 工作樹已同步到 " + base + "（" + freshness.syncedHead().substring(0, Math.min(12, freshness.syncedHead().length())) + "），可直接讀檔。"
                 : "主 repo 的本機分支、工作樹與 HEAD 這次沒有同步，可能落後；任務工作區、建置與部署都以 " + base
                 + " 為基準，說明目前版本或指定 commit 時以 " + base + " 為準，不要用 HEAD。";
@@ -1513,14 +1517,21 @@ public class ConfiguredExecutor {
                     return evidenceDirectory(task,flow);
                 return verifiedWorkspace(flow.parentId, parent.workspacePath);
             }
-            return Path.of(flow.snapshot.repository());
+            return readDirectory(task, flow);
         }
         // workspace=false 原意是不必建立工作區，不應讓後續唯讀分流檢查過時的主副本。
         boolean existingReadOnly = !flow.dialogue && node.scope() == Scope.READ_ONLY && (flow.workspacePath != null || flow.workspaceReady);
         if (existingReadOnly) {
             return verifiedWorkspace(task.id(), flow.workspacePath);
         }
-        return node.workspace() ? workspaces.pathFor(task.id()) : Path.of(flow.snapshot.repository());
+        return node.workspace() ? workspaces.pathFor(task.id()) : readDirectory(task, flow);
+    }
+    /** 附件會放進工作目錄。可能同時有別的任務在讀主 repo 時，帶附件的任務改用自己的唯讀副本，互不看到附件也不必等待。 */
+    private Path readDirectory(Task task, FlowRun flow) throws Exception {
+        Path repository = Path.of(flow.snapshot.repository());
+        if (!props.parallel() || !props.slackFiles() || flow.attachments == null
+                && !InboundFiles.pending(props.homePath(), task.slackChannel(), task.slackThreadTs())) return repository;
+        return workspaces.readCopy(task.id(), repository, flow.snapshot.definition().project().baseBranch());
     }
     private Path evidenceDirectory(Task task,FlowRun flow) throws Exception {
         Path directory=props.homePath().resolve("dialogue-evidence").resolve(task.id());

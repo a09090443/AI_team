@@ -572,6 +572,21 @@ final class FlowPublication {
 
     /** 已在 PUBLISH_RUNNING：重新檢查證據與工作區後推分支、開 PR。核准按鈕與負責人「開 PR」共用。 */
     private void publishApproved(Task task, FlowRun flow) {
+        try {
+            if (!engine.lanes.publishing(task, () -> engine.stopping(task), () -> publishNow(task, flow))
+                    && !flowNotices.aborted(task)) publishInterrupted(task, flow);
+        } finally { engine.interruptRequests.remove(task.id()); } // 核准按鈕不經 FlowEngine.run，中斷要求不能留到下一輪
+    }
+
+    /** 還在等發布通道時被中斷：什麼都沒推送，退回等待核准，重新核准即可發布。 */
+    private void publishInterrupted(Task task, FlowRun flow) {
+        audit.record(task.id(), AuditLog.ACTOR_SYSTEM, AuditLog.ACTION_STATE, "等待發布時依要求中斷，未推送，退回等待 PR 核准");
+        flowNotices.state(task, Task.State.AWAIT_PR_APPROVAL, "任務 #" + task.id() + " 已中斷發布，等待重新核准 PR");
+        postConfiguredApproval(task, flow, "已依要求中斷任務 #" + task.id() + " 的發布，這次沒有推送任何內容；"
+                + "實作、驗收與審查結果都保留。\n要發布時請重新核准，系統會先檢查版本與證據。");
+    }
+
+    private void publishNow(Task task, FlowRun flow) {
         if (flowNotices.aborted(task)) return;
         try {
             engine.requireWorkspace(task, flow);
@@ -791,7 +806,7 @@ final class FlowPublication {
                     slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(), "任務 #" + task.id()
                             + " 缺少有效的系統獨立驗證收據，正在全新 clone 重新執行；通過後才會開 PR。");
                     try (var progress = new StageProgress(slack, store, task, "系統獨立驗證", props.progressIntervalSeconds(), true)) {
-                        current.independentEvidence = verifier.verify(task, current);
+                        current.independentEvidence = engine.lanes.build(task, () -> engine.stopping(task), () -> verifier.verify(task, current));
                     }
                 }
                 String reason = publicationReason(task, current, head);
@@ -817,7 +832,7 @@ final class FlowPublication {
                     flowNotices.state(task, Task.State.AWAIT_HUMAN, "任務 #" + task.id() + " 等待人工，禁止發布");
                     flowNotices.tellUser(task, "沒有開 PR：", e);
                 } else flowNotices.waitHumanForError(task, original, "依你的指令開 PR 沒有完成，任務沒有發布出去。", e);
-            }
+            } finally { engine.interruptRequests.remove(task.id()); }
         });
     }
 

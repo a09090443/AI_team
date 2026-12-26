@@ -195,6 +195,22 @@ class QueueTests(unittest.TestCase):
             self.assertFalse(client.authorized(root))
             c.close()
 
+    def test_start_receipt_is_not_reused_after_another_task_changes_the_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            own = dict(task="1", target="box", updated=100)
+            def job(task, name, **values):
+                client.atomic_json(home/"operation-jobs"/task/(name*32+".json"),
+                                   dict(dict(task=task,target="box",action="start",updated=200),**values))
+            job("1", "a")
+            job("2", "b", updated=100)
+            job("2", "c", action="health")
+            job("2", "d", target="other")
+            job("2", "e", action="exec", deployment_generation="g")
+            self.assertFalse(client.deployment_replaced(home, own))
+            job("2", "f")
+            self.assertTrue(client.deployment_replaced(home, own))
+
     def test_request_directory_comes_only_from_start_operation_writes(self):
         self.assertEqual(Path(fx.QUEUE), client.request_directory(fx.flow()))
         for writes in (None, [], [fx.QUEUE, "other"], ["../escape"], ["deploy/*"], ["/abs"]):

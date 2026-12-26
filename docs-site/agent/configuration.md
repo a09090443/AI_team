@@ -45,7 +45,9 @@ description: env.sh 環境變數與團隊配置 JSON 的欄位、可選值與限
 | `AI_TEAM_GITHUB_TOKEN` | 推分支與開 PR；留空時管線能跑完但核准後推不出去（啟動 log 會出 WARN）。`PullRequestPublisher` 以它當 HTTPS git 推送密碼並呼叫 GitHub REST API 開 PR。建議用只限目標 repo 的 Fine-grained token：<https://github.com/settings/personal-access-tokens/new> → Repository access 只選該 repo → Repository permissions 設 **Contents: Read and write**、**Pull requests: Read and write**（Metadata 唯讀自動帶入）；配置開啟 `githubIssues` 時另加 **Issues: Read and write**（讀 issue、留言、關單，見 [GitHub issue 接單](/docs/github-issues)）。每個實例填自己 repo 的 token，由使用者本人填入 `env.sh`；到期要換新並重啟 |
 | `AI_TEAM_BASE_BRANCH`、`AI_TEAM_BRANCH_PREFIX` | 基準分支（留空自動偏好 `develop`）與任務分支前綴 |
 | `AI_TEAM_GIT_USER_NAME`、`AI_TEAM_GIT_USER_EMAIL` | agent commit 署名，寫在工作區 local config |
-| `AI_TEAM_MAX_CONCURRENCY` | 實例內 legacy 階段的並行槽上限；中央工作迴圈仍依序執行，單獨調高不會讓 v2 任務平行；訂閱帳號建議 1 |
+| `AI_TEAM_MAX_CONCURRENCY` | 實例內 legacy 階段的並行槽上限，不影響配置式任務；配置式任務的並行由下一列控制；訂閱帳號建議 1 |
+| `AI_TEAM_PARALLEL_TASKS` | 同時執行的配置式任務數，預設 1（依序），範圍 1–4，超出會自動收斂。設 2 以上時，寫程式與分析可同時進行，部署到驗收、建置驗證、發布各自一次一件。見[任務並行](/docs/parallel-tasks) |
+| `AI_TEAM_READONLY_SLOTS` | 額外的唯讀通道數，預設 0（關閉），範圍 0–4。提問與需求分流不必等主通道的長工作，分流後需要開發的任務交回主通道。見[任務並行](/docs/parallel-tasks) |
 | `AI_TEAM_MONITOR_ENABLED`、`AI_TEAM_MONITOR_PORT` | 選用的唯讀監控頁。`true` 才開 HTTP（只綁 127.0.0.1，預設埠 8787，範圍 1024–65535，格式錯誤時啟動失敗）；未設定時不開任何埠。同機多實例要用不同埠。見[唯讀監控頁](/docs/monitor-dashboard) |
 | `AI_TEAM_RESUME_OPERATION_TASK` | 2026-10-20 已部署。只在一次啟動指定一個數字 task ID，將符合條件的舊 AWAIT_HUMAN 排回原長作業；須同 activeNode、乾淨工作區與有效同 HEAD journal。不是批次掃描或核准開關，用後移除，勿常駐 env.sh／team.env |
 | `AI_TEAM_RESUME_PREPARATION_TASK` | 單次啟動時指定一個數字任務編號，僅接回符合分階段交付且計畫退件、未進實作的分流任務。不新增授權、核准或重試額度。請勿寫進常駐設定。 |

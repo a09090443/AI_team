@@ -133,8 +133,9 @@ final class FlowServiceArtifacts {
         String generation=supportGeneration(task,flow);
         try(var progress=new StageProgress(slack,store,task,"檢查並修復服務",props.progressIntervalSeconds(),true)) {
             audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,"模型前固定診斷開始，generation="+generation);
-            String outcome=ServiceSupport.collect(props.homePath(),task.id(),flow.dialogue?flow.parentId:task.id(),target.name(),generation,
-                    () -> flowNotices.aborted(task)||engine.interruptRequests.containsKey(task.id()));
+            String outcome=engine.lanes.deploying(task,() -> engine.stopping(task),
+                    () -> ServiceSupport.collect(props.homePath(),task.id(),flow.dialogue?flow.parentId:task.id(),target.name(),generation,
+                            () -> engine.stopping(task)));
             flow.context=FlowContext.append(flow.context,Diagnostics.clip(outcome,16000));store.saveFlow(task.id(),flow);
             audit.record(task.id(),AuditLog.ACTOR_SYSTEM,AuditLog.ACTION_RECOVERY,"固定診斷已返回，結果保存在service-support/"+task.id());
         }

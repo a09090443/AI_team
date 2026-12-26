@@ -153,6 +153,23 @@ class BaselineVerifierTest {
                 .as("工具升級").isNotEqualTo(BaselineVerifier.verificationKey(definition, "npm=/opt/node-22/bin/npm:1:1"));
     }
 
+    @Test void relocatedManagedScriptKeepsTheResultButChangedContentDoesNot() throws Exception {
+        Path live = Files.createDirectories(tmp.resolve("live/teams/scripts")).resolve("verify.py");
+        Path candidate = Files.createDirectories(tmp.resolve("candidate/teams/scripts")).resolve("verify.py");
+        Path project = Files.createDirectories(tmp.resolve("live/project")).resolve("verify.py");
+        for (Path p : List.of(live, candidate, project)) Files.writeString(p, "print(1)");
+        String key = scriptKey(live);
+        assertThat(scriptKey(candidate)).as("只搬安裝目錄").isEqualTo(key);
+        assertThat(scriptKey(project)).as("不是系統提供的腳本，路徑仍算數").isNotEqualTo(key);
+        Files.writeString(candidate, "print(2)");
+        assertThat(scriptKey(candidate)).as("內容改變").isNotEqualTo(key);
+        assertThat(scriptKey(tmp.resolve("missing/teams/scripts/verify.py"))).isNotEqualTo(key);
+    }
+    String scriptKey(Path script) throws Exception {
+        return BaselineVerifier.verificationKey(edited(d -> ((com.fasterxml.jackson.databind.node.ArrayNode) d.path("project").path("verification").path("commands"))
+                .addArray().add("python3").add(script.toAbsolutePath().toString()).add("--retain")), "tools");
+    }
+
     @Test void toolchainNamesEveryCommandToolAndMarksMissingOnes() throws Exception {
         Path bin = Files.createDirectories(tmp.resolve("bin"));
         Path npm = Files.writeString(bin.resolve("npm"), "#!/bin/sh\n");

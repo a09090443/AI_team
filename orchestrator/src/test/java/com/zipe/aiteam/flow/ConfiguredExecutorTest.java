@@ -438,6 +438,7 @@ class ConfiguredExecutorTest {
         when(req.taskId()).thenReturn("42");
         when(req.role()).thenReturn("verify");
         when(req.model()).thenReturn("frozen-model");
+        when(req.workingDirectory()).thenReturn(tmp);
         when(runtime.execute(eq(req), any())).thenAnswer(call -> {
             assertThat(executor.activeCalls()).singleElement().satisfies(a -> {
                 assertThat(a.taskId()).isEqualTo("42");
@@ -1140,6 +1141,39 @@ class ConfiguredExecutorTest {
         when(workspace.refreshOrigin(any(), any())).thenReturn(new WorkspaceManager.Freshness(false, null));
         executor.execute(new Task("42", "c", "t", "u", "修正 PR 衝突"), flow, flow.snapshot.definition().nodes().get("intake"));
         assertThat(captured.get().prompt()).contains("更新失敗").contains("無法確認最新狀態");
+    }
+    /** 帶附件與不帶附件的任務同時分析：各用各的目錄，都能執行，而且互相看不到附件。 */
+    @Test void parallelAttachmentTaskReadsItsOwnCopyWhileAnotherTaskReadsTheMainRepository() throws Exception {
+        Path copy = tmp.resolve("read-42"); Files.createDirectories(copy.resolve(".git"));
+        String base = flow.snapshot.definition().project().baseBranch();
+        when(props.slackFiles()).thenReturn(true);
+        when(workspace.readCopyPath("42")).thenReturn(copy);
+        when(workspace.readCopy(eq("42"), any(), eq(base))).thenReturn(copy);
+        when(workspace.syncReadCopy(eq("42"), any(), eq(base))).thenReturn("4e2d0764d1aa0000000000000000000000000000");
+        when(workspace.refreshOrigin(any(), any())).thenReturn(new WorkspaceManager.Freshness(true, java.time.Instant.now()));
+        var file = new com.slack.api.model.File(); file.setId("F"); file.setName("input.txt"); file.setSize(6);
+        com.zipe.aiteam.slack.InboundFiles.register(props.homePath(), "c", "t", "m", "SYSTEM", List.of(file), 1024);
+        var intake = flow.snapshot.definition().nodes().get("intake");
+        var attached = new Task("42", "c", "t", "u", "依規格書實作");
+        var plain = new Task("43", "c", "t2", "u", "服務在哪裡");
+
+        assertThat(executor.workingDirectory(attached, flow, intake)).as("依序執行時沿用主 repo").isEqualTo(repo);
+        when(props.parallel()).thenReturn(true);
+        assertThat(executor.workingDirectory(attached, flow, intake)).isEqualTo(copy);
+        assertThat(executor.workingDirectory(plain, flow, intake)).isEqualTo(repo);
+
+        try (var held = com.zipe.aiteam.slack.InboundFiles.prepare(props.homePath(), "42", "c", "t",
+                executor.workingDirectory(attached, flow, intake), repo, null,
+                (a, b, c, d, target) -> Files.writeString(target, "sample"), 1024, null).lease()) {
+            AtomicReference<AgentRuntime.RuntimeRequest> captured = new AtomicReference<>();
+            when(runtime.execute(any(), any())).thenAnswer(c -> { captured.set(c.getArgument(0)); return null; });
+            executor.execute(plain, flow, intake);
+            assertThat(captured.get().workingDirectory()).isEqualTo(repo);
+            assertThat(repo.resolve(".ai-team-inbox")).doesNotExist();
+            executor.execute(attached, flow, intake);
+            assertThat(captured.get().workingDirectory()).isEqualTo(copy);
+            assertThat(captured.get().prompt()).contains("本任務專用的唯讀副本", "origin/" + base + "（4e2d0764d1aa）");
+        }
     }
     @Test void workspaceNodesDoNotFetchTheMainRepository() throws Exception {
         Path ws = tmp.resolve("ws"); Files.createDirectories(ws.resolve(".git"));

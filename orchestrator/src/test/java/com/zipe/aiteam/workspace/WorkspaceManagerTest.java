@@ -455,6 +455,58 @@ class WorkspaceManagerTest {
         assertThat(manager.refreshOrigin(ahead, "").syncedHead()).isNull();
     }
 
+    @Test
+    void 有其他agent正在讀主repo時不換工作樹_讀完才快轉() throws Exception {
+        String initial = out(repo, "git", "rev-parse", "HEAD");
+        Path shared = tmp.resolve("shared");
+        run(tmp, "git", "clone", "--quiet", origin.toString(), shared.toString());
+        String advanced = advanceBase("later.md", "新內容\n");
+        try (var first = WorkspaceManager.reading(shared); var second = WorkspaceManager.reading(shared)) {
+            first.close();
+            assertThat(manager.refreshOrigin(shared, "master").syncedHead()).isNull();
+            assertThat(out(shared, "git", "rev-parse", "HEAD")).isEqualTo(initial);
+            assertThat(out(shared, "git", "rev-parse", "origin/master")).as("遠端記錄仍更新").isEqualTo(advanced);
+        }
+        assertThat(manager.refreshOrigin(shared, "master").syncedHead()).isEqualTo(advanced);
+    }
+
+    /** 帶附件的任務在自己的副本分析：內容是 origin/基準，與主 repo 互不影響，也不算任務工作區。 */
+    @Test
+    void 唯讀副本取遠端基準且不影響主repo() throws Exception {
+        Path shared = tmp.resolve("shared-copy");
+        run(tmp, "git", "clone", "--quiet", origin.toString(), shared.toString());
+        String initial = out(shared, "git", "rev-parse", "HEAD");
+        Files.writeString(shared.resolve("README.md"), "主 repo 未提交的修改\n");
+        String advanced = advanceBase("later.md", "新內容\n");
+        run(shared, "git", "fetch", "--quiet", "origin");
+
+        Path copy = manager.readCopy("1001", shared, "master");
+        assertThat(copy).isEqualTo(manager.readCopyPath("1001")).isNotEqualTo(manager.pathFor("1001"));
+        assertThat(out(copy, "git", "rev-parse", "HEAD")).isEqualTo(advanced);
+        assertThat(out(copy, "git", "rev-parse", "origin/master")).isEqualTo(advanced);
+        assertThat(out(copy, "git", "remote", "get-url", "origin")).isEqualTo(out(shared, "git", "remote", "get-url", "origin"));
+        assertThat(Files.readString(copy.resolve("README.md"))).startsWith("初始內容");
+        assertThat(manager.listTaskIds()).as("不能被當成任務工作區清理或比對").doesNotContain("1001");
+
+        Files.writeString(copy.resolve("marker.txt"), "同一輪沿用");
+        String newer = advanceBase("newest.md", "更新\n");
+        run(shared, "git", "fetch", "--quiet", "origin");
+        assertThat(manager.readCopy("1001", shared, "master").resolve("marker.txt")).exists();
+        assertThat(manager.syncReadCopy("1001", shared, "master")).isEqualTo(newer);
+        assertThat(copy.resolve("newest.md")).exists();
+
+        manager.readCopy("1002", shared, "master");
+        manager.discardReadCopy("1001");
+        assertThat(copy).doesNotExist();
+        assertThat(manager.readCopyPath("1002")).exists();
+        manager.discardReadCopies();
+        assertThat(manager.readCopyPath("1002")).doesNotExist();
+        assertThat(out(shared, "git", "rev-parse", "HEAD")).isEqualTo(initial);
+        assertThat(Files.readString(shared.resolve("README.md"))).isEqualTo("主 repo 未提交的修改\n");
+        run(shared, "git", "fsck", "--full");
+        assertThatThrownBy(() -> manager.readCopy("../1", shared, "master")).isInstanceOf(WorkspaceManager.WorkspaceException.class);
+    }
+
     /** 主 repo 工作樹有修改而沒快轉時，讀 origin/基準 仍看得到已合併的新檔（瀏覽器 E2E 就緒判定用）。 */
     @Test
     void 讀遠端基準檔案不受未快轉的工作樹影響() throws Exception {

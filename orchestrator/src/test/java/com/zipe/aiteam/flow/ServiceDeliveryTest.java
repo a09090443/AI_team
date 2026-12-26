@@ -175,6 +175,11 @@ class ServiceDeliveryTest {
         start.put("script", "sit/start.sh");
         mapper.writeValue(startJournal.toFile(), start);
         assertThat(SandboxE2e.deploymentReason(flow, "deploy", deployment, home, "42", head)).isNull();
+        // 別的任務之後部署到同一沙箱：原收據仍在，但不能拿來驗收。
+        Path otherJob = Files.createDirectories(home.resolve("operation-jobs/43")).resolve("a".repeat(32) + ".json");
+        Files.writeString(otherJob, "{\"target\":\"sit-host\",\"action\":\"exec\",\"script\":\"sit/start.sh\",\"updated\":9999999999}");
+        assertThat(SandboxE2e.deploymentReason(flow, "deploy", deployment, home, "42", head)).contains("任務 #43", "重新執行 start");
+        Files.delete(otherJob);
         SandboxE2e.stampDeployment(flow, deployment);
         flow.receipts.put("deploy", deployment);
         flow.heads.put("deploy", head);

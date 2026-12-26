@@ -116,7 +116,7 @@ public class WorkspaceManager {
 
         // 只 fetch，不碰主 repo 的本機分支與工作樹 —— 主 repo 對這個系統而言是唯讀的基準。
         try {
-            git(repo, "fetch", "--quiet", "origin");
+            fetchMain(repo, "fetch", "--quiet", "origin");
         } catch (WorkspaceException e) {
             log.warn("fetch 主 repo 失敗，將以本機既有的 origin 基準建立工作區：{}", e.getMessage());
         }
@@ -300,6 +300,66 @@ public class WorkspaceManager {
         }
     }
 
+    // ------------------------------------------------------------------ 唯讀副本
+
+    private static final String READ_PREFIX = "read-";
+    private static final String READ_READY = "ai-team-read-copy";
+
+    /** 任務並行時，帶附件的唯讀工作使用的專用副本位置；與可寫工作區分開命名，不會被當成任務工作區。 */
+    public Path readCopyPath(String taskId) { return props.workspacesPath().resolve(READ_PREFIX + taskId); }
+
+    /** 取得唯讀副本，沒有就以主 repo 記錄的 origin/基準 建立。物件與主 repo 用硬連結共用，只多佔工作樹的空間。 */
+    public Path readCopy(String taskId, Path repository, String base) throws WorkspaceException {
+        Path copy = readCopyPath(taskId);
+        if (Files.isRegularFile(copy.resolve(".git").resolve(READ_READY))) return copy;
+        if (!taskId.matches("[0-9]+")) throw new WorkspaceException("無效的任務 ID，拒絕建立唯讀副本");
+        synchronized (repository.toAbsolutePath().normalize().toString().intern()) {
+            discardReadCopy(taskId);
+            try {
+                Files.createDirectories(props.workspacesPath());
+                // 遠端先取別的名字，避免主 repo 的本機分支被誤當成 origin/* 記錄。
+                git(props.workspacesPath(), "clone", "--quiet", "--local", "--no-checkout", "--origin", "main-copy",
+                        repository.toAbsolutePath().toString(), copy.toAbsolutePath().toString());
+                git(copy, "remote", "remove", "main-copy");
+                git(copy, "remote", "add", "origin", gitOutput(repository, "remote", "get-url", "origin"));
+                syncReadCopy(taskId, repository, base);
+                Files.createFile(copy.resolve(".git").resolve(READ_READY));
+                return copy;
+            } catch (IOException e) {
+                throw new WorkspaceException("無法建立任務的唯讀副本", e);
+            }
+        }
+    }
+
+    /** 把唯讀副本更新到主 repo 目前記錄的 origin/基準，回傳其 commit。只在該任務沒有 agent 執行時呼叫。 */
+    public String syncReadCopy(String taskId, Path repository, String base) throws WorkspaceException {
+        Path copy = readCopyPath(taskId);
+        synchronized (repository.toAbsolutePath().normalize().toString().intern()) {
+            git(copy, "fetch", "--quiet", "--prune", repository.toAbsolutePath().toString(), "+refs/remotes/origin/*:refs/remotes/origin/*");
+            git(copy, "checkout", "--quiet", "--force", "--no-track", "-B", base, "refs/remotes/origin/" + base);
+            return gitOutput(copy, "rev-parse", "HEAD");
+        }
+    }
+
+    /** 這一輪結束後移除副本；下一輪需要時重建。失敗只記 log，啟動時會再清一次。 */
+    public void discardReadCopy(String taskId) {
+        if (taskId == null || !taskId.matches("[0-9]+") || props.workspacesPath() == null) return;
+        Path copy = readCopyPath(taskId);
+        if (!Files.exists(copy, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+        try { deleteRecursively(copy); }
+        catch (IOException e) { log.warn("刪除任務 {} 的唯讀副本失敗：{}", taskId, e.toString()); }
+    }
+
+    /** 服務啟動時清除上次中斷留下的唯讀副本。 */
+    public void discardReadCopies() {
+        Path root = props.workspacesPath();
+        if (root == null || !Files.isDirectory(root)) return;
+        try (Stream<Path> s = Files.list(root)) {
+            s.map(p -> p.getFileName().toString()).filter(n -> n.matches(READ_PREFIX + "[0-9]+")).toList()
+                    .forEach(n -> discardReadCopy(n.substring(READ_PREFIX.length())));
+        } catch (IOException e) { log.warn("清除殘留的唯讀副本失敗：{}", e.toString()); }
+    }
+
     /** 目前磁碟上存在的工作區對應的任務編號。啟動清理用。 */
     public List<String> listTaskIds() {
         Path root = props.workspacesPath();
@@ -360,7 +420,7 @@ public class WorkspaceManager {
      */
     public BaseRef baseRef(Path repository, String configuredBase) throws WorkspaceException {
         try {
-            git(repository, "fetch", "--quiet", "origin");
+            fetchMain(repository, "fetch", "--quiet", "origin");
         } catch (WorkspaceException e) {
             log.warn("fetch 主 repo 失敗，基準驗證改用本機既有的 origin 基準：{}", e.getMessage());
         }
@@ -379,6 +439,19 @@ public class WorkspaceManager {
     }
 
     private final java.util.Map<Path, java.time.Instant> fetchedAt = new java.util.concurrent.ConcurrentHashMap<>();
+    /** 正以該目錄為工作目錄執行的 agent 數；多任務並行時，主 repo 的工作樹不能在別人讀到一半時換版本。 */
+    private static final java.util.Map<Path, Integer> READERS = new java.util.concurrent.ConcurrentHashMap<>();
+    public interface Reading extends AutoCloseable { @Override void close(); }
+    /** agent 執行期間登記正在讀取的目錄。 */
+    public static Reading reading(Path directory) {
+        Path key = directory.toAbsolutePath().normalize();
+        synchronized (key.toString().intern()) { READERS.merge(key, 1, Integer::sum); }
+        return () -> READERS.computeIfPresent(key, (path, count) -> count == 1 ? null : count - 1);
+    }
+    /** 同一個主 repo 一次只 fetch 一個，避免並行任務互搶 ref 鎖。 */
+    private void fetchMain(Path repository, String... args) throws WorkspaceException {
+        synchronized (repository.toAbsolutePath().normalize().toString().intern()) { git(repository, args); }
+    }
 
     /**
      * 唯讀節點直接在主 repo 執行，系統不 fetch 的話它們看到的是上一次建工作區時的遠端狀態。
@@ -418,8 +491,11 @@ public class WorkspaceManager {
             String target = gitOutput(repository, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + base + "^{commit}");
             if (!base.equals(gitOutput(repository, "symbolic-ref", "--quiet", "--short", "HEAD"))) return null;
             if (!gitOutput(repository, "status", "--porcelain", "--untracked-files=no").isEmpty()) return null;
-            if (!target.equals(gitOutput(repository, "rev-parse", "HEAD")))
+            if (!target.equals(gitOutput(repository, "rev-parse", "HEAD"))) {
+                // 呼叫端持有這個 repo 的鎖；有其他 agent 正在讀時不換工作樹，提示改以 origin/<基準> 為準。
+                if (READERS.containsKey(repository.toAbsolutePath().normalize())) return null;
                 git(repository, "merge", "--ff-only", "--quiet", target);
+            }
             return target;
         } catch (WorkspaceException e) {
             log.warn("主 repo 未快轉到 origin/{}，唯讀節點沿用目前工作樹：{}", base, e.getMessage());
@@ -505,9 +581,12 @@ public class WorkspaceManager {
         try (Stream<Path> walk = Files.walk(p)) {
             List<Path> paths = walk.sorted(Comparator.reverseOrder()).toList();
             for (Path f : paths) {
-                // clone 出來的 .git 內有唯讀的物件檔，不先解除唯讀會刪不掉
-                f.toFile().setWritable(true);
-                Files.deleteIfExists(f);
+                try { Files.deleteIfExists(f); }
+                catch (java.nio.file.AccessDeniedException readOnly) {
+                    // Windows 刪不掉 .git 內唯讀的物件檔才解除；唯讀副本的物件與主 repo 是同一份檔案，不能一律改權限。
+                    f.toFile().setWritable(true);
+                    Files.deleteIfExists(f);
+                }
             }
         }
     }
@@ -703,7 +782,7 @@ public class WorkspaceManager {
         if (branch == null || !branch.matches("[A-Za-z0-9._/-]{1,200}") || branch.contains(".."))
             throw new WorkspaceException("無效的基準分支");
         String ref = "refs/heads/" + branch;
-        git(repository, "fetch", "--quiet", "--no-tags", "origin", "+" + ref + ":refs/remotes/origin/" + branch);
+        fetchMain(repository, "fetch", "--quiet", "--no-tags", "origin", "+" + ref + ":refs/remotes/origin/" + branch);
         return gitOutput(repository, "rev-parse", "--verify", "refs/remotes/origin/" + branch + "^{commit}");
     }
 
@@ -1025,7 +1104,7 @@ public class WorkspaceManager {
         if (!headSha(taskId).equals(expectedHead)) throw new WorkspaceException("工作區 HEAD 不是已發布的 commit，拒絕同步：預期 " + expectedHead);
         if (!clean(taskId)) throw new WorkspaceException("工作區有未提交的修改，拒絕同步");
         // 同步一定要最新基準：fetch 失敗就停，不用舊記錄合併出一個仍然衝突的結果。
-        git(repository, "fetch", "--quiet", "--prune", "origin");
+        fetchMain(repository, "fetch", "--quiet", "--prune", "origin");
         git(ws, "fetch", "--quiet", repository.toString(), "refs/remotes/origin/" + base);
         String baseSha = gitOutput(ws, "rev-parse", "FETCH_HEAD");
         try {

@@ -95,7 +95,7 @@ public class BaselineVerifier {
         var spec = definition.project().verification();
         var autonomy = definition.project().autonomy();
         Map<String, Object> input = new LinkedHashMap<>();
-        input.put("commands", spec == null ? null : spec.commands());
+        input.put("commands", spec == null ? null : portable(spec.commands()));
         input.put("timeoutSeconds", spec == null ? null : spec.timeoutSeconds());
         input.put("verificationContinuations", autonomy == null ? 0 : autonomy.verificationContinuations());
         input.put("toolchain", toolchain);
@@ -104,6 +104,15 @@ public class BaselineVerifier {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(MAPPER.writeValueAsBytes(input)));
         } catch (Exception e) { throw new IllegalStateException("無法計算基準驗證鍵", e); }
+    }
+
+    /**
+     * 系統隨配置提供的腳本（.../teams/scripts/*）改以檔名與內容識別：只搬安裝目錄（例如候選版試跑）不重跑，內容改了才重跑。
+     * 讀不到檔案時保留原路徑，照舊視為不同指令。
+     */
+    static List<List<String>> portable(List<List<String>> commands) {
+        return java.util.Optional.ofNullable(commands).map(all -> all.stream()
+                .map(argv -> argv.stream().map(com.zipe.aiteam.support.ManagedScript::identity).toList()).toList()).orElse(null);
     }
 
     /** 驗證指令用到的工具（argv 第一個元素與 git）在 PATH 上解析到的實際檔案；升級工具會改變結果。 */

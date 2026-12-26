@@ -6,7 +6,7 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 # 系統全貌
 
-基準驗證預設使用獨立背景執行緒，和 `IndependentVerifier` 的工作區驗證互斥。一般任務由 `TaskOrchestrator` 依序派工，依 Slack 訊息識別更新排隊卡。
+基準驗證預設使用獨立背景執行緒，和 `IndependentVerifier` 的工作區驗證互斥。一般任務由 `TaskOrchestrator` 派工，預設依序，啟用[任務並行](/docs/parallel-tasks)後可同時執行，依 Slack 訊息識別更新排隊卡。
 
 `FlowEngine` 每輪先處理中斷。未開始的任務可由 `SlackAnswers` 與 `SlackNotifier` 核對管理者登錄的精確問句、頻道及使用者網址，送出成功直接結案。選配的 `AnswerPolicy` 讓兩個配置角色依來源描述各自選擇，系統重新核對登錄資料。判讀在專案目錄執行，共用 Q0 查證與工具授權。附件由 `AttachmentRelease` 核對受信目錄的內容及目的地收據。`ConfiguredExecutor` 也提供唯讀參考來源選擇。一般純詢問與角色對話在結案前另查 Slack 送出結果，進度卡成功不等於已回答。
 
@@ -80,7 +80,8 @@ BrowserE2e 保留原始指令位置，OperationContract 在 QA 派工時排除�
 | Agent 執行 | runtime CLI（Claude Code／Codex／opencode） | 角色提示、工具白名單、回合上限、結構化輸出 |
 | 產物 | Git／GitHub | 每任務獨立 clone、分支、commit、PR |
 
-中央佇列由 `TaskOrchestrator` 的單一工作迴圈依序執行；`QueuedTask` 保留任務身分，
+中央佇列由 `TaskOrchestrator` 依排入順序執行，預設一條主通道；`WorkLanes` 依配置增加主通道與唯讀通道，並分配部署、發布、建置等共用資源
+（[任務並行](/docs/parallel-tasks)）。`QueuedTask` 保留任務身分，
 排入時以實際 active／pending 工作回報前方任務，開始時通知原討論串。
 FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身分；不能用資料庫任務編號排序代表續跑的 FIFO 順序。
 
@@ -118,7 +119,7 @@ FlowEngine 的新任務承接、續跑、發布及角色請求均保留這個身
 有授權 `serviceTarget` 時由 `SandboxE2e` 優先要求部署後真實 E2E 與同次部署收據，缺 Runner 不降成本機；開啟 `autonomy.reviewCoverage` 時由 `ReviewCoverage` 要求審查逐項交代所有驗收項目並帶入上一輪判定；釘選驗收腳本改版時 `ScriptPinChange` 停給負責人核准，開啟 `autonomy.scriptPinReview` 時先由 `ScriptPinReview` 請訂計畫的角色唯讀預審，有缺口交回實作（`#pin-review`）；新提交只改 `serviceTarget.deployUnaffectedPaths` 時由 `SandboxE2e.carryDeployment` 核對前次部署，`IssueTracker.carryDeploymentIssues` 只把符合核准計畫的新增 QA 問題留為 OPEN 交驗收，QA 沒對目前部署跑 E2E 時系統請它補跑一次（`#sandbox-e2e-missing`）；獨立驗證只保留非本機 E2E 指令。
 `FlowEngine` 在這條路線啟動部署前核對已提交 Runner 與工作區檔案；已提交內容改版時由 `ScriptPinChange` 停下請負責人核准，核准後只修改 `FlowRun.taskPins` 與任務快照。`FlowSuccessors` 對承接版本重新查證，`FlowPublication` 收到 PR 合併證據後重查發布條件，再由 `PinnedConfigUpdater` 比對遠端基準、同步寫回 overlay 與線上 teams，`TeamCatalog.reload` 確認版本後才提供給新任務（見[釘選腳本改版的核准](/docs/browser-e2e#釘選腳本改版的核准)）。QA 選用的本機固定操作由 `IndependentVerifier` 在隔離副本試跑，成功證據可按配置重用。詳見 [QA 配置試跑](/docs/baseline-verification#接入部署後-qa-時的試跑)。
 未經獨立內容核可時，`SlackNotifier.uploadConfigured` 不傳送附件，不影響驗收收據。詳見[附件上傳到討論串](/docs/configurable-team#附件上傳到討論串2026-11-03)。
-反方向：使用者 @訊息的附檔由 `SlackListener` 經 `InboundFiles` 登錄（不連網），`FlowDialogue.stageInbox` 在執行 agent 前以 `SlackNotifier.downloadFile` 下載並放進工作目錄的 `.ai-team-inbox/`（git exclude），PDF／Office 另由 `DocumentMarkdown` 轉出 `.md` 輔助版本。附件索引保存在 `FlowRun.attachments`。`ConfiguredExecutor.invoke` 透過 `InboundFiles.acquire` 為獨立審核、諮詢及一般派工核對版本並補回副本。Linux 可讓 PDF 優先在隔離環境使用本機 `pdf2md`，失敗回退 PDFBox。詳見[接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06)。
+反方向：使用者 @訊息的附檔由 `SlackListener` 經 `InboundFiles` 登錄（不連網），`FlowDialogue.stageInbox` 在執行 agent 前以 `SlackNotifier.downloadFile` 下載並放進工作目錄的 `.ai-team-inbox/`（git exclude），PDF／Office 另由 `DocumentMarkdown` 轉出 `.md` 輔助版本。附件索引保存在 `FlowRun.attachments`。`ConfiguredExecutor.invoke` 透過 `InboundFiles.acquire` 為獨立審核、諮詢及一般派工核對版本並補回副本。啟用任務並行時，還沒有工作區的帶附件任務改在 `WorkspaceManager.readCopy` 建立的專用唯讀副本執行（[附件隔離](/docs/parallel-tasks#附件隔離)）。Linux 可讓 PDF 優先在隔離環境使用本機 `pdf2md`，失敗回退 PDFBox。詳見[接收使用者附檔](/docs/configurable-team#接收使用者附檔2026-11-06)。
 
 `FlowWorkspace` 在實作開始時保存當步契約與起始差異，`CompletionReview` 透過獨立唯讀 session 查核實際變更及同版建議。`FlowReports` 在採納成果前處理已確認的偏差。新任務的實作段不再使用選用的工作圖觀察額度。
 若首次完工核對有工具失敗，`CompletionReview` 沿用一次重試，要求新 session 逐項補證並核對契約引文及 Git 差異。兩輪皆未完成時保留成果，啟用 `evidenceRecovery` 後交回受阻分流，舊快照仍走原錯誤處理。`OperationProof` 重核當輪與同分段歷史收據，分辨契約與來源變動。缺少監督收訖時，有固定操作紀錄的實作段可進入獨立重判。分流前以 `WorkScheduler.inputs` 查待補證的前置結果。
