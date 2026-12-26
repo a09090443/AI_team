@@ -6,7 +6,7 @@ description: 分層責任、任務生命週期、流程節點、任務狀態與�
 
 # 系統全貌
 
-`FlowEngine` 每輪先處理中斷。未開始的任務可由 `SlackAnswers` 與 `SlackNotifier` 核對管理者登錄的精確問句、頻道及使用者網址，送出成功直接結案。選配的 `AnswerPolicy` 讓兩個配置角色依來源描述各自選擇，系統重新核對登錄資料。`ConfiguredExecutor` 也提供唯讀參考來源選擇。一般純詢問與角色對話在結案前另查 Slack 送出結果，進度卡成功不等於已回答。
+`FlowEngine` 每輪先處理中斷。未開始的任務可由 `SlackAnswers` 與 `SlackNotifier` 核對管理者登錄的精確問句、頻道及使用者網址，送出成功直接結案。選配的 `AnswerPolicy` 讓兩個配置角色依來源描述各自選擇，系統重新核對登錄資料。判讀在專案目錄執行，共用 Q0 查證與工具授權。附件由 `AttachmentRelease` 核對受信目錄的內容及目的地收據。`ConfiguredExecutor` 也提供唯讀參考來源選擇。一般純詢問與角色對話在結案前另查 Slack 送出結果，進度卡成功不等於已回答。
 
 `AgentPolicy` 在建立新快照時加入各層 `AGENTS.md` 的保護政策。`ConfiguredExecutor` 釘選既有檔案，`FlowWorkspace` 查核變更路徑。`ProjectUnderstanding` 在寫入節點缺證時要求原角色唯讀補查，仍缺證由既有受阻路線處理。
 

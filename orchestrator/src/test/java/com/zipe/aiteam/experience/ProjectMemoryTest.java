@@ -945,6 +945,9 @@ class ProjectMemoryTest {
                 new CommandRuns.CommandRun("check privateArg",0)),Map.of("verify",op));
         assertThat(memory.environmentHint(next,flow,node)).contains("SANDBOX_FAILURE","SANDBOX_RECHECK","exit=2","exit=0")
                 .doesNotContain("privateArg");
+        memory.observe(task,flow,Event.OPERATION,"receipt","隔離驗證失敗，exit=3");
+        when(node.gate()).thenReturn(TeamDefinition.Gate.IMPLEMENTATION);
+        assertThat(memory.environmentHint(next,flow,node)).contains("OPERATION","exit=3").doesNotContain("privateArg");
         assertThat(memory.environmentHint(new Task("104","other","t","u","x"),flow,node)).isEmpty();
     }
 

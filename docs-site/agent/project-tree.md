@@ -378,6 +378,7 @@ agent_team/
 │   │   │   ├── DeveloperMode.java    # 個人開發者模式與僅本人可見的統計通知
 │   │   │   ├── RoleProgress.java     # 角色帳號進度、交接與完工核對結果
 │   │   │   ├── SlackAudience.java    # Slack 使用者摘要、重複通知及外送內容限制
+│   │   │   ├── AttachmentRelease.java # 核對獨立審查收據與附件副本，再送指定討論串
 │   │   │   ├── AnswerPolicy.java     # 依團隊授權選擇問答來源、核對可見答案及唯讀工具
 │   │   │   ├── SlackAnswers.java     # 已登錄入口查詢、回答交付、計畫預覽與結案摘要
 │   │   │   ├── SlackReport.java      # 階段報告的 Slack 呈現

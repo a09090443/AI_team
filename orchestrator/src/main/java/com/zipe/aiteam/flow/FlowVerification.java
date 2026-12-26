@@ -266,6 +266,10 @@ final class FlowVerification {
         finding.putArray("argv").addAll(failed.argv().stream().map(com.fasterxml.jackson.databind.node.TextNode::valueOf).toList());
         BranchRetirement.mark(finding, trace, targetId);
         flow.blockedFindings.put(flow.node, finding);
+        executor.remember(task,flow,com.zipe.aiteam.experience.ProjectMemory.Event.OPERATION,
+                Traceability.digest(finding),"隔離驗證失敗，exit="+failed.exitCode()+"，提交="+head
+                        +"，操作="+OperationContract.planning(flow.snapshot.definition()).entrySet().stream()
+                        .filter(e->e.getValue().argv().equals(failed.argv())).map(Map.Entry::getKey).toList());
         slack.post(Identity.SYSTEM, task.slackChannel(), task.slackThreadTs(),
                 "任務 #" + task.id() + "｜獨立驗證未通過，已自動交回修正，之後須重新驗證。");
         return returnForRepair(task, flow, node, targetId, head, reason,

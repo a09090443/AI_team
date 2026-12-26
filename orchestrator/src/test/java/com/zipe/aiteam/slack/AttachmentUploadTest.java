@@ -17,6 +17,39 @@ class AttachmentUploadTest {
     @TempDir Path tmp;
 
     @SuppressWarnings("unchecked")
+    @Test void exactApprovalBindsDestinationMetadataAndBytes() throws Exception {
+        var path=Files.writeString(tmp.resolve("check.txt"),"public sample");
+        var batch=List.of(new Attachments.Candidate(path,"check.txt","結果"));
+        var client=mock(MethodsClient.class);
+        assertThat(AttachmentRelease.send(tmp,client,"C","T",batch)).isEqualTo(SlackNotifier.RETAINED);
+        var digest=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)));
+        var root=Files.createDirectory(tmp.resolve("attachment-approvals"));
+        var receipt=root.resolve(digest+".json");
+        var policy=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("approved",true)
+                .put("sha256",digest).put("reviewer","independent").put("expires",java.time.Instant.now().plusSeconds(360).toString())
+                .put("channel","C").put("thread","T").put("name","check.txt").put("title","結果");
+        Files.writeString(receipt,policy.toString());
+        assertThat(AttachmentRelease.send(tmp,client,"C","other",batch)).isEqualTo(SlackNotifier.RETAINED);
+        assertThat(AttachmentRelease.send(tmp,client,"other","T",batch)).isEqualTo(SlackNotifier.RETAINED);
+        Files.writeString(path,"changed");
+        assertThat(AttachmentRelease.send(tmp,client,"C","T",batch)).isEqualTo(SlackNotifier.RETAINED);
+        verifyNoInteractions(client);
+        Files.writeString(path,"public sample");
+        var ok=new FilesUploadV2Response();ok.setOk(true);
+        when(client.filesUploadV2(any(RequestConfigurator.class))).thenAnswer(call->{
+            Files.writeString(path,"changed after approval");
+            RequestConfigurator<FilesUploadV2Request.FilesUploadV2RequestBuilder> cfg=call.getArgument(0);
+            var item=cfg.configure(FilesUploadV2Request.builder()).build().getUploadFiles().getFirst();
+            assertThat(Files.readString(item.getFile().toPath())).isEqualTo("public sample");
+            return ok;
+        });
+        assertThat(AttachmentRelease.send(tmp,client,"C","T",batch)).isNull();
+        Files.writeString(receipt,policy.put("expires","2020-01-01T00:00:00Z").toString());
+        Files.writeString(path,"public sample");
+        assertThat(AttachmentRelease.send(tmp,client,"C","T",batch)).isEqualTo(SlackNotifier.RETAINED);
+        try(var rows=Files.list(root)) { assertThat(rows.toList()).containsExactly(receipt); }
+    }
+
     @Test void uploadsIntoThreadWithoutFilesRead() throws Exception {
         Path file = Files.writeString(tmp.resolve("a.csv"), "1");
         MethodsClient client = mock(MethodsClient.class);

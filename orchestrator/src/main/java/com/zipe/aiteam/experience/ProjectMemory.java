@@ -73,12 +73,12 @@ public class ProjectMemory {
             if (p==null || !p.learning()) return "";
             var rows=db.queryForList("""
                     SELECT task_id, node, kind, label, head FROM experience_obstacle o
-                    WHERE project=? AND configuration=? AND kind IN (?,?) AND updated>=unixepoch()-2592000
+                    WHERE project=? AND configuration=? AND kind IN (?,?,?) AND updated>=unixepoch()-2592000
                     AND NOT EXISTS (SELECT 1 FROM experience_usage u WHERE u.project=o.project
                         AND u.experience_id=o.id AND u.decision='CONTRADICTED')
                     ORDER BY updated DESC,rowid DESC LIMIT 6
                     """,project(flow.snapshot,task.slackChannel()),flow.snapshot.revision(),
-                    Event.SANDBOX_FAILURE.name(),Event.SANDBOX_RECHECK.name());
+                    Event.SANDBOX_FAILURE.name(),Event.SANDBOX_RECHECK.name(),Event.OPERATION.name());
             if (rows.isEmpty()) return "";
             return "\n相同配置的沙箱操作紀錄（最新在前，僅線索）"+rows+
                     "。先查是否影響本輪。指令比對無法證明執行目錄與實際測項，後續 exit=0 或代跑成功不代表已修復。"

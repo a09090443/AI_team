@@ -571,6 +571,8 @@ public class IndependentVerifier {
         inputs.set("writes", mapper.valueToTree(qa.writablePaths()));
         inputs.set("protected", mapper.valueToTree(team.project().protectedPaths()));
         inputs.set("caches", mapper.valueToTree(team.project().cachePaths()));
+        var cacheBindings=ExecutionSandbox.declaredCacheEnvironment(team.project().cachePaths(),props.userHome());
+        inputs.set("cacheBindings",mapper.valueToTree(cacheBindings));
         inputs.set("operations", mapper.valueToTree(operations));
         var tools = new TreeSet<>(team.project().requiredTools());
         tools.add("git");
@@ -599,7 +601,7 @@ public class IndependentVerifier {
                     repo, home, setup, run.resolve("checkout.log"), deadline, true, List.of());
             var writable = new ArrayList<>(PathRules.writableRoots(repo, qa.writablePaths()));
             writable.add(home);
-            var environment = new ArrayList<String>();
+            var environment = new ArrayList<>(cacheBindings);
             for (String cache : Objects.requireNonNullElse(team.project().cachePaths(), List.<String>of())) {
                 ConfiguredExecutor.validateCache(cache);
                 Path path = OperationContract.resolve(props.userHome(), cache);

@@ -53,6 +53,21 @@ public class ExecutionSandbox {
      * 快取路徑（例如 ~/.cache/gradle）並在團隊配置 cachePaths 宣告。系統獨立驗證另以 env -i
      * 與私有 HOME 執行，不受這個變數影響。
      */
+    /** An isolated rehearsal inherits only cache locations already allowed by both policies. */
+    public static List<String> declaredCacheEnvironment(List<String> caches,Path home) {
+        if (caches==null || caches.isEmpty()) return List.of();
+        var allowed=new java.util.HashSet<Path>();
+        for (String cache:caches) allowed.add(home.resolve(cache).normalize());
+        return ENV_PASSTHROUGH.stream().filter(name -> {
+            String value=System.getenv(name);
+            if (value==null || value.isBlank()) return false;
+            try {
+                var path=Path.of(value);
+                return path.isAbsolute() && path.normalize().equals(path) && allowed.contains(path) && path.toRealPath().equals(path);
+            } catch (Exception invalid) { return false; }
+        }).map(name->name+"="+System.getenv(name)).toList();
+    }
+
     private static final List<String> ENV_PASSTHROUGH =
             List.of("PATH", "JAVA_HOME", "MAVEN_OPTS", "GRADLE_USER_HOME");
 

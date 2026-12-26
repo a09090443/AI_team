@@ -114,7 +114,8 @@ final class DispatchInput {
             if (schema == null || !schema.path("properties").isObject())
                 problems.add(new Problem("SCHEMA", request.role(), "輔助呼叫 schema 不符"));
         } catch (IOException invalid) { problems.add(new Problem("SCHEMA", request.role(), "輔助呼叫 schema 無法解析")); }
-        Node node = flow.snapshot.definition().nodes().get(flow.node);
+        Node node = Objects.requireNonNullElseGet(flow.snapshot.definition().nodes().get(flow.node),
+                () -> FlowDialogue.dialogueNode(flow));
         Role role = flow.snapshot.definition().roles().get(roleId);
         String background = flow.snapshot.assets().get(role.prompt());
         if (background == null || background.isBlank()) problems.add(new Problem("ASSET_MISSING", role.prompt(), "角色背景缺失"));

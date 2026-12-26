@@ -74,9 +74,13 @@ final class FlowDialogue {
             return ServiceSupport.verifiedReply(props.homePath(),task.id());
         return "目前沒有足夠的新證據確認這個問題，原任務與部署結果保留。請補充目前看到的完整錯誤訊息，系統才能繼續定位；本次對話沒有重新部署或續跑原任務。";
     }
-    void runDialogue(Task task, FlowRun flow) throws Exception {
-        Node node = new Node(Kind.AGENT, flow.dialogueRole, null, Scope.READ_ONLY, Gate.REPORT, false, List.of(), null,
+    static Node dialogueNode(FlowRun flow) {
+        java.util.Objects.requireNonNull(flow.dialogueRole,"缺少對話角色");
+        return new Node(Kind.AGENT, flow.dialogueRole, null, Scope.READ_ONLY, Gate.REPORT, false, List.of(), null,
                 "end", "human", Map.of(), List.of(), 1, 900, 20, null);
+    }
+    void runDialogue(Task task, FlowRun flow) throws Exception {
+        Node node=dialogueNode(flow);
         try (var inbox = stageInbox(task, flow, node)) { runDialogue(task, flow, node); }
     }
 
