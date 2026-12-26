@@ -1,5 +1,23 @@
 # AI Team 專案導覽
 
+## 專案 Skill 選用
+
+每次接到需求，先依下列用途比對任務目標，包含使用者未點名 Skill 的情況。讀取適用的
+`.agents/skills/<名稱>/SKILL.md` 並依其流程執行。若工具只列名稱或未提供原生 Skill 入口，
+直接依專案相對路徑讀取。存取環境用的 Skill 不取代分析或驗證用的 Skill。無法使用時說明限制與替代驗證。
+
+<!-- BEGIN GENERATED SKILL INDEX -->
+- **context-compression**　This skill should be used when long-running agent sessions need context compression, structured summarization, compaction, token-per-task optimization, or durable handoff summaries that preserve decisions, files, risks, and next actions.
+- **design-import**　使用者提供一份已設計好的頁面（claude.ai 設計 artifact、網頁網址、Figma、截圖、HTML 或其他工具匯出檔），要交給前端／UI agent 實作時使用。把任何來源整理成同一格式的「設計包」放進目標專案 repo，讓各 runtime 的 agent 都能讀，再產生派工訊息。
+- **docs-sync**　在 AI Team 專案中開始任何工作、回答專案問題、或完成任何程式／配置／部署修改時使用。依 AGENTS.md「文件優先」規則找出並閱讀相關文件，發現文件缺漏或與程式不符時補寫或修正文件，最後以 docs-site build 驗證。
+- **five-question-test**　依任務編號逐題測試 AI Team 需求分析與五問，支援指定題號、選模及預覽。適用於「測五問」「沿用原單模型」「指定主責或審核模型」等要求。查歷史裁定、續跑正式任務或修改團隊預設模型另循原流程。
+- **sandbox-setup**　在 AI Team 專案建立、重建共用沙箱 VM，或讓某個 orchestrator 實例（專案）接上沙箱，使該專案的 Slack agent 能在沙箱部署服務供本機測試。使用者提到「建沙箱」「讓 <專案> 接沙箱」「重建沙箱」「沙箱部署失敗」時使用。
+- **service-build**　由 Slack agent 在已授權主機準備環境、建置既有系統、啟動、檢查並修復一般部署問題；更換主機時沿用流程與更新主機設定。
+- **slack-agent-registration**　在 AI Team 新增 Agent 或配置式角色時一併檢查 Slack 身分。建立、續辦或驗證角色 Slack App、設定直接 @、準備角色 manifest 或排查註冊失敗時使用。一般 Slack 訊息、主 App 初始安裝及單純模型切換不適用。
+- **task-efficiency**　分析 AI Team 任務從建單到交付的完成度、各階段 Token、執行與等待耗時、錯誤退回次數、每次重跑的額外 Token 和耗時。適用指定任務或最近數筆比較，不用於單純查模型價格、執行任務或核准發布。
+- **virtualbox-control**　建立及管理本機 VirtualBox VM，以 Vagrant 建立 Ubuntu 開發／測試環境，並以 VBoxManage 管理電源、快照、資源及複製／匯入匯出；新 VM 預設 SSH 金鑰免密碼登入並停用非必要主機共享。適用於 Ubuntu VM 建立／重建與既有 VM 管理，不涵蓋 Windows 自動安裝或正式環境自動部署。
+<!-- END GENERATED SKILL INDEX -->
+
 ## 專案終極目標（所有修改的判斷基準）
 
 **讓 AI agent 能跨專案自主協作，從理解需求到驗收交付，全程自行發現、診斷、修復錯誤並重新驗證，
@@ -197,7 +215,7 @@
 | 項目 | 單一來源（只改這裡） | 產生／入口檔（不要手改） |
 |---|---|---|
 | 規則 | `AGENTS.md` | `CLAUDE.md`（`@AGENTS.md`）、`.gemini/settings.json` 的 `context.fileName`、`.vscode/settings.json` 的 `chat.useAgentsMdFile` |
-| Skills | `.agents/skills/<名稱>/SKILL.md` | `.claude/skills/`（Claude Code 只讀這裡，由腳本鏡像） |
+| Skills | `.agents/skills/<名稱>/SKILL.md` | 本檔開頭的用途索引、`.claude/skills/` 鏡像 |
 | MCP | `.agents/mcp.json` | `.mcp.json`、`.cursor/mcp.json`、`.vscode/mcp.json`、`.gemini/settings.json`、`opencode.json`、`.codex/config.toml` 的標記區塊 |
 
 - 修改 skills 或 MCP 後執行 `node .agents/sync-agent-config.mjs`，並把產生檔一起提交。

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 各 AI 工具設定的單一來源同步腳本。
 //
-//   規則   AGENTS.md（手寫，本腳本不產生；只檢查各工具的入口設定仍指向它）
+//   規則   AGENTS.md（只更新 Skill 用途索引，檢查各工具的入口設定）
 //   Skills .agents/skills/<名稱>/SKILL.md  → 鏡像到 .claude/skills/（Claude Code 只讀這裡）
 //   MCP    .agents/mcp.json                → .mcp.json、.cursor/mcp.json、.vscode/mcp.json、
 //                                            .gemini/settings.json、opencode.json、
@@ -103,12 +103,33 @@ const listFiles = (dir) => (fs.existsSync(dir)
   : []);
 const sourceSkills = fs.existsSync(skillSource)
   ? fs.readdirSync(skillSource, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name) : [];
-for (const skill of sourceSkills) {
+const index = [];
+for (const skill of sourceSkills.sort()) {
   const skillMd = read(path.join(skillSource, skill, 'SKILL.md'));
   const front = skillMd?.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '';
   if (!skillMd) problems.push(`.agents/skills/${skill}/ 缺少 SKILL.md`);
   else if (front.match(/^name:\s*(.+)$/m)?.[1].trim() !== skill) problems.push(`.agents/skills/${skill}/SKILL.md 的 name 必須等於目錄名稱`);
-  else if (!/^description:\s*\S/m.test(front)) problems.push(`.agents/skills/${skill}/SKILL.md 缺少 description`);
+  else {
+    const description = front.match(/^description:[ \t]*(.+)$/m)?.[1].trim().replace(/^(['"])(.*)\1$/, '$2');
+    if (!description || /^[>|]/.test(description) || description.includes('<!--')) {
+      problems.push(`.agents/skills/${skill}/SKILL.md 需提供單行 description`);
+    } else {
+      index.push(`- **${skill}**　${description}`);
+    }
+  }
+}
+const rulesFile = path.join(repo, 'AGENTS.md');
+const rules = read(rulesFile) ?? '';
+const begin = '<!-- BEGIN GENERATED SKILL INDEX -->';
+const end = '<!-- END GENERATED SKILL INDEX -->';
+const prefix = rules.split(begin);
+const suffix = rules.split(end);
+if (prefix.length !== 2 || suffix.length !== 2 || !prefix[1].includes(end)) {
+  problems.push('AGENTS.md 必須有唯一且順序正確的 Skill 索引起訖標記');
+} else if (!sourceSkills.length) {
+  problems.push('.agents/skills 缺少專案 Skill，無法產生索引');
+} else if (index.length === sourceSkills.length) {
+  output(rulesFile, [prefix[0] + begin, ...index, end + suffix[1]].join('\n'));
 }
 for (const file of listFiles(skillSource).filter(f => !f.includes('__pycache__') && !f.endsWith('.pyc'))) {
   output(path.join(skillMirror, file), read(path.join(skillSource, file)));

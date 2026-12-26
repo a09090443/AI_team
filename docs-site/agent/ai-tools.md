@@ -14,7 +14,7 @@ description: 各 AI 開發工具如何讀取本專案的規則、skills 與 MCP�
 | 項目 | 單一來源（只改這裡） | 產生／入口檔（不要手改） |
 |---|---|---|
 | 規則 | `AGENTS.md` | `CLAUDE.md`（只有 `@AGENTS.md` 一行）、`.gemini/settings.json` 的 `context.fileName`、`.vscode/settings.json` 的 `chat.useAgentsMdFile` |
-| Skills | `.agents/skills/<名稱>/SKILL.md` | `.claude/skills/<名稱>/`（鏡像） |
+| Skills | `.agents/skills/<名稱>/SKILL.md` | `AGENTS.md` 開頭的用途索引與 `.claude/skills/<名稱>/` 鏡像 |
 | MCP | `.agents/mcp.json` | `.mcp.json`、`.cursor/mcp.json`、`.vscode/mcp.json`、`.gemini/settings.json`、`opencode.json`、`.codex/config.toml` 標記區塊 |
 
 ```bash
@@ -27,7 +27,19 @@ node .agents/sync-agent-config.mjs --check
 
 `--check` 會在以下情況失敗：產生檔與來源不一致、`.claude/skills/` 有不在 `.agents/skills/` 的 skill、
 `CLAUDE.md` 多了 `@AGENTS.md` 以外的內容、VS Code 未開啟 `chat.useAgentsMdFile`、
-SKILL.md 缺少 `name`（須等於目錄名）或 `description`、MCP 項目同時或都沒設定 `command` 與 `url`。
+SKILL.md 缺少 `name`（須等於目錄名）或單行 `description`、索引過期或起訖標記異常、MCP 項目同時或都沒設定 `command` 與 `url`。
+
+## 跨工具選用 Skill
+
+同步腳本依名稱排序，把每個 Skill 的名稱和用途寫入根目錄 `AGENTS.md` 的
+`BEGIN GENERATED SKILL INDEX` 與 `END GENERATED SKILL INDEX` 之間。其餘規則由人維護。
+工具載入共用規則後，即使原生清單只列名稱，也能依用途選擇並按路徑讀取正文。
+例如查最近十筆任務的 Token 時，應選用 `task-efficiency`，需要連線時可另用環境管理 Skill。
+此索引只涵蓋本專案的開發工具，不變更 Slack 角色可用的 Skill 或授權。
+
+`--check` 驗證檔案與設定。要驗證個別 CLI，請在已信任的專案根目錄開新工作階段，
+先請工具在不搜尋檔案的情況下列出共用規則中的 Skill 名稱和用途，再請它針對上述範例
+只讀取適用的 SKILL.md 並回報計算腳本路徑。分別核對清單及讀取紀錄，避免將檔案一致視為模型一定會選用。
 
 ## 各工具讀取位置
 
@@ -52,9 +64,9 @@ Cursor 與 opencode 會同時讀到 `.agents/skills/` 與 `.claude/skills/` 的�
 ## 新增 skill
 
 1. 建立 `.agents/skills/<名稱>/SKILL.md`，開頭 YAML front matter 必須有 `name`（等於目錄名）與 `description`
-   （寫清楚何時使用，工具依此決定是否自動套用）。
+   （以單行寫清楚何時使用及排除情境，供共用索引與工具比對）。
 2. 需要的腳本或參考檔放在同一目錄。
-3. 執行 `node .agents/sync-agent-config.mjs`，提交 `.agents/skills/` 與 `.claude/skills/`。
+3. 執行 `node .agents/sync-agent-config.mjs`，一併提交 `.agents/skills/`、`AGENTS.md` 與 `.claude/skills/` 的異動。
 4. 更新[專案目錄樹](project-tree.md)。
 
 skill 是執行步驟，規則本文仍只寫在 `AGENTS.md`；兩者衝突時以 `AGENTS.md` 為準。
